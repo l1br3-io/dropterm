@@ -43,7 +43,7 @@ use gpui::{
     Styled, Window,
 };
 use gpui_component::ActiveTheme as _;
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
@@ -2370,6 +2370,34 @@ fn danger_button(
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
 }
 
+/// The keybind rows' binding chip — a Kit button in the accent custom
+/// variant, focusable with a visible ring and Enter/Space pressable,
+/// where a mouse-only div stood (the UI audit's keyboard pass:
+/// arming a capture was the one bindable action a keyboard could not
+/// reach). The keybind, script-command, and panel rows share it over
+/// their own ids and chords.
+fn capture_chip(
+    id: impl Into<gpui::ElementId>,
+    chord: impl Into<gpui::SharedString>,
+    target: &Entity<Shell>,
+    capture_id: String,
+    cx: &App,
+) -> Button {
+    let target = target.clone();
+    let variant = ButtonCustomVariant::new(cx)
+        .color(cx.theme().accent)
+        .foreground(cx.theme().accent_foreground);
+    Button::new(id)
+        .label(chord)
+        .xsmall()
+        .custom(variant)
+        .on_click(move |_: &gpui::ClickEvent, window, cx| {
+            target.update(cx, |shell, cx| {
+                shell.keybind_capture_start(capture_id.clone(), window, cx);
+            });
+        })
+}
+
 /// The Plugins page's empty-state button verb: the plugins folder in
 /// the system's file manager. The folder is made first — a missing
 /// dir is the boot posture's first-run norm, which is exactly the
@@ -3314,8 +3342,6 @@ impl SettingsWindow {
         is_armed: bool,
         cx: &App,
     ) -> impl IntoElement {
-        let target = self.shell.clone();
-        let capture_id = row.id.clone();
         let mut element = h_flex()
             .gap_2()
             .px_2()
@@ -3331,25 +3357,13 @@ impl SettingsWindow {
                     .text_size(gpui::px(13.))
                     .child(row.label.clone()),
             )
-            .child(
-                gpui::div()
-                    .id(("keybind-bind", row_ix))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(cx.theme().accent)
-                    .text_color(cx.theme().accent_foreground)
-                    .text_size(gpui::px(12.))
-                    .child(row.chord.clone())
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                            target.update(cx, |shell, cx| {
-                                shell.keybind_capture_start(capture_id.clone(), window, cx);
-                            });
-                        },
-                    ),
-            );
+            .child(capture_chip(
+                ("keybind-bind", row_ix),
+                row.chord.clone(),
+                &self.shell,
+                row.id.clone(),
+                cx,
+            ));
         if row.clearable {
             element = element.child(self.keybind_clear_button(&row.id, row_ix));
         }
@@ -3388,7 +3402,6 @@ impl SettingsWindow {
         custom: &std::collections::BTreeMap<String, dropterm::core::keybinds::Binding>,
         cx: &App,
     ) -> impl IntoElement {
-        let target = self.shell.clone();
         let id = command.id();
         let capture_id = id.clone();
         let mut element = h_flex()
@@ -3416,27 +3429,13 @@ impl SettingsWindow {
                             .child(command.description.clone()),
                     ),
             )
-            .child(
-                gpui::div()
-                    .id(("keybind-bind", row_ix))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(cx.theme().accent)
-                    .text_color(cx.theme().accent_foreground)
-                    .text_size(gpui::px(12.))
-                    .child(dropterm::core::keybinds::effective_binding_display(
-                        &id, custom,
-                    ))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                            target.update(cx, |shell, cx| {
-                                shell.keybind_capture_start(capture_id.clone(), window, cx);
-                            });
-                        },
-                    ),
-            );
+            .child(capture_chip(
+                ("keybind-bind", row_ix),
+                dropterm::core::keybinds::effective_binding_display(&id, custom),
+                &self.shell,
+                capture_id,
+                cx,
+            ));
         if dropterm::core::keybinds::effective_binding(&id, custom).is_some() {
             element = element.child(self.keybind_clear_button(&id, row_ix));
         }
@@ -3618,7 +3617,6 @@ impl SettingsWindow {
         custom: &std::collections::BTreeMap<String, dropterm::core::keybinds::Binding>,
         cx: &App,
     ) -> impl IntoElement {
-        let target = self.shell.clone();
         let id = row.id;
         let mut element = h_flex()
             .gap_2()
@@ -3635,27 +3633,13 @@ impl SettingsWindow {
                     .text_size(gpui::px(13.))
                     .child(row.label),
             )
-            .child(
-                gpui::div()
-                    .id(("keybind-bind", row_ix))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(cx.theme().accent)
-                    .text_color(cx.theme().accent_foreground)
-                    .text_size(gpui::px(12.))
-                    .child(dropterm::core::keybinds::effective_binding_display(
-                        row.id, custom,
-                    ))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                            target.update(cx, |shell, cx| {
-                                shell.keybind_capture_start(id.to_string(), window, cx);
-                            });
-                        },
-                    ),
-            );
+            .child(capture_chip(
+                ("keybind-bind", row_ix),
+                dropterm::core::keybinds::effective_binding_display(row.id, custom),
+                &self.shell,
+                id.to_string(),
+                cx,
+            ));
         if dropterm::core::keybinds::effective_binding(row.id, custom).is_some() {
             element = element.child(self.keybind_clear_button(row.id, row_ix));
         }
@@ -4865,13 +4849,24 @@ mod tests {
             .split("\n    }\n")
             .next()
             .expect("the row's own body");
+        let helper = source
+            .split("fn capture_chip(")
+            .nth(1)
+            .expect("the shared capture chip stands")
+            .split("\n}\n")
+            .next()
+            .expect("the helper's own body");
         assert!(
-            row.contains("shell.keybind_capture_start(capture_id.clone(), window, cx)"),
-            "the row's chip arms a capture on the row's own id: {row}"
+            helper.contains("shell.keybind_capture_start(capture_id.clone(), window, cx)"),
+            "the chip arms a capture through the shared button: {helper}"
         );
         assert!(
-            row.contains(".child(row.chord.clone())"),
-            "and shows the chip the row data names: {row}"
+            row.contains("capture_chip(") && row.contains("row.chord.clone()"),
+            "the row's chip is the shared button and shows the chip the row data names: {row}"
+        );
+        assert!(
+            row.contains("row.id.clone()"),
+            "the row's chip arms a capture on the row's own id: {row}"
         );
     }
 

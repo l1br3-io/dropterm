@@ -141,12 +141,6 @@ pub(crate) struct WizardView {
     /// The window's keyboard anchor: the capture reads keys through
     /// the root's `on_key_down`, which needs a focused node.
     focus: gpui::FocusHandle,
-    /// Whether the first paint has claimed `focus` (the tray card's
-    /// latch): the claim is a mount-race repair, never a per-frame
-    /// re-claim — the pages' Kit buttons carry focus handles of their
-    /// own, and a per-frame claim reverted Tab the instant it reached
-    /// one.
-    painted_once: bool,
     /// The family the terminal renders with (PA2): the example line
     /// borrows it.
     example_font: String,
@@ -178,7 +172,6 @@ impl WizardView {
             capture_armed: false,
             seat_error: None,
             focus: cx.focus_handle(),
-            painted_once: false,
             example_font: input.font,
             plugins_dir: input.plugins_dir,
             open_guide: input.open_guide,
@@ -850,10 +843,10 @@ impl WizardView {
     }
 
     /// The wizard's keyboard handle (onboarding-popup spec, POP4): the
-    /// shell's top-popup rules read it, while the view's render claims
-    /// it once at first paint — the tray card's latch. The pages' Kit
-    /// buttons carry focus handles, so the claim never fights their
-    /// traversal.
+    /// shell's top-popup rules read it, while the view's render
+    /// re-claims it whenever focus sits outside the wizard's subtree —
+    /// the pages' Kit buttons carry focus handles, so their traversal
+    /// never fights the claim.
     pub(crate) fn focus_handle(&self) -> gpui::FocusHandle {
         self.focus.clone()
     }
@@ -1112,17 +1105,16 @@ impl Render for WizardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The keyboard anchor: the window's keys route through the
         // root's handler, which only acts while the seat's capture is
-        // armed. The wizard's own handle takes the keyboard at first
-        // paint (the tray card's latch — focus applied at open races
-        // the first mount, and a lost race strands the page key-dead).
-        // The claim is once, never per frame: the pages' Kit buttons
-        // carry focus handles of their own, and a per-frame re-claim
-        // reverted Tab the instant it reached one, leaving every
-        // footer button mouse-only.
-        if !self.painted_once && !self.focus.is_focused(window) {
+        // armed. The wizard's own handle re-claims the keyboard
+        // whenever focus sits outside the wizard's subtree (the
+        // onboarding-popup spec's keyboard rules; POP3 keeps the top
+        // popup over Settings) — and only then: the pages' Kit
+        // buttons carry focus handles of their own, and a claim that
+        // ignored the subtree reverted Tab the instant it reached
+        // one, leaving every footer button mouse-only.
+        if !self.focus.contains_focused(window, cx) {
             self.focus.focus(window, cx);
         }
-        self.painted_once = true;
         let body = if self.session.shows_final() {
             self.render_final(cx)
         } else {
