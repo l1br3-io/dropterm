@@ -9,14 +9,13 @@ description: "The example plugins drawn as pictures: one figure per plugin, show
 Each example plugin, drawn the way it looks. The examples live in the
 repository, under [`plugin-kit/examples/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples).
 To run one, add it to your `plugins/` dir - copy the folder in
-yourself, or let the host do it from the example's path:
+yourself, or install it straight from a checkout:
 
 ```
-dropterm plugin install <path>
+dropterm plugin install plugin-kit/examples/paste-uptime
 ```
 
-(The command is landing in the next release; until then, copy the
-folder into `plugins/` and it runs.) The window in every
+The window in every
 figure is the same DropTerm window - tab strip, pane, chips band and
 rail - with the plugin's own surface as the one lit part, wearing the
 plugin's colors at the app's default scheme. Every visible string

@@ -37,8 +37,10 @@ Each path is repo-relative in a checkout; the URL beside it is the same file on
    cause. Advisory notes are information. An existing plugin enters here:
    start from the referee's output, where each warning names what was dropped
    and each fault names the line.
-3. **Hand off.** Give the user one copy command and what they will see. The
-   copy is the plugin's first execution, as the user, unsandboxed; it is the
+3. **Hand off.** Give the user one install command and what they will see:
+   `dropterm plugin install <dir>` runs the checks you just ran, states
+   what it is about to run, and asks once. The install's copy is the
+   plugin's first execution, as the user, unsandboxed; it is the
    user's to run.
 
 A plugin at the bar that still misbehaves is in the README's "what green does

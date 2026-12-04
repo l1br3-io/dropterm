@@ -65,15 +65,19 @@ offline: no display server, no running DropTerm, no bus.
    Repeat until every warning is fixed. No artifact here claims
    one-shot generation.
 
-4. **Hand off.** Give the user one copy command and what they will
+4. **Hand off.** Give the user one install command and what they will
    see:
 
    ```sh
-   cp -r <your-plugin-dir> ~/.config/io.github.l1br3_io.dropterm/plugins/
+   dropterm plugin install <your-plugin-dir>
    ```
 
-   The copy is the plugin's first execution, as the user, unsandboxed,
-   with `io` and `os`: it is the user's to run. What to expect after
+   The install runs the same checks you just ran - a plugin that does
+   not byte-compile installs nothing - states what it is about to
+   run, and asks once: plugins run with full user access, as the
+   user, unsandboxed, with `io` and `os`; it is the user's to run.
+   (`--yes` skips the ask; `--link` installs a symlink, and your
+   edits show on DropTerm's next plugins reload.) What to expect after
    it: a command ships unbound (the user binds it under
    Settings → Keybindings → Script commands, or picks it from the
    palette); a side-panel view paints once the right side panel is

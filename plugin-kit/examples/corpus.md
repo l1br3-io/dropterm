@@ -88,16 +88,19 @@ dispatch) at its smallest - and the rest each add one surface.
 A plugin lives in the config dir's `plugins/`, as its own folder:
 
 ```sh
-mkdir -p ~/.config/io.github.l1br3_io.dropterm/plugins
-cp -r paste-uptime ~/.config/io.github.l1br3_io.dropterm/plugins/
+dropterm plugin install paste-uptime
 ```
 
-(From a checkout, prefix the folder with `plugin-kit/examples/`.) The layout is
+(From a checkout, name the folder's path:
+`dropterm plugin install plugin-kit/examples/paste-uptime`.) The install
+checks the example the way `plugin validate` does, says what it is
+about to run, and asks once. The layout is
 the format: a folder whose name is the plugin's id - a lowercase slug -
 carrying `plugin.lua` (what runs) and `plugin.json` (what the host
 advertises without running anything). DropTerm hot-reloads `plugins/`:
-an example appears the moment you copy it, and edits to it reload in
-place. Remove the folder and it is gone.
+an example appears the moment it installs, and edits to it reload in
+place. `dropterm plugin uninstall paste-uptime` removes it; your
+settings for it stay, so a reinstall restores them.
 
 The dev build uses its own config dir; the setup wizard's plugins page
 prints the folder your build reads.

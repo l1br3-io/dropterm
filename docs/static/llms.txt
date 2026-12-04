@@ -26,7 +26,7 @@ The site is the `docs/` directory built by Docusaurus under
 - [Status bar (retired)](https://l1br3-io.github.io/dropterm/docs/status-bar/): The strip beside the tabs.
 - [Configuration](https://l1br3-io.github.io/dropterm/docs/configuration/): All 60 config keys, profiles, and direct editing.
 - [Keybindings](https://l1br3-io.github.io/dropterm/docs/keybindings/): Every default chord and how to rebind.
-- [CLI reference](https://l1br3-io.github.io/dropterm/docs/cli/): Every verb and flag, with full semantics — including the offline `plugin validate` and `plugin docs` verbs.
+- [CLI reference](https://l1br3-io.github.io/dropterm/docs/cli/): Every verb and flag, with full semantics — the plugin verbs included.
 - [D-Bus contract](https://l1br3-io.github.io/dropterm/docs/dbus/): The V1 surface for integrators: the address, both interfaces' members, and the stability promise.
 - [Known issues](https://l1br3-io.github.io/dropterm/docs/known-issues/): The rough edges, with upstream links.
 - [Memory diagnostics](https://l1br3-io.github.io/dropterm/docs/memory-diagnostics/): The always-on RAM log: where it lives, how to read the curve, and the capture ladder.

@@ -2,14 +2,14 @@
 title: CLI reference
 sidebar_label: CLI reference
 hide_title: true
-description: "Every verb and flag, with full semantics — including the offline `plugin validate` and `plugin docs` verbs."
+description: "Every verb and flag, with full semantics — the plugin verbs included."
 redirect_from:
   - /cli/
 ---
 
 # CLI reference
 
-One binary, one running instance: every action below rides DropTerm's single-instance D-Bus seam ([the D-Bus contract](dbus.md)) - a second launch tells the first instance what to do and exits. The plugin verbs are the exception: offline, against the filesystem alone.
+One binary, one running instance: every action below rides DropTerm's single-instance D-Bus seam ([the D-Bus contract](dbus.md)) - a second launch tells the first instance what to do and exits. The plugin verbs are the exception: no running instance, no bus. `validate`, `list`, and `uninstall` never leave the filesystem; `install` reads its source off disk and, for a git URL, runs `git`.
 
 ```sh
 dropterm [toggle]              # default: toggle the overlay
@@ -23,6 +23,9 @@ dropterm select-tab N          # strict: no wrap, no 9 = last
 dropterm --is-visible          # query only, never shows the overlay
 dropterm plugin validate [DIR] # offline plugin check (see below)
 dropterm plugin docs           # the plugin vocabulary reference
+dropterm plugin install [FLAGS] SOURCE [DIR]
+dropterm plugin list [DIR]     # what is installed, and from where
+dropterm plugin uninstall [--yes] ID [DIR]
 ```
 
 ## new-tab
@@ -141,3 +144,63 @@ manifest keys (10):
   commands - pinned
   ...
 ```
+
+### plugin install
+
+`dropterm plugin install [--link] [--force] [--yes] [--ref REF] SOURCE [DIR]` installs one plugin into the plugins root. It runs the same checks as `plugin validate` before anything lands - a fault installs nothing - then asks once: plugins run with full user access. `--yes` skips the ask; a non-interactive terminal requires it.
+
+| `SOURCE` | What installs |
+|---|---|
+| a plugin directory - carrying `plugin.json`, or exactly one subdir carrying it (the shape a GitHub zip download leaves) | The dir, copied in |
+| a git URL - `https://…`, `ssh://…`, `git@host:repo` | A clone via the `git` binary (your SSH keys and credential helpers work). Without `--ref`, HEAD. The history is stripped - the files alone land - and the resolved commit prints. A missing `git` errors |
+| an archive - `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz2` | The extracted dir. Entries escaping the staging dir, and symlinks, are refused |
+
+| Flag | What it does |
+|---|---|
+| `--link` | Symlink instead of copy - Unix only; edits to the source show on the next plugins reload without reinstalling |
+| `--force` | Replace an installed id: the whole dir swaps, contents never merge, and the old copy survives a failed landing |
+| `--yes` | Skip the confirm |
+| `--ref REF` | Git sources: the branch, tag, or commit SHA to install |
+
+The id is the landed dir's name - source dir name, archive stem, or repo basename, lowercased into a slug (`My Plugin!` → `my-plugin`). Installs record their source; [`plugin list`](#plugin-list) reads it back. `DIR` is a plugins root; without it, the config dir's `plugins/`, created when missing.
+
+```sh
+$ dropterm plugin install ~/src/paste-uptime
+dropterm: plugins: install: paste-uptime installed into /home/you/.config/io.github.l1br3_io.dropterm/plugins/paste-uptime — DropTerm picks it up on its next plugins reload
+```
+
+### plugin list
+
+`dropterm plugin list [DIR]` prints one line per installed plugin: the id, the manifest's display name, a `(linked)` marker, and where the install recorded it coming from.
+
+| Situation | What prints |
+|---|---|
+| a plugin the scan skips (a manifest that does not parse) | a warning line; the exit code stays 0 |
+| an empty root | `no plugins` - not an error |
+| a plugin copied in by hand before installs recorded sources | `origin unknown` |
+
+```sh
+$ dropterm plugin list
+dropterm: plugins: list: paste-uptime — Paste uptime from /home/you/src/paste-uptime
+dropterm: plugins: list: git-status — Git status (linked) from https://example.com/git-status.git@v1.2
+```
+
+### plugin uninstall
+
+`dropterm plugin uninstall [--yes] ID [DIR]` removes the plugin `ID` from the root. One confirm names what goes; `--yes` skips it. The running instance drops the plugin on its next plugins reload.
+
+| Situation | What happens |
+|---|---|
+| a linked install | The link is removed; the source directory is untouched |
+| any uninstall | The plugin's saved settings and state stay - reinstalling restores your configuration |
+| an id that is not installed | The fault lists what is |
+
+```sh
+$ dropterm plugin uninstall paste-uptime
+Remove `paste-uptime` from /home/you/.config/io.github.l1br3_io.dropterm/plugins?
+Its saved settings stay, so a reinstall restores them.
+
+Continue? [y/N] y
+dropterm: plugins: uninstall: paste-uptime removed from /home/you/.config/io.github.l1br3_io.dropterm/plugins — its saved settings stay; DropTerm drops it at its next plugins reload
+```
+

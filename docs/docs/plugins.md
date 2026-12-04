@@ -43,7 +43,9 @@ The contract's whole surface, one row each: what you get, the example
 to copy from the
 [gallery](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
 and the reference section that pins it. An example is a working
-plugin: copy its folder into `plugins/` and it runs. Rows marked
+plugin: copy its folder into `plugins/` and it runs - or let
+[`plugin install`](cli.md#plugin-install) do the copying; it checks
+the plugin first and says what it is about to run. Rows marked
 *manifest-only* need no script at all. The drawn portraits of the
 first examples live in the [gallery](plugin-gallery.md) on this site.
 
