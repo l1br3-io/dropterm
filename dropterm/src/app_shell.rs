@@ -6134,7 +6134,9 @@ impl Shell {
     /// The Keybindings page's gestures (the libcosmic arms' rules):
     /// arm a row's capture (clearing any standing conflict), disarm,
     /// revert a row's custom entry (its defaults come back on the
-    /// echo), and buffer the search box.
+    /// echo), clear a row's binding (the empty-key entry; no chord
+    /// fires the action until the entry goes), and buffer the search
+    /// box.
     pub(crate) fn keybind_capture_start(
         &mut self,
         id: String,
@@ -6245,6 +6247,19 @@ impl Shell {
             dropterm::core::keybinds::without_custom_binding(&self.config.custom_key_binds, id);
         self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write));
         println!("dropterm: keybind reverted for {id}");
+        cx.notify();
+    }
+
+    /// The Keybindings page's Clear (keybind-clear KD3, KD4): the row's
+    /// entry becomes the cleared one, so no chord fires the action
+    /// until a capture or a Revert replaces the entry. Revert's twin:
+    /// the conflict line goes, the whole map is written, one log line.
+    pub(crate) fn keybind_clear(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.settings.keybind_conflict = None;
+        let write =
+            dropterm::core::keybinds::with_cleared_binding(&self.config.custom_key_binds, id);
+        self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write));
+        println!("dropterm: keybind cleared for {id}");
         cx.notify();
     }
 
@@ -21222,6 +21237,144 @@ deploy:line('deploy started')";
         assert!(
             body.contains(".settings_dir"),
             "the keybinds write skips the test seam:\n{body}"
+        );
+    }
+
+    /// The scratch store's keybinds section, as the next cold start
+    /// would read it.
+    fn keybinds_section(store: &ScratchDir) -> dropterm::core::config::KeybindsSection {
+        dropterm::core::config::store::load(
+            &store.0.join(dropterm::core::config::store::KEYBINDS_FILE),
+        )
+        .expect("the keybinds section on disk")
+    }
+
+    /// The Clear gesture's shell half (keybind-clear KD4): one write lands
+    /// exactly the cleared entry under the row's id in the scratch store,
+    /// and Revert empties it again, both through the one write path.
+    #[gpui::test]
+    fn the_shell_s_clear_writes_the_cleared_entry_to_the_test_store(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "keybind-clear-write", 1);
+        let store = ScratchDir::new("keybind-clear-write");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.keybind_clear("copy", cx));
+        });
+        assert_eq!(
+            keybinds_section(&store).custom_key_binds,
+            std::collections::BTreeMap::from([(
+                "copy".to_owned(),
+                dropterm::core::keybinds::Binding::cleared()
+            )]),
+            "the Clear wrote the one cleared entry"
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.keybind_revert("copy", cx));
+        });
+        assert!(
+            keybinds_section(&store).custom_key_binds.is_empty(),
+            "the Revert removed it"
+        );
+    }
+
+    /// The Clear button, end to end on a rendered row (keybind-clear KC3):
+    /// the press writes the one cleared entry; the echo turns the Copy row
+    /// into `None` with a Revert and no Clear while the other rows keep
+    /// theirs; and Revert's press empties the map and brings Copy's Clear
+    /// back. The rig carries no config watcher, so each echo is by hand.
+    #[gpui::test]
+    fn the_clear_button_unbinds_the_row_and_leaves_its_revert(cx: &mut gpui::TestAppContext) {
+        let (shell, mut settings, cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Keybindings);
+        let store = ScratchDir::new("keybind-clear-click");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        settings.run_until_parked();
+
+        let clear_copy = settings
+            .debug_bounds("settings-keybind-clear-copy")
+            .expect("Copy's Clear rendered");
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-clear-copy_primary")
+                .is_none(),
+            "a row that ships unbound shows no Clear"
+        );
+        settings.simulate_click(clear_copy.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        settings.run_until_parked();
+
+        // The file first.
+        let cleared = std::collections::BTreeMap::from([(
+            "copy".to_owned(),
+            dropterm::core::keybinds::Binding::cleared(),
+        )]);
+        assert_eq!(
+            keybinds_section(&store).custom_key_binds,
+            cleared,
+            "the press wrote the one cleared entry"
+        );
+        // The echo by hand: the rig carries no config watcher, and the
+        // window repaints on the shell's notify alone (it observes the
+        // shell), as it does after the real tick's reload.
+        let echo = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    let mut actions = Vec::new();
+                    shell.apply_config_reload(&store.0, &mut actions);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+        };
+        echo(cx);
+        settings.run_until_parked();
+
+        // The row second.
+        assert_eq!(
+            cx.update(|_, cx| shell.read(cx).config.custom_key_binds.clone()),
+            cleared,
+            "the echo landed the file's map on the running config"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-clear-copy")
+                .is_none(),
+            "a cleared row has no chord to clear"
+        );
+        let revert_copy = settings
+            .debug_bounds("settings-keybind-revert-copy")
+            .expect("a cleared entry is a custom entry: the Revert stands");
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-clear-paste")
+                .is_some(),
+            "the other rows keep their Clear"
+        );
+        settings.simulate_click(revert_copy.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        settings.run_until_parked();
+        assert!(
+            keybinds_section(&store).custom_key_binds.is_empty(),
+            "the Revert's press emptied the map"
+        );
+        echo(cx);
+        settings.run_until_parked();
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-clear-copy")
+                .is_some(),
+            "the defaults are back, and Clear with them"
+        );
+        assert!(
+            settings
+                .debug_bounds("settings-keybind-revert-copy")
+                .is_none(),
+            "no custom entry, no Revert"
         );
     }
 

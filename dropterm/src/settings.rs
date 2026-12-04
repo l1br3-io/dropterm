@@ -3136,8 +3136,9 @@ impl SettingsWindow {
     }
 
     /// The Keybindings page: the search box, the grouped rows (a
-    /// row's binding text is the arm affordance; the revert rides
-    /// beside it while a custom entry exists), the armed hint, and
+    /// row's binding text is the arm affordance; the Clear rides
+    /// beside it while the row has a chord, the Revert while a custom
+    /// entry exists), the armed hint, and
     /// the conflict's inline error — core's registry rendering,
     /// core's verdicts writing. Under the sidebar's query
     /// (settings-search SS3) the page answers it with its own rows
@@ -3287,11 +3288,26 @@ impl SettingsWindow {
         Some(section.into_any_element())
     }
 
+    /// A keybind row's Clear (keybind-clear KC3, KD2): the Kit's small
+    /// secondary button, Revert's own style, ahead of Revert on the row.
+    /// Every row builder adds it under its own predicate, so the three
+    /// row kinds offer one button and the shell's one verb.
+    fn keybind_clear_button(&self, id: &str, row_ix: usize) -> Button {
+        let target = self.shell.clone();
+        let press_id = id.to_owned();
+        let selector_id = id.to_owned();
+        small_button(("keybind-clear", row_ix), "Clear", move |_, cx| {
+            target.update(cx, |shell, cx| shell.keybind_clear(&press_id, cx));
+        })
+        .debug_selector(move || format!("settings-keybind-clear-{selector_id}"))
+    }
+
     /// One Panel's row (panel-float decision 13): a single label, the
     /// Panel's title, with the binding chip beside it. The capture and
     /// revert affordances are [`Self::keybind_row`]'s and
-    /// [`Self::command_row`]'s, over the owned `panel/<id>`; a Panel
-    /// has one label, so nothing stacks under it.
+    /// [`Self::command_row`]'s, over the owned `panel/<id>`, and the
+    /// Clear stands while the row has a chord; a Panel has one label,
+    /// so nothing stacks under it.
     fn panel_row(
         &self,
         row: &PanelKeybindRow,
@@ -3335,16 +3351,19 @@ impl SettingsWindow {
                         },
                     ),
             );
+        if row.clearable {
+            element = element.child(self.keybind_clear_button(&row.id, row_ix));
+        }
         if row.customized {
             let target = self.shell.clone();
             let revert_id = row.id.clone();
-            element = element.child(small_button(
-                ("keybind-revert", row_ix),
-                "Revert",
-                move |_, cx| {
+            let selector_id = row.id.clone();
+            element = element.child(
+                small_button(("keybind-revert", row_ix), "Revert", move |_, cx| {
                     target.update(cx, |shell, cx| shell.keybind_revert(&revert_id, cx));
-                },
-            ));
+                })
+                .debug_selector(move || format!("settings-keybind-revert-{selector_id}")),
+            );
         }
         if is_armed {
             element = element.child(
@@ -3359,9 +3378,9 @@ impl SettingsWindow {
 
     /// One script-command row (script-commands spec): the command's
     /// slug and its description stacked in the label column, the
-    /// binding chip beside it — the capture and revert affordances
-    /// identical to [`Self::keybind_row`]'s, over the owned
-    /// `script/<name>` id.
+    /// binding chip beside it — the capture, clear, and revert
+    /// affordances identical to [`Self::keybind_row`]'s, over the
+    /// owned `script/<name>` id.
     fn command_row(
         &self,
         command: &dropterm::core::keybinds::CommandRow,
@@ -3419,16 +3438,19 @@ impl SettingsWindow {
                         },
                     ),
             );
+        if dropterm::core::keybinds::effective_binding(&id, custom).is_some() {
+            element = element.child(self.keybind_clear_button(&id, row_ix));
+        }
         if custom.contains_key(id.as_str()) {
             let target = self.shell.clone();
             let revert_id = id.clone();
-            element = element.child(small_button(
-                ("keybind-revert", row_ix),
-                "Revert",
-                move |_, cx| {
+            let selector_id = id.clone();
+            element = element.child(
+                small_button(("keybind-revert", row_ix), "Revert", move |_, cx| {
                     target.update(cx, |shell, cx| shell.keybind_revert(&revert_id, cx));
-                },
-            ));
+                })
+                .debug_selector(move || format!("settings-keybind-revert-{selector_id}")),
+            );
         }
         if is_armed {
             element = element.child(
@@ -3585,7 +3607,8 @@ impl SettingsWindow {
 
     /// One keybindings row: the action's label in a filling,
     /// truncating column, the binding chip (the arm affordance) at
-    /// the right edge, the revert beside it while a custom entry
+    /// the right edge, the Clear ahead of the Revert while the row has
+    /// a chord (keybind-clear), the Revert while a custom entry
     /// exists, the armed hint while it captures.
     fn keybind_row(
         &self,
@@ -3634,16 +3657,18 @@ impl SettingsWindow {
                         },
                     ),
             );
+        if dropterm::core::keybinds::effective_binding(row.id, custom).is_some() {
+            element = element.child(self.keybind_clear_button(row.id, row_ix));
+        }
         if customized {
             let target = self.shell.clone();
             let id = row.id;
-            element = element.child(small_button(
-                ("keybind-revert", row_ix),
-                "Revert",
-                move |_, cx| {
+            element = element.child(
+                small_button(("keybind-revert", row_ix), "Revert", move |_, cx| {
                     target.update(cx, |shell, cx| shell.keybind_revert(id, cx));
-                },
-            ));
+                })
+                .debug_selector(move || format!("settings-keybind-revert-{id}")),
+            );
         }
         if is_armed {
             element = element.child(
@@ -4279,6 +4304,9 @@ pub(crate) struct PanelKeybindRow {
     pub chord: String,
     /// Whether a custom entry stands, so the row shows its Revert.
     pub customized: bool,
+    /// Whether the row has a chord to clear, so the row shows its Clear.
+    /// A cleared row reads `None` and shows none.
+    pub clearable: bool,
 }
 
 /// The Panels' rows for the Keybindings editor (panel-float decision
@@ -4298,6 +4326,7 @@ pub(crate) fn panel_keybind_rows(
             let id = dropterm::core::keybinds::panel_id(&panel.id);
             PanelKeybindRow {
                 chord: dropterm::core::keybinds::effective_binding_display(&id, custom),
+                clearable: dropterm::core::keybinds::effective_binding(&id, custom).is_some(),
                 customized: custom.contains_key(&id),
                 id,
                 label: panel.title.clone(),
@@ -4693,12 +4722,19 @@ mod tests {
     }
 
     /// One editor row as the pins compare it.
-    fn editor_row(id: &str, label: &str, chord: &str, customized: bool) -> PanelKeybindRow {
+    fn editor_row(
+        id: &str,
+        label: &str,
+        chord: &str,
+        customized: bool,
+        clearable: bool,
+    ) -> PanelKeybindRow {
         PanelKeybindRow {
             id: id.to_owned(),
             label: label.to_owned(),
             chord: chord.to_owned(),
             customized,
+            clearable,
         }
     }
 
@@ -4712,8 +4748,8 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                editor_row("panel/walk", "Walk", "None", false),
-                editor_row("panel/review", "Review", "None", false),
+                editor_row("panel/walk", "Walk", "None", false, false),
+                editor_row("panel/review", "Review", "None", false, false),
             ],
             "the registry's order, the title the label, `panel/<id>` the id, unbound"
         );
@@ -4736,11 +4772,31 @@ mod tests {
             &custom,
             "",
         );
-        assert_eq!(rows[0], editor_row("panel/walk", "Walk", "None", false));
+        assert_eq!(
+            rows[0],
+            editor_row("panel/walk", "Walk", "None", false, false)
+        );
         assert_eq!(
             rows[1],
-            editor_row("panel/review", "Review", "Ctrl + Alt + R", true),
+            editor_row("panel/review", "Review", "Ctrl + Alt + R", true, true),
             "the chip reads the effective chord, and the Revert stands on a custom entry"
+        );
+    }
+
+    /// A cleared Panel row is the unbound row with a Revert (keybind-clear
+    /// KD1, KD2): the chip reads `None`, the custom entry keeps the
+    /// Revert standing, and no Clear shows, since there is no chord to
+    /// clear.
+    #[test]
+    fn a_cleared_panel_row_reads_none_keeps_its_revert_and_shows_no_clear() {
+        let custom = std::collections::BTreeMap::from([(
+            "panel/review".to_owned(),
+            dropterm::core::keybinds::Binding::cleared(),
+        )]);
+        let rows = panel_keybind_rows(&[panel("review", "Review")], &custom, "");
+        assert_eq!(
+            rows,
+            vec![editor_row("panel/review", "Review", "None", true, false)]
         );
     }
 
@@ -4817,6 +4873,38 @@ mod tests {
         assert!(
             row.contains(".child(row.chord.clone())"),
             "and shows the chip the row data names: {row}"
+        );
+    }
+
+    /// Every row builder offers the Clear on the shell's verb (keybind-clear
+    /// KC1, KD2): the builtin rows, the script-command rows, and the Panel
+    /// rows each add the one button, and the button calls `keybind_clear`.
+    #[test]
+    fn every_row_builder_offers_the_clear_on_the_shell_verb() {
+        let source = include_str!("settings.rs");
+        for builder in ["keybind_row", "command_row", "panel_row"] {
+            let body = source
+                .split(&format!("    fn {builder}("))
+                .nth(1)
+                .unwrap_or_else(|| panic!("the {builder} builder stands"))
+                .split("\n    }\n")
+                .next()
+                .unwrap_or_else(|| panic!("the {builder} builder's own body"));
+            assert!(
+                body.contains("self.keybind_clear_button("),
+                "{builder} adds no Clear button:\n{body}"
+            );
+        }
+        let button = source
+            .split("    fn keybind_clear_button(")
+            .nth(1)
+            .expect("the Clear button's builder stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the button builder's own body");
+        assert!(
+            button.contains("shell.keybind_clear(") && button.contains("settings-keybind-clear-"),
+            "the button calls the verb and carries its selector:\n{button}"
         );
     }
 }
