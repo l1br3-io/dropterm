@@ -12,11 +12,15 @@ table rows: the enumerables live in tables, and the bar measures the
 prose a reader reads.
 
 A page's class is the table below; a page with no class fails (DR-2).
-`PENDING_REWRITE` is the temporary exemption for the pages their
-docs-rewrite task has not shortened yet (chunk DR1): each page task
-removes its page from the set, and DR32 deletes the set. A page
-missing from the class table never lands there — an unclassed page
-always fails.
+The temporary `PENDING_REWRITE` exemption set lived here from DR1 to
+DR32: installed with the five page classes, spent page by page as the
+chunk's tasks locked their pages, re-installed once for the post-merge
+re-land (2026-12-04), and deleted whole when the last page landed —
+the chunk's own words: any page missing from the class table always
+fails immediately. `OVER_BAR_ALLOWED` is different and stays (owner
+rulings 2026-12-04, chunks DR9–DR14): those pages are measured and
+classed, floor above their bars with every fact kept, and the rulings
+exempt them standing.
 
 On failure prints one line per page over its bar and exits 1; silent
 when clean. Standard library only.
@@ -116,15 +120,10 @@ PAGE_CLASSES = {
 # (getting-started, the plugin API pages): missing files are skipped.
 # The home is the one page that must exist — DS-8's original pin.
 
-# The currently over-budget pages: re-installed 2026-12-04 for the
-# post-merge re-land (the owner's two main merges carried main's own
-# doc rewrites over the DR3/DR4/DR5/DR6/DR7/DR8/DR15 pages, restoring
-# their pre-rewrite word counts against main's newer facts). Each
-# re-land commit removes its page; DR32 deletes the set whole, as
-# before.
-PENDING_REWRITE = frozenset(
-    set(),
-)
+# The class table and the bars are the whole of the enforcement:
+# DR32 deleted the temporary PENDING_REWRITE exemption set whole
+# (an unclassed page always fails; a page over its bar fails unless
+# OVER_BAR_ALLOWED names it, below).
 
 # The standing exemptions (owner rulings 2026-12-04, chunks DR9,
 # DR10, DR11, and DR12): settings.md's unique UI mechanics - the setup
@@ -211,11 +210,7 @@ def page_problems(page: Path, nav: dict) -> list[str]:
         return [f"{page}: on-site page with no class entry in check_doc_budget.py"]
     bar, drop_tables, blurbs = entry
     count = page_count(page.read_text(encoding="utf-8"), nav, drop_tables, blurbs)
-    if (
-        count > bar
-        and page.name not in PENDING_REWRITE
-        and page.name not in OVER_BAR_ALLOWED
-    ):
+    if count > bar and page.name not in OVER_BAR_ALLOWED:
         return [f"{page}: {count} words, over the {bar}-word bar by {count - bar}"]
     return []
 
