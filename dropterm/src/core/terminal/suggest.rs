@@ -430,6 +430,16 @@ impl Suggest {
     pub(crate) fn take_store_commit(&mut self) -> Option<(String, Option<String>)> {
         self.store_commit.take()
     }
+
+    /// Whether the ring already carries `command` — the recording
+    /// recipe's commit fact, read by the engine tests' poll rather
+    /// than inferred from the prompt's return: the commit lands at
+    /// the idle→running edge inside `update`, an update the prompt
+    /// check can outrun.
+    #[cfg(test)]
+    pub(crate) fn has_committed(&self, command: &str) -> bool {
+        self.ring.iter().any(|line| line == command)
+    }
 }
 
 impl Default for Suggest {

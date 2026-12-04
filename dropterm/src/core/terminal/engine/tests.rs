@@ -6428,6 +6428,18 @@ fn record_command(terminal: &mut Terminal, command: &str) {
         "the typed line echoes",
     );
     run_and_interrupt_back_to_the_prompt(terminal);
+    // The recipe's product is the ring entry, not the prompt's
+    // return: the commit lands at the idle→running edge inside
+    // `update`, and under CI's load the prompt can read back before
+    // that update ran — the callers' collects then answer from a
+    // ring without the command (2026-12-04, the `a_tab_fill` pins
+    // red twice in a row while the recipe's own polls were green).
+    // Wait for the entry the callers actually read.
+    poll_update_until(
+        terminal,
+        |t| t.suggest.has_committed(command),
+        "the run commits into the history ring",
+    );
 }
 
 /// Whether an image other than the shell's own holds the tty
@@ -6900,13 +6912,21 @@ fn cursor_column(terminal: &Terminal) -> usize {
     terminal.term.lock().grid().cursor.point.column.0
 }
 
-/// Type `text` at the prompt and let its echo land.
+/// Type `text` at the prompt and let its echo land — and let the
+/// suggest state's own carve of the line see it too: the menu's
+/// collects read `before_cursor` scraped off the screen, not the
+/// buffer's last line the echo poll checks, and under CI's load the
+/// two reads can trail one update apart. The second fact is the
+/// one [`Terminal::menu_toggle`] and [`Terminal::menu_tab`] press
+/// against, so the poll holds it before the caller asks — the
+/// carve's tail, because some callers type onto a line that
+/// already stands (`"3"` onto `sleep `).
 fn type_at_prompt(terminal: &mut Terminal, text: &str) {
     terminal.input_no_scroll(text.as_bytes().to_vec());
     poll_update_until(
         terminal,
-        |t| prompt_line(t).ends_with(text),
-        "the typed text echoes",
+        |t| prompt_line(t).ends_with(text) && t.typed_text().ends_with(text),
+        "the typed text echoes into the suggest carve",
     );
 }
 
