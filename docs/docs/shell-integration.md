@@ -6,61 +6,55 @@ description: "DropTerm's own emitter scripts for bash, zsh, and fish, injected a
 ---
 # Shell integration
 
-The shell tells DropTerm what is happening — and DropTerm listens. With integration, every spawned `bash`, `zsh`, and `fish` — and PowerShell on Windows — reports three facts the terminal otherwise has to guess at: when a prompt is showing (and when a command is running), what a finished command's exit code was, and where the shell's working directory is. The result: the [rich input](rich-input.md) overlays show at every prompt — including the exotic, themed, and multiline ones the grid-read cannot decide — exit codes reach the command chip on every shell with no configuration, and the directory chip follows `cd` through the shell's own report.
+The shell tells DropTerm what is happening - and DropTerm listens. With integration, every spawned `bash`, `zsh`, and `fish` - and PowerShell on Windows - reports what the terminal otherwise guesses at: when a prompt is showing and when a command is running, what a finished command's exit code was, and where the shell's working directory is. The [rich input](rich-input.md) overlays then show at every prompt - the exotic, themed, and multiline ones the grid-read cannot decide included - exit codes reach the command chip with no configuration, and the directory chip follows `cd` through the shell's own report.
 
-Nothing is installed into your rc files. The scripts are DropTerm's own, embedded in the binary and materialized under `~/.cache/dropterm/shell-integration/` (rewritten only when their bytes change); the spawn hands them to the shell through argv and environment alone.
+Nothing is installed into your rc files: the scripts are DropTerm's own, embedded in the binary and materialized under `~/.cache/dropterm/shell-integration/` (rewritten only when their bytes change), handed to the shell through argv and environment alone.
 
 ## The wire
 
 The emitters speak two public sequences, the same ones third-party integrations use:
 
-- **OSC 133** — the semantic prompt zones: `A` (the prompt is about to print), `C` (the command is running), `D;<code>` (the command finished, carrying its exit code). `A` is also when the [rich input](rich-input.md) overlays read the prompt itself, so a prompt that changed while nothing ran — `cd` under a prompt that shows the directory — is picked up at its own prompt.
-- **OSC 7** — the working directory as a `file://` URL, re-reported at every prompt so `cd` moves the path seat.
+- **OSC 133** - the semantic prompt zones: `A` (the prompt is about to print), `C` (the command is running), `D;<code>` (the command finished, carrying its exit code). `A` is also when the [rich input](rich-input.md) overlays read the prompt itself.
+- **OSC 7** - the working directory as a `file://` URL, re-reported at every prompt so `cd` moves the path seat.
 
-On an integrated shell a command's cycle reads: Enter → `C` → the command runs → `D;<code>` → `A` before the next prompt prints. The first prompt of a session reports `A` directly, so the boot prompt is integrated, never guessed at.
+A command's cycle reads: Enter → `C` → the command runs → `D;<code>` → `A` before the next prompt prints. The first prompt of a session reports `A` directly: the boot prompt is integrated, never guessed at.
 
 ## What integrates, and how
 
-The decision runs at spawn and consults the program the PTY execs — its basename, never a running-process guess:
+The decision runs at spawn and consults the program the PTY execs - its basename, never a running-process guess:
 
 | Shell | The mechanism |
 |---|---|
 | **bash** | Spawned with `--rcfile` pointing at the wrapper; the wrapper sources your `~/.bashrc` whole, then chains the hooks around whatever it set (`PROMPT_COMMAND` runs yours behind the report; `PS0` prints the `C` mark before the command runs). |
 | **zsh** | Spawned with `ZDOTDIR` pointing at a bootstrap directory; the bootstrap's `.zshenv`/`.zprofile`/`.zlogin`/`.zshrc` each source your originals (from your real `ZDOTDIR`, defaulting `$HOME`), and `.zshrc` appends the hooks to your own `precmd`/`preexec` arrays. |
 | **fish** | Spawned with `-C` sourcing the emitter after fish's own config; the emitter installs fish's own `fish_prompt`/`fish_preexec`/`fish_postexec` event hooks. |
-| **PowerShell** (Windows) | Spawned with `-NoLogo -NoExit -Command` dot-sourcing the emitter from the seat under `%LOCALAPPDATA%\dropterm\shell-integration\` — after your profiles ran, because `-NoProfile` is never passed. The add-on calls your own `prompt` function and your `PSConsoleHostReadLine` when you defined one, then prints the marks around them. |
+| **PowerShell** (Windows) | Spawned with `-NoLogo -NoExit -Command` dot-sourcing the emitter from the seat under `%LOCALAPPDATA%\dropterm\shell-integration\` - after your profiles ran, because `-NoProfile` is never passed. The add-on calls your own `prompt` function and your `PSConsoleHostReadLine` when you defined one, then prints the marks around them. |
 
 ## WSL (Windows)
 
-Every installed WSL distribution is a shell: the dropdown lists them as `WSL: <name>` (read once per open, and once at startup; a machine without WSL lists none and says nothing). Picking one runs that distribution's default shell with the same add-on as its Linux twin — `wsl.exe -d <name> --exec bash --rcfile …`, or the zsh and fish shapes — reading the scripts from the Windows seat through the distribution's own `/mnt` mount. The tab's working folder rides the line's `--cd` (`cd /tmp`, open a new tab: `/tmp` again, inside the same distribution), and the PTY gets no Windows directory.
+Every installed WSL distribution is a shell: the dropdown lists them as `WSL: <name>` (read once per open and once at startup; a machine without WSL lists none and says nothing). Picking one runs that distribution's default shell with the same add-on as its Linux twin - `wsl.exe -d <name> --exec bash --rcfile …`, or the zsh and fish shapes - reading the scripts from the Windows seat through the distribution's own `/mnt` mount. The tab's working folder rides `--cd` (`cd /tmp`, a new tab: `/tmp` again, same distribution), and the PTY gets no Windows directory.
 
-The integration's rules carry over whole: the kill switch skips the add-on (the folder still works, on the bare line), and a distribution whose default shell is none of bash, zsh, or fish runs bare — the shell you installed, no marks.
+The integration's rules carry over whole: the kill switch skips the add-on (the folder still works, on the bare line); a distribution whose default shell is none of bash, zsh, or fish runs bare - the shell you installed, no marks; and a distribution whose name carries spaces lists no row, the configured value spelling the distribution in words (`wsl.exe -d <name>`), a spaced name not tellable from extra words ([known issues](known-issues.md)).
 
-A distribution whose name carries spaces lists no row: the configured value spells the distribution in words (`wsl.exe -d <name>`), and a spaced name cannot be told apart from extra words. Name distributions without spaces and they list ([known issues](known-issues.md)).
-
-A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its **interactive tail only**: the wrap's `exec <shell>` line becomes the integrated spawn, so the preamble command runs bare — no marks, no timing, no verdicts.
+A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its **interactive tail only**: the wrap's `exec <shell>` line becomes the integrated spawn, so the preamble command runs bare - no marks, no timing, no verdicts.
 
 ## What stays untouched
 
-- **Other shells and programs** — `sh` (the default fallback), `nu`, `dash`, `bash.exe` (Git Bash's own file name matches no shell), `cmd.exe`, and any `--cmd` program: spawned byte-identical to today. cmd and Git Bash start without the extras, by design — PowerShell and WSL carry them. A `--cmd` line carries its own arguments and never inherits; DropTerm does not decorate your explicit program.
-- **Your own file choices** — a configured `args` carrying `--rcfile`, fish's init flag, PowerShell's `-NoProfile`, `-Command`, or `-c` (exact, or joined to its value with a colon), or a profile env's `ZDOTDIR` suppresses injection for that spawn (one warn in the log): never a fight over whose file the shell reads.
-- **The fallback** — no integration means today's behavior: the grid-read decides the prompt (an unsure prompt hides the overlays), exit codes and cwd arrive only if your own shell config emits them. The fallback stands beside integration, never under it.
-- **ssh remotes** — the integration is local to the spawned shell; a remote shell over ssh runs whatever the remote has, degrades to the fallback cleanly, and the local prompt re-arms on exit.
-- **Foreign integrations** — a shell-integration script you already run (ble.sh, a terminal's own, a hand-rolled one) is consumed as-is: the parsed marks read optional truth, and nothing keys on who sent them.
+The untouched set and the suppression rules are [configuration](configuration.md#shell-and-directories)'s row; the shape of it: `sh` (the default fallback), `nu`, `dash`, `cmd.exe`, and `bash.exe` (Git Bash's own file name matches no shell) spawn byte-identical to today, and a `--cmd` line carries its own arguments and never inherits - DropTerm does not decorate your explicit program. A foreign integration you already run - ble.sh, a terminal's own, a hand-rolled one - is consumed as-is: the parsed marks read optional truth, and nothing keys on who sent them. A remote shell over ssh runs whatever the remote has and degrades to the fallback cleanly, the local prompt re-arming on exit. The fallback stands beside integration, never under it: no integration means the grid-read decides the prompt (an unsure prompt hides the overlays), and exit codes and cwd arrive only if your own shell config emits them.
 
 ## The kill switch
 
-`shell_integration` (default `true`, the Terminal page of the [Settings](settings.md)) skips the whole path when `false`: no scripts materialized, no argv or environment change, byte-identical spawns. The key is read once per spawn — a flip governs the shells spawned after it; a running shell keeps the integration it was spawned with until it exits.
+`shell_integration` (default `true`, the Terminal page of the [Settings](settings.md)) skips the whole path when `false`: no scripts materialized, no argv or environment change, byte-identical spawns - the flip governing the shells spawned after it, a running shell keeping the integration it was spawned with until it exits.
 
 The emitters are written from the public OSC 133/7 specifications; the design survey and the rejected alternative (the 2026-10-02 no-injection ruling this feature reverses) are [in the research log](research/warp-editor-behavior.md).
 
 ## By your own rc files
 
-The integration above is DropTerm's own: it emits the `D` mark and OSC 7 for the shells it wraps, and nothing else. Your own rc files are the other channel, for a shell DropTerm does not wrap, for hooks you would rather own, and for the two reports DropTerm keeps but no core chip shows: OSC 9;4 and OSC 7501.
+The integration above is DropTerm's own: it emits the `D` mark and OSC 7 for the shells it wraps, and nothing else. Your own rc files are the other channel - for a shell DropTerm does not wrap, for hooks you would rather own, and for the two reports DropTerm keeps but no core chip shows: OSC 9;4 and OSC 7501.
 
 ### A command's exit code: the `D` mark
 
-A failed command's verdict has one source: the shell *telling* the terminal a command finished and what it cost: `OSC 133 ; D ; <code>` - the "command finished" mark of the semantic prompt zones, the FinalTerm/contour shell-integration standard. DropTerm reads only this `D` mark; the prompt/output boundary marks (`A`/`B`/`C`) other terminals build on are ignored, so any integration that emits `D` works as-is. The command chip shows the verdict: a failed exit wears the attention class, and the chip's click copies the code.
+A failed command's verdict has one source: the shell *telling* the terminal a command finished and what it cost: `OSC 133 ; D ; <code>` - the FinalTerm/contour shell-integration standard's command-finished mark. DropTerm reads only this `D` mark; the prompt/output boundary marks (`A`/`B`/`C`) other terminals build on are ignored, so any integration that emits `D` works as-is. The command chip shows the verdict: a failed exit wears the attention class, and the chip's click copies the code.
 
 - **fish 4.0 and later** need nothing: fish marks its prompts natively (`A`, `C` and `D` from 4.0.0). `set -Ua fish_features no-mark-prompt` (fish 4.0.6+) turns fish's own marks off - unset it and the chip returns.
 - **zsh** - two hooks in `~/.zshrc`, the shape of contour's own integration reduced to the one mark DropTerm reads: `$?` captured before anything can clobber it, and the report sent only once a command has actually run (an unconditional report would verdict the shell's startup line):
@@ -129,7 +123,7 @@ One rule for emitters: percent-encode at least `%` in the path (`%` → `%25`, a
 
 `OSC 9 ; 4 ; <state> [; <percent>]` - the ConEmu-family progress report (Windows Terminal, kitty, and Ghostty 1.2+ read the same sequence; the reference is Ghostty's [ConEmu-style progress documentation](https://ghostty.org/docs/runtime-ansi-escapes/conemu-progress)). While a report stands, DropTerm keeps it and hands it to every band view as `ctx.progress`: `state` is `in_progress`, `error`, `indeterminate`, or `paused`, and `value` the percent when the report carries one. No core chip shows it - the old status bar's progress chip is gone for good - and a plugin's chip can rebuild it from the mirror ([the band view's ctx](bands.md#the-band-views-ctx)). A report that omits its percent keeps the standing one (the protocol's leave-unchanged rule, states 2-4).
 
-Three deaths keep the number honest, and each is true to its source: the protocol's own `state 0` clears; the report dies at the command's finish (the foreground handoff the duration timer already observes - a finished command's percent is history the command chip narrates better); and a report expires 15 s after its last refresh (Ghostty's own hardcoding, inherited), so a reporter that dies mid-command cannot leave its last number lying.
+Three deaths keep the number honest, each true to its source: the protocol's own `state 0` clears; the report dies at the command's finish (the foreground handoff the duration timer already observes - a finished command's percent is history the command chip narrates better); and a report expires 15 s after its last refresh (Ghostty's own hardcoding, inherited), so a reporter that dies mid-command cannot leave its last number lying.
 
 To see each state from a shell by hand:
 
@@ -150,7 +144,7 @@ A real integration emits from inside the long-running command - a deployment scr
 
 `OSC 7501 ; key=value[:key=value...]` - Hashimoto's Program Status Protocol (libghostty and kitty read it; the reference is the [specification](https://mitchellh.com/writing/program-status-osc7501)). The report's one required key is `state` - `idle`, `working`, `done`, `blocked`, or `error` - with an optional `progress` 0-100, and the protocol's grammar holds exactly as it specifies: unknown keys ignored, malformed pairs skipped, a repeated key's last value winning, and an unrecognized state discarding the whole report. While a record stands, DropTerm keeps it and hands it to every band view as `ctx.program_status`: `state`, and `progress` the percent when the report carries one. No core chip shows it - the old status bar's tinted disc and side-by-side percent are gone for good - and a plugin's chip can rebuild them from the mirror.
 
-The lifetime rides DropTerm's own observed edges, which are stronger than the protocol's prompt-mark proxies: the foreground handoff drops `working`/`blocked` (the program ended - DropTerm watches it happen), `done`/`error` persist until a newer report replaces them, `state=clear` clears, a full terminal reset clears everything, and a tab's respawn starts clean. One record is kept: the root report, the program's own summary. Child records (reports carrying an `id`) and the `app`, `title`, `msg`, and `kind` keys are ignored by design: `title` and `msg` are the protocol's text channels, and nothing in DropTerm renders a text channel - not rendering them inherits the protocol's bidirectional and invisible-stripping worries away. DropTerm answers nothing to the feature probe (`OSC 7501 ; ?`): a probing program gets silence and sends unconditionally.
+The lifetime rides DropTerm's own observed edges, stronger than the protocol's prompt-mark proxies: the foreground handoff drops `working`/`blocked` (the program ended - DropTerm watches it happen), `done`/`error` persist until a newer report replaces them, `state=clear` clears, a full terminal reset clears everything, and a respawn starts clean. One record is kept: the root report, the program's own summary. Child records (reports carrying an `id`) and the `app`, `title`, `msg`, and `kind` keys are ignored by design: `title` and `msg` are the protocol's text channels, and nothing in DropTerm renders a text channel - not rendering them inherits the protocol's bidirectional and invisible-stripping worries away. DropTerm answers nothing to the feature probe (`OSC 7501 ; ?`): a probing program gets silence and sends unconditionally.
 
 To see each state from a shell by hand:
 
