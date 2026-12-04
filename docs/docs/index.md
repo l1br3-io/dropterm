@@ -29,6 +29,6 @@ the panel and dock unless told not to ([theming](theming.md)).
 [Configuration](configuration.md) covers all 60 config keys, with profiles
 and direct editing.
 
-<!-- home-seam: the layout renders the screenshot slot, the cards, and the page lists here -->
+<!-- home-seam: the layout renders the screenshot slot and the cards here -->
 
 The install walk, the shortcut setup, credits, and the roadmap live in the [README](https://github.com/l1br3-io/dropterm#installing) and [ROADMAP](https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md) on GitHub.
