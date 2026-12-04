@@ -11,6 +11,10 @@ redirect_from:
 
 What each tagged release changed, newest first - a curated, linkable summary. The GitHub release pages carry the exhaustive auto-generated lists. A section is added here at release time, by the release commit; nothing in between.
 
+## Next (unreleased)
+
+- **Clear a keybinding** - every Keybindings row gains a **Clear** button beside **Revert**: the action keeps its command-palette row and its context-menu row, no chord fires it, the row reads `None`, and the chord is free for another action. **Revert** restores the defaults. In `keybinds.ron` a cleared action is an entry with an empty key, `"hide": (modifiers: [], key: "")`; a build before this one skips such an entry with a warning, so the default chord fires there ([keybindings](keybindings.md#customizing)).
+
 ## v0.5.0 (2026-12-04)
 
 DropTerm drops the `cosmic-ext-` prefix and takes ownership of plain `dropterm` - the binary, the app id (`io.github.l1br3_io.dropterm`), the repository (`l1br3-io/dropterm`), and the release assets all rename, and the configuration moves with them. Settings, profiles, and keybinds now live as RON sections under `$XDG_CONFIG_HOME/io.github.l1br3_io.dropterm/` - `config.ron`, `profiles.ron`, `keybinds.ron`, and the optional `completions.toml` - replacing the one-file-per-key layout under `~/.config/cosmic/io.github.l1br3_io.CosmicExtDropterm/v1/`. Greenfield: nothing reads or imports the old layout, the first start begins from the defaults, and the old files are left untouched on disk. Edits to the new files apply live - a hand edit reaches the running terminal, and a file that does not parse is ignored while the app runs and moved aside to `.bak` at the next start ([how edits apply](configuration.md#how-edits-apply)). Sessions follow the new id (`~/.local/state/io.github.l1br3_io.dropterm/session.ron`).
