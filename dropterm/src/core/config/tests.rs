@@ -950,11 +950,21 @@ fn a_cleared_binding_round_trips_through_the_config_store() {
     let entry = text
         .find(r#""copy": ("#)
         .expect("the entry stands under its id");
-    let modifiers = text.find("modifiers: [],").expect("no modifiers");
-    let key = text.find("key: \"\",").expect("the empty key");
-    assert!(
-        entry < modifiers && modifiers < key,
-        "the cleared entry's saved shape: {text}"
+    let saved = &text[entry..];
+    let modifiers = saved.find("modifiers: [],").expect("no modifiers");
+    let key = saved.find("key: \"\",").expect("the empty key");
+    assert!(modifiers < key, "the cleared entry's saved shape: {text}");
+
+    // The hand-written form the docs show is the same entry.
+    let hand: KeybindsSection =
+        ron::from_str(r#"(custom_key_binds: {"hide": (modifiers: [], key: "")})"#)
+            .expect("the hand-written cleared entry parses");
+    assert_eq!(
+        hand.custom_key_binds,
+        BTreeMap::from([(
+            "hide".to_string(),
+            crate::core::keybinds::Binding::cleared()
+        )])
     );
 }
 

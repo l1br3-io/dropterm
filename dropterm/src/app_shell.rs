@@ -21313,6 +21313,12 @@ deploy:line('deploy started')";
             .expect("Copy's Clear rendered");
         assert!(
             settings
+                .debug_bounds("settings-keybind-row-copy_primary")
+                .is_some(),
+            "the control: the row rendered, so its missing Clear is the rule"
+        );
+        assert!(
+            settings
                 .debug_bounds("settings-keybind-clear-copy_primary")
                 .is_none(),
             "a row that ships unbound shows no Clear"

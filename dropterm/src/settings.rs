@@ -4876,13 +4876,18 @@ mod tests {
         );
     }
 
-    /// Every row builder offers the Clear on the shell's verb (keybind-clear
-    /// KC1, KD2): the builtin rows, the script-command rows, and the Panel
-    /// rows each add the one button, and the button calls `keybind_clear`.
+    /// Every row builder offers the Clear on the shell's verb, behind the
+    /// has-a-chord gate (keybind-clear KC1, KD1, KD2): the builtin rows,
+    /// the script-command rows, and the Panel rows each add the one
+    /// button behind their own gate, and the button calls `keybind_clear`.
     #[test]
     fn every_row_builder_offers_the_clear_on_the_shell_verb() {
         let source = include_str!("settings.rs");
-        for builder in ["keybind_row", "command_row", "panel_row"] {
+        for (builder, gate) in [
+            ("keybind_row", "effective_binding(row.id, custom).is_some()"),
+            ("command_row", "effective_binding(&id, custom).is_some()"),
+            ("panel_row", "if row.clearable"),
+        ] {
             let body = source
                 .split(&format!("    fn {builder}("))
                 .nth(1)
@@ -4893,6 +4898,10 @@ mod tests {
             assert!(
                 body.contains("self.keybind_clear_button("),
                 "{builder} adds no Clear button:\n{body}"
+            );
+            assert!(
+                body.contains(gate),
+                "{builder} adds its Clear behind no has-a-chord gate:\n{body}"
             );
         }
         let button = source
