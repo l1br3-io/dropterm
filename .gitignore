@@ -34,3 +34,6 @@ carried/alacritty-terminal/target/
 /dropterm-*-extension.tar.gz
 
 .DS_Store
+
+# The plugin figures verification artifacts, rebuilt from docs/figures
+docs/figures/shots/
