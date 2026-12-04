@@ -107,15 +107,16 @@ The footer follows the origin:
 
 The Advanced page ends with a **Setup** card whose row, **First-run setup**, carries a **Run setup again** button: it opens the wizard from its first page with every question it can ask, settled or not. An answer there settles the page like a first-run answer.
 
-The editor is a search box on top, then every bindable action grouped (Clipboard, Tabs, Zoom, Other). Each row shows its effective binding: the custom chord if one is set, otherwise every default chord joined (`Ctrl + + / Ctrl + = / Ctrl + Shift + + / Ctrl + Shift + =` for zoom-in), or `None` for actions that ship unbound. The full default table lives in [keybindings](keybindings.md).
+The editor is a search box on top, then every bindable action grouped (Clipboard, Tabs, Zoom, Other). Each row shows its effective binding: the custom chord if one is set, otherwise every default chord joined (`Ctrl + + / Ctrl + = / Ctrl + Shift + + / Ctrl + Shift + =` for zoom-in), or `None` for actions that ship unbound or are cleared. The full default table lives in [keybindings](keybindings.md).
 
 Rebinding is two presses: press the row's binding to arm the capture, then press the chord. While armed, the capture owns every key press inside Settings - nothing reaches the terminal. Escape or the hint's Cancel ends it without changes; capturing a chord another action already holds shows an inline error naming the holder and writes nothing.
 
 Rules:
 
 - One binding per action: a new chord replaces the action's previous bindings entirely; the row's undo affordance reverts to the defaults.
+- **Clear** removes the binding: the row reads `None`, no chord fires the action, and the chord is free for another row. **Revert** restores the defaults. A cleared action keeps its command-palette row and its context-menu row.
 - A committed rebind applies to the very next key press and persists across restarts.
-- Editing the config file by hand while the app runs has the same effect - the file is watched. Entries with unknown ids or unparseable keys are skipped with a warning, never fatal.
+- Editing the config file by hand while the app runs has the same effect - the file is watched. Entries with unknown ids are skipped with a warning, never fatal; an entry with an empty key clears the action.
 - The on-disk shape is documented in [configuration](configuration.md#keybindings).
 
 The numbered activation rows are one per digit, 1 through 8, with 9 as "Activate last tab"; the per-profile new-tab actions are deliberately not keybindable.

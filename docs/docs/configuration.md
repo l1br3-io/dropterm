@@ -422,6 +422,7 @@ Keybindings are customized in Settings' Keybindings page or by hand in `keybinds
 (
     custom_key_binds: {
         "copy": (modifiers: [Ctrl, Alt], key: "C"),
+        "hide": (modifiers: [], key: ""),
         "activate_tab_3": (modifiers: [], key: "F2"),
     },
 )
@@ -437,8 +438,9 @@ A binding spells modifier names plus a key name:
 | Rule | |
 |---|---|
 | replacement | a custom binding replaces *all* of that action's default chords; removing the entry reverts to the defaults |
+| an empty key | the cleared entry, as the `"hide"` line above: no chord fires the action until the entry is removed; write the `modifiers` list even when it is empty |
 | a chord two actions claim | resolves to the later id in the file |
-| unknown ids, empty keys | skipped with a warning - never fatal |
+| unknown ids | skipped with a warning - never fatal |
 | live | the map is watched: the very next key press after a write uses the new bindings |
 
 ## Parked and reserved keys

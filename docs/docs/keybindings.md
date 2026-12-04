@@ -66,7 +66,7 @@ The zoom chords come in Shift-optional pairs: matching is exact on modifiers, an
 
 ## Customizing
 
-One binding per action, set in the [Settings](settings.md#keybindings-page) editor (two-press capture: arm, press the chord - a chord another action holds is refused with the holder named) or hand-edited in the config file ([configuration](configuration.md#keybindings)). A custom binding replaces *all* of that action's default chords; removing the entry reverts to defaults. A committed rebind applies to the next key press, no restart.
+One binding per action, set in the [Settings](settings.md#keybindings-page) editor (two-press capture: arm, press the chord - a chord another action holds is refused with the holder named) or hand-edited in the config file ([configuration](configuration.md#keybindings)). A custom binding replaces *all* of that action's default chords; removing the entry reverts to defaults. **Clear** on a row unbinds the action: no chord fires it, the row reads `None`, and the chord is free for another action. **Revert** brings the defaults back. By hand, a cleared action is an entry with an empty key: `"hide": (modifiers: [], key: "")`. A cleared action keeps its command-palette row and its context-menu row. A committed rebind or clear applies to the next key press, no restart.
 
 A [script command](script-commands.md) a plugin registered binds through the same editor: its row appears under a **Script commands** section while the command is live, ships unbound, stores its chord under the `script/<name>` key. A stored binding for a command whose script is gone stays in the file, inert; the row returns when the command registers again.
 
