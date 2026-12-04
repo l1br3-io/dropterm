@@ -211,6 +211,26 @@ const config = {
   plugins: [
     droptermPortingRecord,
     [
+      // Local, offline search (lunr): the index builds at build time and
+      // queries run client-side, so the site keeps shipping with no
+      // external service, no account, and no data leaving the browser —
+      // what Algolia DocSearch would need an application and a hosted
+      // crawler for. 0.54.1 is the newest release without the
+      // open-ask-ai peer dependency (an AI Q&A widget bound to an
+      // external AI service); pinned exact like the rest of the
+      // toolchain. The bar mounts itself in the navbar; indexPages
+      // stays off so the placeholder routes under src/pages (whose
+      // bytes the porting record overwrites postBuild, in unspecified
+      // order) never enter the index.
+      "@easyops-cn/docusaurus-search-local",
+      {
+        docsRouteBasePath: "docs",
+        language: ["en"],
+        hashed: true,
+        highlightSearchTermsOnTargetPage: true,
+      },
+    ],
+    [
       "@docusaurus/plugin-client-redirects",
       {
         redirects: siteRedirects,
