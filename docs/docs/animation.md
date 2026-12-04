@@ -57,3 +57,5 @@ drawer's painted offset carries the travel while the window itself never
 moves during the animation. `slide_animation_enabled` (default `false`) opts
 in; a toggle arriving mid-animation reverses the slide from wherever the
 content stands, the same rules any slide follows.
+
+The toggle's row is [configuration](configuration.md#behavior-toggles)' and the switch lives on the Dropdown page of [Settings](settings.md); the GNOME limitations' rows are [known issues](known-issues.md)'; the D-Bus member is [the contract](dbus.md)'s `SlideAnimationEnabled`.
