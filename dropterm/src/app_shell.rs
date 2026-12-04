@@ -7119,17 +7119,20 @@ impl Shell {
         }
         let rows = self.tabs.ask_rows();
         let titles = self.tab_titles.ask_due(&rows);
-        let tab_rows = self.tab_rows.ask_due(&self.tabs.rows_asks());
-        // The decoration source receives the whole list whenever its
-        // gate fires, so the due rows are the gate's word alone.
+        let tab_rows = self.tabs.rows_asks();
+        // The decoration source and the tab rows source receive the
+        // whole list whenever their gate fires, so the due rows are the
+        // gate's word alone.
         if let Some((token, _)) = self.tab_chips.ask_due(&rows) {
             self.lua_host
                 .send(dropterm::core::lua_host::HostCommand::QueryTabChips { token, tabs: rows });
         }
-        // The tab rows source receives the whole list on the same word.
-        if let Some((token, tabs)) = tab_rows {
+        if let Some((token, _)) = self.tab_rows.ask_due(&tab_rows) {
             self.lua_host
-                .send(dropterm::core::lua_host::HostCommand::QueryTabRows { token, tabs });
+                .send(dropterm::core::lua_host::HostCommand::QueryTabRows {
+                    token,
+                    tabs: tab_rows,
+                });
         }
         if let Some((token, tabs)) = titles {
             self.lua_host
@@ -24372,12 +24375,13 @@ deploy:line('deploy started')";
     }
 
     /// How many asks each seat of the tab rows fixture has had, as its
-    /// handler wrote them to the `asks` channel.
+    /// handler wrote them to the `asks` channel, each line naming the
+    /// seat and the size of the list it received.
     fn tab_rows_asks(shell: &Shell, seat: &str) -> usize {
         output_lines(shell, "rows", "asks")
             .unwrap_or_default()
             .iter()
-            .filter(|line| line.as_str() == seat)
+            .filter(|line| line.starts_with(seat))
             .count()
     }
 
@@ -24400,7 +24404,7 @@ deploy:line('deploy started')";
             "local d = require('dropterm')\n\
              d.output('loads'):line('loaded')\n\
              d.tab_rows(function(tabs)\n\
-               d.output('asks'):line('rows')\n\
+               d.output('asks'):line('rows ' .. #tabs)\n\
                local out = {}\n\
                for _, tab in ipairs(tabs) do\n\
                  if tab.title:match('^ssh ') then\n\
@@ -24411,8 +24415,8 @@ deploy:line('deploy started')";
                end\n\
                return out\n\
              end)\n\
-             d.tab_chips(function()\n\
-               d.output('asks'):line('chips')\n\
+             d.tab_chips(function(tabs)\n\
+               d.output('asks'):line('chips ' .. #tabs)\n\
                return {}\n\
              end)",
         )
@@ -24579,6 +24583,40 @@ deploy:line('deploy started')";
                 (tab_rows_asks(shell, "rows"), tab_rows_asks(shell, "chips")),
                 (2, 1),
                 "one more tab rows ask, and no new badge ask"
+            );
+        });
+    }
+
+    /// Every ask carries the whole tab list (tab-rows spec, R7), as the
+    /// badge seat's does: the source answers over every tab each time,
+    /// so a plugin that looks across tabs still sees them all after a
+    /// rename.
+    #[gpui::test]
+    fn a_rename_re_asks_the_tab_rows_source_over_the_whole_list(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, remote, _lengthy]) = shell_over_a_tab_rows_source(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(shell.tabs.commit_rename(remote, "work"));
+            });
+        });
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_content(cx, &shell, remote) == Some(filled_content("work")),
+            "the rename re-asks the source, and the new name lands in its answer",
+        );
+        cx.update(|cx| {
+            let lines = output_lines(shell.read(cx), "rows", "asks").expect("the asks stand");
+            let rows_asks: Vec<&str> = lines
+                .iter()
+                .map(String::as_str)
+                .filter(|line| line.starts_with("rows "))
+                .collect();
+            assert_eq!(
+                rows_asks,
+                ["rows 3", "rows 3"],
+                "every ask carries the whole tab list: {lines:?}"
             );
         });
     }
