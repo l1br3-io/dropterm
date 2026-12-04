@@ -7,55 +7,33 @@ description: "Authoring with the kit: the loop from an example to the validator'
 
 ## Authoring a plugin with the kit
 
-Writing one from scratch - or handing the writing to an agent - starts
-at the plugin kit,
-[plugin-kit/](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/README.md)
-in the repository. Its README is the entry point and walks the loop:
-start from a whole
-[example](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
-edit the manifest against the
-[schema](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/plugin.schema.json)
-and the runtime's names against the
-[stub](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/dropterm.lua),
-and drive `dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate))
-to its bar: exit `0` with `0 warning(s)`, nothing dropped on the way.
-Installing is copying the dir into `plugins/`: that copy is the plugin's
-first execution, as you and unsandboxed, so an agent hands you the one
-command rather than running it; hot reload takes it from there. An agent
-harness can load the loop as a skill:
-`npx skills add https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/skills/dropterm-plugin-authoring -y`,
-or copy that dir into the harness's skills dir. Both verbs the loop uses
-are offline and work headless: no display server, no running instance,
-which is where an authoring agent usually lives.
+Start at the plugin kit, [plugin-kit/](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/README.md) in the repository. Its README is the entry point, and it walks the loop:
+
+1. Start from a whole [example](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md).
+2. Edit the manifest against the [schema](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/plugin.schema.json) and the script's names against the [stub](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/dropterm.lua).
+3. Run `dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate)) until it passes: exit `0` with `0 warning(s)`, nothing dropped.
+
+Installing is copying the directory into `plugins/` - and that copy runs as you, unsandboxed, which is why an agent hands you the one command instead of running it for you. Hot reload takes it from there: the plugin appears the moment the copy lands.
+
+An agent harness can load the whole loop as a skill:
+
+```
+npx skills add https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/skills/dropterm-plugin-authoring -y
+```
+
+or by copying that directory into the harness's skills directory. Both verbs the loop uses, `dropterm plugin validate` and `dropterm plugin docs`, are offline and work headless - no display server, no running DropTerm needed - which is where an authoring agent usually lives.
 
 ### Authoring with a chat model
 
-The loop above assumes an agent harness - file tools, a shell, the
-validator one command away. A chat-only model (DeepSeek Chat or any
-assistant that reads what you paste and answers in text) writes the
-same two files, with you as its hands. The loop survives the move;
-only the carriage changes:
+The loop above assumes an agent harness - file tools, a shell, the validator one command away. A chat-only model (DeepSeek Chat or any assistant that reads what you paste and answers in text) writes the same two files, with you as its hands. The loop is the same; only who runs the commands changes:
 
-1. Paste the prompt below as your first message. It carries the whole
-   contract: the two-file layout, the closed vocabularies, the
-   smallest complete example, and the bar.
-2. Say what you want the plugin to do. For an ask beyond a command
-   that types into the pane, also paste the gallery example the
-   prompt's index names - a chat model cannot fetch it itself.
-3. The model answers with two files. Save them into one directory
-   named after the plugin (a lowercase slug: `my-plugin`).
-4. Run `dropterm plugin validate <dir>` ([the CLI
-   reference](cli.md#plugin-validate)) and paste the whole output
-   back. The bar is exit `0` with `0 warning(s)`.
-5. Repeat. The prompt forbids the model to call the plugin done
-   before you paste a green line - the validator, not the model, is
-   the referee. If the model gropes for a name the prompt's lists do
-   not carry, run `dropterm plugin docs` and paste the vocabulary
-   reference it prints.
+1. Paste the prompt below as your first message. It carries the whole contract: the two-file layout, the closed vocabularies, the smallest complete example, and the bar.
+2. Say what you want the plugin to do. For an ask beyond a command that types into the pane, also paste the gallery example the prompt's index names - a chat model cannot fetch it itself.
+3. The model answers with two files. Save them into one directory named after the plugin (a lowercase slug: `my-plugin`).
+4. Run `dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate)) and paste the whole output back. The bar is exit `0` with `0 warning(s)`.
+5. Repeat. The prompt forbids the model to call the plugin done before you paste a green line - the validator, not the model, is the referee. If the model reaches for a name the prompt's lists do not carry, run `dropterm plugin docs` and paste the vocabulary reference it prints.
 
-The model never installs anything: it hands you one copy command, and
-[the trust model](plugins.md#the-trust-model-stated-plainly) applies to its
-output as to any plugin - read both files before you run it.
+The model never installs anything: it hands you one copy command, and [the trust model](plugins.md#the-trust-model-stated-plainly) applies to its output as to any plugin - read both files before you run it.
 
 ```text
 You write DropTerm plugins. DropTerm is a terminal; a plugin is one
@@ -99,7 +77,7 @@ THE MANIFEST VOCABULARY (the plugin.json keys)
   declared command; when is "selection", "word", or omitted.
 - profiles: an array of { "id", "name", "command" } (plus optional
   "cwd", "env", "color-scheme", "font-size", "scrollback-lines").
-- permissions: an array; the only value today is "clipboard-watch".
+- permissions: an array; the only value is "clipboard-watch".
 - panels: an array of { "id", "title", "on_summon" }; on_summon is
   "reveal" (the default) or "float".
 - bands: an array of { "id", "edge" }; edge is "top", "bottom", or

@@ -39,11 +39,25 @@ Every trigger opens Settings on the requested page (Appearance when none is name
 
 The page column on the left lists eleven pages under three headers, the open page marked:
 
-| Header | Pages |
-|---|---|
-| **Terminal** | Appearance (the font picker - every installed monospace family, each row previewed in its own face; a name no installed family matches stays as a leading row and re-selects, so a hand-edited `font_name` is never lost - plus size, opacity, the dark and light scheme pickers - each previewing its scheme's actual eighteen colors, [themeing](theming.md#color-schemes) - and the Application theme dropdown), Window (height, width, alignment, edge), Tabs (the hide button, new-tab placement and directory, close confirmation, session persistence), Side panel (each side panel's switch and its section list - its own section below), Dropdown (hide on focus loss, slide animation - disabled in window mode, pinned off; free on Windows), Terminal (the shell dropdown - the system's shells on Linux, the shells found on `PATH` on Windows - arguments, default directory, scrollback, bell notifications, inline images, shell integration), Auto complete (the prompt-line surfaces - input mode and position, the ghost, the menu and its pop, the per-surface chrome toggles, and the provider knobs, [configuration](configuration.md#auto-complete)), Advanced (`respect_panel` - disabled in window mode, pinned on; on Windows too, pinned on - the taskbar always kept clear whatever it says, `layer`, `keyboard_mode`) and the **Run setup again** button. |
-| **Profiles & keys** | Profiles (the profile manager - its own section below), Keybindings (the shortcut editor - its own section below). |
-| **Plugins** | Plugins (the plugin manager - its own section below). |
+**Terminal**
+
+- **Appearance** (the font picker, size, opacity, the dark and light color scheme pickers - [theming](theming.md#color-schemes) - and the Application theme dropdown)
+- **Window** (height, width, alignment, edge)
+- **Tabs** (the hide button, new-tab placement and directory, close confirmation, session persistence)
+- **Side panel** (each side panel's switch and its section list - its own section below)
+- **Dropdown** (hide on focus loss, slide animation)
+- **Terminal** (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration)
+- **Auto complete** (input mode, the ghost, the suggestion menu - [configuration](configuration.md#auto-complete))
+- **Advanced** (`respect_panel`, `layer`, `keyboard_mode`), and the **Run setup again** button
+
+**Profiles & keys**
+
+- **Profiles** (the profile manager - its own section below)
+- **Keybindings** (the shortcut editor - its own section below)
+
+**Plugins**
+
+- **Plugins** (the plugin manager - its own section below)
 
 Every exposed control appears exactly once across the eleven pages. A section page renders its title over one bordered group of its rows; nothing folds away.
 
@@ -84,7 +98,7 @@ On first run, with a setup question still owed, the **setup wizard** opens over 
 - GNOME: a second page, the GNOME Shell extension (experimental) - it appears only when the desktop reports the extension installed and switched off, and **Turn on** or **Skip** settles it.
 - Third page: turns on suggestions as you type ([rich input](rich-input.md)); it is not offered while that mode is already on.
 - Fourth page, the plugins page: introduces plugins ([plugins](plugins.md)) - prints the plugins folder, notes that a plugin runs with full user access, and offers **Read the plugin guide**, which opens the online guide and changes nothing. It has no completing button of its own; the footer's **Skip** (or **Next**) settles it as [`onboarding_plugins_settled`](configuration.md).
-- The setup wizard is a Linux surface today: on Windows the first run asks nothing yet, and the summon page's Windows replacement is the hotkey work's.
+- The summon page is the wizard's Linux surface: on Windows the first run never offers it - the **Summon hotkey** field is the summon setup there ([keybindings](keybindings.md#the-summon-key)).
 - Leaving it, by the header's close button or by Escape, answers nothing; the next cold start offers the same page again.
 
 The summon page's paths:
@@ -248,7 +262,7 @@ Each control states next to it when its edit applies. With Settings covering the
 | `autosuggestions_completions_extended` | live - the table reloads on the echo: off answers the embedded floor alone (the installed file's commands stop completing), on adds the tier beside it again (a re-toggle reuses the already-parsed file; a system data file does not change under a running app) |
 | `images_enabled` | live - off makes the next OSC 1337 sequence inert (nothing decodes or places, no error; already-placed images keep rendering), on renders from the next sequence ([images](images.md)) |
 
-These toggles (the Tabs and Dropdown pages) default to `true`, which is the pre-settings behavior - with one exception, the slide animation, which ships off:
+These toggles (the Tabs and Dropdown pages) default to `true` - with one exception, the slide animation, which ships off:
 
 - `session_persistence_enabled` is symmetric: `false` stops session saves *and* skips launch restore. The existing saved session is never deleted or rewritten by disabling.
 - `slide_animation_enabled` ships `false`: show/hide is instant unless you opt into the 150 ms slide with `true`.
