@@ -2315,6 +2315,31 @@ fn a_span_that_sets_no_color_or_weight_takes_the_tab_s_own() {
     );
 }
 
+/// The line count a wrapping tab gets (TR12): the row's height over a
+/// line's, floored, and never under one line, whatever the heights.
+#[test]
+fn lines_that_fit_never_lays_under_one_line() {
+    let line = 22.65;
+    assert_eq!(
+        lines_that_fit(26., line),
+        1,
+        "the default lane lays one line"
+    );
+    assert_eq!(
+        lines_that_fit(46., line),
+        2,
+        "a 52 px band's lane, the height the docs name, lays two"
+    );
+    assert_eq!(lines_that_fit(54., line), 2, "and a taller one two as well");
+    assert_eq!(lines_that_fit(0., line), 1, "no height at all is one line");
+    assert_eq!(lines_that_fit(-5., line), 1, "and so is a negative one");
+    assert_eq!(
+        lines_that_fit(f32::NAN, line),
+        1,
+        "and a height that is not a number"
+    );
+}
+
 /// A decorated tab wears its badge inside its row, and no other tab
 /// wears one.
 #[gpui::test]
