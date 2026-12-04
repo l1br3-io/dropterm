@@ -44,7 +44,8 @@ to copy from the
 [gallery](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
 and the reference section that pins it. An example is a working
 plugin: copy its folder into `plugins/` and it runs. Rows marked
-*manifest-only* need no script at all.
+*manifest-only* need no script at all. The drawn portraits of the
+first examples live in the [gallery](plugin-gallery.md) on this site.
 
 | Capability | What you get | Copy this example | Reference |
 |---|---|---|---|

@@ -321,6 +321,7 @@ GOLDEN_LABELS = [
     "Known issues",
     "Memory diagnostics",
     "Plugins",
+    "Plugin Gallery",
     "Authoring with the kit",
     "The manifest",
     "The runtime",

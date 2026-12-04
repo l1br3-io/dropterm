@@ -46,6 +46,9 @@ JSX_TAG = re.compile(r"</?[A-Z][A-Za-z0-9.]*[^<>]*>")
 # (contributor-pages DC-2): the site's bars are not their problem.
 OFF_SITE_PAGES = frozenset({"development.md", "testing.md", "architecture.md"})
 
+# The gallery's own bar (twenty cards, one caption + one example line each;
+# the alt texts - two per card, the same words twice - are the bulk of it).
+GALLERY_BAR = 2400
 HOME_BAR = 600
 GETTING_STARTED_BAR = 600
 FEATURE_BAR = 1500
@@ -110,6 +113,7 @@ REFERENCE_PAGES = frozenset(
 # Only the home counts blurbs; only reference pages drop tables.
 PAGE_CLASSES = {
     "index.mdx": (HOME_BAR, False, True),
+    "plugin-gallery.md": (GALLERY_BAR, False, False),
     "getting-started.md": (GETTING_STARTED_BAR, False, False),
     "README.md": (README_BAR, False, False),
     **{name: (FEATURE_BAR, False, False) for name in FEATURE_PAGES},
