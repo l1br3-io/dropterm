@@ -33,6 +33,12 @@ command runs.
 
 Example: [`plugin-kit/examples/paste-uptime/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/paste-uptime) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/paste-uptime/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/paste-uptime
+```
+
 ## selection-tools — menu rows on the selection
 
 ![The DropTerm window with the selection-tools plugin's context menu open over a selected line: the rows Upper case and Lower case standing above Settings… behind their own divider.](../static/docs/assets/figures/selection-tools.svg)
@@ -43,6 +49,12 @@ above **Settings…** behind their own divider. Picking one pastes the
 selection re-cased and flattened, as if typed.
 
 Example: [`plugin-kit/examples/selection-tools/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/selection-tools) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/selection-tools/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/selection-tools
+```
 
 ## pomodoro — a focus chip
 
@@ -56,6 +68,12 @@ disappears.
 
 Example: [`plugin-kit/examples/pomodoro/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/pomodoro) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/pomodoro/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/pomodoro
+```
+
 ## deploy-where — a pick dialog
 
 ![The DropTerm window with the deploy-where plugin's pick dialog over the pane: the title Deploy where? above two rows, Staging highlighted in the accent color and Production in red.](../static/docs/assets/figures/deploy-where.svg)
@@ -68,6 +86,12 @@ the shared `dropterm:` log gains one line,
 
 Example: [`plugin-kit/examples/deploy-where/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/deploy-where) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/deploy-where/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/deploy-where
+```
+
 ## remote-chip — the ssh chip
 
 ![The DropTerm window with the remote-chip plugin's chip in the chips band: ⇅ somewhere, the pane's SSH destination, sitting between the last-command chip and the clock.](../static/docs/assets/figures/remote-chip.svg)
@@ -78,6 +102,12 @@ click it to copy the destination. You are local, no chip. Exit the
 session and the chip is gone.
 
 Example: [`plugin-kit/examples/remote-chip/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/remote-chip) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/remote-chip/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/remote-chip
+```
 
 ## clipboard-history — clips in the rail
 
@@ -91,6 +121,12 @@ to 1..50.
 
 Example: [`plugin-kit/examples/clipboard-history/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/clipboard-history) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/clipboard-history/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/clipboard-history
+```
+
 ## tasks-panel — a rail of tasks
 
 ![The DropTerm window with the tasks-panel plugin's Tasks section in the right rail: a Filter field, one open task with an open-circle icon, and one done task in green with a filled-circle icon.](../static/docs/assets/figures/tasks-panel.svg)
@@ -101,6 +137,12 @@ it, click a task to turn it green with a `◉`, click again to reopen
 it, and add more from the *New task* dialog.
 
 Example: [`plugin-kit/examples/tasks-panel/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tasks-panel) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tasks-panel/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/tasks-panel
+```
 
 ## deploy-panel — a floating panel
 
@@ -114,6 +156,12 @@ rail.
 
 Example: [`plugin-kit/examples/deploy-panel/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/deploy-panel) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/deploy-panel/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/deploy-panel
+```
+
 ## deploy-progress — a progress chip
 
 ![The DropTerm window with the deploy-progress plugin running: the chip ◐ Deploying 30% leading the chips band, and the rail's Deploy section counting Step 3 of 10 with a note that clicking the chip cancels.](../static/docs/assets/figures/deploy-progress.svg)
@@ -126,6 +174,12 @@ the section flashes **Deployed. 10 of 10 steps.**
 
 Example: [`plugin-kit/examples/deploy-progress/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/deploy-progress) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/deploy-progress/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/deploy-progress
+```
+
 ## build-log — a log in the rail
 
 ![The DropTerm window with the build-log plugin's build section in the right rail: a start stamp, the machine's facts from uname and uptime, and the done line, one row per streamed line.](../static/docs/assets/figures/build-log.svg)
@@ -136,6 +190,12 @@ panel views: a start stamp, the machine's facts, a done line.
 `log-clear` empties it. The newest 200 lines stand (4,096 bytes each).
 
 Example: [`plugin-kit/examples/build-log/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/build-log) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/build-log/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/build-log
+```
 
 ## ssh-profiles — offered profiles
 
@@ -150,6 +210,12 @@ all.
 
 Example: [`plugin-kit/examples/ssh-profiles/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/ssh-profiles) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/ssh-profiles/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/ssh-profiles
+```
+
 ## toggle-greet — settings rows that steer a command
 
 ![The DropTerm window with the toggle-greet plugin's greeting typed into the pane: the formal greeting, the extra line Have a good one., and the sign-off -- you.](../static/docs/assets/figures/toggle-greet.svg)
@@ -162,6 +228,12 @@ pick **kernely** and it dawns in kernel-speak.
 
 Example: [`plugin-kit/examples/toggle-greet/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/toggle-greet) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/toggle-greet/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/toggle-greet
+```
+
 ## tab-titles-by-dir — tabs named by directory
 
 ![The DropTerm window with the tab-titles-by-dir plugin's tabs in the strip: tabs named after their directories - dropterm4, docs and deploy - with one tab wearing its profile's name as a badge.](../static/docs/assets/figures/tab-titles-by-dir.svg)
@@ -171,6 +243,12 @@ Each tab is named after its directory; a manual rename always wins,
 and a tab running a profile wears the profile's name as a badge.
 
 Example: [`plugin-kit/examples/tab-titles-by-dir/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-titles-by-dir) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tab-titles-by-dir/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/tab-titles-by-dir
+```
 
 ## tab-rows — a filled remote tab
 
@@ -183,6 +261,12 @@ and flashes `✓`. The close button, rename and drag still work.
 
 Example: [`plugin-kit/examples/tab-rows/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-rows) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tab-rows/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/tab-rows
+```
+
 ## tab-tools — acting on tabs
 
 ![The DropTerm window with the tab-tools plugin's Tabs section in the right rail: one row per tab, a press on which selects it.](../static/docs/assets/figures/tab-tools.svg)
@@ -193,6 +277,12 @@ rename (it asks in a dialog) - and a **Tabs** view in the right rail
 listing every tab; press a row to select it.
 
 Example: [`plugin-kit/examples/tab-tools/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-tools) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tab-tools/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/tab-tools
+```
 
 ## bell-notify — the doorbell pattern
 
@@ -206,6 +296,12 @@ on the bell event.
 
 Example: [`plugin-kit/examples/bell-notify/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/bell-notify) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/bell-notify/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/bell-notify
+```
+
 ## job-exit — exit statuses that reach you
 
 ![The DropTerm window, and beside it the job-exit plugin's desktop notification: a card titled DropTerm reading Tab 3: job finished (exit 0).](../static/docs/assets/figures/job-exit.svg)
@@ -215,6 +311,12 @@ A finished job notifies with its exit status - *Tab 3: job finished
 (exit 0)* - and a closed pane announces the shell itself exiting.
 
 Example: [`plugin-kit/examples/job-exit/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/job-exit) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/job-exit/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/job-exit
+```
 
 ## accent-styles — two style rules
 
@@ -228,6 +330,12 @@ Palette-pick *style-red* and the title goes the scheme's red;
 
 Example: [`plugin-kit/examples/accent-styles/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/accent-styles) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/accent-styles/README.md)
 
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/accent-styles
+```
+
 ## bottom-band — a band of your own
 
 ![The DropTerm window with the bottom-band plugin's own dock strip below the chips band at the bottom edge, carrying one accent chip: greater-than sign, dropterm4.](../static/docs/assets/figures/bottom-band.svg)
@@ -238,6 +346,12 @@ no interpreter: one chip, `❯ <directory>`, that copies the full path
 on click and follows the pane's working directory.
 
 Example: [`plugin-kit/examples/bottom-band/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/bottom-band) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/bottom-band/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/bottom-band
+```
 
 ## core-chips — the shipped chips
 
