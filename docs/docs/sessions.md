@@ -17,20 +17,21 @@ the spawn's `--cd`, inside the same distribution the tab names. Toggle with
 the app starts with a single fresh tab, and the existing `session.ron` is
 left untouched on disk, so re-enabling picks the session back up.
 
-What is saved - the same scope Guake and Yakuake settle on:
+What is saved - the same scope Guake and Yakuake settle on - is the session's nine schema fields:
 
-- The tab list in tab-bar order: per-tab `title`, a user rename
-  (`title_override`) if any, the `shell` recorded when the tab was spawned,
-  the tab's `cwd` at save time (the shell's own report on Windows - a shell
-  that reports none saves none, and the tab restores with no folder, the
-  current degrade), the `profile` id a tab launched under (if any), and
-  whether the tab is pinned (`pinned`)
-- The focused tab
-- A schema `version`
+| Field | What it holds |
+|---|---|
+| `version` | a schema `version` |
+| `active` | the tab focused when the session was saved |
+| `tabs` | the tab list in tab-bar order |
+| per-tab `title` | the tab's title |
+| per-tab `title_override` | a user rename, if any |
+| per-tab `shell` | the `shell` recorded when the tab was spawned |
+| per-tab `cwd` | the tab's `cwd` at save time (the shell's own report on Windows - a shell that reports none saves none, and the tab restores with no folder, the current degrade) |
+| per-tab `profile` | the `profile` id a tab launched under (if any) |
+| per-tab `pinned` | whether the tab is pinned (`pinned`) |
 
-Nine schema fields total: `version`, `active`, `tabs`, and per tab `title`,
-`title_override`, `shell`, `cwd`, `profile`, `pinned`. Scrollback,
-environment, and running processes are deliberately *not* saved: a restored
+Scrollback, environment, and running processes are deliberately *not* saved: a restored
 tab is a fresh spawn - your shell, or a profile's command - in a familiar
 place, never a resumed program. Each tab's shell is recorded at spawn, so
 changing the configured `shell` mid-run only affects newly opened tabs.
@@ -63,8 +64,10 @@ The state lives in its own file, fully separate from the config (the directory i
 
 (`$XDG_STATE_HOME` is honored when set to an absolute path; on macOS the file lives at `~/Library/Application Support/io.github.l1br3_io.dropterm/session.ron` instead; on Windows at `%LOCALAPPDATA%\io.github.l1br3_io.dropterm\session.ron`, the engine's `history.ron` beside it, an absolute `$XDG_STATE_HOME` still winning.)
 
-Failure behavior:
+| On failure | What happens |
+|---|---|
+| First run (no state file) | silent - a single fresh tab, no warnings. |
+| A corrupt, unreadable, or future-versioned file | moved to `session.ron.bak` (replacing any older backup), logged at `warn`, and the app starts fresh. Rename it back to `session.ron` to give it another chance. |
+| A saved `cwd` that no longer exists | that shell spawns in `$HOME` (a profile tab first tries the profile's current `cwd`, then `$HOME`). |
 
-- First run (no state file): silent - a single fresh tab, no warnings.
-- A corrupt, unreadable, or future-versioned file is moved to `session.ron.bak` (replacing any older backup), logged at `warn`, and the app starts fresh. Rename it back to `session.ron` to give it another chance.
-- A saved `cwd` that no longer exists spawns that shell in `$HOME` (a profile tab first tries the profile's current `cwd`, then `$HOME`).
+The toggle is [configuration](configuration.md)'s `session_persistence_enabled` row and the Tabs page of [Settings](settings.md); the profile fields a session saves are [configuration](configuration.md#profiles)'.
