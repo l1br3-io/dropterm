@@ -14,6 +14,11 @@
       "size": 23068672
     },
     {
+      "name": "dropterm-9.9.9-aarch64-macos.tar.gz",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/dropterm-9.9.9-aarch64-macos.tar.gz",
+      "size": 22544384
+    },
+    {
       "name": "sha256sums",
       "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/sha256sums",
       "size": 420

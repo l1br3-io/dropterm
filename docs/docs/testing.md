@@ -448,6 +448,8 @@ The site-parity initiative's walks (the site-shell module landed the foundation;
 
 - [ ] SITE-w1r - the landing keyboard only (that harness): Tab reaches the calls to action, every footer link, and the toggle in DOM order, each with a visible focus ring in both modes
 
+- [ ] SITE-w1s - the macOS instruction (harness: a published release carrying the macOS tarball, `just docs-release`, then `just docs-serve`, a desktop browser, `/download/`, a Mac): the Apple-silicon macOS button stands beside the Linux ones and comes first on the Mac; the "From a release" table lists `dropterm-<version>-aarch64-macos.tar.gz` and the link downloads the file it names; the one-command section leads "on Linux and an Apple-Silicon Mac", and on the Mac the curl line installs into `~/.local`, completions seated under `~/Library/Application Support/io.github.l1br3_io.dropterm/`; a release without the macOS asset (the v0.3.1 shape) still reads "published for Linux only" with no macOS button or row
+
 
 ## The full checklist
 

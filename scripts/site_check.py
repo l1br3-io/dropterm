@@ -2627,6 +2627,10 @@ def check_download_unsigned_state(site: Site):
     ):
         if needle not in html:
             problems.append(f"/download/: {name} {needle!r} is missing")
+    if release["macos_tarball"] is not None:
+        problems.append("/download/: the unsigned-state fixture carries a macOS build")
+    if "Download for macOS" in html:
+        problems.append("/download/: a release without a macOS build is offered one")
     for arch, entry in release["tarballs"].items():
         label = f"Download for Linux {arch} ({size_label(entry['size'])})"
         if label not in html:
@@ -2656,6 +2660,7 @@ def check_download_urls_from_data(site: Site):
     if release:
         for entry in (
             *release["tarballs"].values(),
+            release["macos_tarball"],
             release["checksums"],
             release["signature"],
             release["source_archive"],
@@ -2692,7 +2697,11 @@ def check_download_signed_state(site: Site):
     """The page in the signed state: the installer line with its
     inspect-before-running variant beside it, what it does and its
     three knobs in README's words, and the signature step in the
-    verify block, ahead of the checksum check as README runs it."""
+    verify block, ahead of the checksum check as README runs it. The
+    fixture's macOS build rides everywhere the Linux tarballs do: the
+    hero button, the release table, the platform sentence, and the
+    one-command section's Apple-Silicon Mac lead with the completions
+    path."""
     release = state_release(site)
     html = download_html(site)
     if release is None or html is None:
@@ -2709,6 +2718,23 @@ def check_download_signed_state(site: Site):
     for knob in ("DROPTERM_VERSION", "DROPTERM_PREFIX", "DROPTERM_NO_MODIFY_PATH"):
         if knob not in html:
             problems.append(f"/download/: the installer knob {knob} is missing")
+    macos = release["macos_tarball"]
+    if macos is None:
+        problems.append("/download/: the signed-state fixture carries no macOS build")
+    else:
+        if macos["url"] not in html:
+            problems.append(f"/download/: {macos['name']} is not linked")
+        for needle in (
+            ("the macOS button", "Download for macOS, Apple silicon"),
+            ("the macOS table row", "Download for macOS (Apple silicon)"),
+            ("the macOS platform sentence", "Linux and Apple-silicon macOS"),
+            ("the installer's Mac lead", "on Linux and an Apple-Silicon Mac:"),
+            ("the macOS install note", "Apple silicon only, no"),
+            ("the completions path", "~/Library/Application Support/"),
+        ):
+            name, text = needle
+            if text not in html:
+                problems.append(f"/download/: {name} {text!r} is missing")
     return problems
 
 

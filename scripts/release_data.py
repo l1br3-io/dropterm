@@ -11,7 +11,8 @@ file says: version, file names, sizes, and links all come from the
 payload, and the script never invents a field — anything missing is
 null. It refuses, non-zero with a message, a payload that is not
 JSON, one without a tarball, and one where two assets claim the same
-architecture (an ambiguity it will not settle by picking one).
+architecture or the macOS build (an ambiguity it will not settle by
+picking one).
 
 Python standard library only.
 """
@@ -27,6 +28,7 @@ import urllib.request
 from pathlib import Path
 
 ARCHES = ("x86_64", "aarch64")
+MACOS_SUFFIX = "-macos.tar.gz"
 
 RELEASES_URL = "https://api.github.com/repos/l1br3-io/dropterm/releases/latest"
 DEFAULT_OUT = Path("docs/_data/release.json")
@@ -68,9 +70,10 @@ def normalize(payload: dict) -> dict:
     Matching rules (SPEC-download.md, "The normalized release"): a
     tarball is an asset whose name ends `-<arch>.tar.gz` for one of
     ARCHES — both the published `cosmic-ext-dropterm-` prefix and the
-    current `dropterm-` prefix match; `checksums`, `signature`,
-    `source_archive` (`<tag>.tar.gz`), and `vendor_tar` match by
-    exact name.
+    current `dropterm-` prefix match; the macOS build is the asset
+    whose name ends `-macos.tar.gz` (Apple silicon, per install.sh's
+    suffix); `checksums`, `signature`, `source_archive`
+    (`<tag>.tar.gz`), and `vendor_tar` match by exact name.
     """
     tag = _require(payload, "tag_name")
     if not isinstance(tag, str) or not tag:
@@ -86,7 +89,16 @@ def normalize(payload: dict) -> dict:
                 raise ReleaseError(f"asset has no {field!r}: {asset}")
 
     tarballs: dict[str, dict] = {}
+    macos_tarball: dict | None = None
     for asset in assets:
+        if asset["name"].endswith(MACOS_SUFFIX):
+            if macos_tarball is not None:
+                raise ReleaseError(
+                    f"two assets claim the macOS build: "
+                    f"{macos_tarball['name']} and {asset['name']}"
+                )
+            macos_tarball = _file_entry(asset)
+            continue
         arch = tarball_arch(asset["name"])
         if arch is None:
             continue
@@ -119,6 +131,7 @@ def normalize(payload: dict) -> dict:
         "notes_url": payload["html_url"],
         "signed": signature is not None,
         "tarballs": {arch: tarballs[arch] for arch in ARCHES},
+        "macos_tarball": macos_tarball,
         "checksums": checksums,
         "signature": signature,
         "source_archive": source_archive,

@@ -31,13 +31,22 @@ function PlatformEmphasis() {
       navigator.userAgent || "",
       navigator.userAgentData || null,
     );
-    if (platform.os !== "Linux" || !platform.arch) {
+    // Linux matches on the architecture; macOS matches on the
+    // operating system — the release's macOS build is Apple-silicon
+    // only, so the one button serves every Mac.
+    const want =
+      platform.os === "Linux" && platform.arch
+        ? platform.arch
+        : platform.os === "macOS"
+          ? "macos"
+          : null;
+    if (!want) {
       return;
     }
     const buttons = document.querySelectorAll(".dl-actions [data-arch]");
     let mine = null;
     for (const button of buttons) {
-      if (button.getAttribute("data-arch") === platform.arch) {
+      if (button.getAttribute("data-arch") === want) {
         mine = button;
         break;
       }
@@ -67,6 +76,7 @@ export default function Download() {
   const { siteConfig } = useDocusaurusContext();
   const r = siteConfig.customFields.release ?? null;
   const tarballs = r ? Object.entries(r.tarballs) : [];
+  const macos = r ? (r.macos_tarball ?? null) : null;
   const example = r
     ? r.tarballs.x86_64 ?? Object.values(r.tarballs)[0]
     : null;
@@ -74,9 +84,9 @@ export default function Download() {
     <div className="landing">
       <Head>
         <title>Download DropTerm</title>
-        <meta name="description" content="Prebuilt Linux tarballs, the checksums to verify them, and the source path for every other system — the latest release, resolved at build time." />
+        <meta name="description" content="Prebuilt Linux and Apple-silicon macOS tarballs, the checksums to verify them, and the source path for every other system — the latest release, resolved at build time." />
         <meta property="og:title" content="Download DropTerm" />
-        <meta property="og:description" content="Prebuilt Linux tarballs, the checksums to verify them, and the source path for every other system." />
+        <meta property="og:description" content="Prebuilt Linux and Apple-silicon macOS tarballs, the checksums to verify them, and the source path for every other system." />
         <meta property="og:type" content="website" />
       </Head>
       <MarketingNav />
@@ -115,9 +125,23 @@ export default function Download() {
                     {`Download for Linux ${arch} (${fileSize(f.size)})`}
                   </a>
                 ))}
+                {macos && (
+                  <a
+                    className="cta"
+                    href={macos.url}
+                    data-arch="macos"
+                    key="macos"
+                  >
+                    {`Download for macOS, Apple silicon (${fileSize(macos.size)})`}
+                  </a>
+                )}
               </div>
             )}
-            <p className="dl-note">Prebuilt packages are published for Linux only. On macOS or Windows, build from source below.</p>
+            <p className="dl-note">
+              {macos
+                ? "Prebuilt packages are published for Linux and Apple-silicon macOS. On Windows, build from source below."
+                : "Prebuilt packages are published for Linux only. On macOS or Windows, build from source below."}
+            </p>
           </div>
         </section>
 
@@ -127,7 +151,11 @@ export default function Download() {
               <h2>One command</h2>
               {r.signed ? (
                 <div className="dl-panel">
-                  <p>One command:</p>
+                  <p>
+                    {macos
+                      ? "One command, on Linux and an Apple-Silicon Mac:"
+                      : "One command:"}
+                  </p>
                   <CodeBlock>{"curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh"}</CodeBlock>
                   <p>Inspect before running:</p>
                   <CodeBlock>{"curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh"}</CodeBlock>
@@ -146,6 +174,19 @@ export default function Download() {
                     <code>DROPTERM_NO_MODIFY_PATH</code>
                     {") and the exact file list are in the script header."}
                   </p>
+                  {macos && (
+                    <p>
+                      {"On a Mac the same command installs the macOS build — "}
+                      {"Apple silicon only, no "}
+                      <code>.app</code>
+                      {" bundle — and seats the optional completions file "}
+                      {"under "}
+                      <code>
+                        ~/Library/Application Support/io.github.l1br3_io.dropterm/
+                      </code>
+                      {"."}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="dl-panel">
@@ -175,6 +216,17 @@ export default function Download() {
                         <td><a href={f.url}>{`Download for Linux ${arch}`}</a></td>
                       </tr>
                     ))}
+                    {macos && (
+                      <tr key={macos.name}>
+                        <td>{macos.name}</td>
+                        <td>{fileSize(macos.size)}</td>
+                        <td>
+                          <a href={macos.url}>
+                            Download for macOS (Apple silicon)
+                          </a>
+                        </td>
+                      </tr>
+                    )}
                     {r.checksums && (
                       <tr>
                         <td>{r.checksums.name}</td>

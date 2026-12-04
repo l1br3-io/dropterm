@@ -94,6 +94,9 @@ class V031FixtureTests(unittest.TestCase):
                 },
             )
 
+    def test_macos_tarball_absent(self):
+        self.assertIsNone(self.out["macos_tarball"])
+
     def test_source_archive_and_vendor_tar(self):
         self.assertEqual(self.out["source_archive"]["name"], "v0.3.1.tar.gz")
         self.assertEqual(self.out["source_archive"]["size"], 3326941)
@@ -120,6 +123,18 @@ class SignedFixtureTests(unittest.TestCase):
                 f"dropterm-9.9.9-{arch}.tar.gz",
             )
         self.assertEqual(self.out["version"], "9.9.9")
+
+    def test_macos_tarball(self):
+        assets = {a["name"]: a for a in payload_of(SIGNED)["assets"]}
+        asset = assets["dropterm-9.9.9-aarch64-macos.tar.gz"]
+        self.assertEqual(
+            self.out["macos_tarball"],
+            {
+                "name": "dropterm-9.9.9-aarch64-macos.tar.gz",
+                "url": asset["browser_download_url"],
+                "size": asset["size"],
+            },
+        )
 
 
 class RefusalTests(unittest.TestCase):
@@ -154,14 +169,46 @@ class RefusalTests(unittest.TestCase):
                 "published_at": "2026-01-01T00:00:00Z",
                 "html_url": "https://example.com/v0.0.1",
                 "assets": [
-                    {"name": "dropterm-0.0.1-x86_64.tar.gz", "size": 1},
-                    {"name": "other-x86_64.tar.gz", "size": 2},
+                    {
+                        "name": "dropterm-0.0.1-x86_64.tar.gz",
+                        "browser_download_url": "https://example.com/a.tar.gz",
+                        "size": 1,
+                    },
+                    {
+                        "name": "other-x86_64.tar.gz",
+                        "browser_download_url": "https://example.com/b.tar.gz",
+                        "size": 2,
+                    },
                 ],
             }
         )
         with self.assertRaises(release_data.ReleaseError) as ctx:
             self.normalize_raw(raw)
         self.assertIn("x86_64", str(ctx.exception))
+
+    def test_two_assets_claiming_macos_is_refused(self):
+        raw = json.dumps(
+            {
+                "tag_name": "v0.0.1",
+                "published_at": "2026-01-01T00:00:00Z",
+                "html_url": "https://example.com/v0.0.1",
+                "assets": [
+                    {
+                        "name": "dropterm-0.0.1-aarch64-macos.tar.gz",
+                        "browser_download_url": "https://example.com/m.tar.gz",
+                        "size": 1,
+                    },
+                    {
+                        "name": "other-macos.tar.gz",
+                        "browser_download_url": "https://example.com/n.tar.gz",
+                        "size": 2,
+                    },
+                ],
+            }
+        )
+        with self.assertRaises(release_data.ReleaseError) as ctx:
+            self.normalize_raw(raw)
+        self.assertIn("macOS", str(ctx.exception))
 
     def test_malformed_json_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -208,6 +255,7 @@ class DeterminismTests(unittest.TestCase):
                 "notes_url",
                 "signed",
                 "tarballs",
+                "macos_tarball",
                 "checksums",
                 "signature",
                 "source_archive",
