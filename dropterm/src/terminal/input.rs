@@ -375,9 +375,8 @@ pub(crate) fn gpui_key_name(name: &str) -> String {
     mapped.to_string()
 }
 
-/// A persisted [`Binding`] as a runtime chord, or `None` when a key
-/// name is empty (the hand-edited-config case the libcosmic
-/// resolution skips with a warn).
+/// A persisted [`Binding`] as a runtime chord, or `None` for a
+/// cleared entry (the empty key), which binds no chord.
 fn to_chord(binding: &Binding) -> Option<Chord> {
     if binding.key.is_empty() {
         return None;
@@ -387,32 +386,33 @@ fn to_chord(binding: &Binding) -> Option<Chord> {
 
 /// The effective map the pane matches against: the defaults with
 /// every customized action's chords replaced by its one custom
-/// binding — the libcosmic `effective_key_binds` rule. Entries for
-/// actions this slice does not own resolve to nothing and are
-/// skipped with a warn (their owners' slices land their own
-/// defaults); invalid key names skip the same way, leaving the
-/// action's defaults standing.
+/// binding — the libcosmic `effective_key_binds` rule. A cleared
+/// entry (the empty key) retires its action's defaults and binds
+/// nothing in their place. Entries for actions this slice does not
+/// own resolve to nothing and are skipped with a warn (their owners'
+/// slices land their own defaults).
 pub(crate) fn effective_key_binds(
     custom: &BTreeMap<String, Binding>,
 ) -> HashMap<Chord, TermAction> {
-    let resolved: Vec<(TermAction, Chord)> = custom
+    let mut customized: Vec<(TermAction, Option<Chord>)> = Vec::new();
+    for (id, binding) in custom {
+        let Some(action) = action_from_id(id) else {
+            println!("dropterm: ignoring custom key bind {id:?}: {binding:?}");
+            continue;
+        };
+        customized.push((action, to_chord(binding)));
+    }
+    let retired: HashSet<TermAction> = customized
         .iter()
-        .filter_map(|(id, binding)| {
-            if let (Some(action), Some(pressed)) = (action_from_id(id), to_chord(binding)) {
-                Some((action, pressed))
-            } else {
-                println!("dropterm: ignoring custom key bind {id:?}: {binding:?}");
-                None
-            }
-        })
+        .map(|(action, _)| action.clone())
         .collect();
-    let customized: HashSet<TermAction> =
-        resolved.iter().map(|(action, _)| action.clone()).collect();
 
     let mut binds = default_key_binds();
-    binds.retain(|_, action| !customized.contains(action));
-    for (action, pressed) in resolved {
-        binds.insert(pressed, action);
+    binds.retain(|_, action| !retired.contains(action));
+    for (action, pressed) in customized {
+        if let Some(pressed) = pressed {
+            binds.insert(pressed, action);
+        }
     }
     binds
 }
@@ -1283,28 +1283,52 @@ mod tests {
     }
 
     #[test]
-    fn another_slices_action_id_and_a_bad_key_skip_cleanly() {
-        // A tab action's id (a later slice's) and an empty key name
-        // both skip, leaving every default standing.
+    fn an_unknown_action_id_skips_and_leaves_every_default_standing() {
+        // An entry under an id no action owns (a stale hand edit) is
+        // logged and skipped, so every default stands.
         let mut custom = BTreeMap::new();
         custom.insert(
-            "new_tab".to_string(),
+            "not_an_action".to_string(),
             Binding {
                 modifiers: vec![
                     dropterm::core::keybinds::PRIMARY_MODIFIER,
                     ModifierName::Shift,
                 ],
-                key: "T".to_string(),
-            },
-        );
-        custom.insert(
-            "copy".to_string(),
-            Binding {
-                modifiers: vec![ModifierName::Ctrl],
-                key: String::new(),
+                key: "Y".to_string(),
             },
         );
         assert_eq!(effective_key_binds(&custom), default_key_binds());
+    }
+
+    /// A cleared entry (the empty key, keybind-clear KC2) retires its
+    /// action's defaults and binds nothing: the chord the default held
+    /// is any unbound chord from then on, and no other row moves.
+    #[test]
+    fn a_cleared_entry_retires_the_action_s_defaults_and_binds_nothing() {
+        let mut custom = BTreeMap::new();
+        custom.insert(
+            "copy".to_string(),
+            Binding {
+                modifiers: Vec::new(),
+                key: String::new(),
+            },
+        );
+        let mut expected = default_key_binds();
+        expected.remove(&chord(
+            &[
+                dropterm::core::keybinds::PRIMARY_MODIFIER,
+                ModifierName::Shift,
+            ],
+            "c",
+        ));
+        let binds = effective_key_binds(&custom);
+        assert_eq!(binds, expected, "only Copy's chord leaves the map");
+        assert!(
+            !binds.values().any(|action| *action == TermAction::Copy),
+            "no chord fires Copy"
+        );
+        let old = key(ctrl_shift(), "c", Some("\u{3}"));
+        assert_eq!(translate(&old, &binds, plain_modes()), KeyInput::Swallowed);
     }
 
     #[test]

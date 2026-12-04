@@ -2908,8 +2908,9 @@ impl ProfileWrite {
 
 /// The Keybindings tab's whole-map write: the complete
 /// `custom_key_binds` map, persisted in one section save — the
-/// [`ProfileWrite`] precedent for a map-shaped key. A rebind and a
-/// revert (entry removal) are the same whole-map write, and the
+/// [`ProfileWrite`] precedent for a map-shaped key. A rebind, a
+/// clear (the empty-key entry), and a revert (entry removal) are the
+/// same whole-map write, and the
 /// scalar [`PlannedWrite`]/[`ConfigKey`] surface stays untouched —
 /// the 23 exposed keys never grow a 24th — close-confirm and
 /// drawer-click-close since grew the count to 25, default-spawn's

@@ -356,12 +356,12 @@ pub struct DropTermConfig {
     /// id (`keybinds::action_id` — the id set is this field's
     /// vocabulary, the field name its spelling; both are file-format
     /// contract, pinned by test). A binding replaces *all* of that
-    /// action's default chords; removing the entry reverts to the
-    /// defaults. Absent (the default) means all defaults. Entries
-    /// with stale ids or unparsable keys skip at load with a warn —
-    /// never fatal (`keybinds::effective_key_binds`). Persisted in
-    /// the keybinds section ([`KeybindsSection`]), not the settings
-    /// section.
+    /// action's default chords; an empty key clears the action (no
+    /// chord fires it) until the entry is removed, which reverts to
+    /// the defaults. Absent (the default) means all defaults. Entries
+    /// with stale ids skip with a warn — never fatal
+    /// (`keybinds::effective_key_binds`). Persisted in the keybinds
+    /// section ([`KeybindsSection`]), not the settings section.
     #[serde(skip)]
     pub custom_key_binds: BTreeMap<String, Binding>,
     /// Whether the right edge rail stands (panel-containers PC3): a

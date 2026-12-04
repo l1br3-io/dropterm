@@ -929,6 +929,35 @@ fn custom_key_binds_round_trip_through_the_config_store() {
     assert_eq!(loaded, stored);
 }
 
+/// A cleared entry is part of the file-format contract (keybind-clear
+/// KC2): it survives a write→load cycle with equality, and the saved
+/// text is the empty-key entry in the printer's own layout.
+#[test]
+fn a_cleared_binding_round_trips_through_the_config_store() {
+    let dir = TempDir::new("keybinds-cleared-roundtrip");
+    let stored = DropTermConfig {
+        custom_key_binds: BTreeMap::from([(
+            "copy".to_string(),
+            crate::core::keybinds::Binding::cleared(),
+        )]),
+        ..DropTermConfig::default()
+    };
+    save_sections(&dir, &stored);
+
+    assert_eq!(load_config(&dir), stored);
+    let text = std::fs::read_to_string(dir.join(store::KEYBINDS_FILE))
+        .expect("the keybinds section on disk");
+    let entry = text
+        .find(r#""copy": ("#)
+        .expect("the entry stands under its id");
+    let modifiers = text.find("modifiers: [],").expect("no modifiers");
+    let key = text.find("key: \"\",").expect("the empty key");
+    assert!(
+        entry < modifiers && modifiers < key,
+        "the cleared entry's saved shape: {text}"
+    );
+}
+
 #[test]
 fn missing_custom_key_binds_loads_as_the_empty_map() {
     // A store from a version that did not yet write

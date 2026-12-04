@@ -26,10 +26,34 @@ pub enum ModifierName {
 /// shape. The terminal frontend converts it to its runtime matching
 /// type, yielding nothing when the key name does not parse (a
 /// hand-edited config can hold one).
+///
+/// An empty key is the cleared entry ([`Binding::cleared`]): the
+/// action has no chord, its defaults included, until the entry is
+/// removed. Every reader of the map asks [`Binding::is_cleared`]
+/// rather than comparing the key itself.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Binding {
     pub modifiers: Vec<ModifierName>,
     pub key: String,
+}
+
+impl Binding {
+    /// The entry that leaves an action with no chord (owner ruling
+    /// KC2, 2026-12-04): the empty key is the sentinel, and Clear
+    /// writes it with no modifiers.
+    pub fn cleared() -> Self {
+        Self {
+            modifiers: Vec::new(),
+            key: String::new(),
+        }
+    }
+
+    /// Whether this entry leaves its action with no chord. The key
+    /// alone decides, so an empty key with any modifiers reads the
+    /// same way.
+    pub fn is_cleared(&self) -> bool {
+        self.key.is_empty()
+    }
 }
 
 // --- script-registered commands (script-commands spec) ---
@@ -314,13 +338,15 @@ pub fn binding_display(binding: &Binding) -> String {
 /// editor's `"None"` sentinel (the palette's chord hints). The
 /// custom check comes first for any id: script-command rows (which
 /// have no defaults and never appear in [`binding_rows`]) serve
-/// their custom entry through the same function.
+/// their custom entry through the same function. A cleared entry
+/// ([`Binding::is_cleared`]) is an unbound row, whatever the
+/// action's defaults.
 pub fn effective_binding(
     id: &str,
     custom: &std::collections::BTreeMap<String, Binding>,
 ) -> Option<String> {
     if let Some(binding) = custom.get(id) {
-        return Some(binding_display(binding));
+        return (!binding.is_cleared()).then(|| binding_display(binding));
     }
     let row = binding_rows().iter().find(|row| row.id == id)?;
     let mut chords: Vec<String> = row
@@ -366,8 +392,9 @@ pub enum CaptureVerdict {
     /// holder's id names it in the inline error. Owned, because the
     /// holder may be a script-command row (`script/<name>`).
     Conflict(String),
-    /// The chord cannot round-trip (an empty key name — only a
-    /// hand-edited config can hold one): disarm, never persist.
+    /// The chord cannot round-trip (an empty key name, the cleared
+    /// entry's shape; a capture never carries one): disarm, never
+    /// persist.
     Unsupported,
 }
 
@@ -442,6 +469,19 @@ pub fn without_custom_binding(
 ) -> std::collections::BTreeMap<String, Binding> {
     let mut updated = custom.clone();
     updated.remove(id);
+    updated
+}
+
+/// The custom map with `id`'s entry set to the cleared one: the Clear
+/// planner, beside [`with_custom_binding`] and
+/// [`without_custom_binding`]. The row's defaults die on the next
+/// reload and no chord replaces them.
+pub fn with_cleared_binding(
+    custom: &std::collections::BTreeMap<String, Binding>,
+    id: &str,
+) -> std::collections::BTreeMap<String, Binding> {
+    let mut updated = custom.clone();
+    updated.insert(id.to_string(), Binding::cleared());
     updated
 }
 
@@ -739,6 +779,64 @@ mod registry_tests {
             ),
             CaptureVerdict::Unsupported
         );
+    }
+
+    /// A cleared entry is the unbound row (keybind-clear KC2): the
+    /// display answers `None` for it, builtin id or script id, and the
+    /// conflict gate sees a row that holds nothing. Another row takes
+    /// the chord the defaults used to hold, and the cleared row takes
+    /// any free chord, its own former default included.
+    #[test]
+    fn a_cleared_entry_reads_none_and_frees_its_former_chords() {
+        let cleared = |id: &str| {
+            let mut map = std::collections::BTreeMap::new();
+            map.insert(
+                id.to_string(),
+                Binding {
+                    modifiers: Vec::new(),
+                    key: String::new(),
+                },
+            );
+            map
+        };
+        assert_eq!(effective_binding("copy", &cleared("copy")), None);
+        assert_eq!(
+            effective_binding("script/greet", &cleared("script/greet")),
+            None
+        );
+
+        let copy_cleared = cleared("copy");
+        let former_default = Binding {
+            modifiers: CS.to_vec(),
+            key: "C".to_string(),
+        };
+        assert_eq!(
+            capture_verdict("new_tab", &former_default, &copy_cleared, &[]),
+            CaptureVerdict::Commit,
+            "the chord Copy's default held is free"
+        );
+        assert_eq!(
+            capture_verdict("copy", &former_default, &copy_cleared, &[]),
+            CaptureVerdict::Commit,
+            "the cleared row takes its own former chord back"
+        );
+    }
+
+    /// The Clear planner (keybind-clear KD3): the cleared entry
+    /// replaces `id`'s own and touches no other entry, and the revert
+    /// planner removes it, so the row's defaults come back.
+    #[test]
+    fn the_clear_planner_writes_the_sentinel_and_revert_removes_it() {
+        let seed = custom(&[("paste", &[ModifierName::Alt], "X")]);
+        let written = with_cleared_binding(&seed, "copy");
+        assert_eq!(written.len(), 2);
+        assert_eq!(written["copy"], Binding::cleared());
+        assert!(Binding::cleared().is_cleared());
+        assert!(
+            !seed.contains_key("copy"),
+            "the planner copies: the seed stands"
+        );
+        assert_eq!(without_custom_binding(&written, "copy"), seed);
     }
 
     /// The defaults table in docs/docs/keybindings.md names every registry
