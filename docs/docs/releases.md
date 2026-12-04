@@ -11,7 +11,20 @@ redirect_from:
 
 What each tagged release changed, newest first - a curated, linkable summary. The GitHub release pages carry the exhaustive auto-generated lists. A section is added here at release time, by the release commit; nothing in between.
 
-## Next (unreleased)
+## v0.5.0 (2026-12-04)
+
+DropTerm drops the `cosmic-ext-` prefix and takes ownership of plain `dropterm` - the binary, the app id (`io.github.l1br3_io.dropterm`), the repository (`l1br3-io/dropterm`), and the release assets all rename, and the configuration moves with them. Settings, profiles, and keybinds now live as RON sections under `$XDG_CONFIG_HOME/io.github.l1br3_io.dropterm/` - `config.ron`, `profiles.ron`, `keybinds.ron`, and the optional `completions.toml` - replacing the one-file-per-key layout under `~/.config/cosmic/io.github.l1br3_io.CosmicExtDropterm/v1/`. Greenfield: nothing reads or imports the old layout, the first start begins from the defaults, and the old files are left untouched on disk. Edits to the new files apply live - a hand edit reaches the running terminal, and a file that does not parse is ignored while the app runs and moved aside to `.bak` at the next start ([how edits apply](configuration.md#how-edits-apply)). Sessions follow the new id (`~/.local/state/io.github.l1br3_io.dropterm/session.ron`).
+
+This release also takes DropTerm beyond the Linux drop-down: Windows ships - the installer `DropTerm-Setup-<version>.exe` and the zip `dropterm-<version>-x86_64-windows.zip` carry the drop-down, the tray icon with bell toasts, DropTerm's own global summon hotkey, WSL distributions as shells, and PowerShell's prompt marks, folder report, and history-seeded suggestions - and the release carries a macOS build for Apple Silicon, which `install.sh` installs. The Lua plugin system lands: bands and chips replaceable chip by chip or whole, views docked in the side panels or floated as Panels, rich input over the shell's own line, dialogs that ask, output channels, and the setup wizard that walks the first run. Settings and About move inside the terminal, the tab strip stands from the first tab and scrolls, and the wheel follows the desktop's scroll direction.
+
+This release also carries everything from the never-published v0.4.0 tag (its workflow run failed; the section below documents it): pasted images end to end, the status band's full dress, and the always-on autosuggestion generators.
+
+| Change | What it does |
+|---|---|
+| | The identity rename - binary `dropterm`, app id `io.github.l1br3_io.dropterm`, repository `l1br3-io/dropterm`, assets `dropterm-<ver>-<arch>.tar.gz` ([installing](https://github.com/l1br3-io/dropterm#installing)) |
+| | The config store - RON sections in the plain XDG directory, live reload, startup quarantine of unparseable files, the watched `completions.toml` ([the default config directory](configuration.md#the-default-config-directory)) |
+| | The layer-shell guard - where the compositor offers no `zwlr_layer_shell_v1` the binary names the missing protocol and exits non-zero, instead of silently never surfacing ([known issues](known-issues.md)) |
+| | Carried from the v0.4.0 tag - pasted images and the per-tab images panel, the band's leading glyphs, hairlines, and hover tips, the background-loaded completions table ([images](images.md#pasting-images), [status bar](status-bar.md#the-segments)) |
 
 | Change | What it does |
 |---|---|
@@ -40,19 +53,6 @@ What each tagged release changed, newest first - a curated, linkable summary. Th
 | **Output channels** | `dropterm.output('name')` gives a plugin its own titled log in the right rail (`panel_rail_enabled`): `line` appends and `clear` empties, a channel keeps its newest 200 lines of up to 4,096 bytes each across hot reloads, and a channel opened inside a handler belongs to the handler's plugin ([plugins](plugins.md#output-channels)) |
 | **Rail sections** | `panel_rail_sections` gives you the say over the right rail: a list of section addresses (a panel view by its view id, an output channel by `plugin-id/name`) that shows exactly the listed sections, in list order, views and channels interleaved as listed; unset keeps every view in registration order with the channels below; a section left out is hidden on the paint side and keeps its seat and content, and two quiet log lines name a listed id nothing stands behind and a standing section the list leaves out ([configuration](configuration.md#panel-rail)) |
 | **Side panel settings** | the Settings window gains a Side panel page: **Show the side panel** stands or removes the rail (`panel_rail_enabled`, until now a key to write by hand), and one list ticks, hides, and reorders the rail's sections with a toggle and Up and Down, writing `panel_rail_sections` whole on each press; a listed id nothing stands behind shows as *not loaded* until you drop it, and the palette gains **Toggle the side panel**, shipped unbound ([settings](settings.md#side-panel-page), [configuration](configuration.md#panel-rail)) |
-
-## v0.5.0 (2026-11-12)
-
-DropTerm drops the `cosmic-ext-` prefix and takes ownership of plain `dropterm` - the binary, the app id (`io.github.l1br3_io.dropterm`), the repository (`l1br3-io/dropterm`), and the release assets all rename, and the configuration moves with them. Settings, profiles, and keybinds now live as RON sections under `$XDG_CONFIG_HOME/io.github.l1br3_io.dropterm/` - `config.ron`, `profiles.ron`, `keybinds.ron`, and the optional `completions.toml` - replacing the one-file-per-key layout under `~/.config/cosmic/io.github.l1br3_io.CosmicExtDropterm/v1/`. Greenfield: nothing reads or imports the old layout, the first start begins from the defaults, and the old files are left untouched on disk. Edits to the new files apply live - a hand edit reaches the running terminal, and a file that does not parse is ignored while the app runs and moved aside to `.bak` at the next start ([how edits apply](configuration.md#how-edits-apply)). Sessions follow the new id (`~/.local/state/io.github.l1br3_io.dropterm/session.ron`).
-
-This release also carries everything from the never-published v0.4.0 tag (its workflow run failed; the section below documents it): pasted images end to end, the status band's full dress, and the always-on autosuggestion generators.
-
-| Change | What it does |
-|---|---|
-| | The identity rename - binary `dropterm`, app id `io.github.l1br3_io.dropterm`, repository `l1br3-io/dropterm`, assets `dropterm-<ver>-<arch>.tar.gz` ([installing](https://github.com/l1br3-io/dropterm#installing)) |
-| | The config store - RON sections in the plain XDG directory, live reload, startup quarantine of unparseable files, the watched `completions.toml` ([the default config directory](configuration.md#the-default-config-directory)) |
-| | The layer-shell guard - where the compositor offers no `zwlr_layer_shell_v1` the binary names the missing protocol and exits non-zero, instead of silently never surfacing ([known issues](known-issues.md)) |
-| | Carried from the v0.4.0 tag - pasted images and the per-tab images panel, the band's leading glyphs, hairlines, and hover tips, the background-loaded completions table ([images](images.md#pasting-images), [status bar](status-bar.md#the-segments)) |
 | | Internal - the surface-intent vocabulary (handlers emit declarative intents through a toolkit-neutral executor) and the D-Bus config watch leave the build; the COSMIC theme follow rides the file watcher |
 
 ## v0.4.0 (2026-11-09)

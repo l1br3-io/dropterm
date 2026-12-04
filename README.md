@@ -17,7 +17,7 @@ On Linux and an Apple-Silicon Mac, one command installs the latest release into 
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
 ```
 
-It resolves the release, verifies its signed checksums, and lays down the `usr/` tree; releases from v0.6.0 on ship `sha256sums.sig`, verified per [keys/README.md](keys/README.md). The tarballs, the checksums, and the inspect-before-running variant: the [download page](https://l1br3-io.github.io/dropterm/download/); the walkthrough that ends with the key bound: [Getting started](docs/docs/getting-started.md). To uninstall: the [FAQ](docs/docs/faq.md).
+It resolves the release, verifies its signed checksums, and lays down the `usr/` tree; releases from v0.5.0 on ship `sha256sums.sig`, verified per [keys/README.md](keys/README.md). The tarballs, the checksums, and the inspect-before-running variant: the [download page](https://l1br3-io.github.io/dropterm/download/); the walkthrough that ends with the key bound: [Getting started](docs/docs/getting-started.md). To uninstall: the [FAQ](docs/docs/faq.md).
 
 The binary loads two X11 libraries on every desktop, Wayland included (`libxcb.so.1`, `libxkbcommon-x11.so.0`): the installer installs any missing distro packages; a manual install leaves the check to you.
 
@@ -27,7 +27,7 @@ The [releases page](https://github.com/l1br3-io/dropterm/releases) ships the ins
 
 ### On macOS
 
-DropTerm installs on an Apple-Silicon Mac with the same one command. The releases carry a macOS build - `dropterm-<version>-aarch64-macos.tar.gz`, Apple-Silicon only - once the macOS port is complete; until then the command says so, and building from source is the path:
+DropTerm installs on an Apple-Silicon Mac with the same one command; the release carries the macOS build - `dropterm-<version>-aarch64-macos.tar.gz`, Apple-Silicon only:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
