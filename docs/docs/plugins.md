@@ -30,12 +30,51 @@ id a command binds under. A manifest `"name"` changes the display
 name only, never the id.
 
 The layout is the format. A loose `.lua` file dropped directly in
-`plugins/` is skipped with one log line - plugins are directories now.
+`plugins/` is skipped with one log line - plugins are directories.
 A non-slug directory (say `Uptime` or `my_plugin`) is skipped the same
 way. Deeper nesting is ignored. A directory with a script but no
-manifest still loads as scripts always did - it just
+manifest still loads as scripts always did - it
 advertises nothing, and the log names the manifest it could have
 declared.
+
+## A plugin's life
+
+From folder to running script:
+
+```mermaid
+---
+title: A plugin's life in DropTerm
+---
+flowchart TD
+    A(["You drop a directory into plugins/"]) --> B{"Directory name is a lowercase slug?<br/>letters, digits, hyphens, up to 64 characters"}
+    B -- "no: Uptime, my_plugin" --> Skip["Skipped with one log line.<br/>A loose .lua file and deeper nesting are skipped the same way"]
+    B -- "yes" --> C["The scan reads the script and,<br/>if present, plugin.json"]
+    C -- "no manifest" --> NoManifest["Loads anyway, as scripts always did:<br/>it advertises nothing, and the log names<br/>the manifest it could have declared"]
+    C -- "manifest present" --> D["The host advertises what it declares:<br/>commands, settings rows, panels, bands,<br/>profiles, permissions"]
+    D --> E{"How does the script load?"}
+    E -- "activation: on_startup" --> Startup["Loaded at startup"]
+    E -- "activation: on_startup_finished" --> Finished["Loaded once startup completes"]
+    E -- "no activation, and the script<br/>only registers commands" --> FirstUse["Loaded on the command's first use"]
+    E -- "registers a listener (dropterm.on)<br/>with no activation declared" --> Trap["Nothing ever loads it.<br/>Declare on_startup"]
+    Startup --> Loop["Dispatch: your handler runs<br/>under a one-second cap"]
+    Finished --> Loop
+    FirstUse --> Loop
+    Loop --> Edit{"You edit anything under plugins/?"}
+    Edit -- "yes" --> Reload["Hot reload: the interpreter rebuilds.<br/>A standing dialog and a progress chip clear;<br/>state and output lines stay"]
+    Reload --> Loop
+    Edit -- "no" --> Loop
+    Loop -.-> Trust["A plugin runs as you, unsandboxed,<br/>with the full Lua standard library -<br/>treat it like a shell rc file"]
+
+    classDef decide fill:#FFD700,stroke:#333,stroke-width:2px,color:#000000
+    classDef step fill:#87CEEB,stroke:#333,stroke-width:2px,color:#0b3a5d
+    classDef warn fill:#FFB6C1,stroke:#DC143C,stroke-width:2px,color:#000000
+    classDef good fill:#90EE90,stroke:#333,stroke-width:2px,color:#1b4332
+
+    class B,E,Edit decide
+    class C,D,Startup,Finished,FirstUse,Loop step
+    class Skip,Trap,Trust warn
+    class NoManifest,Reload good
+```
 
 ## What a plugin can do
 

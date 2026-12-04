@@ -165,6 +165,11 @@ const config = {
     // DD-3: .md stays CommonMark, .mdx is MDX, so no existing page is
     // parsed as JSX.
     format: "detect",
+    // Mermaid fences (development.md, architecture.md, the
+    // portability-plan record, autosuggestions.md) render as diagrams,
+    // not code blocks; the theme below must be loaded for this flag
+    // to matter.
+    mermaid: true,
     hooks: {
       // The top-level onBrokenMarkdownLinks is deprecated since 3.9.
       onBrokenMarkdownLinks,
@@ -237,6 +242,9 @@ const config = {
       },
     ],
   ],
+  // Renders the mermaid fences (see markdown.mermaid above). Same
+  // version line as core, so the bundled mermaid matches.
+  themes: ["@docusaurus/theme-mermaid"],
   themeConfig: {
     colorMode: {
       // Site-parity ruling 2: dark default with a light toggle. The
