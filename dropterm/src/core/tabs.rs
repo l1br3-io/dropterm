@@ -928,7 +928,7 @@ pub enum TabVerb {
 /// the drain it feeds. `A` is the seat's ask row; the gate keys on the
 /// tab each row names.
 #[derive(Debug)]
-pub struct TabTitleAsks<A: TabAsk = TabTitleAsk> {
+pub struct TabTitleAsks<A = TabTitleAsk> {
     /// Whether a provider is registered, per the last sync report.
     provider: bool,
     /// The rows the last ask sent, by tab: a row that differs from
