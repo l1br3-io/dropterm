@@ -18,6 +18,35 @@ fn hex_of(colors: &Colors, nc: NamedColor) -> Option<String> {
     colors[nc].map(|rgb| format!("#{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b))
 }
 
+/// The readable ink over a `#RRGGBB` ground: whichever of the strip
+/// pair's two constants contrasts more — the same flip
+/// `tab_bar::readable_on` makes at paint, in this file's `#RRGGBB`
+/// vocabulary. `None` when the scheme leaves the ground unset — the
+/// key stays absent and inherits the Kit's default, the rule every
+/// unsourced key follows.
+fn readable_ink(colors: &Colors, ground: NamedColor) -> Option<String> {
+    let hex = hex_of(colors, ground)?;
+    let (Ok(r), Ok(g), Ok(b)) = (
+        u8::from_str_radix(&hex[1..3], 16),
+        u8::from_str_radix(&hex[3..5], 16),
+        u8::from_str_radix(&hex[5..7], 16),
+    ) else {
+        return None;
+    };
+    let l = crate::tab_bar::relative_luminance(
+        f32::from(r) / 255.,
+        f32::from(g) / 255.,
+        f32::from(b) / 255.,
+    );
+    let light_ratio = 0.975 / (l + 0.05);
+    let dark_ratio = (l + 0.05) / 0.062;
+    Some(if light_ratio >= dark_ratio {
+        "#F5F5FF".to_owned()
+    } else {
+        "#1B1B22".to_owned()
+    })
+}
+
 /// The DropTerm scheme → gpui-component `ThemeConfig` JSON value.
 ///
 /// The mapping: terminal surfaces (`background`/`foreground`,
@@ -35,7 +64,16 @@ pub fn kit_theme_json(colors: &Colors, name: &str, dark: bool) -> Value {
         let dim = hex_of(colors, NamedColor::BrightBlack);
         let blue = hex_of(colors, NamedColor::Blue);
         let bright_blue = hex_of(colors, NamedColor::BrightBlue);
-        let on_accent = bg.clone();
+        // The accent grounds' ink: picked by each ground's own
+        // luminance, not the scheme background — a background near
+        // its accent wore near-invisible Kit accent text. The two
+        // constants are the strip pair's inks (`tab_bar::readable_on`
+        // at paint); status grounds keep the background as their
+        // text, as documented. An unset ground leaves its ink key
+        // absent, like every unsourced key.
+        let primary_ink = readable_ink(colors, NamedColor::Blue);
+        let accent_ink = readable_ink(colors, NamedColor::BrightBlue);
+        let on_status = bg.clone();
 
         let mut set = |map: &mut Map<String, Value>, key: &str, v: Option<String>| {
             if let Some(v) = v {
@@ -55,7 +93,7 @@ pub fn kit_theme_json(colors: &Colors, name: &str, dark: bool) -> Value {
             ("tab.background", bg.clone()),
             ("tab.foreground", fg.clone()),
             ("tab.active.background", bright_blue.clone()),
-            ("tab.active.foreground", on_accent.clone()),
+            ("tab.active.foreground", accent_ink.clone()),
             ("list.background", bg.clone()),
             ("list.hover.background", dim.clone()),
         ] {
@@ -85,9 +123,9 @@ pub fn kit_theme_json(colors: &Colors, name: &str, dark: bool) -> Value {
             ("primary.background", blue.clone()),
             ("primary.hover.background", bright_blue.clone()),
             ("primary.active.background", bright_blue.clone()),
-            ("primary.foreground", on_accent.clone()),
+            ("primary.foreground", primary_ink.clone()),
             ("accent.background", bright_blue.clone()),
-            ("accent.foreground", on_accent.clone()),
+            ("accent.foreground", accent_ink.clone()),
             ("link", bright_blue.clone()),
             ("link.hover", blue.clone()),
             ("link.active", blue.clone()),
@@ -115,7 +153,7 @@ pub fn kit_theme_json(colors: &Colors, name: &str, dark: bool) -> Value {
                 &format!("{base}.active.background"),
                 hex_of(colors, bright),
             );
-            set(&mut c, &format!("{base}.foreground"), on_accent.clone());
+            set(&mut c, &format!("{base}.foreground"), on_status.clone());
         }
     }
 
@@ -165,9 +203,15 @@ mod tests {
         let c = colors_of(&v);
         assert_eq!(c["background"], json!("#1A1B26"));
         assert_eq!(c["foreground"], json!("#C0C5CE"));
-        // primary rides the scheme's Blue, with Background for its text
+        // primary rides the scheme's Blue, its text picked by the
+        // Blue's own luminance (the readable-on flip)
         assert_eq!(c["primary.background"], json!("#7AA2F7"));
-        assert_eq!(c["primary.foreground"], json!("#1A1B26"));
+        assert_eq!(c["primary.foreground"], json!("#1B1B22"));
+        // BrightBlue is unset in this fixture: the accent-ground keys
+        // stay absent — the scheme cannot source them, and
+        // accent.background is absent with them.
+        assert!(c.get("accent.foreground").is_none());
+        assert!(c.get("tab.active.foreground").is_none());
         // the status colors ride their ANSI slots
         assert_eq!(c["danger.background"], json!("#F7768C"));
         assert_eq!(c["success.background"], json!("#9ECE6A"));
@@ -209,6 +253,38 @@ mod tests {
         assert_eq!(c["link"], json!("#0969DA"));
         assert_eq!(c["primary.background"], json!("#0969DA"));
         assert_eq!(c["background"], json!("#FFFFFF"));
+    }
+
+    /// The accent-ground text is picked by the ground's own luminance
+    /// (whichever ink contrasts more), not by the scheme's background
+    /// — a scheme whose background sits near its accent used to wear
+    /// near-invisible Kit accent text.
+    #[test]
+    fn accent_ground_text_is_picked_by_the_accent_luminance() {
+        // GitHub Dark's BrightBlue #2F81F7 (a mid blue): the dark ink
+        // (4.5:1) beats the light one (3.5:1).
+        let dark =
+            dropterm::core::theme_source::by_name(dropterm::core::theme_source::GITHUB_THEME_DARK)
+                .expect("registry entry");
+        let v = kit_theme_json(&dark, "github-dark", true);
+        let c = colors_of(&v);
+        assert_eq!(c["accent.foreground"], json!("#1B1B22"));
+        assert_eq!(c["tab.active.foreground"], json!("#1B1B22"));
+        // primary's own ground is Blue (#58A6FF): the dark ink there too.
+        assert_eq!(c["primary.foreground"], json!("#1B1B22"));
+        // GitHub Light's #0969DA (a darker blue): the light ink
+        // (4.8:1) beats the dark one (3.3:1).
+        let light =
+            dropterm::core::theme_source::by_name(dropterm::core::theme_source::GITHUB_THEME_LIGHT)
+                .expect("registry entry");
+        let v = kit_theme_json(&light, "github-light", false);
+        let c = colors_of(&v);
+        assert_eq!(c["accent.foreground"], json!("#F5F5FF"));
+        // The status grounds keep the scheme's own background as
+        // their text — their luminance story is their own, not the
+        // accent's.
+        assert_eq!(c["danger.foreground"], c["background"]);
+        assert_eq!(c["success.foreground"], c["background"]);
     }
 
     #[test]

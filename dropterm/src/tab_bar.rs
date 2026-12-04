@@ -131,6 +131,27 @@ pub(crate) fn strip_pair(
     (hsla(dimmed(bg.r), dimmed(bg.g), dimmed(bg.b)), foreground)
 }
 
+/// The readable ink over a resolved color: whichever of the strip
+/// pair's two constants (#F5F5FF, #1B1B22) contrasts more against
+/// this ground. Hosts paint text over mid-tone grounds here — the
+/// accent dialog button over the scheme's `BrightBlue` — where the
+/// strip's 0.5-luminance split mis-picks (GitHub's #58a6ff sits at
+/// 0.37 and wants the dark ink, 6.7:1, not the light one, 2.3:1), so
+/// the two WCAG ratios decide instead.
+pub(crate) fn readable_on(background: gpui::Hsla) -> gpui::Hsla {
+    let ground = background.to_rgb();
+    let l = relative_luminance(ground.r, ground.g, ground.b);
+    // Each ink's WCAG ratio against this ground (#F5F5FF ≈ 0.925
+    // luminance, #1B1B22 ≈ 0.012 — hence the 0.975 and 0.062 terms).
+    let light_ratio = 0.975 / (l + 0.05);
+    let dark_ratio = (l + 0.05) / 0.062;
+    if light_ratio >= dark_ratio {
+        hsla(0xF5, 0xF5, 0xFF)
+    } else {
+        hsla(0x1B, 0x1B, 0x22)
+    }
+}
+
 /// One rendered tab row: the pure presentation mapping of one tab
 /// record (the headless-testable half of the bar).
 #[derive(Debug, Clone)]

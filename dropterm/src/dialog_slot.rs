@@ -784,7 +784,14 @@ impl DialogSlot {
                     if let Some(background) = paint.background {
                         variant = variant.color(background);
                     }
-                    variant = variant.foreground(paint.color.unwrap_or(fg));
+                    // The cascade's ink, else the one that contrasts
+                    // against the resolved ground — the accent
+                    // button's text picked by the accent's own
+                    // luminance (`readable_on`), never the strip's.
+                    let foreground = paint.color.unwrap_or_else(|| {
+                        paint.background.map_or(fg, crate::tab_bar::readable_on)
+                    });
+                    variant = variant.foreground(foreground);
                     verb.custom(variant)
                 } else {
                     verb.secondary()
@@ -805,12 +812,13 @@ impl DialogSlot {
 
 /// The host's builtin style rules (style-engine SE2): today's looks
 /// as ordinary rules in the host's lowest layer — the
-/// `dialog-button.accent` class's background and color (the `accent`
-/// flag's successor), and the two core chips that carry a class
-/// (panel-bands decision 14): the failed command's and the
-/// missed-activity mark's `chip.attention`, and the scrolled chip's
-/// `chip.scrolled`. A plugin out-specifying or out-ordering one
-/// replaces it by ordinary cascade.
+/// `dialog-button.accent` class's background (its ink is picked by
+/// the ground's luminance at paint, the `readable_on` flip — the
+/// rule carries no ink declaration), and the two core chips that
+/// carry a class (panel-bands decision 14): the failed command's and
+/// the missed-activity mark's `chip.attention`, and the scrolled
+/// chip's `chip.scrolled`. A plugin out-specifying or out-ordering
+/// one replaces it by ordinary cascade.
 pub(crate) fn builtin_rules() -> Vec<dropterm::core::style_engine::Rule> {
     use dropterm::core::style_engine::{Rule, RuleOrigin, parse_declarations, parse_selector};
     let rule = |selector: &str, declarations: serde_json::Value| Rule {
@@ -821,7 +829,7 @@ pub(crate) fn builtin_rules() -> Vec<dropterm::core::style_engine::Rule> {
     vec![
         rule(
             "dialog-button.accent",
-            serde_json::json!({ "background": "accent", "color": "fg" }),
+            serde_json::json!({ "background": "accent" }),
         ),
         rule(
             "chip.attention",
@@ -895,6 +903,28 @@ mod tests {
                 "bright_black".to_owned()
             ))]),
             "the scrolled chip wears the dim word"
+        );
+    }
+
+    /// The accent rule grounds the primary button and nothing else:
+    /// its ink is picked by the ground's luminance at paint (the
+    /// `button_row` fallback), so accent-ground text stays readable
+    /// on every scheme without a second token word.
+    #[test]
+    fn the_builtin_accent_rule_grounds_the_button_only() {
+        use dropterm::core::slots::SlotColor;
+        use dropterm::core::style_engine::{Declaration, parse_selector};
+        let wanted = parse_selector("dialog-button.accent").expect("the selector parses");
+        let rule = builtin_rules()
+            .into_iter()
+            .find(|rule| rule.selector == wanted)
+            .expect("the accent rule ships");
+        assert_eq!(
+            rule.declarations,
+            vec![Declaration::Background(SlotColor::Token(
+                "accent".to_owned()
+            ))],
+            "the accent ground only — no ink declaration"
         );
     }
 

@@ -16,6 +16,21 @@ fn every_icon_glyph_paints_at_least_24_square() {
 }
 
 #[test]
+fn readable_on_picks_whichever_ink_contrasts_more() {
+    // A dark ground (GitHub Dark's #0d1117): the light ink.
+    assert_eq!(readable_on(hsla(0x0d, 0x11, 0x17)), hsla(0xF5, 0xF5, 0xFF));
+    // A light ground (Solarized Light's #fdf6e3): the dark ink.
+    assert_eq!(readable_on(hsla(0xfd, 0xf6, 0xe3)), hsla(0x1B, 0x1B, 0x22));
+    // A mid-tone blue (GitHub Dark's Blue #58a6ff): the dark ink —
+    // where a 0.5-luminance split would mis-pick the light one
+    // (2.3:1) when the dark ink gives 6.7:1.
+    assert_eq!(readable_on(hsla(0x58, 0xa6, 0xff)), hsla(0x1B, 0x1B, 0x22));
+    // A darker blue (GitHub Light's #0969da): the light ink — 4.8:1
+    // where the dark ink would give 3.3:1.
+    assert_eq!(readable_on(hsla(0x09, 0x69, 0xda)), hsla(0xF5, 0xF5, 0xFF));
+}
+
+#[test]
 fn strip_pair_darkens_the_pane_background_and_picks_readable_foreground() {
     use alacritty_terminal::vte::ansi::Rgb;
     // A dark pane background (Nord's #282A36-ish): the strip
