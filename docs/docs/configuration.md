@@ -15,7 +15,7 @@ All settings live in plain RON files under one directory, reloaded live: a chang
 └── completions.toml  optional: your own completions
 ```
 
-Linux follows `$XDG_CONFIG_HOME` (`~/.config` when unset); macOS uses `~/Library/Application Support/io.github.l1br3_io.dropterm/`; Windows uses `%APPDATA%\io.github.l1br3_io.dropterm\`. An absolute `$XDG_CONFIG_HOME` wins on every platform. Each `.ron` file is one map of keys, and none must exist: a missing file, or a key a file leaves out, uses its default. So `config.ron` can hold only the keys you care about:
+Linux follows `$XDG_CONFIG_HOME` (`~/.config` when unset); macOS uses `~/Library/Application Support/io.github.l1br3_io.dropterm/`; Windows uses `%APPDATA%\io.github.l1br3_io.dropterm\`. An absolute `$XDG_CONFIG_HOME` wins on every platform. Each `.ron` file is one map of keys, and none must exist: a missing file, or a key a file leaves out, uses its default. `config.ron` can hold only the keys you care about:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/config.ron
@@ -32,9 +32,9 @@ Nothing reads or imports the old layout (`~/.config/cosmic/<app id>/v1/`, one fi
 ## How edits apply
 
 - **Live.** Saving a file applies it at once, like a drawer change - the two are one path. Apply rides the store's file watcher; if the watcher cannot start (an inotify watch limit, say), writes persist and apply at the next start.
-- **A file that does not parse is ignored while DropTerm runs.** The last good values stay in effect until it parses again; a deleted file likewise changes nothing until the next start. A half-saved edit or typo resets nothing mid-session.
+- **A file that does not parse is ignored while DropTerm runs.** The last good values stay in effect until it parses again; a deleted file likewise changes nothing until the next start.
 - **A file that parses replaces its section whole.** Keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay.
-- **At startup, a file that does not parse is moved aside** to `<name>.bak` (`config.ron.bak`); its keys start from their defaults, the other files are unaffected. Correct the `.bak` and move it back.
+- **At startup, a file that does not parse is moved aside** to `<name>.bak` (`config.ron.bak`); its keys start from their defaults, the other files are unaffected.
 - **The drawer rewrites the whole file it saves.** It re-reads first, so hand-edited keys are kept, but every key is written out and comments are not preserved. If the file does not parse at that moment, it moves to `.bak` and the save starts from the running settings.
 - **Optional values are written `Some(...)`.** `shell`, `default_cwd`, `default_profile`, `output`, and `background_image` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse.
 - **The bands' arrangement is state, not config.** `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after a change; the rules above are the config files'.
@@ -129,17 +129,12 @@ Scheme names come from the built-in registry - the same names the drawer's picke
 
 ### Background image
 
-`background_image` (default unset) paints one image under the terminal grid, behind every default-background cell - a cell the app paints itself (a vim theme, `SGR 41`) keeps covering it. Unset, the panes show the flat scheme background and the other two keys do nothing.
-
-A leading `~` expands against your home directory (`~/Pictures/wall.jpg`; a bare `~` is the home itself). Nothing else expands - no `$VAR`, no `~user`. Any other path is used as given; a relative path resolves against the directory DropTerm was started from. The file keeps what you typed.
-
-`background_image_mode` (default `Cover`) sets the fill: `Cover` scales to fill and crops the overflow; `Contain` fits whole, centered, with the scheme background beside it; `Stretch` fills exactly, ignoring the image's proportions.
-
-`background_image_opacity` (default `100`) is how much of the image shows. It composes with `opacity`: the desktop shows through exactly `1 - opacity`, image or not; at `0` you are back to the flat paint.
-
-PNG, JPEG, GIF, and WebP decode under the same guard the inline images use: dimensions up to 8192 px a side and a 16.7-megapixel budget, so a 6K wallpaper exceeds it. An animated file paints its first frame.
-
-A dead or undecodable path logs one quiet `dropterm:` line and the panes stay on the flat scheme background - never an error surface. The cache keys by path, failures included: an edited file at the same path needs a restart to reload. The three keys apply live: a changed path, fit, or opacity lands on the running panes on the next tick.
+- `background_image` (default unset) paints one image under the terminal grid, behind every default-background cell - a cell the app paints itself (a vim theme, `SGR 41`) keeps covering it. Unset: the panes show the flat scheme background and the other two keys do nothing.
+- A leading `~` expands against your home directory (`~/Pictures/wall.jpg`; a bare `~` is the home itself). Nothing else expands - no `$VAR`, no `~user`. Any other path is used as given; a relative path resolves against the directory DropTerm was started from. The file keeps what you typed.
+- `background_image_mode` (default `Cover`) sets the fill: `Cover` scales to fill and crops the overflow; `Contain` fits whole, centered, with the scheme background beside it; `Stretch` fills exactly, ignoring the image's proportions.
+- `background_image_opacity` (default `100`) is how much of the image shows. It composes with `opacity`: the desktop shows through exactly `1 - opacity`, image or not; at `0` you are back to the flat paint.
+- PNG, JPEG, GIF, and WebP decode under the same guard the inline images use: dimensions up to 8192 px a side and a 16.7-megapixel budget, so a 6K wallpaper exceeds it. An animated file paints its first frame.
+- A dead or undecodable path logs one quiet `dropterm:` line and the panes stay on the flat scheme background - never an error surface. The cache keys by path, failures included: an edited file at the same path needs a restart to reload. The three keys apply live: a changed path, fit, or opacity lands on the running panes on the next tick.
 
 ## Bands
 
@@ -156,7 +151,11 @@ Band state lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.githu
 | `version` | the file's schema version, `1` today |
 | `bands` | one entry per band, keyed by the band's id |
 
-An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden`, and `height_px`. With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, 28 px tall (one chip row); the tab strip's band starts at 32 px. A drag never takes a band under 20 px or over half the column, and a remembered height under the floor reads the floor. Height is a minimum: a band grows past it, up to half the column, while its chips need more rows. A hand-moved edge stands over the declaration.
+An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden`, and `height_px`.
+
+- With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, 28 px tall (one chip row); the tab strip's band starts at 32 px.
+- A drag never takes a band under 20 px or over half the column; a remembered height under the floor reads the floor. Height is a minimum: a band grows past it, up to half the column, while its chips need more rows.
+- A hand-moved edge stands over the declaration.
 
 A missing file is the default state, with no log line. One that does not parse, or carries another version, logs one line and takes the defaults - nothing is quarantined, unlike `session.ron`. An entry for a band no manifest declares any more is kept: the band comes back as you left it.
 
@@ -172,7 +171,7 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
 
 A row is named by its plugin id and its command id joined by one slash (`case-helpers/upper`). Unset: every row whose `when` holds, plugins in directory order, each plugin's rows as declared. Set: exactly the listed rows, in the list's order. An empty list (`Some([])`) shows no plugin row - the menu is DropTerm's own.
 
-A row's `when` is judged at each menu open, so a listed row can be absent from one open to the next, at no cost. An address no plugin declares lays nothing and is named in one quiet `dropterm:` log line, at each plugins rescan or config reload. An entry listed more than once keeps its first place. A hand edit applies on the config echo's next view pass. No script writes the key: the list is the user's.
+A row's `when` is judged at each menu open - a listed row can be absent from one open to the next, at no cost. An address no plugin declares lays nothing and is named in one quiet `dropterm:` log line, at each plugins rescan or config reload. An entry listed more than once keeps its first place. A hand edit applies on the config echo's next view pass. No script writes the key: the list is the user's.
 
 ## Panel rail
 
@@ -186,7 +185,10 @@ A row's `when` is judged at each menu open, so a listed row can be absent from o
 
 A panel view is named by its view id (`tasks`); an output channel by its plugin id and name joined by one slash (`ops-helpers/build`). Unset: every view in registration order, then every channel in the order the scripts opened them. Set: exactly the listed sections that exist, in the list's order, the two kinds interleaved as listed - a channel may stand above a view. An empty list (`Some([])`) leaves the rail standing and shows no section.
 
-A section the list leaves out is hidden on the paint side: it keeps its seat and content, a hidden view is still asked on the rail's cadence, a hidden channel still takes its lines; list it again and it returns with what it kept. Two quiet `dropterm:` log lines explain the gaps between the list and what stands, each said once when its set changes: `rail sections configured but not standing: [...]` for a listed id nothing stands behind (a plugin not installed, or a lazy one not loaded yet), and `rail sections standing but not listed: [...]` for a section the list leaves out. An entry listed more than once keeps its first place, its later copies named in the first line. An id with exactly one slash is a channel's address only while that channel stands; otherwise it is a view id, so a view whose id carries a slash cannot be listed while a channel with that plugin and name stands.
+- A section the list leaves out is hidden on the paint side: it keeps its seat and content, a hidden view is still asked on the rail's cadence, a hidden channel still takes its lines; list it again and it returns with what it kept.
+- Two quiet `dropterm:` log lines explain the gaps between the list and what stands, each said once when its set changes: `rail sections configured but not standing: [...]` for a listed id nothing stands behind (a plugin not installed, or a lazy one not loaded yet), and `rail sections standing but not listed: [...]` for a section the list leaves out.
+- An entry listed more than once keeps its first place, its later copies named in the first line.
+- An id with exactly one slash is a channel's address only while that channel stands; otherwise it is a view id, so a view whose id carries a slash cannot be listed while a channel with that plugin and name stands.
 
 `panel_rail_enabled` stands above the list: with the rail off, the list changes nothing in the composition, though the two log lines are still said. Both keys are edited on the Side panel page of the [Settings](settings.md#side-panel-page), and the gate also flips from the palette's `Toggle the side panel` row; a press in either lands at once. A hand edit applies live, on the config echo's next view pass. No script writes either one.
 
@@ -394,7 +396,7 @@ One key loads and persists today but changes no behavior:
 
 ## The completions data file
 
-One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The embedded core tier is built into the binary (`git`, `cargo`, `docker`, `systemctl`, and `npm` among its commands); this file adds your own commands - a command you declare adds beside the built-ins, a command you re-declare replaces its built-in entry whole. A starting tier ships: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) - ninety-two commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT); copy it to the config directory and edit from there. The file reaches the screen only in [`rich` mode](rich-input.md#the-two-modes): the ghost and the completions menu need `input_mode` set to `Rich`; under `native`, the default, an entry suggests nothing.
+One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The embedded core tier is built into the binary (`git`, `cargo`, `docker`, `systemctl`, and `npm` among its commands); this file adds your own commands - a command you declare adds beside the built-ins, a re-declared command replaces its built-in entry whole. A starting tier ships: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) - ninety-two commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT); copy it to the config directory and edit from there. The file reaches the screen only in [`rich` mode](rich-input.md#the-two-modes): the ghost and the completions menu need `input_mode` set to `Rich`; under `native`, the default, an entry suggests nothing.
 
 ```toml
 # ~/.config/io.github.l1br3_io.dropterm/completions.toml
@@ -429,7 +431,7 @@ The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, 
 
 Rules the loader holds:
 
-- **No executable content - ever.** The schema rejects unknown keys, so a file carrying a `script` field (or any key the format does not define) fails whole: DropTerm logs at debug level and answers with the built-in table, never a half-loaded one. Data imports; scripts never arrive.
+- **No executable content - ever.** The schema rejects unknown keys, so a file carrying a `script` field (or any key the format does not define) fails whole: DropTerm logs at debug level and answers with the built-in table, never a half-loaded one.
 - The file is optional. No file, an unreadable file, or an invalid file is exactly the built-in behavior - the embedded floor and the installed tier, unchanged.
 - **The installed tier is one file, first found.** The loader walks the user data directory (`~/.local/share` on Linux) ahead of the system data directories, each under the app id, and reads the first `completions-extended.toml` it meets; a file at `~/.local/share/io.github.l1br3_io.dropterm/completions-extended.toml` stands in for the packaged one whole, and *Extended completions* switches that file off with it. That seat belongs to the package; an override belongs in `completions.toml`, which replaces the one command it re-declares and leaves every other alone.
 - Entries sort by name at load (the match policy - strict prefix, must extend, shortest wins, ties alphabetical - rides sorted lists); an unsorted file is fine.

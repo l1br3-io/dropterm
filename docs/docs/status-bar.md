@@ -5,7 +5,7 @@ redirect_from:
 
 # Status bar
 
-The status bar this page described is gone: the [chips band](bands.md) took its place, and each of its jobs lives on there or on a neighbouring page. Its segments are the core chips, eight views of one Lua plugin embedded in the binary, and a plugin can replace any of them with a view of its own ([the core chips](bands.md#the-core-chips)); what a chip can carry and what its click does is on [the bands page](bands.md), what each chip reads is [the status mirror a band view receives](bands.md#the-band-views-ctx), and what governs the band is under [configuration](configuration.md#bands). The recipes for reporting these facts from your own shell moved to [shell integration](shell-integration.md#by-your-own-rc-files).
+The status bar described here is gone: the [chips band](bands.md) took its place. Its segments are the core chips, eight views of one Lua plugin embedded in the binary; a plugin can replace any of them with a view of its own ([the core chips](bands.md#the-core-chips)). What a chip can carry and what its click does: [the bands page](bands.md). What each chip reads: [the status mirror a band view receives](bands.md#the-band-views-ctx). What governs the band: [configuration](configuration.md#bands). Recipes for reporting these from your own shell: [shell integration](shell-integration.md#by-your-own-rc-files).
 
 ## The segments
 
