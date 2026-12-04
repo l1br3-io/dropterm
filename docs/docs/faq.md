@@ -1,4 +1,8 @@
 ---
+title: FAQ
+sidebar_label: FAQ
+hide_title: true
+description: "The recurring questions, answered directly."
 redirect_from:
   - /faq/
 ---
@@ -82,4 +86,4 @@ The ghost clips to what fits - the longest prefix plus a two-cell ellipsis, exac
 ## Running two copies
 
 **Can I run two instances at once?**
-Not as the same identity: one running instance owns the surface; a second launch toggles it - the single-instance design. Development builds get their own `-dev` identity (separate config, bus name, launcher), so a dev copy and your installed DropTerm run side by side without seeing each other ([development](development.md#development-launcher)).
+Not as the same identity: one running instance owns the surface; a second launch toggles it - the single-instance design. Development builds get their own `-dev` identity (separate config, bus name, launcher), so a dev copy and your installed DropTerm run side by side without seeing each other ([development(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#development-launcher)).

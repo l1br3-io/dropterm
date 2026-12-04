@@ -1,4 +1,8 @@
 ---
+title: Bands and chips
+sidebar_label: Bands and chips
+hide_title: true
+description: "The chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, `dropterm.tab_chips`."
 redirect_from:
   - /bands/
 ---

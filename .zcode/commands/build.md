@@ -26,7 +26,7 @@ Decide the mode **before doing anything else** — it determines which procedure
 
 There is no whole-initiative mode; running modules one at a time is the workflow. Autonomous mode is not faster *per task* — same test-driven loop — it only removes human stepping *between* tasks.
 
-Chunks are the **only** source of tasks. If `SPEC.md` or the target module's `SPEC-<module-id>.md` / `tasks/<module-id>.md` don't exist, stop and point at `/spec` / `/planning` — never invent tasks from `ROADMAP.md`, the codebase, or anywhere else.
+Chunks are the **only** source of tasks. If `SPEC.md` or the target module's `SPEC-<module-id>.md` / `tasks/<module-id>.md` don't exist, stop and point at `/spec` / `/planning` — never invent tasks from the codebase or anywhere else.
 
 ## Tech-stack discovery → skill mapping
 

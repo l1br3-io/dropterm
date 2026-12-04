@@ -101,8 +101,6 @@ export function MarketingFooter() {
           <ul>
             <li><a href="https://github.com/l1br3-io/dropterm">GitHub</a></li>
             <li><a href="https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md">Contributing</a></li>
-            <li><a href="https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md">Roadmap</a></li>
-            <li><Link to="/docs/research/">Research &amp; decision log</Link></li>
           </ul>
         </div>
       </div>

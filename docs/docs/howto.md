@@ -1,4 +1,8 @@
 ---
+title: Common tasks
+sidebar_label: Common tasks
+hide_title: true
+description: "The task-shaped entry point: the exact key or verb for what you want to do, one hop from the detail."
 redirect_from:
   - /howto/
 ---
@@ -9,7 +13,7 @@ Task-shaped entry point for DropTerm, the cross-platform drop-down terminal: the
 
 ## First run
 
-- **Install and summon once** - Take the release tarball or build from source ([README: Installing](https://github.com/l1br3-io/dropterm#installing)). Bind `dropterm` to a COSMIC custom shortcut (`F12` is a safe pick) and press it - the walk, including why it must be a COSMIC shortcut: [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut). No shortcut configured: launch the binary from a terminal - one instance runs, every further launch toggles the overlay ([development](development.md#running-locally-without-a-shortcut)).
+- **Install and summon once** - Take the release tarball or build from source ([README: Installing](https://github.com/l1br3-io/dropterm#installing)). Bind `dropterm` to a COSMIC custom shortcut (`F12` is a safe pick) and press it - the walk, including why it must be a COSMIC shortcut: [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut). No shortcut configured: launch the binary from a terminal - one instance runs, every further launch toggles the overlay ([development(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#running-locally-without-a-shortcut)).
 - **On Windows, start at sign-in** - Confirm the setup wizard's **Start with Windows** page (asks once, switch on): it writes the login entry that runs `dropterm.exe --hidden`, so `` Ctrl+` `` summons after a reboot. The **Start with Windows** switch in Settings' Drop-down card edits it live ([keybindings](keybindings.md#the-summon-key)).
 
 ## Shape and placement
@@ -61,4 +65,4 @@ Task-shaped entry point for DropTerm, the cross-platform drop-down terminal: the
 
 - **Open or manage tabs from a script or keybind** - `dropterm new-tab` with `--cwd`/`--cmd`/`--profile`, the tab verbs (`close-tab`, `rename-tab`, `duplicate-tab`, `switch-profile-tab`, `select-tab`), and `--is-visible` for scripts that ask - all delivered to the one running instance (a second launch never starts a second app) ([CLI reference](cli.md)).
 - **Give show and hide their own keys** - bind `dropterm show` and `hide` to dedicated shortcuts instead of one toggle ([CLI reference](cli.md)).
-- **Run a development copy beside the installed one** - the `just dev*` recipes run a separate `-dev` identity: own config, own bus name, own launcher - the installed release never sees it ([development: launcher](development.md#development-launcher)).
+- **Run a development copy beside the installed one** - the `just dev*` recipes run a separate `-dev` identity: own config, own bus name, own launcher - the installed release never sees it ([development: launcher(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#development-launcher)).

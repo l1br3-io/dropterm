@@ -1,4 +1,8 @@
 ---
+title: Shell integration
+sidebar_label: Shell integration
+hide_title: true
+description: "DropTerm's own emitter scripts for bash, zsh, and fish, injected at spawn."
 redirect_from:
   - /shell-integration/
 ---

@@ -41,10 +41,8 @@ The site is the `docs/` directory built by Docusaurus under
 - [Script commands](https://l1br3-io.github.io/dropterm/docs/script-commands/): Plugins registering keybindable commands: `dropterm.command`, the dispatch, `dropterm.send_text`.
 - [Tab titles](https://l1br3-io.github.io/dropterm/docs/tab-titles/): Plugins deriving the tabs' names: `dropterm.tab_title`, the asks, the stale ladder.
 - [Styling](https://l1br3-io.github.io/dropterm/docs/styling/): The CSS-convention style engine: declarations, compound selectors, the specificity cascade, and the two sources.
-- [Status segments (retired)](https://l1br3-io.github.io/dropterm/docs/status-segments/): The segments the status bar carries.
 - [FAQ](https://l1br3-io.github.io/dropterm/docs/faq/): The recurring questions, answered directly.
 - [Release notes](https://l1br3-io.github.io/dropterm/docs/releases/): What each tagged release changed, curated and linked.
-- [Research & decision log](https://l1br3-io.github.io/dropterm/docs/research/): The records' map: every non-trivial feature's peer survey, graded recommendation, and rejected alternatives — the project's ADRs.
 - [Your own completions](https://l1br3-io.github.io/dropterm/docs/configuration/#the-completions-data-file): completions.toml, the file that teaches the suggestions a command's subcommands, flags, and argument values: where it lives, its shape, and how it merges with the built-in tiers
 - [Authoring a plugin with the kit](https://l1br3-io.github.io/dropterm/docs/plugins/#authoring-a-plugin-with-the-kit): the section pointing at the kit, the loop, and the offline verbs
 

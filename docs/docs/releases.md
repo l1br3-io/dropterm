@@ -1,11 +1,15 @@
 ---
+title: Release notes
+sidebar_label: Release notes
+hide_title: true
+description: "What each tagged release changed, curated and linked."
 redirect_from:
   - /releases/
 ---
 
 # Release notes
 
-What each tagged release changed, newest first - a curated, linkable summary. The GitHub release pages carry the exhaustive auto-generated lists; the [roadmap](https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md) carries what comes next. A section is added here at release time, by the release commit; nothing in between.
+What each tagged release changed, newest first - a curated, linkable summary. The GitHub release pages carry the exhaustive auto-generated lists. A section is added here at release time, by the release commit; nothing in between.
 
 ## Next (unreleased)
 
@@ -76,7 +80,7 @@ The autosuggestions release: fish-style ghost text computed entirely terminal-si
 - Desktop presence - hidden from the dock and window switcher by default, `show_in_dock` to restore it ([configuration](configuration.md#layer-focus-and-panels))
 - The docs layer - Common tasks, the FAQ, the complete sample config ([common tasks](howto.md), [FAQ](faq.md))
 - Fixes - toggle-show on an empty desktop lands focused with keybinds live, the block caret paints in the first shown frame, font zoom applies immediately, an empty title report clears the title
-- Build - `just deps`, the prerequisite gate that installs whatever a fresh machine lacks ([development](development.md))
+- Build - `just deps`, the prerequisite gate that installs whatever a fresh machine lacks ([development(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md))
 
 ## v0.2.0 (2026-10-17)
 
@@ -85,8 +89,8 @@ The status band release: a 28 px glance strip beside the grab bar showing the ac
 - The status band - segments, click-to-copy, selection, context menu, per-segment toggles ([status bar](status-bar.md))
 - The profiles manager - the drawer's Profiles tab: form, clone, delete, the default picker ([settings](settings.md#profiles-page), [profiles](configuration.md#profiles))
 - Bar border hairlines - `tab_bar_border`, `status_bar_border` ([where they went](status-bar.md#toggling-and-tailoring))
-- The docs site and its gates - this Jekyll tree, the config-key test, the link gate ([development](development.md))
-- Dev/installed split - the `-dev` launcher identity and its own config and state ([development](development.md#development-launcher))
+- The docs site and its gates - this Jekyll tree, the config-key test, the link gate ([development(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md))
+- Dev/installed split - the `-dev` launcher identity and its own config and state ([development(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#development-launcher))
 - The applet's packaging - metainfo and a local Flatpak build path
 - Fixes - profile commands wrap into their shell with an interactive tail (a finishing `ls` no longer flash-kills the tab), the window background follows the effective theme mode, every surface names its app so the shell never shows "unknown"
 

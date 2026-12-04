@@ -1,4 +1,8 @@
 ---
+title: Rich input
+sidebar_label: Rich input
+hide_title: true
+description: "The suggestions over your shell's own line behind `input_mode`."
 redirect_from:
   - /rich-input/
 ---
