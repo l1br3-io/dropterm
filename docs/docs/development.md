@@ -1,6 +1,6 @@
 # Development
 
-How to work on DropTerm itself: the dev launcher loop and running without a shortcut. The manual test checklist lives in [testing](testing.md), the module map in [architecture](architecture.md).
+How to work on DropTerm itself: the dev launcher loop, the agent-built feature loop, and running without a shortcut. The manual test checklist lives in [testing](testing.md), the module map in [architecture](architecture.md).
 
 The reasoning behind non-trivial design decisions - peer surveys, recommendations, rejected alternatives - lives in the research records; start from the [decision log](research/README.md).
 
@@ -62,6 +62,55 @@ Which recipe targets what, in one table:
 | `just ext-check` | The GNOME Shell extension's gate: Biome's lint and format check and the extension's `node --test` tests over `gnome-extension/`. Runs inside `just check`; it alone needs Node 22 or later on `PATH` |
 | `just check-windows` | Windows cross-check from Linux: compiles the whole workspace and every test target for `x86_64-pc-windows-gnu`. Not part of `just check`, so the Linux gate never needs the cross tools |
 | `just vendor` / `build-vendored` | Release machinery - the offline dependency snapshot and the offline build proof |
+
+## Making a feature
+
+The loop itself ships with the repo: the skills under `.agents/skills/`, the shared checklists under `.agents/references/`, the slash commands under `.opencode/commands/` (mirrored to `.zcode/commands/`), the review personas under `.opencode/agents/`. A fresh clone carries the whole procedure, and an agent working here reads [AGENTS.md](https://github.com/l1br3-io/dropterm/blob/main/AGENTS.md) before anything else - its intent → skill mapping is the one table of what loads when. This section is the loop that table serves; the table stays AGENTS.md's, and this page never copies it.
+
+The loop runs in six stages - sharpen, spec, plan, build, gate, review - and the first is not writing. An ask that arrives vague goes through `interview-me` - one question at a time until the intent underneath is recovered - because a spec drafted from a half-understood ask is a spec for the wrong feature; an idea still soft goes through `idea-refine` before it hardens.
+
+```mermaid
+flowchart TD
+    Ask(["Intent arrives"]) --> Sharp{"Vague, soft, or firm?"}
+    Sharp -->|"vague"| Interview["interview-me<br/>one question at a time"]
+    Sharp -->|"soft"| Refine["idea-refine"]
+    Sharp -->|"firm"| Spec
+    Interview --> Spec
+    Refine --> Spec
+    Spec["/spec<br/>SPEC.md + one SPEC-module.md"] --> Approve{"Owner approves?"}
+    Approve -->|"no"| Spec
+    Approve -->|"yes"| Plan["/plan<br/>ordered chunks<br/>tasks/module.md"]
+    Plan --> Build["/build one chunk<br/>TDD: the test first<br/>staying-inside-the-task"]
+    Build --> Left{"Chunks left?"}
+    Left -->|"yes"| Build
+    Left -->|"no"| Simplify["/code-simplify"]
+    Simplify --> Check{"just check"}
+    Check -->|"red"| Build
+    Check -->|"green"| Rows{"Runtime rows touched?"}
+    Rows -->|"yes"| Walk["Contributor walks and reports<br/>agent asks first, never runs or ticks<br/>maintainer re-walks and ticks"]
+    Rows -->|"no"| Review
+    Walk --> Review["/review, /ship<br/>code-reviewer, security-auditor, test-engineer"]
+    Review --> PR["PR<br/>confirmed issue, conventional commits<br/>one logical change"]
+    PR --> Merged(["Merged"])
+
+    classDef endpoint fill:#E6E6FA,stroke:#333,stroke-width:2px,color:darkblue
+    classDef stage fill:#90EE90,stroke:#333,stroke-width:2px,color:darkgreen
+    classDef decision fill:#FFD700,stroke:#333,stroke-width:2px,color:black
+
+    class Ask,Merged endpoint
+    class Interview,Refine,Spec,Plan,Build,Simplify,Walk,Review,PR stage
+    class Sharp,Approve,Left,Check,Rows decision
+```
+
+`/spec` turns the confirmed intent into the planning set ([spec-driven-development](../../.agents/skills/spec-driven-development/SKILL.md)): the capability map in `SPEC.md`, one `SPEC-<module-id>.md` per module, and the rule that nothing is implemented whose spec the owner has not approved. `/plan` ([planning-and-task-breakdown](../../.agents/skills/planning-and-task-breakdown/SKILL.md)) breaks an approved spec into ordered chunks under `tasks/<module-id>.md`, one file of scoped work per module. The set is local working state - gitignored, regrown per checkout - so a PR carries its own context and a reviewer never asks for it.
+
+`/build` executes one chunk at a time ([incremental-implementation](../../.agents/skills/incremental-implementation/SKILL.md)), and `/test` runs the same loop for a lone fix ([test-driven-development](../../.agents/skills/test-driven-development/SKILL.md)): thin, verifiable slices, the test written before the code it proves. `staying-inside-the-task` is the fence around each slice: a chunk is done by what its text asks, and by that alone - no drive-by fixes, no scope the chunk never named. The mapping rides along (Rust through `rust-best-practices`, untrusted input through `security-and-hardening`, a suspected regression through `performance-optimization`); `/code-simplify` clears what the slices left behind, and the standing checklist in [definition-of-done.md](../../.agents/references/definition-of-done.md) is the bar a change clears before it counts as done.
+
+The automated gate is `just check` - fmt, clippy and the tests, each also once with the `dev-identity` feature, then the docs link check and the extension gate - silent on green, loud on red. What it cannot reach are the runtime rows: walks, the live-session checks a headless run cannot give. The agent asks before it builds one and never runs or ticks one; the contributor walks the rows their change touches and reports the outcome in the PR; the maintainer re-walks and ticks before merge - a self-certified row does not merge. [testing](testing.md) is the contract all of it answers to.
+
+`/review` puts a fresh reviewer on the diff; `/ship` fans it out to the personas - `code-reviewer`, `security-auditor`, `test-engineer` - one role each, which never invoke each other. Then the PR meets [CONTRIBUTING](https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md)'s bar: a maintainer-confirmed issue for a feature, conventional commits, one logical change per PR, `just check` green, and the runtime rows it touched reported for the maintainer's re-walk.
+
+The roles differ by one line: a contributor runs this same loop from a confirmed issue, the same committed toolkit in their clone, while the releases stay the maintainers' to cut. The constant underneath is CONTRIBUTING's AI policy: a human owns every line - what it does, why it is there, what its test covers - whatever wrote it.
 
 ## Running locally without a shortcut
 

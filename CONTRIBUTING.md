@@ -59,7 +59,7 @@ The [Development](docs/docs/development.md) page is the full guide; the short ve
 
 ## AI policy
 
-AI-assisted contributions are welcome, with the same bar as any change: a human in the loop who genuinely understands the work. Adapted from [Zed's AI policy](https://github.com/zed-industries/zed/blob/main/CONTRIBUTING.md#ai-policy), which adapts ripgrep's:
+AI-assisted contributions are welcome, with the same bar as any change: a human in the loop who genuinely understands the work. The loop the maintainers themselves run - interview, spec, plan, build, gates, review - is written up in [Development](docs/docs/development.md#making-a-feature). Adapted from [Zed's AI policy](https://github.com/zed-industries/zed/blob/main/CONTRIBUTING.md#ai-policy), which adapts ripgrep's:
 
 - LLMs may help write code, but you submitted the PR, so you own it - every line, why it is there, and what the tests cover. "The model wrote it" is not an answer to a review question.
 - No fully autonomous agents. PRs that look like unattended agent output - nobody able to explain the change, bulk-generated commit trails, multi-feature dumps - may be closed without notice.
