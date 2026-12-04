@@ -244,7 +244,7 @@ end)
 
 A tab the answer leaves out, or whose entry is `nil` or empty, is the app's own tab as it stands, its `dropterm.tab_chips` decoration included. An entry with no `rows`, or an empty `rows`, is the app's own tab with `class` and `wrap` applied.
 
-The rows are what a panel view's are ([panel views](plugins.md#panel-views)): a text row (`text` or `spans`, exactly one, with `class` and `style`), or a chip (`chip`, an id that is non-empty and unique inside the tab; `text` or `spans`; `badge`, `tip`, `class`, `copy`, `action`). A `field` row is refused: no text input goes inside a tab.
+The rows are what a panel view's are ([panel views](plugins.md#panel-views)): a text row (`text`, or `spans` for styled text; when both stand the spans are the ones laid; with `class` and `style`), or a chip (`chip`, an id that is non-empty and unique inside the tab; exactly one of `text` and `spans`; `badge`, `tip`, `class`, `copy`, `action`). A `field` row is refused: no text input goes inside a tab.
 
 ```lua
 -- A tab's rows: two chips and the tab's name; a long name wraps
@@ -289,7 +289,7 @@ Three facts belong to a filled tab:
 
 - **The name on hover.** A filled tab may carry no title text, so its hover tip is the tab's `name`.
 - **The rename.** The source receives `name`, so a rename is the plugin's to show; the promise that a manual rename always wins has this one caveat ([the rename](tab-titles.md#the-rename-still-wins)). While the rename box is open the app swaps it into the row in place of the content, and hands the row back after.
-- **The width and the wrap.** The row stays 128 to 200 px by what it holds, never a plugin's width: text rows are the part that gives, a chip keeps its width, and what does not fit at the cap is clipped. `wrap = true` lays the text onto the lines the row has room for, the last ending in `...`. Two lines need the strip dragged to about 52 px or taller; its default is 32 px, and until then a wrapping tab shows one line.
+- **The width and the wrap.** The row stays 128 to 200 px by what it holds, never a plugin's width: text rows are the part that gives, a chip keeps its width, and what does not fit at the cap is clipped. `wrap = true` lays the text onto the lines the row has room for, the last ending in `...`; a text row of several styled spans wraps span by span. Two lines need the strip dragged to about 52 px or taller; its default is 32 px, and until then a wrapping tab shows one line.
 
 Styling: `tab.<class>` may set `color` and `weight` as for any tab, and `background` besides. The fill shows on an inactive tab, and the active tab keeps its highlight ([the addressable tree](styling.md#the-addressable-tree)). Inside the content, a text row's `class` and `style` and a chip's `class` resolve as a view's do, and a span that sets no color or weight of its own paints in the tab's own, dimmed on an inactive tab as its siblings' titles are.
 

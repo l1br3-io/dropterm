@@ -14,9 +14,10 @@ tab reports.
 
 **What you should see:**
 
-1. Open a tab on a remote shell (`ssh web-prod`). Its tab takes the
-   manifest's color and shows two buttons ahead of its name: `⧉` and
-   `⇄`.
+1. Open a tab on a remote shell (`ssh web-prod`). Its tab shows two
+   buttons ahead of its name, `⧉` and `⇄`, its text in the manifest's
+   color; open or switch to another tab, and the remote tab takes the
+   manifest's fill.
 2. Click the `⇄` button. The host is on the clipboard, and the button
    flashes `✓`. Nothing is sent to the script.
 3. Click the `⧉` button. A copy of the tab opens: the script heard
