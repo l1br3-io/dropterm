@@ -1,8 +1,3 @@
----
-redirect_from:
-  - /development/
----
-
 # Development
 
 How to work on DropTerm itself: the dev launcher loop and running without a shortcut. The manual test checklist lives in [testing](testing.md), the module map in [architecture](architecture.md).

@@ -1,4 +1,8 @@
 ---
+title: Configuration
+sidebar_label: Configuration
+hide_title: true
+description: "All 60 config keys, profiles, and direct editing."
 redirect_from:
   - /configuration/
 ---
@@ -31,13 +35,15 @@ Nothing reads or imports the old layout (`~/.config/cosmic/<app id>/v1/`, one fi
 
 ## How edits apply
 
-- **Live.** Saving a file applies it at once, like a drawer change - the two are one path. Apply rides the store's file watcher; if the watcher cannot start (an inotify watch limit, say), writes persist and apply at the next start.
-- **A file that does not parse is ignored while DropTerm runs.** The last good values stay in effect until it parses again; a deleted file likewise changes nothing until the next start.
-- **A file that parses replaces its section whole.** Keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay.
-- **At startup, a file that does not parse is moved aside** to `<name>.bak` (`config.ron.bak`); its keys start from their defaults, the other files are unaffected.
-- **The drawer rewrites the whole file it saves.** It re-reads first, so hand-edited keys are kept, but every key is written out and comments are not preserved. If the file does not parse at that moment, it moves to `.bak` and the save starts from the running settings.
-- **Optional values are written `Some(...)`.** `shell`, `default_cwd`, `default_profile`, `output`, and `background_image` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse.
-- **The bands' arrangement is state, not config.** `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after a change; the rules above are the config files'.
+| Rule | What happens |
+|---|---|
+| **Live** | saving a file applies it at once, like a drawer change - the two are one path. Apply rides the store's file watcher; if the watcher cannot start (an inotify watch limit, say), writes persist and apply at the next start. |
+| **A file that does not parse is ignored while DropTerm runs** | the last good values stay in effect until it parses again; a deleted file likewise changes nothing until the next start. |
+| **A file that parses replaces its section whole** | keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay. |
+| **At startup, a file that does not parse is moved aside** | to `<name>.bak` (`config.ron.bak`); its keys start from their defaults, the other files are unaffected. |
+| **The drawer rewrites the whole file it saves** | it re-reads first, so hand-edited keys are kept, but every key is written out and comments are not preserved. If the file does not parse at that moment, it moves to `.bak` and the save starts from the running settings. |
+| **Optional values are written `Some(...)`** | `shell`, `default_cwd`, `default_profile`, `output`, and `background_image` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse. |
+| **The bands' arrangement is state, not config** | `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after a change; the rules above are the config files'. |
 
 ## The default config directory
 
@@ -98,7 +104,20 @@ A fresh install has no files here - each appears on its first save. These are th
 | `onboarding_start_at_login_settled` | `false` |
 | `shell_integration` | `true` |
 
-The remaining keys default to unset or empty. In `config.ron`: `shell` (unset falls back to `$SHELL`, then `/bin/sh`; on Windows to the first of `pwsh.exe` and `powershell.exe` on `PATH`, then the literal `powershell.exe`), `args`, `default_cwd`, `autosuggestions_aliases` (empty - no alias re-targets anything), `output` (reserved - nothing reads it yet), `panel_rail_sections` (unset - every standing section shows, in the rail's own order), `left_rail_sections` (unset - every standing left-rail view shows, in registration order), and `context_menu_rows` (unset - every plugin's menu rows show, as declared). In `profiles.ron`: `profiles` and `default_profile`. In `keybinds.ron`: `custom_key_binds`.
+The remaining keys default to unset or empty:
+
+| Key | Default |
+|---|---|
+| `shell` | unset - falls back to `$SHELL`, then `/bin/sh`; on Windows to the first of `pwsh.exe` and `powershell.exe` on `PATH`, then the literal `powershell.exe` |
+| `args` | empty |
+| `default_cwd` | unset |
+| `autosuggestions_aliases` | empty - no alias re-targets anything |
+| `output` | reserved - nothing reads it yet |
+| `panel_rail_sections` | unset - every standing section shows, in the rail's own order |
+| `left_rail_sections` | unset - every standing left-rail view shows, in registration order |
+| `context_menu_rows` | unset - every plugin's menu rows show, as declared |
+| `profiles`, `default_profile` | in `profiles.ron` |
+| `custom_key_binds` | in `keybinds.ron` |
 
 ## Geometry
 
@@ -129,12 +148,14 @@ Scheme names come from the built-in registry - the same names the drawer's picke
 
 ### Background image
 
-- `background_image` (default unset) paints one image under the terminal grid, behind every default-background cell - a cell the app paints itself (a vim theme, `SGR 41`) keeps covering it. Unset: the panes show the flat scheme background and the other two keys do nothing.
-- A leading `~` expands against your home directory (`~/Pictures/wall.jpg`; a bare `~` is the home itself). Nothing else expands - no `$VAR`, no `~user`. Any other path is used as given; a relative path resolves against the directory DropTerm was started from. The file keeps what you typed.
-- `background_image_mode` (default `Cover`) sets the fill: `Cover` scales to fill and crops the overflow; `Contain` fits whole, centered, with the scheme background beside it; `Stretch` fills exactly, ignoring the image's proportions.
-- `background_image_opacity` (default `100`) is how much of the image shows. It composes with `opacity`: the desktop shows through exactly `1 - opacity`, image or not; at `0` you are back to the flat paint.
-- PNG, JPEG, GIF, and WebP decode under the same guard the inline images use: dimensions up to 8192 px a side and a 16.7-megapixel budget, so a 6K wallpaper exceeds it. An animated file paints its first frame.
-- A dead or undecodable path logs one quiet `dropterm:` line and the panes stay on the flat scheme background - never an error surface. The cache keys by path, failures included: an edited file at the same path needs a restart to reload. The three keys apply live: a changed path, fit, or opacity lands on the running panes on the next tick.
+| Rule | What happens |
+|---|---|
+| `background_image` (default unset) | paints one image under the terminal grid, behind every default-background cell - a cell the app paints itself (a vim theme, `SGR 41`) keeps covering it. Unset: the panes show the flat scheme background and the other two keys do nothing. |
+| A leading `~` | expands against your home directory (`~/Pictures/wall.jpg`; a bare `~` is the home itself). Nothing else expands - no `$VAR`, no `~user`. Any other path is used as given; a relative path resolves against the directory DropTerm was started from. The file keeps what you typed. |
+| `background_image_mode` (default `Cover`) | sets the fill: `Cover` scales to fill and crops the overflow; `Contain` fits whole, centered, with the scheme background beside it; `Stretch` fills exactly, ignoring the image's proportions. |
+| `background_image_opacity` (default `100`) | is how much of the image shows. It composes with `opacity`: the desktop shows through exactly `1 - opacity`, image or not; at `0` you are back to the flat paint. |
+| The decode guard | PNG, JPEG, GIF, and WebP decode under the same guard the inline images use: dimensions up to 8192 px a side and a 16.7-megapixel budget, so a 6K wallpaper exceeds it. An animated file paints its first frame. |
+| A dead or undecodable path | logs one quiet `dropterm:` line and the panes stay on the flat scheme background - never an error surface. The cache keys by path, failures included: an edited file at the same path needs a restart to reload. The three keys apply live: a changed path, fit, or opacity lands on the running panes on the next tick. |
 
 ## Bands
 
@@ -153,11 +174,14 @@ Band state lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.githu
 
 An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden`, and `height_px`.
 
-- With no entry a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, 28 px tall (one chip row); the tab strip's band starts at 32 px.
-- A drag never takes a band under 20 px or over half the column; a remembered height under the floor reads the floor. Height is a minimum: a band grows past it, up to half the column, while its chips need more rows.
-- A hand-moved edge stands over the declaration.
-
-A missing file is the default state, with no log line. One that does not parse, or carries another version, logs one line and takes the defaults - nothing is quarantined, unlike `session.ron`. An entry for a band no manifest declares any more is kept: the band comes back as you left it.
+| `panels.ron` entry | |
+|---|---|
+| with no entry | a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, 28 px tall (one chip row); the tab strip's band starts at 32 px |
+| drag floors and ceilings | a drag never takes a band under 20 px or over half the column; a remembered height under the floor reads the floor. Height is a minimum: a band grows past it, up to half the column, while its chips need more rows. |
+| a hand-moved edge | stands over the declaration |
+| a missing file | the default state, with no log line |
+| a file that does not parse, or carries another version | logs one line and takes the defaults - nothing is quarantined, unlike `session.ron` |
+| an entry for a band no manifest declares any more | kept: the band comes back as you left it |
 
 ## Context menu
 
@@ -169,9 +193,17 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
     context_menu_rows: Some(["case-helpers/upper", "ops/search"]),
 ```
 
-A row is named by its plugin id and its command id joined by one slash (`case-helpers/upper`). Unset: every row whose `when` holds, plugins in directory order, each plugin's rows as declared. Set: exactly the listed rows, in the list's order. An empty list (`Some([])`) shows no plugin row - the menu is DropTerm's own.
-
-A row's `when` is judged at each menu open - a listed row can be absent from one open to the next, at no cost. An address no plugin declares lays nothing and is named in one quiet `dropterm:` log line, at each plugins rescan or config reload. An entry listed more than once keeps its first place. A hand edit applies on the config echo's next view pass. No script writes the key: the list is the user's.
+| `context_menu_rows` | |
+|---|---|
+| a row's name | its plugin id and its command id joined by one slash (`case-helpers/upper`) |
+| unset | every row whose `when` holds, plugins in directory order, each plugin's rows as declared |
+| set | exactly the listed rows, in the list's order |
+| `Some([])` | no plugin row: the menu is DropTerm's own |
+| `when` | judged at each menu open - a listed row can be absent from one open to the next, at no cost |
+| an address no plugin declares | lays nothing and is named in one quiet `dropterm:` log line, at each plugins rescan or config reload |
+| an entry listed more than once | keeps its first place |
+| a hand edit | applies on the config echo's next view pass |
+| who writes it | no script: the list is the user's |
 
 ## Panel rail
 
@@ -183,14 +215,21 @@ A row's `when` is judged at each menu open - a listed row can be absent from one
     panel_rail_sections: Some(["ops-helpers/build", "tasks", "ops-helpers/test"]),
 ```
 
-A panel view is named by its view id (`tasks`); an output channel by its plugin id and name joined by one slash (`ops-helpers/build`). Unset: every view in registration order, then every channel in the order the scripts opened them. Set: exactly the listed sections that exist, in the list's order, the two kinds interleaved as listed - a channel may stand above a view. An empty list (`Some([])`) leaves the rail standing and shows no section.
-
-- A section the list leaves out is hidden on the paint side: it keeps its seat and content, a hidden view is still asked on the rail's cadence, a hidden channel still takes its lines; list it again and it returns with what it kept.
-- Two quiet `dropterm:` log lines explain the gaps between the list and what stands, each said once when its set changes: `rail sections configured but not standing: [...]` for a listed id nothing stands behind (a plugin not installed, or a lazy one not loaded yet), and `rail sections standing but not listed: [...]` for a section the list leaves out.
-- An entry listed more than once keeps its first place, its later copies named in the first line.
-- An id with exactly one slash is a channel's address only while that channel stands; otherwise it is a view id, so a view whose id carries a slash cannot be listed while a channel with that plugin and name stands.
-
-`panel_rail_enabled` stands above the list: with the rail off, the list changes nothing in the composition, though the two log lines are still said. Both keys are edited on the Side panel page of the [Settings](settings.md#side-panel-page), and the gate also flips from the palette's `Toggle the side panel` row; a press in either lands at once. A hand edit applies live, on the config echo's next view pass. No script writes either one.
+| `panel_rail_sections` | |
+|---|---|
+| a panel view's name | its view id (`tasks`) |
+| an output channel's name | its plugin id and name joined by one slash (`ops-helpers/build`) |
+| unset | every view in registration order, then every channel in the order the scripts opened them |
+| set | exactly the listed sections that exist, in the list's order, the two kinds interleaved as listed - a channel may stand above a view |
+| `Some([])` | the rail stands and shows no section |
+| a section the list leaves out | hidden on the paint side: it keeps its seat and content, a hidden view is still asked on the rail's cadence, a hidden channel still takes its lines; list it again and it returns with what it kept |
+| the gaps between the list and what stands | two quiet `dropterm:` log lines, each said once when its set changes: `rail sections configured but not standing: [...]` for a listed id nothing stands behind (a plugin not installed, or a lazy one not loaded yet), and `rail sections standing but not listed: [...]` for a section the list leaves out |
+| an entry listed more than once | keeps its first place, its later copies named in the first line |
+| an id with exactly one slash | a channel's address only while that channel stands; otherwise it is a view id, so a view whose id carries a slash cannot be listed while a channel with that plugin and name stands |
+| the gate | `panel_rail_enabled` stands above the list: with the rail off, the list changes nothing in the composition, though the two log lines are still said |
+| where they are edited | the Side panel page of the [Settings](settings.md#side-panel-page); the gate also flips from the palette's `Toggle the side panel` row; a press in either lands at once |
+| a hand edit | applies live, on the config echo's next view pass |
+| who writes it | no script: they are the user's |
 
 ### The left rail
 
@@ -201,7 +240,18 @@ A panel view is named by its view id (`tasks`); an output channel by its plugin 
     left_rail_sections: Some(["notes"]),
 ```
 
-The author's `container` word (`right-rail` or `left-rail`) decides which rail a view seats on; the user decides whether each rail stands, and does not move a view between them. An output channel stands on the right rail alone, so every entry in the left list is a view id. Unset: the left rail shows its views in registration order. Set: exactly the listed views that exist, in list order; an empty list (`Some([])`) leaves the rail standing and shows no section. A view the list leaves out is hidden on the paint side and keeps its seat and content. The same two quiet `dropterm:` lines explain the left list's gaps, each said once when its set changes: `left rail sections configured but not standing: [...]` and `left rail sections standing but not listed: [...]`. `left_rail_enabled` stands above its list, as on the right. Both keys are edited on the Side panel page of the [Settings](settings.md#side-panel-page), and the gate also flips from the palette's `Toggle the left side panel` row. No script writes either one.
+| `left_rail_sections` | |
+|---|---|
+| which rail a view seats on | the author's `container` word (`right-rail` or `left-rail`); the user decides whether each rail stands, and does not move a view between them |
+| entries | view ids only - an output channel stands on the right rail alone |
+| unset | the left rail shows its views in registration order |
+| set | exactly the listed views that exist, in list order |
+| `Some([])` | the rail stands and shows no section |
+| a view the list leaves out | hidden on the paint side, its seat and content kept |
+| the gaps between the list and what stands | the same two quiet `dropterm:` lines, each said once when its set changes: `left rail sections configured but not standing: [...]` and `left rail sections standing but not listed: [...]` |
+| the gate | `left_rail_enabled` stands above its list, as on the right |
+| where they are edited | the Side panel page of the [Settings](settings.md#side-panel-page); the gate also flips from the palette's `Toggle the left side panel` row |
+| who writes it | no script: they are the user's |
 
 ## Close confirmation
 
@@ -334,7 +384,7 @@ Every unset field inherits the global value of the same name - fields resolve pe
 | Field | Default | What it does | Takes effect |
 |---|---|---|---|
 | `name` | required | The profile's id - matched exactly, case-sensitively. | - |
-| `command` | required | The run line, split on whitespace like `args`. | next spawn |
+| `command` | required | The run line, split on whitespace like `args`. A profile whose `command` is blank (a hand-edited file) degrades to a plain shell and carries none of the profile's identity. | next spawn |
 | `cwd` | unset | Working directory; existence-checked at the spawn, never rewritten. | next spawn |
 | `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | on the config echo |
 | `font_size` | unset | Font size in points for this profile's tabs. | on the config echo |
@@ -355,17 +405,13 @@ Every unset field inherits the global value of the same name - fields resolve pe
 | `autosuggestions_history_context` | unset | History keeping its directory context. | on the config echo |
 | `autosuggestions_delay_ms` | unset | The suggest idle delay in milliseconds, any whole number up to 65535. | on the config echo |
 | `images_enabled` | unset | Inline images. | on the config echo |
-| `env` | unset | Extra environment variables, merged over the inherited environment at spawn. | next spawn |
+| `env` | unset | Extra environment variables, merged over the inherited environment at spawn. Values are verbatim strings - no expansion or interpolation, ever; keys must be non-empty and free of `=`. | next spawn |
 | `plugins` | unset | The ids of the plugins whose per-tab output (chips and titles, terminal events, script commands, context-menu rows) reaches this profile's tabs; unset runs every plugin. | next dispatch |
 | `shell_integration` | unset | Whether the profile's shells get the integration injected. | next spawn |
 | `bell_notification_enabled` | unset | Whether a bell in this profile's tabs posts a notification while the terminal is hidden. | at the next bell |
 | `close_confirmation_enabled` | unset | Whether closing one of this profile's tabs asks first while it runs a process. | at the next close |
-
-A profile deleted while its tabs run degrades them to the global picks field by field - never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch.
-
-`env` values are verbatim strings - no expansion or interpolation, ever; keys must be non-empty and free of `=`. A profile whose `command` is blank (a hand-edited file) degrades to a plain shell and carries none of the profile's identity.
-
-`default_profile` (default unset) sits beside the list in `profiles.ron` and names the profile plain new tabs launch: `Ctrl+Shift+T`, the tab bar `+`, the context menu's plain New Tab, a bare remote `new-tab`, and the fresh-startup tab all run it. A name the list no longer carries quietly falls back to the plain shell. Profiles are also launched six other ways - `new-tab --profile NAME`, the context menus' profile submenus and Switch Profile folders, and the tab bar `+`'s right-click dropdown. A Switch Profile pick respawns *that* tab in place under the chosen profile: the running command and scrollback are lost; the slot, the activation, and a pinned rename stay.
+| resolution | - | A profile deleted while its tabs run degrades them to the global picks field by field - never rewritten, never an error. The window background follows the active tab's resolution, so the fallback background moves with a tab switch. | - |
+| `default_profile` | unset | Sits beside the list in `profiles.ron` and names the profile plain new tabs launch: `Ctrl+Shift+T`, the tab bar `+`, the context menu's plain New Tab, a bare remote `new-tab`, and the fresh-startup tab all run it. A name the list no longer carries quietly falls back to the plain shell. Profiles are also launched six other ways - `new-tab --profile NAME`, the context menus' profile submenus and Switch Profile folders, and the tab bar `+`'s right-click dropdown. A Switch Profile pick respawns *that* tab in place under the chosen profile: the running command and scrollback are lost; the slot, the activation, and a pinned rename stay. | next spawn |
 
 ## Keybindings
 
@@ -381,12 +427,19 @@ Keybindings are customized in Settings' Keybindings page or by hand in `keybinds
 )
 ```
 
-A binding spells modifier names (`Ctrl`, `Shift`, `Alt`, `Super`) plus a key name - single letters case-insensitive, named keys spelled out (`Tab`, `PageUp`, `F1`, `Space`). Rules:
+A binding spells modifier names plus a key name:
 
-- A custom binding replaces *all* of that action's default chords; removing the entry reverts to the defaults.
-- A chord two actions claim resolves to the later id in the file.
-- Entries with unknown ids or an empty key are skipped with a warning - never fatal.
-- The map is watched live: the very next key press after a write uses the new bindings.
+| A binding's parts | |
+|---|---|
+| modifiers | `Ctrl`, `Shift`, `Alt`, `Super` |
+| keys | single letters case-insensitive; named keys spelled out (`Tab`, `PageUp`, `F1`, `Space`) |
+
+| Rule | |
+|---|---|
+| replacement | a custom binding replaces *all* of that action's default chords; removing the entry reverts to the defaults |
+| a chord two actions claim | resolves to the later id in the file |
+| unknown ids, empty keys | skipped with a warning - never fatal |
+| live | the map is watched: the very next key press after a write uses the new bindings |
 
 ## Parked and reserved keys
 
@@ -427,12 +480,32 @@ name = "--repo"
 description = "Select another repository"
 ```
 
-The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, taking the same keys and its own `subcommands`, `flags`, and positional `args` - `docker compose` and everything under it are described as `docker` is. A command or subcommand also takes `aliases` (its other names, `co` for `checkout`), `hidden` (suggested only when typed exactly), `priority` (a 0-100 ordering hint), and `filter_strategy` (`"prefix"`, the default, or `"fuzzy"`). A flag entry takes `aliases` for its other forms - short forms included, so the table knows a typed `-d` is `--detach` - plus `persistent` (the flag rides into every subcommand), `exclusive_on` (flags that hide it once typed), `hidden`, `priority`, and the `args` it consumes. An `args` entry takes `optional`, `variadic` (consumes every following token), `command` (the argument is itself a command word - the `sudo` shape), `template` (`"filepaths"` or `"folders"`), and literal `suggestions` (a list of `name` + `description` entries). Every key at every depth is optional with a default, and one rejection rule holds everywhere: an unknown key at any depth fails the whole file. The top level's `subcommands` and `flags` complete as they always have; the nested tiers ride the table for the completion walker.
+The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, taking the same keys and its own `subcommands`, `flags`, and positional `args` - `docker compose` and everything under it are described as `docker` is. The keys, at their depths:
+
+| Key | On | Meaning |
+|---|---|---|
+| `aliases` | command, subcommand | its other names, `co` for `checkout` |
+| `hidden` | command, subcommand, flag | suggested only when typed exactly |
+| `priority` | command, subcommand, flag | a 0-100 ordering hint |
+| `filter_strategy` | command, subcommand | `"prefix"`, the default, or `"fuzzy"` |
+| `aliases` | flag | the flag's other forms - short forms included, so the table knows a typed `-d` is `--detach` |
+| `persistent` | flag | the flag rides into every subcommand |
+| `exclusive_on` | flag | flags that hide it once typed |
+| `args` | command, subcommand, flag | the positionals it consumes |
+| `optional` | an `args` entry | |
+| `variadic` | an `args` entry | consumes every following token |
+| `command` | an `args` entry | the argument is itself a command word - the `sudo` shape |
+| `template` | an `args` entry | `"filepaths"` or `"folders"` |
+| `suggestions` | an `args` entry | literal `name` + `description` entries |
+
+Every key at every depth is optional with a default, and one rejection rule holds everywhere: an unknown key at any depth fails the whole file. The top level's `subcommands` and `flags` complete as they always have; the nested tiers ride the table for the completion walker.
 
 Rules the loader holds:
 
-- **No executable content - ever.** The schema rejects unknown keys, so a file carrying a `script` field (or any key the format does not define) fails whole: DropTerm logs at debug level and answers with the built-in table, never a half-loaded one.
-- The file is optional. No file, an unreadable file, or an invalid file is exactly the built-in behavior - the embedded floor and the installed tier, unchanged.
-- **The installed tier is one file, first found.** The loader walks the user data directory (`~/.local/share` on Linux) ahead of the system data directories, each under the app id, and reads the first `completions-extended.toml` it meets; a file at `~/.local/share/io.github.l1br3_io.dropterm/completions-extended.toml` stands in for the packaged one whole, and *Extended completions* switches that file off with it. That seat belongs to the package; an override belongs in `completions.toml`, which replaces the one command it re-declares and leaves every other alone.
-- Entries sort by name at load (the match policy - strict prefix, must extend, shortest wins, ties alphabetical - rides sorted lists); an unsorted file is fine.
-- An edit applies live: the file is watched alongside the `.ron` files, so saving it reloads the table, and open tabs pick it up at their next typed prefix; a new tab reads it fresh.
+| Loader rule | |
+|---|---|
+| **No executable content - ever** | the schema rejects unknown keys, so a file carrying a `script` field (or any key the format does not define) fails whole: DropTerm logs at debug level and answers with the built-in table, never a half-loaded one. |
+| the file is optional | no file, an unreadable file, or an invalid file is exactly the built-in behavior - the embedded floor and the installed tier, unchanged |
+| **The installed tier is one file, first found** | the loader walks the user data directory (`~/.local/share` on Linux) ahead of the system data directories, each under the app id, and reads the first `completions-extended.toml` it meets; a file at `~/.local/share/io.github.l1br3_io.dropterm/completions-extended.toml` stands in for the packaged one whole, and *Extended completions* switches that file off with it. That seat belongs to the package; an override belongs in `completions.toml`, which replaces the one command it re-declares and leaves every other alone. |
+| sorting | entries sort by name at load (the match policy - strict prefix, must extend, shortest wins, ties alphabetical - rides sorted lists); an unsorted file is fine |
+| live | the file is watched alongside the `.ron` files, so saving it reloads the table, and open tabs pick it up at their next typed prefix; a new tab reads it fresh |

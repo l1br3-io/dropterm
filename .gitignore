@@ -3,12 +3,18 @@
 /vendor.tar
 /.cargo/config.toml
 .zcode/plans
-# Jekyll build output (just docs-serve / actions/jekyll-build-pages)
+# Jekyll's output directory name (just docs-serve / the Pages
+# workflow's former jekyll-build-pages): retired with the Jekyll
+# stack, kept ignored so a stale checkout's leftovers stay invisible.
 docs/_site/
 .jekyll-cache/
 # The fetched latest release (just docs-release): generated, never
 # committed — a committed copy would be a written-down version.
 docs/_data/release.json
+# The docs toolchain's install and Docusaurus's incremental state,
+# both rebuilt from the committed lockfile and sources (docs-deps).
+docs/node_modules/
+docs/.docusaurus/
 .bundle/
 .tasks
 .zcode-site/

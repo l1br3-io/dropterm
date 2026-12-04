@@ -1,8 +1,9 @@
 ---
-redirect_from:
-  - /bell/
+title: Bell notifications
+sidebar_label: Bell notifications
+hide_title: true
+description: "Hidden-terminal bells and the per-tab latch."
 ---
-
 # Bell notifications
 
 A bell while the terminal is hidden posts a desktop notification naming the
@@ -13,10 +14,12 @@ Delivery goes straight to the freedesktop notification interface over D-Bus,
 which cosmic-notifications serves on COSMIC; COSMIC implements no
 Notification portal, so no portal is involved. Rules:
 
-- Only while hidden: when the overlay is visible, the tab-bar 🔔 marker alone carries the signal.
-- One notification per tab per hide period: a bell storm (`while true; printf '\a'; done`) yields a single notification - the per-tab latch clears the next time the terminal is shown.
-- Toggle with `bell_notification_enabled` (default `true`, the Dropdown page of the [Settings](settings.md)); it applies at the next bell - the tab-bar markers are unaffected either way.
-- No notification daemon: the post fails with a `warn` log; nothing surfaces and the terminal is unaffected.
+| Rule | What it does |
+|---|---|
+| Only while hidden | when the overlay is visible, the tab-bar 🔔 marker alone carries the signal. |
+| One notification per tab per hide period | a bell storm (`while true; printf '\a'; done`) yields a single notification - the per-tab latch clears the next time the terminal is shown. |
+| Toggle with `bell_notification_enabled` (default `true`, the Dropdown page of the [Settings](settings.md)) | it applies at the next bell - the tab-bar markers are unaffected either way. |
+| No notification daemon | the post fails with a `warn` log; nothing surfaces and the terminal is unaffected. |
 
 ## Finished-command notifications
 
@@ -26,7 +29,11 @@ command chip's own `m:ss` / `h:mm:ss` shape, naming the command itself when
 the app sampled one while it ran ("cargo finished in 2:41"); an unsampled
 run falls back to "Command finished in 2:41". Rules:
 
-- Only while hidden: a visible terminal already carries the signal - the command chip's frozen pair on the active tab, the activity marker on the rest.
-- Only past the threshold: a hidden `ls` that finishes never pings. `command_finish_notification_after_secs` (default `5` seconds) sets the minimum duration; a finish exactly at the threshold counts.
-- One notification per tab per hide period: the per-tab latch - the bell's exact shape - clears the next time the terminal is shown, so the next hidden long command notifies again.
-- Toggle with `command_finish_notification_enabled` (default `true`, the Dropdown page of the [Settings](settings.md)); both keys apply at the next finish.
+| Rule | What it does |
+|---|---|
+| Only while hidden | a visible terminal already carries the signal - the command chip's frozen pair on the active tab, the activity marker on the rest. |
+| Only past the threshold | a hidden `ls` that finishes never pings. `command_finish_notification_after_secs` (default `5` seconds) sets the minimum duration; a finish exactly at the threshold counts. |
+| One notification per tab per hide period | the per-tab latch - the bell's exact shape - clears the next time the terminal is shown, so the next hidden long command notifies again. |
+| Toggle with `command_finish_notification_enabled` (default `true`, the Dropdown page of the [Settings](settings.md)) | both keys apply at the next finish. |
+
+The keys' rows are [configuration](configuration.md#behavior-toggles)' and the switches live on the Dropdown page of [Settings](settings.md); the command chip's frozen pair is [bands](bands.md)' and the tray's About card is [the FAQ](faq.md)'s.

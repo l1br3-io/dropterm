@@ -3209,15 +3209,87 @@ end)";
     /// the words from it in the bands page, each in its own page.
     const BANDS_PAGE_KEYS_FROM: usize = 58;
 
-    /// The typed-answers section of docs/docs/plugins.md, split to its own
-    /// H2 — a key named like prose elsewhere in the file cannot
-    /// satisfy the check from outside the contract's own section.
+    /// The typed-answers section of docs/docs/plugin-runtime.md, split
+    /// to its own H2 — a key named like prose elsewhere in the file
+    /// cannot satisfy the check from outside the contract's own
+    /// section. (The section moved here from plugins.md, rewrite DR4.)
     fn typed_answers_section() -> &'static str {
-        let docs = include_str!("../../../docs/docs/plugins.md");
+        let docs = include_str!("../../../docs/docs/plugin-runtime.md");
         let (_, rest) = docs
             .split_once("## Typed answers")
-            .expect("docs/docs/plugins.md carries the typed-answers section");
+            .expect("docs/docs/plugin-runtime.md carries the typed-answers section");
         rest
+    }
+
+    /// The Dialogs section of docs/docs/plugin-dialogs.md to the end
+    /// of the page: the button dialog and the input and pick kinds.
+    fn dialogs_section() -> &'static str {
+        let docs = include_str!("../../../docs/docs/plugin-dialogs.md");
+        let (_, rest) = docs
+            .split_once("## Dialogs")
+            .expect("docs/docs/plugin-dialogs.md carries the Dialogs section");
+        rest
+    }
+
+    /// The Output channels section of docs/docs/plugin-output.md.
+    fn output_section() -> &'static str {
+        let docs = include_str!("../../../docs/docs/plugin-output.md");
+        let (_, rest) = docs
+            .split_once("## Output channels")
+            .expect("docs/docs/plugin-output.md carries the Output channels section");
+        rest
+    }
+
+    /// The Panels section of docs/docs/plugin-panels.md.
+    fn panels_section() -> &'static str {
+        let docs = include_str!("../../../docs/docs/plugin-panels.md");
+        let (_, rest) = docs
+            .split_once("\n## Panels\n")
+            .expect("docs/docs/plugin-panels.md carries the Panels section");
+        rest
+    }
+
+    /// The State section of docs/docs/plugin-state.md.
+    fn state_section() -> &'static str {
+        let docs = include_str!("../../../docs/docs/plugin-state.md");
+        let (_, rest) = docs
+            .split_once("\n## State\n")
+            .expect("docs/docs/plugin-state.md carries the State section");
+        rest
+    }
+
+    /// The Progress section of docs/docs/plugin-output.md.
+    fn progress_section() -> &'static str {
+        let docs = include_str!("../../../docs/docs/plugin-output.md");
+        let (_, rest) = docs
+            .split_once("\n## Progress\n")
+            .expect("docs/docs/plugin-output.md carries the Progress section");
+        rest
+    }
+
+    /// The Clipboard section of docs/docs/plugin-state.md.
+    fn clipboard_section() -> &'static str {
+        let docs = include_str!("../../../docs/docs/plugin-state.md");
+        let (_, rest) = docs
+            .split_once("\n## Clipboard\n")
+            .expect("docs/docs/plugin-state.md carries the Clipboard section");
+        rest
+    }
+
+    /// The pages the slot vocabulary is documented on, concatenated:
+    /// typed answers, the dialogs, the panel views, the panels, the
+    /// output channels, state, progress, and the clipboard.
+    fn slot_docs() -> String {
+        let mut docs = String::new();
+        docs.push_str(typed_answers_section());
+        docs.push_str(dialogs_section());
+        docs.push_str(panel_views_section());
+        docs.push_str(panels_section());
+        docs.push_str(output_section());
+        docs.push_str(state_section());
+        docs.push_str(progress_section());
+        docs.push_str(clipboard_section());
+        docs
     }
 
     /// The first of `keys` the section lacks, if any.
@@ -3231,9 +3303,9 @@ end)";
     fn every_slot_vocabulary_key_is_documented() {
         let (typed_answers, bands) = DOCUMENTED_KEYS.split_at(BANDS_PAGE_KEYS_FROM);
         assert_eq!(
-            undocumented_in(typed_answers_section(), typed_answers),
+            undocumented_in(&slot_docs(), typed_answers),
             None,
-            "a vocabulary key ships undocumented in docs/docs/plugins.md's typed-answers section"
+            "a vocabulary key ships undocumented in the slot pages' sections"
         );
         assert_eq!(
             undocumented_in(bands_page(), bands),
@@ -3267,10 +3339,19 @@ end)";
   } }
 end)";
 
+    /// The Panel views section of docs/docs/plugin-panels.md.
+    fn panel_views_section() -> &'static str {
+        let docs = include_str!("../../../docs/docs/plugin-panels.md");
+        let (_, rest) = docs
+            .split_once("## Panel views")
+            .expect("docs/docs/plugin-panels.md carries the Panel views section");
+        rest
+    }
+
     #[test]
     fn the_docs_carry_the_panel_example_verbatim() {
         assert!(
-            typed_answers_section().contains(PANEL_EXAMPLE),
+            panel_views_section().contains(PANEL_EXAMPLE),
             "the panel spec's Lua example must appear verbatim in the docs"
         );
     }
@@ -3278,7 +3359,7 @@ end)";
     #[test]
     fn the_docs_carry_the_dialog_example_verbatim() {
         assert!(
-            typed_answers_section().contains(DIALOG_EXAMPLE),
+            dialogs_section().contains(DIALOG_EXAMPLE),
             "the dialog spec's Lua example must appear verbatim in the docs"
         );
     }
@@ -3320,7 +3401,7 @@ end)";
     #[test]
     fn the_docs_carry_the_input_example_verbatim() {
         assert!(
-            typed_answers_section().contains(INPUT_EXAMPLE),
+            dialogs_section().contains(INPUT_EXAMPLE),
             "the input-slot spec's Lua example must appear verbatim in the docs"
         );
     }
@@ -3328,7 +3409,7 @@ end)";
     #[test]
     fn the_docs_carry_the_pick_example_verbatim() {
         assert!(
-            typed_answers_section().contains(PICK_EXAMPLE),
+            dialogs_section().contains(PICK_EXAMPLE),
             "the input-slot spec's pick example must appear verbatim in the docs"
         );
     }
@@ -3444,7 +3525,7 @@ end)";
     #[test]
     fn the_docs_carry_the_output_example_verbatim() {
         assert!(
-            typed_answers_section().contains(OUTPUT_EXAMPLE),
+            output_section().contains(OUTPUT_EXAMPLE),
             "the output-channels spec's first Lua example must appear verbatim in the docs"
         );
     }
@@ -3452,7 +3533,7 @@ end)";
     #[test]
     fn the_docs_carry_the_output_handler_example_verbatim() {
         assert!(
-            typed_answers_section().contains(OUTPUT_HANDLER_EXAMPLE),
+            output_section().contains(OUTPUT_HANDLER_EXAMPLE),
             "the output-channels spec's handler example must appear verbatim in the docs"
         );
     }
@@ -3561,7 +3642,7 @@ log:line('review opened')";
     #[test]
     fn the_docs_carry_the_panels_example_verbatim() {
         assert!(
-            typed_answers_section().contains(PANELS_DOC_EXAMPLE),
+            panels_section().contains(PANELS_DOC_EXAMPLE),
             "the Panels section's Lua example must appear verbatim in the docs"
         );
     }
@@ -3655,7 +3736,7 @@ end)";
     #[test]
     fn the_docs_carry_the_panel_calls_example_verbatim() {
         assert!(
-            typed_answers_section().contains(PANEL_CALLS_DOC_EXAMPLE),
+            panel_views_section().contains(PANEL_CALLS_DOC_EXAMPLE),
             "the Panel calls' Lua example must appear verbatim in the docs"
         );
     }
@@ -3749,7 +3830,7 @@ dropterm.state.set('last-run', { at = os.time(), ok = true })";
     #[test]
     fn the_docs_carry_the_state_example_verbatim() {
         assert!(
-            typed_answers_section().contains(STATE_EXAMPLE),
+            state_section().contains(STATE_EXAMPLE),
             "the plugin-storage spec's Lua example must appear verbatim in the docs"
         );
     }
@@ -3786,7 +3867,7 @@ end)";
     #[test]
     fn the_docs_carry_the_field_example_verbatim() {
         assert!(
-            typed_answers_section().contains(FIELD_EXAMPLE),
+            panel_views_section().contains(FIELD_EXAMPLE),
             "the panel-controls spec's field example must appear verbatim in the docs"
         );
     }
@@ -3936,7 +4017,7 @@ end)";
     #[test]
     fn the_docs_carry_the_progress_example_verbatim() {
         assert!(
-            typed_answers_section().contains(PROGRESS_EXAMPLE),
+            progress_section().contains(PROGRESS_EXAMPLE),
             "the progress-slot spec's Lua example must appear verbatim in the docs"
         );
     }
@@ -3959,7 +4040,7 @@ dropterm.clipboard.write('chosen', { primary = true })";
     #[test]
     fn the_docs_carry_the_clipboard_example_verbatim() {
         assert!(
-            typed_answers_section().contains(CLIPBOARD_EXAMPLE),
+            clipboard_section().contains(CLIPBOARD_EXAMPLE),
             "the clipboard-verb spec's Lua example must appear verbatim in the docs"
         );
     }
@@ -4183,7 +4264,7 @@ end)";
     fn the_typed_answers_section_carries_its_chip_example_verbatim() {
         assert!(
             typed_answers_section().contains(TYPED_CHIP_EXAMPLE),
-            "docs/docs/plugins.md's typed-answers section must carry its chip example verbatim"
+            "docs/docs/plugin-runtime.md's typed-answers section must carry its chip example verbatim"
         );
     }
 

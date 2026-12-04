@@ -1,8 +1,9 @@
 ---
-redirect_from:
-  - /animation/
+title: Slide animation
+sidebar_label: Slide animation
+hide_title: true
+description: "The 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME."
 ---
-
 # Slide animation
 
 Showing and hiding slide the whole drawer in from, and back out toward, the
@@ -56,3 +57,5 @@ drawer's painted offset carries the travel while the window itself never
 moves during the animation. `slide_animation_enabled` (default `false`) opts
 in; a toggle arriving mid-animation reverses the slide from wherever the
 content stands, the same rules any slide follows.
+
+The toggle's row is [configuration](configuration.md#behavior-toggles)' and the switch lives on the Dropdown page of [Settings](settings.md); the GNOME limitations' rows are [known issues](known-issues.md)'; the D-Bus member is [the contract](dbus.md)'s `SlideAnimationEnabled`.

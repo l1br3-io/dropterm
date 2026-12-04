@@ -1,0 +1,34 @@
+---
+title: Documentation
+sidebar_label: Introduction
+hide_title: true
+description: "DropTerm's documentation: what the terminal is, then the pages readers open first — common tasks, configuration, keybindings, the CLI, plugins, and theming."
+---
+import HomeSeam from "../src/components/HomeSeam";
+
+# DropTerm
+
+Bind `dropterm` to a key. The terminal drops down from the top (or bottom)
+edge; press the key again and it rises — your shell session
+still running behind it. It is a true layer-shell overlay — not a
+minimize/restore window trick — so it stays above other windows and is
+hidden from Alt-Tab and the dock ([sessions](sessions.md) saves and
+restores your tabs and their directories, reboots included).
+
+It runs on COSMIC and other Wayland desktops that offer the layer-shell
+protocol (sway, Hyprland, KDE Plasma). On GNOME, which does not, and on X11
+sessions, DropTerm starts in an experimental window mode: the same shortcut
+summons a normal window ([known issues](known-issues.md)); the tarball's
+GNOME Shell extension (experimental) gives that window the drop-down's
+shape back. macOS installs with the one-command installer
+([README: On macOS](https://github.com/l1br3-io/dropterm#on-macos)). It follows the
+desktop's theme preference, ships twelve built-in color schemes, and honors
+the panel and dock unless you tell it not to ([theming](theming.md),
+[configuration](configuration.md)).
+
+Its [Configuration](configuration.md) covers all 60 config keys, with profiles
+and direct editing.
+
+<HomeSeam />
+
+[Getting started](getting-started.md) installs the terminal, binds the key, and presses it; the credits live on [GitHub](https://github.com/l1br3-io/dropterm).

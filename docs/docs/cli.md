@@ -1,4 +1,8 @@
 ---
+title: CLI reference
+sidebar_label: CLI reference
+hide_title: true
+description: "Every verb and flag, with full semantics — including the offline `plugin validate` and `plugin docs` verbs."
 redirect_from:
   - /cli/
 ---

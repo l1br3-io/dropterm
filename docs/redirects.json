@@ -1,0 +1,425 @@
+[
+  {
+    "from": [
+      "/animation/"
+    ],
+    "to": "/docs/animation/"
+  },
+  {
+    "from": [
+      "/autosuggestions/"
+    ],
+    "to": "/docs/autosuggestions/"
+  },
+  {
+    "from": [
+      "/bands/"
+    ],
+    "to": "/docs/bands/"
+  },
+  {
+    "from": [
+      "/bell/"
+    ],
+    "to": "/docs/bell/"
+  },
+  {
+    "from": [
+      "/cli/"
+    ],
+    "to": "/docs/cli/"
+  },
+  {
+    "from": [
+      "/command-palette/"
+    ],
+    "to": "/docs/command-palette/"
+  },
+  {
+    "from": [
+      "/configuration/"
+    ],
+    "to": "/docs/configuration/"
+  },
+  {
+    "from": [
+      "/dbus/"
+    ],
+    "to": "/docs/dbus/"
+  },
+  {
+    "from": [
+      "/faq/"
+    ],
+    "to": "/docs/faq/"
+  },
+  {
+    "from": [
+      "/howto/"
+    ],
+    "to": "/docs/howto/"
+  },
+  {
+    "from": [
+      "/images/"
+    ],
+    "to": "/docs/images/"
+  },
+  {
+    "from": [
+      "/keybindings/"
+    ],
+    "to": "/docs/keybindings/"
+  },
+  {
+    "from": [
+      "/known-issues/"
+    ],
+    "to": "/docs/known-issues/"
+  },
+  {
+    "from": [
+      "/memory-diagnostics/"
+    ],
+    "to": "/docs/memory-diagnostics/"
+  },
+  {
+    "from": [
+      "/panel-containers/"
+    ],
+    "to": "/docs/panel-containers/"
+  },
+  {
+    "from": [
+      "/plugins/"
+    ],
+    "to": "/docs/plugins/"
+  },
+  {
+    "from": [
+      "/releases/"
+    ],
+    "to": "/docs/releases/"
+  },
+  {
+    "from": [
+      "/docs/research/README/"
+    ],
+    "to": "/docs/research/"
+  },
+  {
+    "from": [
+      "/research/"
+    ],
+    "to": "/docs/research/"
+  },
+  {
+    "from": [
+      "/research/agent-protocols-mcp-acp-skills/"
+    ],
+    "to": "/docs/research/agent-protocols-mcp-acp-skills/"
+  },
+  {
+    "from": [
+      "/research/ai-completion-providers/"
+    ],
+    "to": "/docs/research/ai-completion-providers/"
+  },
+  {
+    "from": [
+      "/research/ai-provider-transport-and-secrets/"
+    ],
+    "to": "/docs/research/ai-provider-transport-and-secrets/"
+  },
+  {
+    "from": [
+      "/research/authoring-references-distribution/"
+    ],
+    "to": "/docs/research/authoring-references-distribution/"
+  },
+  {
+    "from": [
+      "/research/bare-word-path-completion/"
+    ],
+    "to": "/docs/research/bare-word-path-completion/"
+  },
+  {
+    "from": [
+      "/research/command-palette/"
+    ],
+    "to": "/docs/research/command-palette/"
+  },
+  {
+    "from": [
+      "/research/completion-dir-file-order/"
+    ],
+    "to": "/docs/research/completion-dir-file-order/"
+  },
+  {
+    "from": [
+      "/research/contribution-process/"
+    ],
+    "to": "/docs/research/contribution-process/"
+  },
+  {
+    "from": [
+      "/research/cosmic-shortcut-store-writes/"
+    ],
+    "to": "/docs/research/cosmic-shortcut-store-writes/"
+  },
+  {
+    "from": [
+      "/research/documentation-improvement/"
+    ],
+    "to": "/docs/research/documentation-improvement/"
+  },
+  {
+    "from": [
+      "/research/global-toggle-hotkeys/"
+    ],
+    "to": "/docs/research/global-toggle-hotkeys/"
+  },
+  {
+    "from": [
+      "/research/gpui-spike/"
+    ],
+    "to": "/docs/research/gpui-spike/"
+  },
+  {
+    "from": [
+      "/research/images-panel-open-closes/"
+    ],
+    "to": "/docs/research/images-panel-open-closes/"
+  },
+  {
+    "from": [
+      "/research/in-surface-popups/"
+    ],
+    "to": "/docs/research/in-surface-popups/"
+  },
+  {
+    "from": [
+      "/research/inner-popup-padding/"
+    ],
+    "to": "/docs/research/inner-popup-padding/"
+  },
+  {
+    "from": [
+      "/research/key-delivery/"
+    ],
+    "to": "/docs/research/key-delivery/"
+  },
+  {
+    "from": [
+      "/research/kit-root-border/"
+    ],
+    "to": "/docs/research/kit-root-border/"
+  },
+  {
+    "from": [
+      "/research/lua-declarative-ui-precedents/"
+    ],
+    "to": "/docs/research/lua-declarative-ui-precedents/"
+  },
+  {
+    "from": [
+      "/research/macos-build-approach/"
+    ],
+    "to": "/docs/research/macos-build-approach/"
+  },
+  {
+    "from": [
+      "/research/memory-tracking-tooling/"
+    ],
+    "to": "/docs/research/memory-tracking-tooling/"
+  },
+  {
+    "from": [
+      "/research/paste-image-ux/"
+    ],
+    "to": "/docs/research/paste-image-ux/"
+  },
+  {
+    "from": [
+      "/research/package-manager-distribution/"
+    ],
+    "to": "/docs/research/package-manager-distribution/"
+  },
+  {
+    "from": [
+      "/research/performance-measurement/"
+    ],
+    "to": "/docs/research/performance-measurement/"
+  },
+  {
+    "from": [
+      "/research/plugin-authoring-and-creator-ux/"
+    ],
+    "to": "/docs/research/plugin-authoring-and-creator-ux/"
+  },
+  {
+    "from": [
+      "/research/plugin-examples-precedents/"
+    ],
+    "to": "/docs/research/plugin-examples-precedents/"
+  },
+  {
+    "from": [
+      "/research/portability-plan/"
+    ],
+    "to": "/docs/research/portability-plan/"
+  },
+  {
+    "from": [
+      "/research/porting-architecture.html"
+    ],
+    "to": "/docs/research/porting-architecture/"
+  },
+  {
+    "from": [
+      "/research/profile-scoped-plugins/"
+    ],
+    "to": "/docs/research/profile-scoped-plugins/"
+  },
+  {
+    "from": [
+      "/research/pty-test-gate/"
+    ],
+    "to": "/docs/research/pty-test-gate/"
+  },
+  {
+    "from": [
+      "/research/ram-leak/"
+    ],
+    "to": "/docs/research/ram-leak/"
+  },
+  {
+    "from": [
+      "/research/resource-audit/"
+    ],
+    "to": "/docs/research/resource-audit/"
+  },
+  {
+    "from": [
+      "/research/terminal-ai-surfaces/"
+    ],
+    "to": "/docs/research/terminal-ai-surfaces/"
+  },
+  {
+    "from": [
+      "/research/terminal-images/"
+    ],
+    "to": "/docs/research/terminal-images/"
+  },
+  {
+    "from": [
+      "/research/terminal-plugin-systems/"
+    ],
+    "to": "/docs/research/terminal-plugin-systems/"
+  },
+  {
+    "from": [
+      "/research/vscode-extension-lifecycle-rea/"
+    ],
+    "to": "/docs/research/vscode-extension-lifecycle-rea/"
+  },
+  {
+    "from": [
+      "/research/vscode-typed-slots-rea/"
+    ],
+    "to": "/docs/research/vscode-typed-slots-rea/"
+  },
+  {
+    "from": [
+      "/research/warp-completion-behavior/"
+    ],
+    "to": "/docs/research/warp-completion-behavior/"
+  },
+  {
+    "from": [
+      "/research/warp-completion-depth/"
+    ],
+    "to": "/docs/research/warp-completion-depth/"
+  },
+  {
+    "from": [
+      "/research/warp-editor-behavior/"
+    ],
+    "to": "/docs/research/warp-editor-behavior/"
+  },
+  {
+    "from": [
+      "/rich-input/"
+    ],
+    "to": "/docs/rich-input/"
+  },
+  {
+    "from": [
+      "/script-commands/"
+    ],
+    "to": "/docs/script-commands/"
+  },
+  {
+    "from": [
+      "/sessions/"
+    ],
+    "to": "/docs/sessions/"
+  },
+  {
+    "from": [
+      "/settings/"
+    ],
+    "to": "/docs/settings/"
+  },
+  {
+    "from": [
+      "/shell-integration/"
+    ],
+    "to": "/docs/shell-integration/"
+  },
+  {
+    "from": [
+      "/status-bar/"
+    ],
+    "to": "/docs/status-bar/"
+  },
+  {
+    "from": [
+      "/styling/"
+    ],
+    "to": "/docs/styling/"
+  },
+  {
+    "from": [
+      "/tab-titles/"
+    ],
+    "to": "/docs/tab-titles/"
+  },
+  {
+    "from": [
+      "/theming/"
+    ],
+    "to": "/docs/theming/"
+  },
+  {
+    "from": [
+      "/docs/development/",
+      "/development/"
+    ],
+    "to": "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md"
+  },
+  {
+    "from": [
+      "/docs/testing/",
+      "/testing/"
+    ],
+    "to": "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/testing.md"
+  },
+  {
+    "from": [
+      "/docs/architecture/",
+      "/architecture/"
+    ],
+    "to": "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/architecture.md"
+  }
+]

@@ -1,4 +1,8 @@
 ---
+title: Settings
+sidebar_label: Settings window
+hide_title: true
+description: "The eleven pages, the setup wizard, and how the popup behaves."
 redirect_from:
   - /settings/
 ---

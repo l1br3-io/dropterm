@@ -311,12 +311,18 @@ docs-check:
     from pathlib import Path
     files = [
         f
-        for f in [Path("README.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path(".github").rglob("*.md")), *sorted(Path("examples").rglob("*.md")), *sorted(Path("keys").rglob("*.md")), Path("carried/README.md")]
+        for f in [Path("README.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path("docs").rglob("*.mdx")), *sorted(Path(".github").rglob("*.md")), *sorted(Path("examples").rglob("*.md")), *sorted(Path("keys").rglob("*.md")), Path("carried/README.md")]
         # A local `just docs-serve` leaves its build output under
         # docs/_site/ — gitignored, and not source to lint. carried/
         # beyond its README is the vendored gpui-component tree; its
-        # docs mentions are its own.
-        if "/_site/" not in f.as_posix() and "carried/gpui-component/" not in f.as_posix()
+        # docs mentions are its own. docs/node_modules/ is the docs
+        # toolchain's install (just docs-deps): npm's own READMEs are
+        # not source to lint either.
+        if (
+            "/_site/" not in f.as_posix()
+            and "carried/gpui-component/" not in f.as_posix()
+            and "/node_modules/" not in f.as_posix()
+        )
     ]
     link = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
     def anchors(text):
@@ -333,6 +339,11 @@ docs-check:
             if path:
                 resolved = (f.parent / path).resolve()
                 if not resolved.is_file():
+                    # A static file (llms.txt and friends) lives under
+                    # docs/static/ and serves at the site root: the
+                    # rendered page's relative link resolves there.
+                    resolved = Path("docs/static") / Path(path).name
+                if not resolved.is_file():
                     bad.append(f"{f}: missing file {target}")
                     continue
                 if frag and frag not in anchors(resolved.read_text(encoding="utf-8")):
@@ -342,50 +353,68 @@ docs-check:
     if bad:
         raise SystemExit("dangling doc links:\n  " + "\n  ".join(bad))
     # The docs navigation gate and its tests (docs-nav) ride here, after
-    # the link lint. Captured and replayed only on failure — the same
-    # discipline as `quietly` — so a green `just check` stays silent.
+    # the link lint, with the word-budget gate and its tests beside
+    # them (site-structure DS-8), and the llms.txt generator's check
+    # and tests (DS-3: the file is generated, never hand-edited).
+    # Captured and replayed only on failure — the same discipline as
+    # `quietly` — so a green `just check` stays silent.
     for cmd in (
         [sys.executable, "scripts/check_docs_nav.py"],
         [sys.executable, "-m", "unittest", "scripts/check_docs_nav_test.py"],
+        [sys.executable, "scripts/check_doc_budget.py"],
+        [sys.executable, "-m", "unittest", "scripts/check_doc_budget_test.py"],
+        [sys.executable, "scripts/llms_txt.py", "--check"],
+        [sys.executable, "-m", "unittest", "scripts/llms_txt_test.py"],
+        # The GitHub-anchor gate (contributor-pages DC-8): the site's
+        # links into the three off-site pages are blob URLs now, and
+        # the link lint above skips every `://` link — this gate
+        # resolves them, file and heading, against the working tree.
+        [sys.executable, "scripts/check_docs_links.py"],
+        [sys.executable, "-m", "unittest", "scripts/check_docs_links_test.py"],
     ):
         out = subprocess.run(cmd, capture_output=True, text=True)
         if out.returncode:
             sys.stderr.write(out.stdout + out.stderr)
             raise SystemExit(out.returncode)
 
-# Live preview of the docs site — the plugin set GitHub Pages builds
-# with, via the jekyll/jekyll docker image, so no local Ruby is
-# needed. The disk cache stays off: it would otherwise drop
-# root-owned files into docs/.
-#
-# Port discipline: the container runs under a fixed name, so a
-# leftover from a run whose terminal died without the Ctrl-C reaching
-# docker (docker's --rm never fires, the orphan holds the port) is
-# replaced up front — every run starts fresh. Anything ELSE already
-# listening on the port can't be replaced, so the serve falls forward
-# to the next free port and prints the URL it actually got (jekyll
-# reports its in-container address, a lie under a remapped host port).
-# `just docs-serve 4377` starts from a chosen port instead of 4000.
-docs-serve port='4000':
-    #!/usr/bin/env sh
-    set -eu
-    port='{{port}}'
-    if ! command -v docker >/dev/null 2>&1; then
-        echo "docs-serve needs docker (there is no local Ruby toolchain)" >&2
+# Install the docs toolchain from the committed lockfile (DD3 of
+# tasks/docs-docusaurus.md): the same shape as ext-deps — node 22 or
+# later on PATH (it installs no Node), npm ci with scripts off, run
+# through quietly so a green install is silent.
+docs-deps:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(node --version 2>/dev/null || true)"
+    major="${version#v}"
+    major="${major%%.*}"
+    case "$major" in ''|*[!0-9]*) major=none ;; esac
+    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
+        echo "docs: the docs toolchain needs node 22 or later on PATH (found: $major); it installs no Node" >&2
         exit 1
     fi
-    docker rm -f dropterm-docs >/dev/null 2>&1 || true
-    busy() {
-        python3 -c 'import socket,sys; sys.exit(socket.socket().connect_ex(("127.0.0.1", int(sys.argv[1]))) != 0)' "$1"
-    }
-    while busy "$port"; do
-        port=$((port + 1))
-    done
-    echo "serving at http://127.0.0.1:$port/dropterm/"
-    exec docker run --rm -i --name dropterm-docs -p 127.0.0.1:"$port":4000 \
-        -v "{{justfile_directory()}}/docs:/srv/jekyll" \
-        jekyll/jekyll:4 \
-        sh -c "gem install --no-document jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll serve --host 0.0.0.0 --disable-disk-cache"
+    if [ ! -x docs/node_modules/.bin/docusaurus ]; then
+        {{just_executable()}} quietly 'npm ci --prefix docs --ignore-scripts --no-audit --no-fund'
+    fi
+
+# Live preview of the docs site: Docusaurus's dev server, live
+# reload, serving under the site's base path. The node gate matches
+# docs-deps's — node 22 or later on PATH, no Node installed. Docusaurus
+# moves to the next free port itself when the chosen one is busy and
+# prints the URL it actually got.
+docs-serve port='4000':
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(node --version 2>/dev/null || true)"
+    major="${version#v}"
+    major="${major%%.*}"
+    case "$major" in ''|*[!0-9]*) major=none ;; esac
+    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
+        echo "docs: the docs toolchain needs node 22 or later on PATH (found: $major); it installs no Node" >&2
+        exit 1
+    fi
+    echo "serving at http://127.0.0.1:{{port}}/dropterm/"
+    cd "{{justfile_directory()}}/docs"
+    exec ./node_modules/.bin/docusaurus start --port {{port}}
 
 # Fetch the latest GitHub release into docs/_data/release.json so a
 # local `docs-serve` or the site-check states render real data. Needs
@@ -401,80 +430,92 @@ docs-release:
 # build produces ever lands in the working tree.
 site-dir := cargo-target-dir / 'site'
 
-# Build one source directory to one output directory — the Docker
+# Build one source directory to one output directory — the Docusaurus
 # invocation `docs-build` and the download states (DL3) both call, so
-# it exists once: the container runs as the invoking user with HOME on
-# tmp and GEM_HOME on a host-owned cache, docs source mounted
-# read-only, output to the given directory. Silent on success; a
-# failure replays the build log.
+# it exists once: the build runs from the source directory with the
+# toolchain docs-deps installed (states symlink the one install), and
+# the node gate matches docs-deps's — node 22 or later on PATH, no
+# Node installed. Silent on success; a failure replays the build log.
 [private]
 docs-build-to source out:
     #!/usr/bin/env bash
     set -euo pipefail
-    if ! command -v docker >/dev/null 2>&1; then
-        echo "docs-build needs docker (there is no local Ruby toolchain)" >&2
+    version="$(node --version 2>/dev/null || true)"
+    major="${version#v}"
+    major="${major%%.*}"
+    case "$major" in ''|*[!0-9]*) major=none ;; esac
+    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
+        echo "docs: the docs build needs node 22 or later on PATH (found: $major); it installs no Node" >&2
         exit 1
     fi
-    out="$(mktemp)"
-    trap 'rm -f "$out"' EXIT
+    out_log="$(mktemp -d)"
+    trap 'rm -rf "$out_log"' EXIT
     set +e
+    build_ok=false
     {
-        mkdir -p "{{site-dir}}/gems" "{{out}}"
-        docker run --rm --user "$(id -u):$(id -g)" \
-            -e HOME=/tmp -e GEM_HOME=/gems \
-            -v "{{source}}:/srv/jekyll:ro" \
-            -v "{{site-dir}}/gems:/gems" \
-            -v "{{out}}:/site" \
-            jekyll/jekyll:4 \
-            sh -c "gem install --no-document --conservative jekyll-relative-links jekyll-default-layout jekyll-titles-from-headings jekyll-readme-index jekyll-optional-front-matter jekyll-redirect-from >/dev/null && jekyll build --source /srv/jekyll --destination /site --disable-disk-cache"
-    } >"$out" 2>&1
+        mkdir -p "{{out}}"
+        cd "{{source}}"
+        # Docusaurus 3.10's SSG worker threads fail intermittently
+        # (a request racing the pool's teardown renders
+        # `undefined.id`); one retry absorbs the flake without
+        # masking a real failure — a broken site fails twice.
+        for attempt in 1 2; do
+            if "{{justfile_directory()}}/docs/node_modules/.bin/docusaurus" build --out-dir "{{out}}"; then
+                build_ok=true
+                break
+            fi
+            [ "$attempt" = 2 ] || echo "docs: the build failed once; retrying (Docusaurus SSG flake)"
+        done
+    } >"$out_log/build.log" 2>&1
     status=$?
     set -e
-    if [ "$status" -ne 0 ]; then
-        cat "$out"
-        exit "$status"
+    if [ "$build_ok" != true ]; then
+        cat "$out_log/build.log"
+        exit "${status:-1}"
     fi
 
-# Build the docs site once into target/site/_site — the same plugin set
-# GitHub Pages builds with, via the jekyll/jekyll docker image (no local
-# Ruby), as `docs-serve` does. The container runs as the invoking user
-# with HOME on tmp and GEM_HOME on a host-owned cache, so every output
-# file stays owned (and deletable) by the user and the plugin install
-# is paid once (~30 s cold, ~7 s warm); docs/ is mounted read-only and
-# `--disable-disk-cache` keeps Jekyll's cache in memory, so the build
-# writes nothing into the tree. `--conservative` lets a warm run skip
-# the satisfied gems instead of re-resolving them remotely.
+# Build the docs site once into target/site/build (DD-1: under the
+# cargo target dir, where site-dir points, so nothing the build
+# produces lands in the working tree). Docusaurus builds from the
+# committed sources with the toolchain docs-deps installed.
 docs-build:
-    {{just_executable()}} docs-build-to "{{justfile_directory()}}/docs" "{{site-dir}}/_site"
+    {{just_executable()}} docs-build-to "{{justfile_directory()}}/docs" "{{site-dir}}/build"
 
 # The site gate: build once, then assert on the OUTPUT — the gap
 # `docs-check` leaves, since that gate lints markdown links, not
-# layouts or built HTML — and run the theme script's vm tests and the
-# release normalizer's tests under their runners. The download states
-# (DL3) each build a fresh copy of docs/ with the state's release data
-# written from its fixture (`--from`) or left absent, and run the
-# generic checks plus the state's tagged ones over that build — the
-# fixtures are saved payloads, nothing here touches the network. Its
-# own recipe, not part of `just check`: that gate runs on machines
-# without docker, and the Pages workflow already builds the site on
-# every pull request.
+# layouts or built HTML — and run the platform detection's, the
+# vendored icons', and the release normalizer's tests under their
+# runners. The download states (DL3) each build a fresh copy of docs/
+# with the state's release data written from its fixture (`--from`) or
+# left absent, and run the generic checks plus the state's tagged ones
+# over that build — the fixtures are saved payloads, nothing here
+# touches the network. Its own recipe, not part of `just check`: that
+# gate runs on machines without node, and the Pages workflow already
+# builds the site on every pull request.
 site-check: docs-build
     #!/usr/bin/env bash
     set -euo pipefail
     j="{{just_executable()}}"
     dir="{{justfile_directory()}}"
     site="{{site-dir}}"
-    "$j" quietly "python3 scripts/site_check.py check {{site-dir}}/_site"
-    "$j" quietly "node --test scripts/theme-script.test.cjs"
+    "$j" quietly "python3 scripts/site_check.py check {{site-dir}}/build"
     "$j" quietly "node --test scripts/download-script.test.cjs"
-    "$j" quietly "node --test scripts/docs-js.test.cjs"
+    "$j" quietly "node --test scripts/icon-names.test.cjs"
     "$j" quietly "python3 -m unittest scripts/release_data_test.py"
     for state in unsigned signed no-data; do
         root="$site/states/$state"
         rm -rf "$root"
         mkdir -p "$root/source"
         cp -R "$dir/docs/." "$root/source/"
-        rm -rf "$root/source/_site" "$root/source/.jekyll-cache"
+        rm -rf "$root/source/_site" "$root/source/.jekyll-cache" "$root/source/.docusaurus" "$root/source/node_modules"
+        # The toolchain must be a real tree inside the state's source:
+        # Docusaurus resolves the preset from siteDir/node_modules, and
+        # a symlink breaks SSG's module identity (every doc page loses
+        # its route data). Hardlinks copy 481 MB instantly; the
+        # webpack cache directory is unlinked from the copy so the
+        # states' builds cannot write through into the site's cache.
+        cp -al "$dir/docs/node_modules" "$root/source/node_modules"
+        rm -rf "$root/source/node_modules/.cache"
         case "$state" in
             unsigned)
                 python3 scripts/release_data.py --from scripts/fixtures/release-v0.3.1.json --out "$root/source/_data/release.json"
@@ -486,8 +527,8 @@ site-check: docs-build
                 rm -f "$root/source/_data/release.json"
                 ;;
         esac
-        "$j" docs-build-to "$root/source" "$root/_site"
-        "$j" quietly "python3 scripts/site_check.py check '$root/_site' --state $state --source '$root/source'"
+        "$j" docs-build-to "$root/source" "$root/build"
+        "$j" quietly "python3 scripts/site_check.py check '$root/build' --state $state --source '$root/source'"
     done
 
 # Send a CLI action to the running instance, like a COSMIC keybind would:

@@ -2097,14 +2097,15 @@ mod tests {
 
     /// The palette's own docs pin (the `every_..._is_documented`
     /// pattern, styled-status-slot ST3): every color word the palette
-    /// answers appears backticked in docs/docs/plugins.md's typed-answers
-    /// section, so the closed wordset cannot drift from its docs.
+    /// answers appears backticked in docs/docs/plugin-runtime.md's
+    /// typed-answers section, so the closed wordset cannot drift from
+    /// its docs.
     #[test]
     fn every_slot_token_word_is_documented() {
-        let docs = include_str!("../../docs/docs/plugins.md");
+        let docs = include_str!("../../docs/docs/plugin-runtime.md");
         let (_, rest) = docs
             .split_once("## Typed answers")
-            .expect("docs/docs/plugins.md carries the typed-answers section");
+            .expect("docs/docs/plugin-runtime.md carries the typed-answers section");
         let section = rest
             .split_once("\n## ")
             .map_or(rest, |(section, _)| section);
@@ -2115,7 +2116,7 @@ mod tests {
             );
             assert!(
                 section.contains(&format!("`{word}`")),
-                "the palette word `{word}` is not documented in docs/docs/plugins.md"
+                "the palette word `{word}` is not documented in docs/docs/plugin-runtime.md"
             );
         }
     }
