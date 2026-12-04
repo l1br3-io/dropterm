@@ -953,7 +953,6 @@ pub fn parse_panel_content(
     value: &serde_json::Value,
     drops: &mut Vec<String>,
 ) -> Result<PanelContent, PanelError> {
-    const ROW_KEYS: [&str; 5] = ["id", "spans", "text", "class", "style"];
     let Some(map) = value.as_object() else {
         // A bare string (or anything non-table): the slot's own rules
         // decide, and the answer rides the Slot arm.
@@ -971,6 +970,22 @@ pub fn parse_panel_content(
             return Err(PanelError::UnknownKey(key.clone()));
         }
     }
+    Ok(PanelContent::Rows {
+        rows: parse_panel_rows(rows, drops)?,
+    })
+}
+
+/// Parse a `rows` table's rows (panel-slot PS1): each row in both its
+/// forms, the spec example's span-keys row and the spans-array row, a
+/// row carrying `field` as a field row (panel-controls), and a row
+/// carrying `chip` as a chip (panel-bands), each under its own closed
+/// keyset. The removed styling keys' drops land in `drops` (the caller
+/// logs). A `rows` that is not an array is the `rows` type error.
+pub fn parse_panel_rows(
+    rows: &serde_json::Value,
+    drops: &mut Vec<String>,
+) -> Result<Vec<PanelItem>, PanelError> {
+    const ROW_KEYS: [&str; 5] = ["id", "spans", "text", "class", "style"];
     let rows = rows.as_array().ok_or(PanelError::WrongType("rows"))?;
     let mut parsed = Vec::with_capacity(rows.len());
     let mut seen = std::collections::HashSet::new();
@@ -1065,7 +1080,7 @@ pub fn parse_panel_content(
             style,
         }));
     }
-    Ok(PanelContent::Rows { rows: parsed })
+    Ok(parsed)
 }
 
 /// A field row's closed keyset (panel-controls spec): the text row's

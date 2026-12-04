@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::core::config::NewTabCwd;
-use crate::core::slots::{PanelContent, PanelError, PanelItem, parse_panel_content};
+use crate::core::slots::{PanelError, PanelItem, parse_panel_rows};
 use crate::core::terminal::Terminal;
 
 /// Unique identifier for a tab, monotonically increasing and never reused
@@ -872,18 +872,8 @@ pub fn parse_tab_content(
     // A Lua table with nothing in it crosses as an object, never an
     // array, so a source's empty `rows` arrives as `{}`.
     let raw_rows = raw_rows.filter(|raw| !raw.as_object().is_some_and(serde_json::Map::is_empty));
-    // The shared parse reads a whole content value, so the rows ride
-    // in as its rows-table form.
     let rows = match raw_rows {
-        Some(raw) => {
-            let table = serde_json::json!({ "rows": raw });
-            let PanelContent::Rows { rows } =
-                parse_panel_content(&table, drops).map_err(TabContentError::Row)?
-            else {
-                unreachable!("a table whose one key is `rows` parses as rows")
-            };
-            rows
-        }
+        Some(raw) => parse_panel_rows(raw, drops).map_err(TabContentError::Row)?,
         None => Vec::new(),
     };
     if rows.iter().any(|item| matches!(item, PanelItem::Field(_))) {
