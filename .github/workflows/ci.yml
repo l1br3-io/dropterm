@@ -11,6 +11,7 @@ env:
 jobs:
   validate:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -35,6 +36,7 @@ jobs:
 
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -110,6 +112,12 @@ jobs:
   # the wayland backend the ubuntu job compiles never sees it.
   macos:
     runs-on: macos-latest
+    # The bound exists for the wedged shape, not the healthy one
+    # (the suite runs green in ~16 min warm): a hang must fail the
+    # run on its own clock, not sit until a human notices and
+    # cancels it (2026-12-04: the Windows Test step sat 90 minutes
+    # past its last line before the manual cancel).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -159,6 +167,11 @@ jobs:
   # the mac job's 1.98.0 pin and records what it finds.
   windows:
     runs-on: windows-latest
+    # Generous for a cold cache (build, two clippies, the suite, the
+    # probe), tight enough that a wedged step fails the run without
+    # a human noticing and cancelling: the same wedged-shape bound
+    # the macos job records.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
