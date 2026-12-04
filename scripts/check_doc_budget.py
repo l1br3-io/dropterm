@@ -126,7 +126,6 @@ PENDING_REWRITE = frozenset(
         "howto.md",
         "known-issues.md",
         "plugins.md",
-        "releases.md",
     }
 )
 
