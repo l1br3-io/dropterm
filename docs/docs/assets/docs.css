@@ -443,17 +443,6 @@ div.highlighter-rouge::before {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.docs-home-group ul {
-  list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0;
-}
-.docs-home-group li {
-  margin: 0.25rem 0;
-}
-.docs-home-group a {
-  font-size: 0.9rem;
-}
 /* The screenshot slot: renders only when the owner supplied both the
    file and its alt text, and reserves its space through the intrinsic
    size so the page does not shift. */

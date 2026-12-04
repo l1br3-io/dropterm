@@ -201,13 +201,11 @@ GOLDEN_LABELS = [
     "Script commands",
     "Tab titles",
     "Styling",
-    "Status segments (retired)",
     "Development",
     "Testing",
     "Architecture",
     "FAQ",
     "Release notes",
-    "Research & decision log",
 ]
 
 GOLDEN_CARDS = [
