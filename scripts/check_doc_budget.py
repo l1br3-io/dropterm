@@ -119,7 +119,6 @@ PAGE_CLASSES = {
 # removes its page; DR32 deletes the set.
 PENDING_REWRITE = frozenset(
     {
-        "images.md",
         "faq.md",
         "howto.md",
     }
@@ -137,11 +136,19 @@ PENDING_REWRITE = frozenset(
 # contract, the menu's scoping - floor at ~2,880 words with every fact
 # kept (Feature class); shell-integration.md's wire protocols,
 # per-shell mechanisms, WSL rules, and rc-file contracts floor at
-# ~2,067 words with every fact kept (Feature class). All are measured
+# ~2,067 words with every fact kept (Feature class); images.md's paste
+# pipeline, images-panel UI, and kitty wire contract floor at ~1,848
+# words with every fact kept (Feature class). All are measured
 # and classed, and exempt from failing their bars. DR32 does not
 # touch this set.
 OVER_BAR_ALLOWED = frozenset(
-    {"settings.md", "bands.md", "autosuggestions.md", "shell-integration.md"}
+    {
+        "settings.md",
+        "bands.md",
+        "autosuggestions.md",
+        "shell-integration.md",
+        "images.md",
+    }
 )
 
 
