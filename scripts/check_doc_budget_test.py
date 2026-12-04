@@ -269,6 +269,30 @@ class DocBudgetTests(unittest.TestCase):
             (check_doc_budget.FEATURE_BAR, False, False),
         )
 
+    def test_faq_exemption_is_a_standing_ruling(self):
+        # Owner ruling 2026-12-04 (chunk DR14, pre-applied by the
+        # DR13 ruling): faq.md's own answers floor at ~1,697 words
+        # with every fact kept - exempt like settings. Over-bar and
+        # exempt passes...
+        self.assertEqual(self.tree({"faq.md": " ".join(["word"] * 1697)}), [])
+        # ...and removing the exemption makes it bite.
+        saved = check_doc_budget.OVER_BAR_ALLOWED
+        check_doc_budget.OVER_BAR_ALLOWED = frozenset(
+            {name for name in saved if name != "faq.md"}
+        )
+        try:
+            self.assertEqual(len(self.tree({"faq.md": " ".join(["word"] * 1697)})), 1)
+        finally:
+            check_doc_budget.OVER_BAR_ALLOWED = saved
+
+    def test_faq_class_entry_survives_the_exemption(self):
+        # Exempt from failing, not from having a class: an over-bar
+        # faq.md is still the Feature class's to measure.
+        self.assertEqual(
+            check_doc_budget.PAGE_CLASSES["faq.md"],
+            (check_doc_budget.FEATURE_BAR, False, False),
+        )
+
     # --- the class table is total over the on-site tree (DR-2) ---
 
     def test_unclassed_page_fails(self):
@@ -285,13 +309,13 @@ class DocBudgetTests(unittest.TestCase):
     # --- PENDING_REWRITE: the temporary exemption (DR1) ---
 
     def test_pending_rewrite_exempts_an_over_bar_page(self):
-        # faq.md is in the real pending set: over its bar
+        # howto.md is in the real pending set: over its bar
         # and silent, until its task removes it.
-        self.assertEqual(self.tree({"faq.md": FEATURE_1501}), [])
+        self.assertEqual(self.tree({"howto.md": FEATURE_1501}), [])
         saved = check_doc_budget.PENDING_REWRITE
         check_doc_budget.PENDING_REWRITE = frozenset()
         try:
-            problems = self.tree({"faq.md": FEATURE_1501})
+            problems = self.tree({"howto.md": FEATURE_1501})
             self.assertEqual(len(problems), 1)
         finally:
             check_doc_budget.PENDING_REWRITE = saved

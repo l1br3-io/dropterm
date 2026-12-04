@@ -119,7 +119,6 @@ PAGE_CLASSES = {
 # removes its page; DR32 deletes the set.
 PENDING_REWRITE = frozenset(
     {
-        "faq.md",
         "howto.md",
     }
 )
@@ -138,9 +137,13 @@ PENDING_REWRITE = frozenset(
 # per-shell mechanisms, WSL rules, and rc-file contracts floor at
 # ~2,067 words with every fact kept (Feature class); images.md's paste
 # pipeline, images-panel UI, and kitty wire contract floor at ~1,848
-# words with every fact kept (Feature class). All are measured
-# and classed, and exempt from failing their bars. DR32 does not
-# touch this set.
+# words with every fact kept (Feature class); faq.md's own answers -
+# the uninstall file list, the vim mouse escape hatch, the dock and
+# Alt-Tab absence, the tray and About card, the tab-strip scroll
+# mechanics, the single-instance design - floor at ~1,697 words with
+# every fact kept (Feature class), the same ruling pre-applied by the
+# owner at DR13. All are measured and classed, and exempt from failing
+# their bars. DR32 does not touch this set.
 OVER_BAR_ALLOWED = frozenset(
     {
         "settings.md",
@@ -148,6 +151,7 @@ OVER_BAR_ALLOWED = frozenset(
         "autosuggestions.md",
         "shell-integration.md",
         "images.md",
+        "faq.md",
     }
 )
 
