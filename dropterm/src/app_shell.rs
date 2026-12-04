@@ -6142,6 +6142,35 @@ impl Shell {
         cx.notify();
     }
 
+    /// The store a keybinds write lands in: a test's, else the real one
+    /// (`write_settings`'s rule).
+    fn keybinds_store_dir(&self) -> std::path::PathBuf {
+        self.settings_dir
+            .clone()
+            .unwrap_or_else(dropterm::core::config::store::store_dir)
+    }
+
+    /// The map a keybinds gesture plans from: the file's current map when
+    /// it parses, else the running config's. The config lags the file
+    /// while a hand edit's echo is pending, and stays behind for good when
+    /// the echo's quiet window dropped it, so a gesture that planned from
+    /// the config would write the lagging map back over the file and
+    /// erase the hand edit. The file's map is never behind the config: a
+    /// Settings write persists before it lands.
+    fn key_binds_to_plan_from(
+        &self,
+    ) -> std::collections::BTreeMap<String, dropterm::core::keybinds::Binding> {
+        dropterm::core::config::store::peek(
+            &self
+                .keybinds_store_dir()
+                .join(dropterm::core::config::store::KEYBINDS_FILE),
+        )
+        .map_or_else(
+            || self.config.custom_key_binds.clone(),
+            |section: dropterm::core::config::KeybindsSection| section.custom_key_binds,
+        )
+    }
+
     /// The one path every keybinds write takes: persist the whole
     /// `custom_key_binds` map to the store a test names, else the real
     /// one (`write_settings`'s rule, so no test's keybinds write can
@@ -6171,10 +6200,7 @@ impl Shell {
             if write.0.len() == 1 { "y" } else { "ies" },
             self.boot.elapsed().as_millis()
         );
-        let dir = self
-            .settings_dir
-            .clone()
-            .unwrap_or_else(dropterm::core::config::store::store_dir);
+        let dir = self.keybinds_store_dir();
         if let Err(err) = write.persist(&dir) {
             eprintln!("dropterm: failed to persist keybinds write: {err}");
             return false;
@@ -6261,18 +6287,18 @@ impl Shell {
             modifiers.push(dropterm::core::keybinds::ModifierName::Super);
         }
         let binding = dropterm::core::keybinds::Binding { modifiers, key };
+        // The gate and the plan read one map: the file's, which a hand
+        // edit not yet echoed has ahead of the running config.
+        let current = self.key_binds_to_plan_from();
         match dropterm::core::keybinds::capture_verdict(
             &id,
             &binding,
-            &self.config.custom_key_binds,
+            &current,
             &self.script_commands,
         ) {
             dropterm::core::keybinds::CaptureVerdict::Commit => {
-                let write = dropterm::core::keybinds::with_custom_binding(
-                    &self.config.custom_key_binds,
-                    &id,
-                    binding.clone(),
-                );
+                let write =
+                    dropterm::core::keybinds::with_custom_binding(&current, &id, binding.clone());
                 if self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write), cx) {
                     println!(
                         "dropterm: keybind captured for {id}: {}",
@@ -6299,7 +6325,7 @@ impl Shell {
     pub(crate) fn keybind_revert(&mut self, id: &str, cx: &mut Context<Self>) {
         self.settings.keybind_conflict = None;
         let write =
-            dropterm::core::keybinds::without_custom_binding(&self.config.custom_key_binds, id);
+            dropterm::core::keybinds::without_custom_binding(&self.key_binds_to_plan_from(), id);
         if self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write), cx) {
             println!("dropterm: keybind reverted for {id}");
         }
@@ -6313,7 +6339,7 @@ impl Shell {
     pub(crate) fn keybind_clear(&mut self, id: &str, cx: &mut Context<Self>) {
         self.settings.keybind_conflict = None;
         let write =
-            dropterm::core::keybinds::with_cleared_binding(&self.config.custom_key_binds, id);
+            dropterm::core::keybinds::with_cleared_binding(&self.key_binds_to_plan_from(), id);
         if self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write), cx) {
             println!("dropterm: keybind cleared for {id}");
         }
@@ -21631,6 +21657,56 @@ deploy:line('deploy started')";
         assert!(
             pane_matches(&pane, &crate::terminal::input::TermAction::PrevTab, cx),
             "nor the standing pane"
+        );
+    }
+
+    /// A keybinds gesture keeps a hand edit its echo has not landed (the
+    /// rule KC6 rests on): the gestures plan the whole map from the file's
+    /// current map, not from the running config, which lags the file for
+    /// as long as a hand edit's echo is pending, and for good when the
+    /// echo's quiet window dropped it. A gesture that planned from the
+    /// config wrote the lagging map back over the file and erased the
+    /// hand edit.
+    #[gpui::test]
+    fn a_keybinds_write_keeps_a_hand_edit_its_echo_has_not_landed(cx: &mut gpui::TestAppContext) {
+        let (shell, _pane) = shell_with_a_live_pane(cx);
+        let store = ScratchDir::new("keybinds-hand-edit-kept");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        // A hand edit, saved and not echoed: the running config does not
+        // know it.
+        let hand = dropterm::core::config::KeybindsSection {
+            custom_key_binds: std::collections::BTreeMap::from([(
+                "copy".to_owned(),
+                dropterm::core::keybinds::Binding::cleared(),
+            )]),
+        };
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::KEYBINDS_FILE),
+            &hand,
+        )
+        .expect("the hand edit lands in the store");
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.keybind_clear("prev_tab", cx)));
+        let both = std::collections::BTreeMap::from([
+            (
+                "copy".to_owned(),
+                dropterm::core::keybinds::Binding::cleared(),
+            ),
+            (
+                "prev_tab".to_owned(),
+                dropterm::core::keybinds::Binding::cleared(),
+            ),
+        ]);
+        assert_eq!(
+            keybinds_section(&store).custom_key_binds,
+            both,
+            "the file keeps the hand edit beside the write"
+        );
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.custom_key_binds.clone()),
+            both,
+            "and the running config lands both at once"
         );
     }
 
