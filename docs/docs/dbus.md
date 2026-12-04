@@ -102,4 +102,4 @@ The trust boundary is the socket file's `0600` mode in the user's own `$TMPDIR` 
 
 ## Writing a consumer
 
-The CLI is the reference consumer: a second launch forwards its verb through `org.freedesktop.DBus` to the running instance, and the same one encoder/decoder pair (`cli.rs`) serves every word-carrying tab verb. An out-of-tree consumer needs only a D-Bus client; everything on this page is the whole contract.
+The CLI is the reference consumer: a second launch forwards its verb through `org.freedesktop.DBus` to the running instance, and the same one encoder/decoder pair (`cli.rs`) serves every word-carrying tab verb. An out-of-tree consumer needs only a D-Bus client; everything on this page is the whole contract, and the verbs' full semantics are one hop away in the [CLI reference](cli.md).
