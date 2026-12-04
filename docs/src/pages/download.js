@@ -4,9 +4,10 @@
 // customFields, the one Node context the build always has, so an
 // absent file is a fallback line, not a build failure. This file
 // carries no version, no file name, no size, and no download URL.
-// The one-command installer appears only against a release with
-// signed checksums; until one exists, the section says so and points
-// at the tarballs. The platform emphasis (DL5) runs in an effect: it
+// The one-command installer renders against any release. Against one
+// predating signed checksums it says so, naming the verification the
+// release cannot carry; the script prints the same downgrade when it
+// runs. The platform emphasis (DL5) runs in an effect: it
 // reorders and labels only — it hides nothing, creates nothing, and
 // changes no text, so with scripts off both buttons stand as links
 // and every row shows.
@@ -149,55 +150,53 @@ export default function Download() {
           <section className="dl-section">
             <div className="container">
               <h2>One command</h2>
-              {r.signed ? (
-                <div className="dl-panel">
-                  <p>
-                    {macos
-                      ? "One command, on Linux and an Apple-Silicon Mac:"
-                      : "One command:"}
-                  </p>
-                  <CodeBlock>{"curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh"}</CodeBlock>
+              <div className="dl-panel">
+                <p>
+                  {macos
+                    ? "One command, on Linux and an Apple-Silicon Mac:"
+                    : "One command:"}
+                </p>
+                <CodeBlock>{"curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh"}</CodeBlock>
+                {r.signed ? (
                   <p>Inspect before running:</p>
-                  <CodeBlock>{"curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh"}</CodeBlock>
+                ) : (
                   <p>
-                    {"It resolves the latest release, verifies the checksums file's "}
-                    {"SSH signature and the tarball against the verified checksums, "}
-                    {"and installs the "}
-                    <code>usr/</code>
-                    {" tree into "}
-                    <code>~/.local</code>
-                    {" — no sudo. Knobs ("}
-                    <code>DROPTERM_VERSION</code>
-                    {", "}
-                    <code>DROPTERM_PREFIX</code>
-                    {", "}
-                    <code>DROPTERM_NO_MODIFY_PATH</code>
-                    {") and the exact file list are in the script header."}
+                    {"The current release predates signed checksums: the installer "}
+                    {"verifies the tarball against the release's sha256sums, fetched "}
+                    {"over HTTPS, and prints that the checksums file itself could not "}
+                    {"be signature-verified. Inspect before running:"}
                   </p>
-                  {macos && (
-                    <p>
-                      {"On a Mac the same command installs the macOS build — "}
-                      {"Apple silicon only, no "}
-                      <code>.app</code>
-                      {" bundle — and seats the optional completions file "}
-                      {"under "}
-                      <code>
-                        ~/Library/Application Support/io.github.l1br3_io.dropterm/
-                      </code>
-                      {"."}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="dl-panel">
+                )}
+                <CodeBlock>{"curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh -o install.sh && less install.sh && sh install.sh"}</CodeBlock>
+                <p>
+                  {"It resolves the latest release, verifies the checksums file's "}
+                  {"SSH signature and the tarball against the verified checksums, "}
+                  {"and installs the "}
+                  <code>usr/</code>
+                  {" tree into "}
+                  <code>~/.local</code>
+                  {" — no sudo. Knobs ("}
+                  <code>DROPTERM_VERSION</code>
+                  {", "}
+                  <code>DROPTERM_PREFIX</code>
+                  {", "}
+                  <code>DROPTERM_NO_MODIFY_PATH</code>
+                  {") and the exact file list are in the script header."}
+                </p>
+                {macos && (
                   <p>
-                    {"The one-command installer runs only against a release with "}
-                    {"signed checksums. The latest release has none, so there is "}
-                    {"nothing it could verify — use a tarball from “From a release” "}
-                    {"below."}
+                    {"On a Mac the same command installs the macOS build — "}
+                    {"Apple silicon only, no "}
+                    <code>.app</code>
+                    {" bundle — and seats the optional completions file "}
+                    {"under "}
+                    <code>
+                      ~/Library/Application Support/io.github.l1br3_io.dropterm/
+                    </code>
+                    {"."}
                   </p>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </section>
         )}

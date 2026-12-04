@@ -30,6 +30,12 @@
 # the classic bootstrap gap of `curl | sh`, which is why the script is
 # short, commented, and meant to be read first.
 #
+# A release whose assets carry no signature (the early releases) gets
+# checksum verification alone: the tarball is checked against the
+# release's sha256sums, fetched over HTTPS, and the script prints that
+# the checksums file itself could not be signature-verified. Nothing
+# is silent about the downgrade.
+#
 # Environment:
 #   DROPTERM_VERSION=X.Y.Z     release to install (default: latest)
 #   DROPTERM_PREFIX=DIR        install root (default: ~/.local; the
@@ -37,7 +43,8 @@
 #   DROPTERM_NO_MODIFY_PATH=1  print the PATH line instead of appending
 #                              it to shell startup files
 #
-# Signed checksums ship from v0.6.0; this script refuses older releases.
+# Signed checksums ship from v0.6.0; releases before that era install
+# on checksum verification alone, with the downgrade printed.
 #
 # Uninstall: quit any running instance (tray menu → Quit, or
 # `dropterm toggle` … the tray), then remove:
@@ -280,19 +287,25 @@ download "$base/$archive" "$tmp/$archive" ||
     fi
 download "$base/sha256sums" "$tmp/sha256sums" ||
     die "cannot download the checksums for v$version"
-download "$base/sha256sums.sig" "$tmp/sha256sums.sig" ||
-    die "v$version ships no signature; it predates signed checksums - install the tarball by hand per the README"
-download "$rawbase/keys/allowed_signers" "$tmp/allowed_signers" ||
-    die "cannot download keys/allowed_signers from the v$version tag"
+if download "$base/sha256sums.sig" "$tmp/sha256sums.sig"; then
+    download "$rawbase/keys/allowed_signers" "$tmp/allowed_signers" ||
+        die "cannot download keys/allowed_signers from the v$version tag"
 
-have ssh-keygen || die "ssh-keygen (openssh-client) is required to verify the signature"
+    have ssh-keygen || die "ssh-keygen (openssh-client) is required to verify the signature"
 
-# Step 1: the checksums file itself, against the release tag's signers.
-if ssh-keygen -Y verify -f "$tmp/allowed_signers" -I "$principal" \
-    -s "$tmp/sha256sums.sig" -n file < "$tmp/sha256sums"; then
-    note "sha256sums signature: good ($principal)"
+    # Step 1: the checksums file itself, against the release tag's signers.
+    if ssh-keygen -Y verify -f "$tmp/allowed_signers" -I "$principal" \
+        -s "$tmp/sha256sums.sig" -n file < "$tmp/sha256sums"; then
+        note "sha256sums signature: good ($principal)"
+    else
+        die "signature check FAILED for v$version's sha256sums; do not install from this source"
+    fi
 else
-    die "signature check FAILED for v$version's sha256sums; do not install from this source"
+    # Early releases carry no signature: the checksums file cannot be
+    # signature-verified, and the script says so instead of dying. The
+    # tarball is still checked against that file, fetched over HTTPS.
+    note "v$version predates signed checksums: the sha256sums file itself cannot be verified"
+    note "the tarball is checked against it, fetched over HTTPS - inspect the release if that is not enough"
 fi
 
 # Step 2: the tarball, against the now-verified checksums.
