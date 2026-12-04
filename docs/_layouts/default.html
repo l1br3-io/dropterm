@@ -116,11 +116,11 @@
       {% comment %}
         The docs home (DS11): the markdown carries the intro and the
         closing pointer with a seam comment between; the layout
-        renders the screenshot slot, the approved cards, and every
-        page by group through it. The slot renders only when the
-        owner has supplied both the file and its alt text.
+        renders the screenshot slot and the approved cards through
+        it. The slot renders only when the owner has supplied both
+        the file and its alt text.
       {% endcomment %}
-      {% assign home_parts = content | split: "<!-- home-seam: the layout renders the screenshot slot, the cards, and the page lists here -->" %}
+      {% assign home_parts = content | split: "<!-- home-seam: the layout renders the screenshot slot and the cards here -->" %}
       {{ home_parts[0] }}
       {% assign shot = site.static_files | where: "name", "screenshot.webp" | first %}
       {% if shot and site.data.screenshot %}
@@ -143,18 +143,6 @@
         </a>
       {% endfor %}
       </div>
-      {% for group in nav.groups %}
-      <section class="docs-home-group">
-        <h2>{{ group.title }}</h2>
-        <ul>
-        {% for item in group.pages %}
-          {% assign rel = item.path | prepend: "docs/" %}
-          {% assign target = site.pages | where: "path", rel | first %}
-          <li><a href="{{ target.url | relative_url }}">{{ item.label }}</a></li>
-        {% endfor %}
-        </ul>
-      </section>
-      {% endfor %}
       {{ home_parts[1] }}
     {% else %}
       {{ content }}
