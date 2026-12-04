@@ -3378,7 +3378,7 @@ impl SettingsWindow {
 
     /// One script-command row (script-commands spec): the command's
     /// slug and its description stacked in the label column, the
-    /// binding chip beside it — the capture, clear, and revert
+    /// binding chip beside it, with the capture, clear, and revert
     /// affordances identical to [`Self::keybind_row`]'s, over the
     /// owned `script/<name>` id.
     fn command_row(

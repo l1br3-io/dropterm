@@ -378,7 +378,7 @@ pub(crate) fn gpui_key_name(name: &str) -> String {
 /// A persisted [`Binding`] as a runtime chord, or `None` for a
 /// cleared entry (the empty key), which binds no chord.
 fn to_chord(binding: &Binding) -> Option<Chord> {
-    if binding.key.is_empty() {
+    if binding.is_cleared() {
         return None;
     }
     Some(chord(&binding.modifiers, &gpui_key_name(&binding.key)))
@@ -386,7 +386,7 @@ fn to_chord(binding: &Binding) -> Option<Chord> {
 
 /// The effective map the pane matches against: the defaults with
 /// every customized action's chords replaced by its one custom
-/// binding — the libcosmic `effective_key_binds` rule. A cleared
+/// binding, the libcosmic `effective_key_binds` rule. A cleared
 /// entry (the empty key) retires its action's defaults and binds
 /// nothing in their place. Entries for actions this slice does not
 /// own resolve to nothing and are skipped with a warn (their owners'

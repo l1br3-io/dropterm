@@ -359,7 +359,7 @@ pub struct DropTermConfig {
     /// action's default chords; an empty key clears the action (no
     /// chord fires it) until the entry is removed, which reverts to
     /// the defaults. Absent (the default) means all defaults. Entries
-    /// with stale ids skip with a warn — never fatal
+    /// with stale ids skip with a warn, never fatal
     /// (`keybinds::effective_key_binds`). Persisted in the keybinds
     /// section ([`KeybindsSection`]), not the settings section.
     #[serde(skip)]

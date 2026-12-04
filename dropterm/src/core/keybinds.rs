@@ -24,13 +24,13 @@ pub enum ModifierName {
 /// A persisted key binding: modifier names plus a key name string
 /// (`"C"`, `"Tab"`, `"PageUp"`, `"Space"`, …) — the config file's
 /// shape. The terminal frontend converts it to its runtime matching
-/// type, yielding nothing when the key name does not parse (a
-/// hand-edited config can hold one).
+/// type; a key name its table does not know becomes a chord no press
+/// matches, while the entry still retires the action's defaults.
 ///
 /// An empty key is the cleared entry ([`Binding::cleared`]): the
 /// action has no chord, its defaults included, until the entry is
-/// removed. Every reader of the map asks [`Binding::is_cleared`]
-/// rather than comparing the key itself.
+/// removed. Readers of the map ask [`Binding::is_cleared`] rather
+/// than comparing the key itself.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Binding {
     pub modifiers: Vec<ModifierName>,

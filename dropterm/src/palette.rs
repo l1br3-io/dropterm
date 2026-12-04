@@ -116,7 +116,8 @@ pub(crate) fn route(verb: Verb, profiles: &[Profile], tab_len: usize) -> Option<
 /// reaches the pane's key listener — the surface answers the chord
 /// itself, and it answers to exactly the press the pane's own
 /// effective map does, a `custom_key_binds` override included. `None`
-/// only if the registry lacked the row.
+/// when no chord opens the palette: the row cleared (keybind-clear
+/// KD8), or the registry lacking the row.
 pub(crate) fn toggle_chord(
     custom_binds: &std::collections::BTreeMap<String, Binding>,
 ) -> Option<Chord> {
