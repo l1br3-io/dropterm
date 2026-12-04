@@ -301,8 +301,8 @@ mem-churn:
       --nocapture
 
 # Docs drift gate: every internal markdown link — relative path and
-# in-file anchor — in README.md, ROADMAP.md, CONTRIBUTING.md, docs/,
-# and .github must resolve.
+# in-file anchor — in README.md, CONTRIBUTING.md, docs/, and .github
+# must resolve.
 # External (http/mailto) links are out of scope. Silent on success;
 # failures name the file and the dangling link.
 docs-check:
@@ -311,7 +311,7 @@ docs-check:
     from pathlib import Path
     files = [
         f
-        for f in [Path("README.md"), Path("ROADMAP.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path(".github").rglob("*.md")), *sorted(Path("examples").rglob("*.md")), *sorted(Path("keys").rglob("*.md")), Path("carried/README.md")]
+        for f in [Path("README.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md")), *sorted(Path(".github").rglob("*.md")), *sorted(Path("examples").rglob("*.md")), *sorted(Path("keys").rglob("*.md")), Path("carried/README.md")]
         # A local `just docs-serve` leaves its build output under
         # docs/_site/ — gitignored, and not source to lint. carried/
         # beyond its README is the vendored gpui-component tree; its
@@ -1003,7 +1003,7 @@ release version:
     # Only release files may be in flight — anything else would ride
     # into the release commit silently. Untracked files are fine;
     # they are never added.
-    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|ROADMAP\.md|docs/docs/releases.md|docs/docs/testing.md|res/[^/]+\.metainfo\.xml|gnome-extension/metadata\.json)$' || true)
+    bad=$(git diff --name-only HEAD | grep -v -E '^(dropterm/Cargo\.toml|Cargo\.lock|README\.md|docs/docs/releases.md|docs/docs/testing.md|res/[^/]+\.metainfo\.xml|gnome-extension/metadata\.json)$' || true)
     [ -z "$bad" ] || {
         echo "release: unrelated changes in the tree — commit or stash them first:" >&2
         echo "$bad" | sed 's/^/  /' >&2
@@ -1068,7 +1068,7 @@ release version:
         appstreamcli validate --no-net {{metainfo-src}}
     fi
 
-    git add dropterm/Cargo.toml Cargo.lock README.md ROADMAP.md \
+    git add dropterm/Cargo.toml Cargo.lock README.md \
         docs/docs/releases.md docs/docs/testing.md {{metainfo-src}} gnome-extension/metadata.json
     git commit -m "chore: release hygiene for v$ver — versions, release notes, install URLs"
     git tag -a "v$ver" -m "Release $ver"
