@@ -15287,11 +15287,9 @@ mod tests {
         settings
     }
 
-    /// [`settings_rig_over`] on the signal-wire shell, with a live
-    /// pane under its one tab: the seat's keyboard rig. The pane is
-    /// real I/O, a PTY and the engine's threads, so the boot owes
-    /// gpui's `allow_parking`; its signals ride the shell's own wire.
-    /// Returns the pane's engine too, for reading what reached it.
+    /// A live pane under the signal-wire shell's one tab, through
+    /// [`boot_a_live_pane`]: the seat's keyboard rig, with the pane's
+    /// engine returned too, for reading what reached it.
     fn settings_rig_with_a_pane(
         cx: &mut gpui::TestAppContext,
         page: dropterm::core::settings::SettingsPage,
@@ -15303,28 +15301,7 @@ mod tests {
     ) {
         let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
         cx.update(|cx| cx.background_executor().allow_parking());
-        let (tab, config, signals) = cx.update(|cx| {
-            let read = shell.read(cx);
-            (
-                read.tabs.records()[0].id,
-                read.config.clone(),
-                read.signals_tx.clone(),
-            )
-        });
-        let request = view::PaneRequest::for_command(
-            &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
-            None,
-            &config,
-            &[],
-        );
-        let (terminal, live_pane) = cx
-            .update(|cx| view::boot_pane(cx, &config, request, None, tab, Some(signals)))
-            .expect("the pane boots");
-        cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell.panes.insert(tab, live_pane.clone());
-            });
-        });
+        let (live_pane, terminal) = boot_a_live_pane(&shell, cx);
         let settings = settings_rig_over(&shell, cx, page);
         (shell, live_pane, terminal, settings)
     }
@@ -21413,6 +21390,34 @@ deploy:line('deploy started')";
             cleared,
             "the press wrote the one cleared entry"
         );
+        // The write lands at once (KC6): the row flips on the click's own
+        // notify, before any echo.
+        assert_eq!(
+            cx.update(|_, cx| shell.read(cx).config.custom_key_binds.clone()),
+            cleared,
+            "the press landed the map on the running config at once"
+        );
+        // What the page shows after a repaint: the Copy row's Clear, its
+        // Revert, and Paste's Clear.
+        let shows = |settings: &mut gpui::VisualTestContext| {
+            settings.run_until_parked();
+            (
+                settings
+                    .debug_bounds("settings-keybind-clear-copy")
+                    .is_some(),
+                settings
+                    .debug_bounds("settings-keybind-revert-copy")
+                    .is_some(),
+                settings
+                    .debug_bounds("settings-keybind-clear-paste")
+                    .is_some(),
+            )
+        };
+        assert_eq!(
+            shows(&mut settings),
+            (false, true, true),
+            "a cleared row has no chord to clear, its custom entry keeps the Revert, and the other rows keep their Clear"
+        );
         // The echo by hand: the rig carries no config watcher, and the
         // window repaints on the shell's notify alone (it observes the
         // shell), as it does after the real tick's reload.
@@ -21427,29 +21432,14 @@ deploy:line('deploy started')";
             cx.run_until_parked();
         };
         echo(cx);
-        settings.run_until_parked();
-
-        // The row second.
         assert_eq!(
-            cx.update(|_, cx| shell.read(cx).config.custom_key_binds.clone()),
-            cleared,
-            "the echo landed the file's map on the running config"
-        );
-        assert!(
-            settings
-                .debug_bounds("settings-keybind-clear-copy")
-                .is_none(),
-            "a cleared row has no chord to clear"
+            shows(&mut settings),
+            (false, true, true),
+            "the echo finds the file equal to the running config and changes nothing"
         );
         let revert_copy = settings
             .debug_bounds("settings-keybind-revert-copy")
-            .expect("a cleared entry is a custom entry: the Revert stands");
-        assert!(
-            settings
-                .debug_bounds("settings-keybind-clear-paste")
-                .is_some(),
-            "the other rows keep their Clear"
-        );
+            .expect("the cleared row's Revert stands");
         settings.simulate_click(revert_copy.center(), gpui::Modifiers::default());
         cx.run_until_parked();
         settings.run_until_parked();
@@ -21457,29 +21447,30 @@ deploy:line('deploy started')";
             keybinds_section(&store).custom_key_binds.is_empty(),
             "the Revert's press emptied the map"
         );
-        echo(cx);
-        settings.run_until_parked();
-        assert!(
-            settings
-                .debug_bounds("settings-keybind-clear-copy")
-                .is_some(),
-            "the defaults are back, and Clear with them"
+        assert_eq!(
+            shows(&mut settings),
+            (true, false, true),
+            "the defaults are back and Clear with them, at once; no custom entry, no Revert"
         );
-        assert!(
-            settings
-                .debug_bounds("settings-keybind-revert-copy")
-                .is_none(),
-            "no custom entry, no Revert"
+        echo(cx);
+        assert_eq!(
+            shows(&mut settings),
+            (true, false, true),
+            "and the echo changes nothing"
         );
     }
 
-    /// The signal-wire shell over a live pane under its one tab, with no
-    /// popup (keybind-clear KC5): the fleet a key-map hand reaches.
-    fn shell_with_a_live_pane(
+    /// A live `/bin/sh` pane under the signal-wire shell's one tab: real
+    /// I/O, a PTY and the engine's threads, so the caller owes gpui's
+    /// `allow_parking` before the boot; its signals ride the shell's own
+    /// wire. Returns the pane and its engine.
+    fn boot_a_live_pane(
+        shell: &Entity<Shell>,
         cx: &mut gpui::TestAppContext,
-    ) -> (Entity<Shell>, gpui::Entity<view::TerminalPane>) {
-        let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
-        cx.update(|cx| cx.background_executor().allow_parking());
+    ) -> (
+        gpui::Entity<view::TerminalPane>,
+        std::sync::Arc<Mutex<dropterm::core::terminal::Terminal>>,
+    ) {
         let (tab, config, signals) = cx.update(|cx| {
             let read = shell.read(cx);
             (
@@ -21494,7 +21485,7 @@ deploy:line('deploy started')";
             &config,
             &[],
         );
-        let (_terminal, pane) = cx
+        let (terminal, pane) = cx
             .update(|cx| view::boot_pane(cx, &config, request, None, tab, Some(signals)))
             .expect("the pane boots");
         cx.update(|cx| {
@@ -21502,6 +21493,17 @@ deploy:line('deploy started')";
                 shell.panes.insert(tab, pane.clone());
             });
         });
+        (pane, terminal)
+    }
+
+    /// The signal-wire shell over a live pane under its one tab, with no
+    /// popup (keybind-clear KC5): the fleet a key-map hand reaches.
+    fn shell_with_a_live_pane(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, gpui::Entity<view::TerminalPane>) {
+        let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (pane, _terminal) = boot_a_live_pane(&shell, cx);
         (shell, pane)
     }
 
@@ -21512,6 +21514,15 @@ deploy:line('deploy started')";
         cx: &mut gpui::TestAppContext,
     ) -> bool {
         cx.update(|cx| pane.read(cx).binds().values().any(|bound| bound == action))
+    }
+
+    /// Whether the pane's effective map holds `chord`.
+    fn pane_holds(
+        pane: &gpui::Entity<view::TerminalPane>,
+        chord: &crate::terminal::input::Chord,
+        cx: &mut gpui::TestAppContext,
+    ) -> bool {
+        cx.update(|cx| pane.read(cx).binds().contains_key(chord))
     }
 
     /// A keybinds write from Settings reaches a tab that is already open
@@ -21542,6 +21553,11 @@ deploy:line('deploy started')";
                 dropterm::core::keybinds::Binding::cleared()
             )]),
             "the running config carries the write"
+        );
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.keybind_revert("prev_tab", cx)));
+        assert!(
+            pane_matches(&pane, &crate::terminal::input::TermAction::PrevTab, cx),
+            "the Revert's write rides the same path: the default chord is back at once"
         );
     }
 
@@ -21707,6 +21723,46 @@ deploy:line('deploy started')";
             cx.update(|cx| shell.read(cx).config.custom_key_binds.clone()),
             both,
             "and the running config lands both at once"
+        );
+    }
+
+    /// A captured chord reaches a tab that is already open (keybind-clear KC5,
+    /// KC6): the capture's commit is a keybinds write like the others, so
+    /// the pane takes the rebound action's new chord and loses the default
+    /// it replaced, at once.
+    #[gpui::test]
+    fn a_captured_chord_reaches_a_standing_pane_at_once(cx: &mut gpui::TestAppContext) {
+        let (shell, pane, _terminal, mut settings) =
+            settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Keybindings);
+        let store = ScratchDir::new("keybind-capture-standing-pane");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        let page_up =
+            crate::terminal::input::chord(&[dropterm::core::keybinds::PRIMARY_MODIFIER], "pageup");
+        let alt_p =
+            crate::terminal::input::chord(&[dropterm::core::keybinds::ModifierName::Alt], "p");
+        assert!(
+            pane_holds(&pane, &page_up, cx),
+            "the pane booted on the defaults: Ctrl+PageUp is prev_tab"
+        );
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.keybind_capture_start("prev_tab".to_owned(), window, cx);
+                shell.keybind_capture_key(
+                    &gpui::Keystroke::parse("alt-p").expect("a keystroke"),
+                    window,
+                    cx,
+                );
+            });
+        });
+        assert!(
+            pane_holds(&pane, &alt_p, cx),
+            "the pane took the captured chord at once"
+        );
+        assert!(
+            !pane_holds(&pane, &page_up, cx),
+            "and lost the default the capture replaced"
         );
     }
 
