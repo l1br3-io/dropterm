@@ -38,8 +38,13 @@ Scripts never bind chords themselves: the user binds, in settings, only. A chord
 
 `dropterm.send_text(text)` was v1's only host-side verb (a larger verb set was declined - each verb is a permanent API commitment); the [plugins page](plugins.md) carries the verbs added since, among them `dropterm.tabs`, a table of tab verbs rather than a command (see [bands](bands.md)). It is bus-global: every handler holds it, not only command handlers - an [event](plugins.md#terminal-events) handler or a [segment](status-segments.md) handler can call it too, though only a dispatch that knows a tab can send anywhere:
 
-- from a command handler, the write lands on the pane the command was invoked on;
-- from a terminal-event handler, on the event's own tab;
-- from anywhere with no ctx tab - a load-time call, a segment handler - the call drops with one log line.
+| Calling context | Where the write lands |
+|---|---|
+| a command handler | the pane the command was invoked on |
+| a terminal-event handler | the event's own tab |
+| anywhere with no ctx tab - a load-time call, a segment handler | nowhere: the call drops with one log line |
 
 The bytes are raw input, exactly the typed-key path: no bracketed-paste wrapping, no newline handling - a script wanting a return includes `\n` itself. The call returns immediately - fire-and-forget both directions - and the write lands on the next UI tick. A dead tab (the pane exited since the dispatch) drops the write with one log line, nothing written. There is no return value and no ordering guarantee beyond channel FIFO.
+
+That is the whole seat: the editor that binds a command is [keybindings](keybindings.md)' to describe, the palette row is the [command palette](command-palette.md)'s, and the runtime underneath is the [plugins page](plugins.md)'s.
+
