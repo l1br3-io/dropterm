@@ -3,7 +3,7 @@
 # download the two pinned upstream archives, extract the four source
 # files and their two licence texts, subset each font to Latin with
 # pyftsubset (the upstream files do not fit the 300 KB budget as
-# shipped), and write everything into docs/docs/assets/fonts/ with a
+# shipped), and write everything into docs/src/css/fonts/ with a
 # FONTS.sha256 carrying each file's sha256, source URL, path inside
 # the archive, and — for the fonts — the exact subset command. Two
 # runs produce byte-identical files: the URLs are pinned and nothing
@@ -17,7 +17,7 @@
 set -eu
 
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-DEST="$REPO/docs/docs/assets/fonts"
+DEST="$REPO/docs/src/css/fonts"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 

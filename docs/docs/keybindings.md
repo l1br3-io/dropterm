@@ -1,4 +1,8 @@
 ---
+title: Keybindings
+sidebar_label: Keybindings
+hide_title: true
+description: "Every default chord and how to rebind."
 redirect_from:
   - /keybindings/
 ---

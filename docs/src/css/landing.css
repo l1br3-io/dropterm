@@ -1,0 +1,574 @@
+/* The marketing pages' stylesheet (DD-8): the marketing layout's
+   inline <style> block, ported selector for selector. The layout
+   styled only the two pages that carried it, so every selector is
+   scoped under .landing, the ported page's root — the same
+   application scope without the inline block. Layout-only custom
+   properties: no colours here, every colour is a custom.css token. */
+
+.landing {
+  /* Layout-only custom properties. */
+  --space-xs: .25rem;
+  --space-sm: .5rem;
+  --space-md: 1rem;
+  --space-lg: 2rem;
+  --space-xl: 4rem;
+  --space-2xl: 6rem;
+  --space-3xl: 8rem;
+  --max-width: 72rem;
+  --radius-md: .5rem;
+  --radius-lg: .75rem;
+
+  font-family: var(--font-body);
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.6;
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+.landing h1, .landing h2, .landing h3 {
+  letter-spacing: -.02em;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0;
+}
+.landing h1 { font-size: clamp(2.5rem, 5vw, 4rem); }
+.landing h2 { font-size: clamp(1.75rem, 3vw, 2.5rem); }
+.landing h3 { font-size: 1.25rem; }
+.landing p {
+  color: var(--text-muted);
+  margin: 0;
+}
+.landing a {
+  color: inherit;
+  text-decoration: none;
+}
+.landing a:focus-visible, .landing button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.landing code { font-family: var(--font-mono); }
+.landing .container {
+  width: 100%;
+  max-width: var(--max-width);
+  padding-inline: var(--space-lg);
+  margin-inline: auto;
+}
+
+.landing nav.site-nav {
+  z-index: 100;
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-nav);
+  position: sticky;
+  top: 0;
+}
+.landing .nav-inner {
+  align-items: center;
+  gap: var(--space-md);
+  padding-block: var(--space-md);
+  display: flex;
+}
+.landing .wordmark {
+  font-family: var(--font-mono);
+  color: var(--text);
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.landing .nav-link {
+  color: var(--text-muted);
+  font-size: .875rem;
+  transition: color .2s;
+}
+.landing .nav-link:hover { color: var(--text); }
+.landing .github-link {
+  color: var(--text-tertiary);
+  margin-inline-start: auto;
+  display: flex;
+  transition: color .2s;
+}
+.landing .github-link:hover { color: var(--text); }
+/* The toggle rides the nav's baseline: a nudge down so the icon
+   centers against the wordmark's larger type. */
+.landing .site-nav .theme-toggle {
+  align-self: center;
+}
+/* The color-mode toggle: hidden until the page has hydrated, so
+   with scripts off there is no dead control. */
+.landing .theme-toggle { display: none; }
+.js .landing .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.js .landing .theme-toggle:hover {
+  border-color: var(--accent);
+}
+
+.landing .hero {
+  padding-block: var(--space-3xl) var(--space-2xl);
+  text-align: center;
+  animation: .6s ease-out landing-fade-in;
+}
+@keyframes landing-fade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(1rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.landing .hero .subtitle {
+  max-width: 40rem;
+  margin-inline: auto;
+  margin-top: var(--space-lg);
+  color: var(--text-muted);
+  font-size: 1.125rem;
+}
+.landing .cta-row {
+  margin-top: var(--space-xl);
+  display: flex;
+  gap: var(--space-lg);
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.landing .cta {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-radius: var(--radius-md);
+  padding: .75rem 2rem;
+  font-weight: 600;
+  display: inline-flex;
+  transition: opacity .2s;
+}
+.landing .cta:hover { opacity: .9; }
+.landing .cta-quiet {
+  color: var(--text-muted);
+  font-size: .875rem;
+  transition: color .2s;
+}
+.landing .cta-quiet:hover { color: var(--text); }
+/* The hero's visual slot: one visual renders inside. The mock
+   keeps its own margin; a supplied screenshot carries its own. */
+.landing .hero-visual { text-align: center; }
+.landing .hero-screenshot {
+  max-width: 100%;
+  height: auto;
+  margin-top: var(--space-xl);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.landing .terminal {
+  max-width: 42rem;
+  margin: var(--space-xl) auto 0;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+.landing .terminal-header {
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--bg-code);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+}
+.landing .terminal-dot {
+  background: var(--border);
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+}
+.landing .terminal-title {
+  margin-left: var(--space-sm);
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+  font-size: .8rem;
+}
+/* The mockup's own dark tier: --bg-chips and --text-ghost do not
+   follow the mode (see custom.css), so the terminal reads as a
+   terminal in light mode too. */
+.landing .chips-band {
+  gap: var(--space-md);
+  padding: .375rem var(--space-md);
+  background: var(--bg-chips);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: .7rem;
+  color: var(--text-tertiary);
+  display: flex;
+  flex-wrap: wrap;
+}
+.landing .chip {
+  display: flex;
+  gap: .35rem;
+}
+.landing .chip b {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.landing .terminal-body {
+  padding: var(--space-md) var(--space-lg);
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  font-size: .8rem;
+  line-height: 1.7;
+  overflow-x: auto;
+}
+.landing .terminal-body pre {
+  margin: 0;
+  font-family: inherit;
+}
+.landing .terminal-body .prompt { color: var(--accent); }
+.landing .terminal-body .out { color: var(--text-tertiary); }
+.landing .terminal-body .ghost {
+  color: var(--text-ghost);
+  font-style: italic;
+}
+
+.landing .feature-blocks, .landing .grid, .landing .how {
+  padding-block: var(--space-2xl);
+  border-top: 1px solid var(--border);
+}
+.landing .how h2, .landing .grid h2 { text-align: center; }
+/* The grid's cards (landing LD3): three columns, two below 1024 px,
+   one below 768 px. */
+.landing .grid-cards {
+  gap: var(--space-lg);
+  margin-top: var(--space-xl);
+  grid-template-columns: repeat(3, 1fr);
+  display: grid;
+}
+.landing .grid-card {
+  padding: var(--space-lg);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  transition: border-color .2s, box-shadow .2s;
+}
+.landing .grid-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 20px var(--accent-glow);
+}
+.landing .grid-icon {
+  margin-bottom: var(--space-md);
+  display: block;
+}
+.landing .grid-icon svg {
+  width: 28px;
+  height: 28px;
+}
+.landing .grid-card .grid-title { margin-bottom: var(--space-xs); }
+.landing .grid-card .grid-text {
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.landing .grid-card .grid-text code { font-size: .8rem; }
+
+.landing .prose-section {
+  padding-block: var(--space-2xl);
+  border-top: 1px solid var(--border);
+}
+.landing .prose-section h2 { text-align: center; }
+.landing .prose {
+  max-width: 40rem;
+  margin-inline: auto;
+  margin-top: var(--space-lg);
+}
+.landing .prose p {
+  font-size: 1rem;
+  line-height: 1.7;
+}
+.landing .prose p + p { margin-top: var(--space-md); }
+.landing .read-more {
+  margin-top: var(--space-lg);
+  color: var(--accent);
+  font-size: .875rem;
+  font-weight: 500;
+  display: inline-block;
+}
+.landing .read-more:hover { opacity: .8; }
+
+.landing .how .header { text-align: center; }
+.landing .how .subtitle {
+  max-width: 36rem;
+  margin: var(--space-md) auto 0;
+  color: var(--text-muted);
+  text-align: center;
+}
+.landing .pipeline {
+  gap: var(--space-lg);
+  margin-top: var(--space-xl);
+  justify-content: center;
+  display: flex;
+  position: relative;
+}
+.landing .stage {
+  text-align: center;
+  max-width: 15rem;
+  padding: var(--space-lg);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  flex: 1;
+  transition: border-color .2s, box-shadow .2s;
+  position: relative;
+}
+.landing .stage:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 20px var(--accent-glow);
+}
+.landing .stage:not(:last-child):after {
+  content: "";
+  top: 50%;
+  right: calc(-1 * var(--space-lg));
+  width: var(--space-lg);
+  background: var(--border);
+  height: 2px;
+  position: absolute;
+}
+.landing .stage-label {
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  margin-bottom: var(--space-sm);
+  font-size: .75rem;
+  display: block;
+}
+.landing .stage-icon {
+  margin-bottom: var(--space-sm);
+  display: block;
+}
+/* The stage icon is the vendored svg (landing LD6): sized to where
+   the 2rem emoji stood, in the text colour through currentColor. */
+.landing .stage-icon svg {
+  width: 32px;
+  height: 32px;
+}
+.landing .stage h3 { margin-bottom: var(--space-xs); }
+.landing .stage p {
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.landing .docs-link {
+  margin-top: var(--space-xl);
+  color: var(--accent);
+  font-size: .875rem;
+  display: block;
+  text-align: center;
+}
+.landing .docs-link:hover { color: var(--text); }
+
+/* The five feature blocks (landing LD2): icon and text side by
+   side, the icon alternating left and right on wide screens,
+   stacked in DOM order below 768 px. The icons take the text
+   colour through currentColor, so they dress in both modes. */
+.landing .feature-blocks .feature {
+  gap: var(--space-xs) var(--space-xl);
+  align-items: center;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.landing .feature-blocks .feature + .feature { margin-top: var(--space-2xl); }
+.landing .feature-blocks .feature-icon svg {
+  width: 44px;
+  height: 44px;
+}
+.landing .feature-blocks .feature-icon {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
+  display: block;
+}
+.landing .feature-blocks .feature-title { grid-column: 2; grid-row: 1; }
+.landing .feature-blocks .feature-text {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: .95rem;
+  line-height: 1.6;
+}
+.landing .feature-blocks .feature:nth-child(even) .feature-icon {
+  grid-column: 2;
+}
+.landing .feature-blocks .feature:nth-child(even) .feature-title {
+  grid-column: 1;
+  text-align: right;
+}
+.landing .feature-blocks .feature:nth-child(even) .feature-text {
+  grid-column: 1;
+  text-align: right;
+}
+
+.landing .get-started {
+  padding-block: var(--space-2xl);
+  border-top: 1px solid var(--border);
+}
+.landing .get-started .subtitle {
+  max-width: 28rem;
+  margin: var(--space-md) auto 0;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.landing footer {
+  padding-block: var(--space-xl);
+  border-top: 1px solid var(--border);
+}
+/* The footer's three columns (landing LD5): side by side on wide
+   screens, stacked below 768 px. */
+.landing .footer-columns {
+  gap: var(--space-xl);
+  display: flex;
+  flex-wrap: wrap;
+}
+.landing .footer-col { flex: 1; min-width: 10rem; }
+.landing .footer-heading {
+  font-size: .875rem;
+  margin-bottom: var(--space-sm);
+}
+.landing .footer-col ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.landing .footer-col li { margin-top: var(--space-xs); }
+.landing .footer-col a {
+  color: var(--text-muted);
+  font-size: .875rem;
+  transition: color .2s;
+}
+.landing .footer-col a:hover { color: var(--text); }
+.landing .footer-inner {
+  justify-content: space-between;
+  align-items: center;
+  display: flex;
+  margin-top: var(--space-xl);
+}
+.landing .footer-inner p {
+  color: var(--text-tertiary);
+  font-size: .875rem;
+}
+.landing .footer-inner a {
+  color: var(--text-tertiary);
+  transition: color .2s;
+}
+.landing .footer-inner a:hover { color: var(--text); }
+
+@media (max-width: 1024px) {
+  .landing .grid-cards { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 768px) {
+  .landing .grid-cards { grid-template-columns: 1fr; }
+  .landing .feature-blocks .feature {
+    gap: var(--space-xs);
+    grid-template-columns: 1fr;
+  }
+  .landing .feature-blocks .feature-icon,
+  .landing .feature-blocks .feature:nth-child(even) .feature-icon,
+  .landing .feature-blocks .feature-title,
+  .landing .feature-blocks .feature:nth-child(even) .feature-title,
+  .landing .feature-blocks .feature-text,
+  .landing .feature-blocks .feature:nth-child(even) .feature-text {
+    grid-column: 1;
+    grid-row: auto;
+    text-align: left;
+  }
+  .landing .feature-blocks .feature-icon { justify-self: start; }
+  .landing .pipeline {
+    flex-direction: column;
+    align-items: center;
+  }
+  .landing .stage { max-width: 100%; }
+  .landing .stage:not(:last-child):after { display: none; }
+  .landing .footer-inner {
+    gap: var(--space-md);
+    text-align: center;
+    flex-direction: column;
+  }
+  .landing .footer-columns {
+    gap: var(--space-lg);
+    flex-direction: column;
+  }
+}
+
+/* The download page's own layout (DD-9): download.html's page-local
+   block, ported selector for selector and scoped like the rest.
+   Page-local layout on the site's tokens; no colours here. */
+.landing .dl-hero {
+  padding-block: var(--space-2xl) var(--space-xl);
+  text-align: center;
+}
+.landing .dl-meta {
+  color: var(--text-muted);
+  margin-top: var(--space-md);
+}
+.landing .dl-meta a, .landing .dl-files a, .landing .dl-close a { color: var(--accent); }
+.landing .dl-actions {
+  gap: var(--space-md);
+  justify-content: center;
+  margin-top: var(--space-xl);
+  display: flex;
+  flex-wrap: wrap;
+}
+.landing .dl-note {
+  color: var(--text-muted);
+  font-size: .875rem;
+  margin-top: var(--space-lg);
+  text-align: center;
+}
+.landing .dl-section {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-xl);
+}
+.landing .dl-section h2 { text-align: center; }
+.landing .dl-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin: var(--space-xl) auto 0;
+  max-width: 46rem;
+  padding: var(--space-lg);
+}
+.landing .dl-files {
+  border-collapse: collapse;
+  margin-top: var(--space-sm);
+  width: 100%;
+}
+.landing .dl-files td {
+  border-top: 1px solid var(--border);
+  font-size: .875rem;
+  padding: var(--space-sm) var(--space-md);
+  text-align: left;
+}
+.landing .dl-files td:first-child {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: .8rem;
+}
+.landing .dl-close {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-xl) var(--space-2xl);
+  text-align: center;
+}
+/* The platform script's secondary mark (DL5): the emphasized
+   button keeps its fill, the other gets a quiet outline that
+   shifts no pixels. */
+.landing .cta.dl-secondary {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: transparent;
+  color: var(--accent);
+}

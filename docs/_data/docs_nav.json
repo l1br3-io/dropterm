@@ -4,7 +4,8 @@
     {
       "title": "Getting started",
       "pages": [
-        { "path": "index.md", "label": "Introduction" },
+        { "path": "index.mdx", "label": "Introduction" },
+        { "path": "getting-started.md", "label": "Getting started" },
         { "path": "howto.md", "label": "Common tasks" }
       ]
     },
@@ -41,17 +42,16 @@
       "title": "Extend it",
       "pages": [
         { "path": "plugins.md", "label": "Plugins" },
+        { "path": "plugin-authoring.md", "label": "Authoring with the kit" },
+        { "path": "plugin-manifest.md", "label": "The manifest" },
+        { "path": "plugin-runtime.md", "label": "The runtime" },
+        { "path": "plugin-dialogs.md", "label": "Dialogs" },
+        { "path": "plugin-panels.md", "label": "Panels and panel views" },
+        { "path": "plugin-output.md", "label": "Output and progress" },
+        { "path": "plugin-state.md", "label": "State and clipboard" },
         { "path": "script-commands.md", "label": "Script commands" },
         { "path": "tab-titles.md", "label": "Tab titles" },
         { "path": "styling.md", "label": "Styling" }
-      ]
-    },
-    {
-      "title": "Contribute",
-      "pages": [
-        { "path": "development.md", "label": "Development" },
-        { "path": "testing.md", "label": "Testing" },
-        { "path": "architecture.md", "label": "Architecture" }
       ]
     },
     {
@@ -63,6 +63,7 @@
     }
   ],
   "home_cards": [
+    { "path": "getting-started.md", "icon": "arrow-down-to-line", "blurb": "One command, one key: install DropTerm and press it." },
     { "path": "howto.md", "icon": "tasks", "blurb": "The exact key or verb for what you want to do, one hop from the detail." },
     { "path": "configuration.md", "icon": "sliders", "blurb": "Every config key with its values and default, profiles, and direct editing." },
     { "path": "keybindings.md", "icon": "keyboard", "blurb": "Every default chord, and how to rebind it." },

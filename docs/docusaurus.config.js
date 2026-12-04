@@ -1,0 +1,271 @@
+// DropTerm's docs site on Docusaurus 3 (SPEC-docs-docusaurus.md).
+// CommonJS, as create-docusaurus emits. Comments say why, not what.
+
+// DD-7: one redirect list. Generated once from redirect_from
+// frontmatter (scripts/gen_redirects.py); since DS-6 stripped that
+// frontmatter the list is maintained data, hand-edited — the three
+// off-site entries at the end are DC-3's (contributor-pages), and the
+// generator must not be re-run over it.
+//
+// DC-3 (contributor-pages): the plugin gets only the internal
+// entries. Its collectRedirects pass normalizes every `to` through
+// applyTrailingSlash, and the site pins trailingSlash: true (DD-1),
+// which appends a slash to an external blob URL it must not carry
+// (GitHub's blob view 404s on it); no config knob exempts an external
+// to, and the postBuild hooks run under Promise.all, so no plugin can
+// repair the emitted stubs after the fact. The six off-site stubs are
+// therefore static source under docs/static/ — the redirects plugin's
+// own pinned 3.10.2 template rendered with the exact redirects.json
+// URLs, fragment forwarding kept — and Docusaurus copies them to the
+// build root verbatim. The off-site entries stay in redirects.json,
+// which the nav gate's rule 6 and the site checker read as their
+// data.
+const redirects = require("./redirects.json");
+const siteRedirects = redirects.filter(
+  (entry) => !entry.to.startsWith("https://")
+);
+
+// DD-9: the release data the download page renders from, read at
+// config time — the one Node context the build always has, so the
+// generated (just docs-release), gitignored file can be absent
+// without breaking the build: the page renders its fallback.
+const fs = require("fs");
+const path = require("path");
+const release = (() => {
+  try {
+    return JSON.parse(
+      fs.readFileSync(path.join(__dirname, "_data", "release.json"), "utf8")
+    );
+  } catch {
+    return null;
+  }
+})();
+
+// DD-4: a broken link or anchor fails the build. Wave runs "warn"
+// and "ignore" here; this site does not. The markdown-link hook is a
+// function rather than the string "throw" so a broken link's message
+// names the file and the fix — with two tolerated exceptions, both
+// scoped rewrites whose return value replaces the link's URL:
+// the research records name ../../llms.txt, the Jekyll-root copy the
+// cutover retired (DD-11) and the owner's main merges then deleted
+// (6bb6c7c7) — so leaving the link as written no longer resolves at
+// build time, and the hook re-points it at the served copy's site
+// root, where the rendered page lands in the browser either way.
+// And the same
+// records link development.md, testing.md, and architecture.md
+// relatively (DC-2, contributor-pages): those pages are excluded from
+// the build, so resolution fails, and the hook re-points exactly
+// those links — exactly from docs/docs/research/ — to their GitHub
+// blob URLs, fragment kept. Every other broken markdown link throws.
+// (The rewrite first lived in a remark plugin ahead of the link
+// resolver; the plugin provably runs in Docusaurus's server/worker
+// compile path yet the resolver still sees the raw URL there, so the
+// hook — config data both bundles share — is the rewrite's home.)
+function onBrokenMarkdownLinks({ sourceFilePath, url }) {
+  const posixSource = sourceFilePath.replace(/\\/g, "/");
+  if (url === "../../llms.txt") {
+    return `${SITE_ROOT}/llms.txt`;
+  }
+  // The path's shape varies with the compile path — the content
+  // root's docs segment is collapsed in some (docs/research/x.md,
+  // observed) and not in others (docs/docs/research/x.md) — so the
+  // scope is the segments both shapes share.
+  const offsite =
+    posixSource.includes("docs/research/") &&
+    /^(\.\.\/)(development|testing|architecture)\.md(#[\w-]+)?$/.exec(url);
+  if (offsite) {
+    return (
+      "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/" +
+      offsite[2] +
+      ".md" +
+      (offsite[3] ?? "")
+    );
+  }
+  throw new Error(
+    `Broken markdown link in ${sourceFilePath}: ${url}. ` +
+      "Fix the link's target; this site never ships a broken link."
+  );
+}
+
+// One Jekyll-era habit: pages — research records included — name the
+// porting-architecture record by its file path, and Jekyll's
+// relative-links plugin resolved that to the record's URL. The record
+// ships as a static file now, so this remark plugin re-points such
+// links the same way; no page's bytes change. The same habit carries
+// the llms.txt links: nine research records name ../../llms.txt, the
+// file is deleted from the Jekyll paths (DD-11), and its content
+// serves from static/ at the site root — the absolute form names the
+// same URL the Jekyll page's relative link resolved to, and scheme'd
+// links are external to the link checker.
+const SITE_ROOT = "https://l1br3-io.github.io/dropterm";
+function resolveRecordLinks() {
+  const recordFile = "porting-architecture.html";
+  const recordUrl = "/docs/research/porting-architecture/";
+  function visit(node) {
+    if (node.type === "link" && typeof node.url === "string") {
+      const [bare, hash = ""] = node.url.split("#", 2);
+      const relative = !bare.startsWith("/") && !/:\/\//.test(bare);
+      if (bare === recordFile || bare.endsWith("/" + recordFile)) {
+        node.url = recordUrl + (hash ? `#${hash}` : "");
+      } else if (
+        relative &&
+        (bare === "llms.txt" || bare.endsWith("/llms.txt"))
+      ) {
+        node.url = `${SITE_ROOT}/llms.txt` + (hash ? `#${hash}` : "");
+      }
+    }
+    for (const child of node.children ?? []) {
+      visit(child);
+    }
+  }
+  return (tree) => visit(tree);
+}
+
+// The porting-architecture record is a standalone HTML visualization;
+// Jekyll served it raw (layout: none). Docusaurus can neither compile
+// .html as markdown (its MDX loader rule is /\.mdx?$/) nor count a
+// static file as a valid link target, so the record keeps its URL
+// through a real route — the placeholder page under src/pages — and
+// this plugin, with no npm packages, copies the record's verbatim
+// bytes over that route's emitted file once the build is done. What
+// ships is the record itself, byte for byte.
+function droptermPortingRecord(context) {
+  const fs = require("fs");
+  const path = require("path");
+  const record = path.join(
+    context.siteDir,
+    "docs/research/porting-architecture.html"
+  );
+  return {
+    name: "dropterm-porting-record",
+    postBuild({ outDir }) {
+      fs.copyFileSync(
+        record,
+        path.join(outDir, "docs/research/porting-architecture/index.html")
+      );
+    },
+  };
+}
+
+const config = {
+  title: "DropTerm",  tagline:
+    "A native, Yakuake/Guake-style drop-down terminal for COSMIC, GNOME, X11, and macOS, written in Rust on GPUI.",
+  // DD-1: GitHub Pages under a subpath. The separator keeps the
+  // <title> shape Jekyll emitted ("Configuration · DropTerm").
+  url: "https://l1br3-io.github.io",
+  baseUrl: "/dropterm/",
+  titleDelimiter: "·",
+  // DD-1: every URL keeps the slash it has today.
+  trailingSlash: true,
+  // DD-4: a broken link or anchor fails the build. Wave runs "warn"
+  // and "ignore" here; this site does not.
+  onBrokenLinks: "throw",
+  onBrokenAnchors: "throw",
+  markdown: {
+    // DD-3: .md stays CommonMark, .mdx is MDX, so no existing page is
+    // parsed as JSX.
+    format: "detect",
+    hooks: {
+      // The top-level onBrokenMarkdownLinks is deprecated since 3.9.
+      onBrokenMarkdownLinks,
+    },
+  },
+  favicon: "docs/assets/icon.svg",
+  customFields: { release },
+  presets: [
+    [
+      "@docusaurus/preset-classic",
+      {
+        // No blog scaffold: the site never had one.
+        blog: false,
+        docs: {
+          routeBasePath: "docs",
+          sidebarPath: require.resolve("./sidebars.js"),
+          // DC-2 (contributor-pages): development, testing, and
+          // architecture are repository files now. The build excludes
+          // them; redirects.json sends their old URLs to GitHub, the
+          // six stubs are static source, and the DD-4 hook re-points
+          // the research records' relative links into them.
+          exclude: [
+            "**/development.md",
+            "**/testing.md",
+            "**/architecture.md",
+          ],
+          // Classic's edit link points at the editor; the link today
+          // pointed at the blob view of the same page on main. The
+          // string form is concatenated with the doc path relative to
+          // the content root, so it ends at the repo's docs/docs/.
+          editUrl: "https://github.com/l1br3-io/dropterm/edit/main/docs/docs/",
+          // Categories stay permanently expanded: today's sidebar has
+          // six always-visible groups, not folders.
+          sidebarCollapsible: false,
+          remarkPlugins: [resolveRecordLinks],
+        },
+        // DD-6: the tokens and fonts are the site's own.
+        theme: {
+          customCss: require.resolve("./src/css/custom.css"),
+        },
+      },
+    ],
+  ],
+  plugins: [
+    droptermPortingRecord,
+    [
+      "@docusaurus/plugin-client-redirects",
+      {
+        redirects: siteRedirects,
+      },
+    ],
+  ],
+  themeConfig: {
+    colorMode: {
+      // Site-parity ruling 2: dark default with a light toggle. The
+      // OS preference does not override the default.
+      defaultMode: "dark",
+      disableSwitch: false,
+      respectPrefersColorScheme: false,
+    },
+    // DD-6: the code colours are site.css's five code tokens — the
+    // same values the checker gates at 4.5:1 on --bg-code in both
+    // modes. Docusaurus 3 renders code blocks with prism-react-
+    // renderer, so the token colours are a theme object here, not a
+    // stylesheet; names and punctuation keep the plain colour, the
+    // way Rouge's body colour did.
+    prism: {
+      theme: {
+        plain: { color: "#18181b", backgroundColor: "#f4f4f5" },
+        styles: [
+          { types: ["comment", "prolog", "doctype", "cdata"], style: { color: "#6b6b75" } },
+          { types: ["keyword", "control", "directive", "unit", "boolean", "important", "atrule", "rule"], style: { color: "#2f6b3a" } },
+          { types: ["string", "char", "attr-value", "regex", "template-string"], style: { color: "#3d5a80" } },
+          { types: ["number", "constant", "symbol"], style: { color: "#6d28a8" } },
+          { types: ["operator", "entity", "url"], style: { color: "#3f3f46" } },
+        ],
+      },
+      darkTheme: {
+        plain: { color: "#fafafa", backgroundColor: "#18181b" },
+        styles: [
+          { types: ["comment", "prolog", "doctype", "cdata"], style: { color: "#8a8a93" } },
+          { types: ["keyword", "control", "directive", "unit", "boolean", "important", "atrule", "rule"], style: { color: "#7cb987" } },
+          { types: ["string", "char", "attr-value", "regex", "template-string"], style: { color: "#a8c8ec" } },
+          { types: ["number", "constant", "symbol"], style: { color: "#d3a6ff" } },
+          { types: ["operator", "entity", "url"], style: { color: "#d7d7dc" } },
+        ],
+      },
+    },
+    navbar: {
+      // The docs navbar today: wordmark, Docs, Download, GitHub.
+      title: "DropTerm",
+      items: [
+        { to: "docs/", label: "Docs", position: "left" },
+        { to: "download/", label: "Download", position: "left" },
+        {
+          href: "https://github.com/l1br3-io/dropterm",
+          position: "right",
+        },
+      ],
+    },
+  },
+};
+
+module.exports = config;

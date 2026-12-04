@@ -1,8 +1,9 @@
 ---
-redirect_from:
-  - /status-bar/
+title: Status bar
+sidebar_label: Status bar (retired)
+hide_title: true
+description: "The strip beside the tabs."
 ---
-
 # Status bar
 
 The status bar described here is gone: the [chips band](bands.md) took its place. Its segments are the core chips, eight views of one Lua plugin embedded in the binary; a plugin can replace any of them with a view of its own ([the core chips](bands.md#the-core-chips)). What a chip can carry and what its click does: [the bands page](bands.md). What each chip reads: [the status mirror a band view receives](bands.md#the-band-views-ctx). What governs the band: [configuration](configuration.md#bands). Recipes for reporting these from your own shell: [shell integration](shell-integration.md#by-your-own-rc-files).

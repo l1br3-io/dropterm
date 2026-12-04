@@ -1,8 +1,9 @@
 ---
-redirect_from:
-  - /tab-titles/
+title: Script tab titles
+sidebar_label: Tab titles
+hide_title: true
+description: "Plugins deriving the tabs' names: `dropterm.tab_title`, the asks, the stale ladder."
 ---
-
 # Script tab titles
 
 Tab titles are not all built in: a Lua plugin can derive them, and its answers render as the tabs' names. A `plugins/titles.lua` like this
@@ -24,10 +25,12 @@ gives every tab its shell's own OSC title, the way the old `Shell` title mode di
 
 The handler receives `{ tab, title }`, and two more keys when the tab has them:
 
-- `tab` - the tab's id as an opaque number: stable for the tab's life, the same id the [terminal events](plugins.md#terminal-events) carry, meaningful only to correlate;
-- `title` - the raw OSC 0/2 report, the empty string when the tab has none (the provider decides what an empty title means);
-- `cwd` - the tab's working directory, when the engine reported one (on Windows, the shell's own folder report - a silent shell leaves the key absent);
-- `profile` - the profile's name (a profile's name is its id), when the tab launched under one.
+| Key | Meaning |
+|---|---|
+| `tab` | the tab's id as an opaque number: stable for the tab's life, the same id the [terminal events](plugins.md#terminal-events) carry, meaningful only to correlate |
+| `title` | the raw OSC 0/2 report, the empty string when the tab has none (the provider decides what an empty title means) |
+| `cwd` | the tab's working directory, when the engine reported one (on Windows, the shell's own folder report - a silent shell leaves the key absent) |
+| `profile` | the profile's name (a profile's name is its id), when the tab launched under one |
 
 It returns a string - the tab's new title, the empty string honored verbatim - or `nil`, no opinion: the tab falls back to its `Terminal N` default. A handler that raises costs one log line and the tab keeps the title it already had.
 

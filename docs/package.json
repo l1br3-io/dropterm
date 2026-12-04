@@ -1,0 +1,16 @@
+{
+  "name": "dropterm-docs",
+  "private": true,
+  "engines": {
+    "node": ">=20.0"
+  },
+  "scripts": {
+    "build": "docusaurus build --out-dir ../target/site/build",
+    "start": "docusaurus start"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@docusaurus/plugin-client-redirects": "3.10.2"
+  }
+}
