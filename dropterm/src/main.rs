@@ -355,11 +355,30 @@ fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
             ),
             0,
         ),
-        cli::PluginCommand::Install { .. } => (
-            "dropterm: plugins: install is not built in this binary yet (plugin-verbs PV-2)\n"
-                .to_string(),
-            1,
-        ),
+        cli::PluginCommand::Install {
+            source,
+            dir,
+            link,
+            force,
+            yes,
+            ref_,
+        } => {
+            // No DIR: the config dir's `plugins/` — the same root the
+            // running instance loads from at its next launch.
+            let root = dir.clone()
+                .unwrap_or_else(|| dropterm::core::config::store::store_dir().join("plugins"));
+            match dropterm::core::plugins_install::run_install(
+                &source,
+                ref_.as_deref(),
+                *link,
+                *force,
+                *yes,
+                &root,
+            ) {
+                Ok(report) => (format!("{report}\n"), 0),
+                Err(fault) => (format!("{}\n", fault.line().trim_end()), 1),
+            }
+        }
         cli::PluginCommand::List { .. } => (
             "dropterm: plugins: list is not built in this binary yet (plugin-verbs PV-4)\n"
                 .to_string(),

@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 /// pipeline's faults all exit 1, warnings never existing at this
 /// layer (`plugins_check` owns classification). Carrying the finished
 /// line keeps the exit semantics in one place and the printing
-/// uniform with `validate`'s.
+/// uniform with `validate`'s. `pub` because the bin's dispatch is a
+/// separate crate from this lib.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InstallFault(String);
+pub struct InstallFault(String);
 
 impl InstallFault {
     pub(crate) fn new(message: impl std::fmt::Display) -> Self {
@@ -25,7 +26,7 @@ impl InstallFault {
     }
 
     /// The rendered line, exactly as the verb prints it.
-    pub(crate) fn line(&self) -> &str {
+    pub fn line(&self) -> &str {
         &self.0
     }
 }
@@ -145,13 +146,42 @@ pub(crate) fn locate(dir: &Path) -> Result<PathBuf, InstallFault> {
 /// dir stages nothing: the land step reads the source itself.
 #[derive(Debug)]
 pub(crate) struct Staged {
+    /// The plugin id this install will land under: the sanitized dir
+    /// name, archive stem, or git repo basename (the runtime's id is
+    /// the dir name; the source decides it, not the manifest).
+    pub(crate) id: String,
     /// The located plugin dir (inside the staging root for git and
     /// archive sources; the source itself for a local dir).
     pub dir: PathBuf,
     /// The resolved commit for a git source; none otherwise.
     pub(crate) commit: Option<String>,
+    /// Where the install came from, for the provenance file and
+    /// `plugin list`'s origin column.
+    pub(crate) origin: Origin,
     _staging: Option<tempfile::TempDir>,
 }
+
+/// Where an install came from — the provenance file's substance and
+/// `plugin list`'s origin line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Local {
+        path: PathBuf,
+    },
+    Git {
+        url: String,
+        ref_: Option<String>,
+        commit: String,
+    },
+    Archive {
+        path: PathBuf,
+    },
+}
+
+/// The provenance file's name inside an installed plugin dir — a
+/// separate file, never a `plugin.json` key (an unknown manifest key
+/// warns on every boot), and never parsed by the runtime.
+pub(crate) const PROVENANCE_FILE: &str = ".dropterm-source.json";
 
 impl Staged {
     /// The staging root the located dir sits in; a local dir has none.
@@ -165,24 +195,28 @@ impl Staged {
 /// only to a git source — handing it beside a local dir or archive is
 /// a fault, not an ignored flag.
 pub(crate) fn resolve(source: &str, ref_: Option<&str>) -> Result<Staged, InstallFault> {
-    match classify(source)? {
+    let kind = classify(source)?;
+    if ref_.is_some() && !matches!(kind, SourceKind::Git { .. }) {
+        return Err(InstallFault::new("--ref applies only to a git URL source"));
+    }
+    match kind {
         SourceKind::Git { url, .. } => stage_git(&url, ref_),
-        kind @ (SourceKind::Local(_) | SourceKind::Archive(_)) => {
-            if ref_.is_some() {
-                return Err(InstallFault::new("--ref applies only to a git URL source"));
-            }
-            let root = match kind {
-                SourceKind::Local(dir) => dir,
-                SourceKind::Archive(archive) => stage_archive(&archive)?.dir,
-                SourceKind::Git { .. } => unreachable!("matched above"),
-            };
-            let dir = locate(&root)?;
+        SourceKind::Local(source_dir) => {
+            let dir = locate(&source_dir)?;
+            let id = sanitize_id(
+                &dir.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+            );
             Ok(Staged {
+                id,
                 dir,
                 commit: None,
+                origin: Origin::Local { path: source_dir },
                 _staging: None,
             })
         }
+        SourceKind::Archive(archive) => stage_archive(&archive),
     }
 }
 
@@ -221,11 +255,74 @@ pub(crate) fn stage_archive(archive: &Path) -> Result<Staged, InstallFault> {
         )));
     }
     let dir = locate(staging.path())?;
+    // A plugin at the archive's root would land under the staging
+    // tempdir's throwaway name — the id comes from the archive stem,
+    // so the content moves into a dir named for it, inside its own
+    // staging root.
+    let id = sanitize_id(
+        &strip_archive_ext(
+            &archive
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        )
+        .unwrap_or_default(),
+    );
+    let dir = if dir == staging.path() {
+        relocate_root_layout(staging.path(), &id)?
+    } else {
+        dir
+    };
     Ok(Staged {
+        id,
         dir,
         commit: None,
+        origin: Origin::Archive {
+            path: archive.to_path_buf(),
+        },
         _staging: Some(staging),
     })
+}
+
+/// The plugin id for a git URL: the repo basename, `.git` stripped —
+/// `…/dropterm-git.git` installs as `dropterm-git`.
+fn git_url_basename(url: &str) -> String {
+    let tail = url.rsplit(['/', ':']).next().unwrap_or(url);
+    let tail = tail.strip_suffix(".git").unwrap_or(tail);
+    tail.to_string()
+}
+
+/// Strip one known archive suffix chain off a file name:
+/// `p.tar.gz` becomes `p`, `p.zip` becomes `p`.
+fn strip_archive_ext(file_name: &str) -> Option<String> {
+    let lower = file_name.to_ascii_lowercase();
+    let suffix = ARCHIVE_EXTENSIONS
+        .iter()
+        .find(|ext| lower.ends_with(*ext))?;
+    Some(file_name[..file_name.len() - suffix.len()].to_string())
+}
+
+/// The id's one sanitization pass: anything outside the slug alphabet
+/// collapses to one `-`, edge dashes and dots trim off, and a name
+/// with nothing left is `plugin` — never an empty dir name.
+fn sanitize_id(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_was_dash = true;
+    for c in raw.chars() {
+        if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+            out.push(c);
+            last_was_dash = false;
+        } else if !last_was_dash {
+            out.push('-');
+            last_was_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches(['-', '.']).to_string();
+    if trimmed.is_empty() {
+        "plugin".to_string()
+    } else {
+        trimmed
+    }
 }
 
 /// Refuse any entry path that would leave the staging root:
@@ -285,6 +382,7 @@ fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged
         git(program, &["clone", "--depth", "1", url, &root_str], None)?;
     }
     let commit = git(program, &["rev-parse", "HEAD"], Some(&root))?;
+    let id = sanitize_id(&git_url_basename(url));
     // The history is the clone's business, not an installed plugin's:
     // strip it so the landed dir is pure content.
     let dotgit = root.join(".git");
@@ -293,9 +391,20 @@ fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged
             .map_err(|err| InstallFault::new(format!("stripping the clone's history: {err}")))?;
     }
     let dir = locate(&root)?;
+    let dir = if dir == root {
+        relocate_root_layout(&root, &id)?
+    } else {
+        dir
+    };
     Ok(Staged {
+        id,
         dir,
-        commit: Some(commit),
+        commit: Some(commit.clone()),
+        origin: Origin::Git {
+            url: url.to_string(),
+            ref_: ref_.map(str::to_string),
+            commit,
+        },
         _staging: Some(staging),
     })
 }
@@ -436,6 +545,398 @@ fn stage_tar<R: std::io::Read>(staging: &Path, reader: R) -> Result<(), InstallF
     Ok(())
 }
 
+impl Origin {
+    /// The provenance file's exact bytes: only the fields the source
+    /// kind carries, the format version first.
+    pub(crate) fn provenance_json(&self) -> String {
+        let mut value = serde_json::json!({
+            "dropterm-provenance": 1,
+            "installed-at": rfc3339(now_unix()),
+            "dropterm": env!("CARGO_PKG_VERSION"),
+        });
+        match self {
+            Origin::Local { path } => {
+                value["source"] = serde_json::json!("path");
+                value["path"] = serde_json::json!(path.display().to_string());
+            }
+            Origin::Git { url, ref_, commit } => {
+                value["source"] = serde_json::json!("git");
+                value["url"] = serde_json::json!(url);
+                value["commit"] = serde_json::json!(commit);
+                if let Some(ref_name) = ref_ {
+                    value["ref"] = serde_json::json!(ref_name);
+                }
+            }
+            Origin::Archive { path } => {
+                value["source"] = serde_json::json!("archive");
+                value["archive"] = serde_json::json!(path.display().to_string());
+            }
+        }
+        value.to_string()
+    }
+
+    /// `plugin list`'s origin column: `from <path>`, `from <url>@<ref
+    /// or commit>`, `from <archive>`.
+    pub(crate) fn list_label(&self) -> String {
+        match self {
+            Origin::Local { path } => format!("from {}", path.display()),
+            Origin::Git { url, ref_, commit } => {
+                let at = ref_.clone().unwrap_or_else(|| commit.clone());
+                format!("from {url}@{at}")
+            }
+            Origin::Archive { path } => format!("from {}", path.display()),
+        }
+    }
+}
+
+/// The provenance timestamp: RFC 3339 in UTC, hand-rolled off the
+/// unix clock (no time crate for one string; the civil-from-days
+/// arithmetic is Hinnant's).
+pub(crate) fn rfc3339(unix: i64) -> String {
+    let days = unix.div_euclid(86_400);
+    let secs = unix.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        secs / 3_600,
+        (secs % 3_600) / 60,
+        secs % 60
+    )
+}
+
+/// Days since 1970-01-01 to a civil (year, month, day), leap years
+/// included.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = if month <= 2 { year + 1 } else { year };
+    (year, month, day)
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Move a staged root-layout's entries into a dir named for the id —
+/// the staging tempdir's own name must never become the plugin's.
+fn relocate_root_layout(root: &Path, id: &str) -> Result<PathBuf, InstallFault> {
+    let named = root.join(id);
+    std::fs::create_dir(&named)
+        .map_err(|err| InstallFault::new(format!("staging dir {id}: {err}")))?;
+    let entries =
+        std::fs::read_dir(root).map_err(|err| InstallFault::new(format!("staging root: {err}")))?;
+    for entry in entries {
+        let entry = entry.map_err(|err| InstallFault::new(format!("staging root: {err}")))?;
+        let path = entry.path();
+        if path == named {
+            continue;
+        }
+        let name = entry.file_name();
+        std::fs::rename(&path, named.join(&name)).map_err(|err| {
+            InstallFault::new(format!("staging move {}: {err}", name.to_string_lossy()))
+        })?;
+    }
+    Ok(named)
+}
+
+/// Land a staged plugin into the target root: copy into a hidden
+/// staging dir inside the root, write the provenance file, then
+/// rename into place. An installed id refuses unless `force`, whose
+/// replace renames the old dir aside first and deletes it only after
+/// the new one is fully in place — a failed landing never destroys
+/// the old copy and never half-lands the new one.
+pub(crate) fn land(
+    staged: &Staged,
+    target_root: &Path,
+    force: bool,
+) -> Result<PathBuf, InstallFault> {
+    let target = target_root.join(&staged.id);
+    if target.exists() && !force {
+        return Err(InstallFault::new(format!(
+            "{} is already installed — pass --force to replace it",
+            staged.id
+        )));
+    }
+    // The copy stages inside the target root, so every rename below
+    // is a same-filesystem rename and a crash never leaves a
+    // half-written plugin sitting under the id.
+    let staging = unique_sibling(target_root, ".staging")?;
+    let staged_copy = copy_tree(&staged.dir, &staging).and_then(|()| {
+        std::fs::write(
+            staging.join(PROVENANCE_FILE),
+            staged.origin.provenance_json(),
+        )
+        .map_err(|err| InstallFault::new(format!("writing the provenance file: {err}")))
+    });
+    if let Err(err) = staged_copy {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(err);
+    }
+    let aside = if target.exists() {
+        let aside = unique_sibling(target_root, ".replaced")?;
+        std::fs::rename(&target, &aside).map_err(|err| {
+            InstallFault::new(format!("setting the old {} aside: {err}", staged.id))
+        })?;
+        Some(aside)
+    } else {
+        None
+    };
+    if let Err(err) = std::fs::rename(&staging, &target) {
+        if let Some(aside_path) = &aside {
+            let _ = std::fs::rename(aside_path, &target);
+        }
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(InstallFault::new(format!("landing {}: {err}", staged.id)));
+    }
+    if let Some(aside_path) = aside {
+        std::fs::remove_dir_all(&aside_path)
+            .map_err(|err| InstallFault::new(format!("removing the replaced dir: {err}")))?;
+    }
+    Ok(target)
+}
+
+/// A unique hidden sibling dir inside the root — the landing's
+/// staging spot and the force-swap's aside. Hidden: a crash-debris
+/// dir is not a plugin the scanner should advertise.
+fn unique_sibling(root: &Path, prefix: &str) -> Result<PathBuf, InstallFault> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.subsec_nanos())
+        .unwrap_or(0);
+    for counter in 0..1_000u32 {
+        let candidate = root.join(format!(
+            "{prefix}-{}-{nanos:09}-{counter}",
+            std::process::id()
+        ));
+        if !candidate.exists() {
+            std::fs::create_dir(&candidate)
+                .map_err(|err| InstallFault::new(format!("staging dir: {err}")))?;
+            return Ok(candidate);
+        }
+    }
+    Err(InstallFault::new(
+        "no free staging name in the plugins root",
+    ))
+}
+
+/// A recursive copy that follows symlinks into their content — the
+/// landed plugin is a snapshot of the source's bytes.
+fn copy_tree(source: &Path, into: &Path) -> Result<(), InstallFault> {
+    std::fs::create_dir_all(into)
+        .map_err(|err| InstallFault::new(format!("staging dir: {err}")))?;
+    let entries = std::fs::read_dir(source)
+        .map_err(|err| InstallFault::new(format!("{} is unreadable: {err}", source.display())))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|err| InstallFault::new(format!("{}: {err}", source.display())))?;
+        let from = entry.path();
+        let to = into.join(entry.file_name());
+        if from.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)
+                .map_err(|err| InstallFault::new(format!("copying {}: {err}", from.display())))?;
+        }
+    }
+    Ok(())
+}
+
+/// The install pipeline: resolve, gate, confirm, land, and the one
+/// report line. `yes` skips the confirm; a non-terminal stdin
+/// requires it (a script never hangs, never silently accepts). `pub`
+/// because the bin's dispatch is a separate crate.
+pub fn run_install(
+    source: &str,
+    ref_: Option<&str>,
+    link: bool,
+    force: bool,
+    yes: bool,
+    target_root: &Path,
+) -> Result<String, InstallFault> {
+    let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    install_with(
+        source,
+        ref_,
+        link,
+        force,
+        yes,
+        target_root,
+        interactive,
+        &mut input,
+    )
+}
+
+/// [`run_install`] with the terminal answered by `input` — the seam
+/// every pipeline test drives.
+fn install_with(
+    source: &str,
+    ref_: Option<&str>,
+    link: bool,
+    force: bool,
+    yes: bool,
+    target_root: &Path,
+    interactive: bool,
+    input: &mut dyn std::io::BufRead,
+) -> Result<String, InstallFault> {
+    // 1. Resolve: one located dir, whatever the source was.
+    let staged = resolve(source, ref_)?;
+    // 2. The gate: validate's own checks, run against the located dir
+    //    before anything lands. A fault carries the verdict verbatim.
+    let warnings = gate(&staged)?;
+    // 3. The confirm: the wizard's full-access warning, one prompt,
+    //    `--yes` or a terminal to see it at all.
+    if !yes {
+        if !interactive {
+            return Err(InstallFault::new(
+                "stdin is not a terminal — pass --yes to install without the confirm",
+            ));
+        }
+        let mut out = std::io::stdout();
+        {
+            use std::io::Write as _;
+            write!(out, "{}", confirm_text(&staged, target_root, link))
+                .and_then(|()| out.flush())
+                .map_err(|err| InstallFault::new(format!("writing the prompt: {err}")))?;
+        }
+        let mut answer = String::new();
+        input
+            .read_line(&mut answer)
+            .map_err(|err| InstallFault::new(format!("reading the answer: {err}")))?;
+        let answer = answer.trim().to_ascii_lowercase();
+        if answer != "y" && answer != "yes" {
+            return Err(InstallFault::new("not confirmed; nothing was installed"));
+        }
+    }
+    // 4. Land: a verified copy (or the authoring loop's link).
+    let landed = if link {
+        land_link(&staged, target_root, force)?
+    } else {
+        land(&staged, target_root, force)?
+    };
+    // 5. The report.
+    let how = if link {
+        format!(
+            "linked into {} (pointing at {})",
+            landed.display(),
+            staged.dir.display()
+        )
+    } else {
+        format!("installed into {}", landed.display())
+    };
+    let commit_note = staged
+        .commit
+        .as_ref()
+        .map(|commit| {
+            let short = commit.chars().take(12).collect::<String>();
+            format!(" (commit {short})")
+        })
+        .unwrap_or_default();
+    let mut report = String::new();
+    if !warnings.is_empty() {
+        report.push_str(&warnings);
+    }
+    report.push_str(&format!(
+        "dropterm: plugins: install: {} {how}{commit_note} — DropTerm picks it up at its \
+         next launch",
+        staged.id
+    ));
+    Ok(report)
+}
+
+/// The gate: `plugins_check`'s own scan over the located dir's parent
+/// (its single-dir rule filters everything else out). Faults carry
+/// the verdict verbatim; warnings ride the report and never change
+/// the exit code.
+fn gate(staged: &Staged) -> Result<String, InstallFault> {
+    let verdict = crate::core::plugins_check::check(&staged.dir);
+    let mut block = String::new();
+    for finding in &verdict.findings {
+        block.push_str(&format!(
+            "dropterm: plugins: [{}] {}\n",
+            finding.class.label(),
+            finding.message
+        ));
+    }
+    if verdict.fault_count() > 0 {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            block,
+            "dropterm: plugins: checked {} plugin(s) over {}: {} fault(s), {} warning(s), \
+             {} advisory note(s)",
+            verdict.plugins,
+            staged.dir.display(),
+            verdict.fault_count(),
+            verdict.warning_count(),
+            verdict.advisory_count()
+        );
+        return Err(InstallFault(block));
+    }
+    Ok(block)
+}
+
+/// The confirm's text: what is being installed, from where, where it
+/// lands, and the full-access warning the wizard shows — a plugin is
+/// the user's own config executing, unsandboxed.
+fn confirm_text(staged: &Staged, target_root: &Path, link: bool) -> String {
+    let action = if link { "link" } else { "install" };
+    format!(
+        "About to {action} `{}` {}\ninto {}\n\n\
+         Plugins run with full user access: a plugin is your own config executing — \
+         it can read and write anything you can. Read its code before you trust it.\n\n\
+         Continue? [y/N] ",
+        staged.id,
+        staged.origin.list_label(),
+        target_root.display()
+    )
+}
+
+/// The authoring loop's landing: a symlink from the plugins root to
+/// the source, so edits show on DropTerm's next launch without a
+/// reinstall. Unix only; the gate and the confirm still ran.
+fn land_link(staged: &Staged, target_root: &Path, force: bool) -> Result<PathBuf, InstallFault> {
+    let target = target_root.join(&staged.id);
+    let existing = target.symlink_metadata().is_ok();
+    if existing && !force {
+        return Err(InstallFault::new(format!(
+            "{} is already installed — pass --force to replace it",
+            staged.id
+        )));
+    }
+    #[cfg(unix)]
+    {
+        if existing {
+            if target.is_symlink() {
+                std::fs::remove_file(&target)
+                    .map_err(|err| InstallFault::new(format!("removing the old link: {err}")))?;
+            } else {
+                std::fs::remove_dir_all(&target)
+                    .map_err(|err| InstallFault::new(format!("removing the old dir: {err}")))?;
+            }
+        }
+        std::os::unix::fs::symlink(&staged.dir, &target)
+            .map_err(|err| InstallFault::new(format!("linking {}: {err}", staged.dir.display())))?;
+        Ok(target)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (staged, target_root, force, existing, target);
+        Err(InstallFault::new(
+            "--link is not supported on this platform",
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -530,11 +1031,9 @@ mod tests {
         let (temp, root) = fixture_dir(&[("notes.txt", "hello")]);
         let file = root.join("notes.txt");
         let fault = classify(&file.to_string_lossy()).expect_err("a stray file faults");
-        assert!(
-            fault
-                .line()
-                .contains("not a plugin dir or a recognized archive")
-        );
+        assert!(fault
+            .line()
+            .contains("not a plugin dir or a recognized archive"));
         drop(temp);
     }
 
@@ -607,11 +1106,6 @@ mod tests {
             &[("plugin.json", MANIFEST), ("plugin.lua", "return")],
         );
         let staged = stage_archive(&archive).expect("zip stages");
-        assert_eq!(
-            Some(staged.dir.as_path()),
-            staged.staging_root(),
-            "the root layout locates the staging root itself"
-        );
         let manifest =
             std::fs::read_to_string(staged.dir.join("plugin.json")).expect("manifest landed");
         assert_eq!(manifest, MANIFEST);
@@ -634,6 +1128,29 @@ mod tests {
         );
         let staged = stage_archive(&archive).expect("nested zip stages");
         assert!(staged.dir.ends_with("repo-main"));
+        drop(temp);
+    }
+
+    /// A root-layout zip relocates into a dir named for the id (the
+    /// archive stem) — never the staging tempdir's throwaway name.
+    #[test]
+    fn a_root_layout_zip_relocates_under_the_archive_stem() {
+        let (temp, root) = fixture_dir(&[]);
+        let archive = root.join("p.zip");
+        write_zip(
+            &archive,
+            &[("plugin.json", MANIFEST), ("plugin.lua", "return")],
+        );
+        let staged = stage_archive(&archive).expect("zip stages");
+        assert_eq!(staged.id, "p");
+        assert!(staged.dir.ends_with("p"), "{}", staged.dir.display());
+        assert!(
+            staged.dir.starts_with(staged.staging_root().unwrap()),
+            "the relocation stays inside the staging root"
+        );
+        let manifest =
+            std::fs::read_to_string(staged.dir.join("plugin.json")).expect("manifest landed");
+        assert_eq!(manifest, MANIFEST);
         drop(temp);
     }
 
@@ -705,10 +1222,10 @@ mod tests {
             );
             let staged =
                 stage_archive(&archive).unwrap_or_else(|fault| panic!("{name} stages: {fault}"));
-            assert_eq!(
-                Some(staged.dir.as_path()),
-                staged.staging_root(),
-                "{name} locates the root"
+            assert!(
+                staged.dir.ends_with("p"),
+                "{name} relocates under the stem: {}",
+                staged.dir.display()
             );
             drop(temp);
         }
@@ -765,11 +1282,9 @@ mod tests {
                 .expect("git runs")
         };
         assert!(git(&["init", "-b", "main"]).status.success());
-        assert!(
-            git(&["config", "uploadpack.allowAnySHA1InWant", "true"])
-                .status
-                .success()
-        );
+        assert!(git(&["config", "uploadpack.allowAnySHA1InWant", "true"])
+            .status
+            .success());
         std::fs::write(repo.join("plugin.json"), MANIFEST).expect("fixture manifest");
         std::fs::write(repo.join("plugin.lua"), "return 1").expect("fixture script");
         assert!(git(&["add", "."]).status.success());
@@ -809,7 +1324,7 @@ mod tests {
             std::fs::read_to_string(staged.dir.join("plugin.json")).expect("manifest landed");
         assert_eq!(manifest, MANIFEST);
         assert!(
-            !staged.staging_root().unwrap().join(".git").exists(),
+            !staged.dir.join(".git").exists(),
             "the clone's history is stripped"
         );
         let script = std::fs::read_to_string(staged.dir.join("plugin.lua")).expect("script landed");
@@ -891,8 +1406,318 @@ mod tests {
         drop(temp);
     }
 
-    // ── archive fixture builders ──
+    // ── landing + provenance (cycle 4) ──
 
+    /// A local-dir Staged built by hand for landing tests — no
+    /// staging, no commit, the origin a plain path.
+    fn local_staged(dir: &Path) -> Staged {
+        Staged {
+            id: dir
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            dir: dir.to_path_buf(),
+            commit: None,
+            origin: Origin::Local {
+                path: dir.to_path_buf(),
+            },
+            _staging: None,
+        }
+    }
+
+    #[test]
+    fn landing_writes_the_plugin_and_its_provenance() {
+        let (temp, root) = fixture_dir(&[("plugin.json", MANIFEST), ("plugin.lua", "return")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let staged = local_staged(&root);
+        let landed = land(&staged, &target, false).expect("lands into an empty root");
+        assert_eq!(landed, target.join(&staged.id));
+        let manifest =
+            std::fs::read_to_string(landed.join("plugin.json")).expect("manifest landed");
+        assert_eq!(manifest, MANIFEST);
+        let provenance = serde_json::from_str::<serde_json::Value>(
+            &std::fs::read_to_string(landed.join(PROVENANCE_FILE)).expect("provenance landed"),
+        )
+        .expect("provenance parses");
+        assert_eq!(provenance["dropterm-provenance"], 1);
+        assert_eq!(provenance["source"], "path");
+        assert_eq!(provenance["path"], root.to_string_lossy().as_ref());
+        assert!(
+            provenance["installed-at"]
+                .as_str()
+                .is_some_and(|at| at.ends_with("Z") && at.len() == 20),
+            "installed-at is an RFC 3339 UTC stamp: {}",
+            provenance["installed-at"]
+        );
+        assert!(
+            provenance["dropterm"]
+                .as_str()
+                .is_some_and(|v| !v.is_empty()),
+            "the DropTerm version rides along"
+        );
+        drop(temp);
+        drop(target_temp);
+    }
+
+    #[test]
+    fn landing_refuses_an_installed_id_without_force() {
+        let (temp, root) = fixture_dir(&[("plugin.json", MANIFEST)]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let staged = local_staged(&root);
+        std::fs::create_dir_all(target.join(&staged.id)).expect("already installed");
+        let fault = land(&staged, &target, false).expect_err("conflict refuses");
+        assert!(fault.line().contains("--force"), "{}", fault.line());
+        drop(temp);
+        drop(target_temp);
+    }
+
+    #[test]
+    fn force_swaps_the_whole_dir_and_leaves_no_debris() {
+        let (temp, root) = fixture_dir(&[("plugin.json", MANIFEST), ("extra.txt", "new")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let staged = local_staged(&root);
+        let old = target.join(&staged.id);
+        std::fs::create_dir_all(&old).expect("old install");
+        std::fs::write(old.join("plugin.json"), r#"{"name": "old"}"#).expect("old manifest");
+        std::fs::write(old.join("stale.txt"), "old").expect("old extra");
+        land(&staged, &target, true).expect("force lands");
+        let manifest =
+            std::fs::read_to_string(old.join("plugin.json")).expect("new manifest landed");
+        assert_eq!(manifest, MANIFEST, "the whole dir swapped");
+        assert!(
+            !old.join("stale.txt").exists(),
+            "old contents never merge into the new dir"
+        );
+        let mut entries: Vec<String> = std::fs::read_dir(&target)
+            .expect("root readable")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        entries.sort();
+        assert_eq!(entries, vec![staged.id.clone()], "no staging debris");
+        drop(temp);
+        drop(target_temp);
+    }
+
+    #[test]
+    fn a_failed_landing_leaves_the_old_dir_intact() {
+        let (temp, root) = fixture_dir(&[("plugin.json", MANIFEST), ("locked.txt", "x")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let staged = local_staged(&root);
+        let old = target.join(&staged.id);
+        std::fs::create_dir_all(&old).expect("old install");
+        std::fs::write(old.join("plugin.json"), r#"{"name": "old"}"#).expect("old manifest");
+        let locked = root.join("locked.txt");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&locked).expect("meta").permissions();
+            perms.set_mode(0o000);
+            std::fs::set_permissions(&locked, perms).expect("lock the file");
+        }
+        let result = land(&staged, &target, true);
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&locked).expect("meta").permissions();
+            perms.set_mode(0o644);
+            std::fs::set_permissions(&locked, perms).expect("restore");
+        }
+        assert!(result.is_err(), "the unreadable file faults the landing");
+        let manifest = std::fs::read_to_string(old.join("plugin.json")).expect("old intact");
+        assert_eq!(manifest, r#"{"name": "old"}"#);
+        let mut entries: Vec<String> = std::fs::read_dir(&target)
+            .expect("root readable")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        entries.sort();
+        assert_eq!(entries, vec![staged.id.clone()], "the swap never started");
+        drop(temp);
+        drop(target_temp);
+    }
+
+    #[test]
+    fn ids_collapse_to_the_slug_alphabet() {
+        assert_eq!(sanitize_id("My Plugin!"), "My-Plugin");
+        assert_eq!(sanitize_id("p@1.2"), "p-1.2");
+        assert_eq!(sanitize_id("!!"), "plugin");
+        assert_eq!(sanitize_id("..hidden.."), "hidden");
+        assert_eq!(sanitize_id("already-slug_2"), "already-slug_2");
+    }
+
+    #[test]
+    fn git_urls_name_the_repo_basename() {
+        assert_eq!(
+            git_url_basename("https://example.com/x/dropterm-git.git"),
+            "dropterm-git"
+        );
+        assert_eq!(git_url_basename("git@example.com:p.git"), "p");
+        assert_eq!(git_url_basename("https://example.com/plain"), "plain");
+    }
+
+    #[test]
+    fn archive_stems_strip_the_whole_suffix_chain() {
+        assert_eq!(strip_archive_ext("p.tar.gz").as_deref(), Some("p"));
+        assert_eq!(strip_archive_ext("p.zip").as_deref(), Some("p"));
+        assert_eq!(strip_archive_ext("P.TGZ").as_deref(), Some("P"));
+        assert_eq!(strip_archive_ext("notes.txt"), None);
+    }
+
+    #[test]
+    fn rfc3339_pins_known_epochs() {
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(86_399), "1970-01-01T23:59:59Z");
+        assert_eq!(rfc3339(86_400), "1970-01-02T00:00:00Z");
+        assert_eq!(rfc3339(1_000_000_000), "2001-09-09T01:46:40Z");
+        assert_eq!(rfc3339(-1), "1969-12-31T23:59:59Z");
+    }
+
+    // ── the install pipeline (cycle 5) ──
+
+    /// A plugin dir with a fixed name inside a tempdir root, so the
+    /// pipeline's id is deterministic (`my-plugin`).
+    fn named_plugin_dir(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+        let (temp, root) = fixture_dir(&[]);
+        let dir = root.join("my-plugin");
+        std::fs::create_dir(&dir).expect("plugin dir");
+        for (name, contents) in files {
+            std::fs::write(dir.join(name), contents).expect("fixture file");
+        }
+        (temp, dir)
+    }
+
+    /// The whole verb, driveable headless: resolve, gate, confirm
+    /// (from `input`, which stands in for stdin), land, report.
+    #[test]
+    fn the_pipeline_installs_a_local_dir_end_to_end() {
+        let (temp, dir) = named_plugin_dir(&[("plugin.json", MANIFEST), ("plugin.lua", "return")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let report = install_with(
+            &dir.to_string_lossy(),
+            None,
+            false,
+            false,
+            true,
+            &target,
+            false,
+            &mut std::io::BufReader::new(std::io::empty()),
+        )
+        .expect("installs");
+        assert!(report.contains("my-plugin"), "{}", report);
+        assert!(report.contains("next launch"), "{}", report);
+        let manifest = std::fs::read_to_string(target.join("my-plugin").join("plugin.json"))
+            .expect("the plugin landed");
+        assert_eq!(manifest, MANIFEST);
+        drop(temp);
+        drop(target_temp);
+    }
+
+    /// A script that does not byte-compile is refused with validate's
+    /// verdict, and the root stays empty.
+    #[test]
+    fn a_gate_fault_refuses_the_install_and_lands_nothing() {
+        let (temp, dir) =
+            named_plugin_dir(&[("plugin.json", MANIFEST), ("plugin.lua", "ret urn!!!")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let fault = install_with(
+            &dir.to_string_lossy(),
+            None,
+            false,
+            false,
+            true,
+            &target,
+            false,
+            &mut std::io::BufReader::new(std::io::empty()),
+        )
+        .expect_err("the gate refuses");
+        assert!(
+            fault.line().contains("dropterm: plugins: [fault]"),
+            "{}",
+            fault.line()
+        );
+        assert_eq!(
+            std::fs::read_dir(&target).expect("root readable").count(),
+            0,
+            "nothing landed"
+        );
+        drop(temp);
+        drop(target_temp);
+    }
+
+    /// Without a terminal and without `--yes`, the install refuses
+    /// before any prompt — a script never hangs and never silently
+    /// accepts.
+    #[test]
+    fn a_non_terminal_without_yes_faults_before_prompting() {
+        let (temp, dir) = named_plugin_dir(&[("plugin.json", MANIFEST), ("plugin.lua", "return")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let fault = install_with(
+            &dir.to_string_lossy(),
+            None,
+            false,
+            false,
+            false,
+            &target,
+            false,
+            &mut std::io::BufReader::new(std::io::empty()),
+        )
+        .expect_err("non-interactive without --yes faults");
+        assert!(fault.line().contains("--yes"), "{}", fault.line());
+        assert_eq!(
+            std::fs::read_dir(&target).expect("root readable").count(),
+            0
+        );
+        drop(temp);
+        drop(target_temp);
+    }
+
+    /// A declined confirm lands nothing; an accepted one lands.
+    #[test]
+    fn a_declined_confirm_lands_nothing_and_an_accepted_one_lands() {
+        let (temp, dir) = named_plugin_dir(&[("plugin.json", MANIFEST), ("plugin.lua", "return")]);
+        let (target_temp, target) = fixture_dir(&[]);
+        let fault = install_with(
+            &dir.to_string_lossy(),
+            None,
+            false,
+            false,
+            false,
+            &target,
+            true,
+            &mut std::io::BufReader::new(std::io::Cursor::new(b"n\n")),
+        )
+        .expect_err("declined");
+        assert!(fault.line().contains("not confirmed"), "{}", fault.line());
+        assert_eq!(
+            std::fs::read_dir(&target).expect("root readable").count(),
+            0
+        );
+        install_with(
+            &dir.to_string_lossy(),
+            None,
+            false,
+            false,
+            false,
+            &target,
+            true,
+            &mut std::io::BufReader::new(std::io::Cursor::new(b"y\n")),
+        )
+        .expect("accepted");
+        assert!(target.join("my-plugin").join("plugin.json").exists());
+        drop(temp);
+        drop(target_temp);
+    }
+
+    // ── archive fixture builders ──
     /// The tar compression shapes the tests walk, one enum so the
     /// every-shape test stays one loop.
     #[derive(Debug, Clone, Copy)]
