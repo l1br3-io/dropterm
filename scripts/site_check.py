@@ -1958,7 +1958,8 @@ TOC_BLOCK = re.compile(r"theme-doc-toc-mobile")
 DOCS_HOME_H1 = "DropTerm"
 DOCS_HOME_INTRO = "Bind dropterm to a key."
 DOCS_HOME_POINTER = (
-    "The install walk, the shortcut setup, and credits live in the README on GitHub."
+    "Getting started installs the terminal, binds the key, and "
+    "presses it; the credits live on GitHub"
 )
 DOCS_HOME_RETIRED_HEADINGS = (
     "Start here",
