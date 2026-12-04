@@ -47,9 +47,11 @@ const release = (() => {
 // names the file and the fix — with two tolerated exceptions, both
 // scoped rewrites whose return value replaces the link's URL:
 // the research records name ../../llms.txt, the Jekyll-root copy the
-// cutover retired (DD-11); the served copy lives at the site root
-// (static/llms.txt) and the rendered page's relative href resolves
-// there in the browser, so the link is left as written. And the same
+// cutover retired (DD-11) and the owner's main merges then deleted
+// (6bb6c7c7) — so leaving the link as written no longer resolves at
+// build time, and the hook re-points it at the served copy's site
+// root, where the rendered page lands in the browser either way.
+// And the same
 // records link development.md, testing.md, and architecture.md
 // relatively (DC-2, contributor-pages): those pages are excluded from
 // the build, so resolution fails, and the hook re-points exactly
@@ -62,7 +64,7 @@ const release = (() => {
 function onBrokenMarkdownLinks({ sourceFilePath, url }) {
   const posixSource = sourceFilePath.replace(/\\/g, "/");
   if (url === "../../llms.txt") {
-    return undefined;
+    return `${SITE_ROOT}/llms.txt`;
   }
   // The path's shape varies with the compile path — the content
   // root's docs segment is collapsed in some (docs/research/x.md,
