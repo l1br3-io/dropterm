@@ -303,6 +303,7 @@ GOLDEN_LABELS = [
     "Common tasks",
     "Command palette",
     "Settings window",
+    "Tab strip",
     "Bands and chips",
     "Panel containers",
     "Session persistence",

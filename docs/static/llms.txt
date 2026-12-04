@@ -13,10 +13,11 @@ The site is the `docs/` directory built by Docusaurus under
 - [Common tasks](https://l1br3-io.github.io/dropterm/docs/howto/): The task-shaped entry point: the exact key or verb for what you want to do, one hop from the detail.
 - [Command palette](https://l1br3-io.github.io/dropterm/docs/command-palette/): `Ctrl+Shift+P` over every app verb: fuzzy search, every action one keystroke away.
 - [Settings window](https://l1br3-io.github.io/dropterm/docs/settings/): The eleven pages, the setup wizard, and how the popup behaves.
+- [Tab strip](https://l1br3-io.github.io/dropterm/docs/tabs/): The drop-down's tab bar: open, switch, rename, pin, reorder, and close tabs, and the bar's own menu.
 - [Bands and chips](https://l1br3-io.github.io/dropterm/docs/bands/): The chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, `dropterm.tab_chips`.
 - [Panel containers](https://l1br3-io.github.io/dropterm/docs/panel-containers/): The shell side of the rails and bands a plugin's views seat into.
 - [Session persistence](https://l1br3-io.github.io/dropterm/docs/sessions/): What is saved, when, and how restore behaves.
-- [Slide animation](https://l1br3-io.github.io/dropterm/docs/animation/): The 150 ms slide and its reversal rules, on layer-shell desktops and on GNOME.
+- [Slide animation](https://l1br3-io.github.io/dropterm/docs/animation/): The 150 ms slide and its reversal rules, on layer-shell desktops, GNOME, and Windows.
 - [Theming](https://l1br3-io.github.io/dropterm/docs/theming/): The Application theme pin, the 12 built-in color schemes, and your own scheme files.
 - [Rich input](https://l1br3-io.github.io/dropterm/docs/rich-input/): The suggestions over your shell's own line behind `input_mode`.
 - [Autosuggestions](https://l1br3-io.github.io/dropterm/docs/autosuggestions/): Fish-style ghost text from the tab's own history.

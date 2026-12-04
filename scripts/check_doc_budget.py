@@ -82,6 +82,7 @@ FEATURE_PAGES = frozenset(
         "status-bar.md",
         "styling.md",
         "tab-titles.md",
+        "tabs.md",
         "theming.md",
     }
 )

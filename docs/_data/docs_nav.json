@@ -14,6 +14,7 @@
       "pages": [
         { "path": "command-palette.md", "label": "Command palette" },
         { "path": "settings.md", "label": "Settings window" },
+        { "path": "tabs.md", "label": "Tab strip" },
         { "path": "bands.md", "label": "Bands and chips" },
         { "path": "panel-containers.md", "label": "Panel containers" },
         { "path": "sessions.md", "label": "Session persistence" },

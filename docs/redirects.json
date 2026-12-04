@@ -397,6 +397,12 @@
   },
   {
     "from": [
+      "/tabs/"
+    ],
+    "to": "/docs/tabs/"
+  },
+  {
+    "from": [
       "/theming/"
     ],
     "to": "/docs/theming/"
