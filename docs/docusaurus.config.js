@@ -241,6 +241,30 @@ const config = {
         redirects: siteRedirects,
       },
     ],
+    // mermaid 11.17's exports map the bare specifier to the slim
+    // mermaid.core build, whose tooltip code calls d3's
+    // selection.transition() without ever loading d3-transition —
+    // hovering a diagram node threw "tooltipElem.transition is not a
+    // function". This plugin pins the theme's import to the full
+    // build of the same version, the entry mermaid shipped for
+    // years. The exact-match alias leaves mermaid's own subpath
+    // imports alone; a mermaid bump that renames the file fails the
+    // build loudly. A function, because Docusaurus validates plugin
+    // entries and takes no bare objects.
+    function mermaidFullBuild() {
+      return {
+        name: "mermaid-full-build",
+        configureWebpack() {
+          return {
+            resolve: {
+              alias: {
+                "mermaid$": require.resolve("mermaid/dist/mermaid.esm.min.mjs"),
+              },
+            },
+          };
+        },
+      };
+    },
   ],
   // Renders the mermaid fences (see markdown.mermaid above). Same
   // version line as core, so the bundled mermaid matches.
