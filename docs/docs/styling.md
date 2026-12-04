@@ -8,9 +8,8 @@ description: "The CSS-convention style engine: declarations, compound selectors,
 
 Plugins style DropTerm with CSS conventions: a selector-matched,
 specificity-ordered cascade of declarations over the whole surface -
-app chrome included. The model reads like CSS on purpose: element
-names, classes, ids, specificity, source order - with DropTerm's
-fail-by-rule culture: one log line, the declaration drops,
+app chrome included. Element names, classes, ids, specificity,
+source order. Fail-by-rule: one log line, the declaration drops,
 nothing raises into the terminal.
 
 ## Declarations
@@ -28,19 +27,19 @@ vocabulary is closed; growth is additive only, each its own ruling.
 | `icon` | a glyph string | the glyph prepended before the text |
 
 The color tokens are the scheme's own words: `accent` (the scheme's
-BrightBlue), `attention` (the scheme's red: the bright variant on a
-dark strip, the plain on a light one), `fg` (the pane's foreground),
+BrightBlue), `attention` (the scheme's red: bright variant on a dark
+strip, plain on a light one), `fg` (the pane's foreground),
 `bg` (the worn scheme's background - the one addition chrome rules
 need), and the ANSI words
 - `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
 `white`, and their `bright_black`, `bright_red`, `bright_green`,
 `bright_yellow`, `bright_blue`, `bright_magenta`, `bright_cyan`,
-`bright_white` forms. A token resolves at paint through the scheme -
+`bright_white` forms. A token resolves at paint through the scheme;
 a theme or scheme flip re-resolves every rule live. An unknown
 property or value costs one `dropterm:` log line and drops that one
-declaration; the rest of the rule stands. No `opacity` and
-no script-set alpha anywhere - the dim story is a `color` rule,
-nothing multiplies on top.
+declaration; the rest of the rule stands. No `opacity`, no
+script-set alpha anywhere - dimming is a `color` rule, nothing
+multiplies on top.
 
 ## Selectors
 
@@ -50,8 +49,7 @@ One compound selector: an optional element name leading, then
 Specificity is the CSS tuple (ids, then classes, then the element
 name), inline declarations above all. No `!important`, no
 pseudo-classes, no descendant or child combinators,
-and no media queries - in v1 and, by the ruling's shape, likely ever
-(a growth arrives as its own additive ruling).
+and no media queries - in v1 and, by the ruling's shape, likely ever.
 
 ## The cascade
 
@@ -65,7 +63,7 @@ specificity breaks by source order, and source order is fixed:
 
 Unset properties inherit from the base layer - the scheme's value
 for that surface; a node's resolved color flows into its spans'
-unset colors exactly like CSS inheritance (color and the font
+unset colors like CSS inheritance (color and the font
 properties inherit; `background` and `icon` do not).
 
 ## The addressable tree
@@ -85,10 +83,10 @@ placement ride classes.
 The host's builtin layer carries today's look as ordinary rules:
 the primary button's look is the `dialog-button.accent` rule, the
 failed command's chip wears `chip.attention` and the scrolled chip
-`chip.scrolled` - so a plugin
-out-specifying or out-ordering a builtin replaces it by ordinary
-cascade. A panel row's numeric event id is not rule-addressable (a
-digit-led `#id` does not parse); class rules address it.
+`chip.scrolled` - a plugin out-specifying or out-ordering a builtin
+replaces it by ordinary cascade. A panel row's numeric event id is
+not rule-addressable (a digit-led `#id` does not parse); class
+rules address it.
 
 ## The two sources
 
@@ -122,13 +120,13 @@ dropterm.styles({
 
 The sheet applies at call, repaints the surfaces it touches, and
 dies with its interpreter on teardown - manifest sheets, if any,
-then stand alone. A plugin with both sources runs both, its manifest
-rules ordered before its runtime rules.
+then stand alone. A plugin with both sources runs both, manifest
+rules ordered before runtime rules.
 
 ## Trust, stated plainly
 
-A plugin can restyle app chrome - the bands, the tab strip, the
-Settings, this page's whole tree. That is the feature,
-not an accident: the same full-trust model every plugin surface
-runs under ([the plugins page](plugins.md) states it once, at the
-top). Styles never run code and never take the keyboard; they paint.
+A plugin can restyle app chrome - the bands, the tab strip,
+Settings, this page's whole tree - under the same full-trust model
+every plugin surface runs under ([the plugins page](plugins.md)
+states it once, at the top). Styles never run code and never take
+the keyboard; they paint.

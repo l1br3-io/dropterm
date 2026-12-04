@@ -1,8 +1,8 @@
 """Tests for the docs navigation gate, scripts/check_docs_nav.py.
 
 One failing fixture per gate rule (SPEC-docs-nav.md, "What the gate
-checks"; rule 6 from SPEC-docs-contributor-pages.md DC-2), plus the
-clean case: unittest, temporary directories, standard library only.
+checks"), plus the clean case: unittest, temporary directories,
+standard library only.
 """
 
 import json
@@ -16,26 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_docs_nav
 
 MIN_PAGE = "# A page\n\nText.\n"
-
-OFF_SITE_GITHUB = "https://github.com/l1br3-io/dropterm/blob/main/docs/docs/{name}.md"
-
-
-def off_site_redirects(names=("development", "testing", "architecture")):
-    """docs/redirects.json as DC-3 writes the three off-site entries."""
-    return (
-        json.dumps(
-            [
-                {
-                    "from": [f"/docs/{name}/", f"/{name}/"],
-                    "to": OFF_SITE_GITHUB.format(name=name),
-                }
-                for name in names
-            ],
-            indent=2,
-        )
-        + "\n"
-    )
-
 
 TWO_PAGE_NAV = """{
   "groups": [
@@ -68,13 +48,12 @@ ONE_PAGE_NAV = """{
 class DocsNavGateTests(unittest.TestCase):
     """Each fixture breaks exactly one gate rule."""
 
-    def gate(self, nav, pages, redirects=None):
+    def gate(self, nav, pages):
         """Write a fixture docs tree; return the gate's problem lines.
 
         `nav` is the text of docs/_data/docs_nav.json, or None to leave
         the file absent. `pages` maps paths relative to docs/docs/ to
-        markdown text. `redirects` is the text of docs/redirects.json,
-        or None to leave the file absent.
+        markdown text.
         """
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -88,10 +67,7 @@ class DocsNavGateTests(unittest.TestCase):
         if nav is not None:
             data_file.parent.mkdir(parents=True)
             data_file.write_text(nav, encoding="utf-8")
-        redirects_file = root / "docs" / "redirects.json"
-        if redirects is not None:
-            redirects_file.write_text(redirects, encoding="utf-8")
-        return check_docs_nav.check(data_file, docs_dir, redirects_file)
+        return check_docs_nav.check(data_file, docs_dir)
 
     def test_missing_data_file(self):
         problems = self.gate(None, {"index.md": MIN_PAGE})
@@ -105,21 +81,6 @@ class DocsNavGateTests(unittest.TestCase):
     def test_page_absent_from_navigation(self):
         problems = self.gate(ONE_PAGE_NAV, {"index.md": MIN_PAGE, "howto.md": MIN_PAGE})
         self.assertTrue(any("page not in navigation: howto.md" in p for p in problems))
-
-    def test_mdx_page_absent_from_navigation(self):
-        # DD-10: the docs home becomes index.mdx; the gate must see
-        # .mdx pages exactly as it sees .md pages.
-        problems = self.gate(
-            ONE_PAGE_NAV, {"index.md": MIN_PAGE, "howto.mdx": MIN_PAGE}
-        )
-        self.assertTrue(any("page not in navigation: howto.mdx" in p for p in problems))
-
-    def test_mdx_page_in_navigation_passes(self):
-        problems = self.gate(
-            ONE_PAGE_NAV.replace('"index.md"', '"index.mdx"'),
-            {"index.mdx": MIN_PAGE},
-        )
-        self.assertEqual(problems, [])
 
     def test_duplicate_entry(self):
         nav = """{
@@ -209,97 +170,13 @@ class DocsNavGateTests(unittest.TestCase):
             '"home_cards": [\n    { "path": "howto.md", "icon": "tasks", "blurb": "One hop.", "anchor": "a-page" }\n  ]',
         )
         problems = self.gate(
-            nav,
-            {"index.md": MIN_PAGE, "howto.md": "## A page\n\nText.\n"},
-            redirects=off_site_redirects(),
-        )
-        self.assertEqual(problems, [])
-
-    def test_off_site_page_needs_no_navigation_entry(self):
-        # DC-2: the three contributor pages are repository files, not
-        # site pages; rule 2 skips them, rule 6 holds them to DC-3's
-        # redirect entries instead.
-        problems = self.gate(
-            ONE_PAGE_NAV,
-            {"index.md": MIN_PAGE, "development.md": MIN_PAGE},
-            redirects=off_site_redirects(("development",)),
-        )
-        self.assertEqual(problems, [])
-
-    def test_off_site_page_without_redirect_entry_fails(self):
-        problems = self.gate(
-            ONE_PAGE_NAV,
-            {"index.md": MIN_PAGE, "development.md": MIN_PAGE},
-            redirects="[]",
-        )
-        self.assertTrue(
-            any(
-                "development.md" in p and "lacks its redirect entry" in p
-                for p in problems
-            )
-        )
-
-    def test_off_site_page_redirect_entry_missing_old_path_fails(self):
-        # DC-3 writes two old paths per page; either one missing is an
-        # old URL left without its redirect.
-        partial = json.dumps(
-            [
-                {
-                    "from": ["/development/"],
-                    "to": OFF_SITE_GITHUB.format(name="development"),
-                }
-            ]
-        )
-        problems = self.gate(
-            ONE_PAGE_NAV,
-            {"index.md": MIN_PAGE, "development.md": MIN_PAGE},
-            redirects=partial,
-        )
-        self.assertTrue(
-            any(
-                "development.md" in p and "lacks its redirect entry" in p
-                for p in problems
-            )
-        )
-
-    def test_off_site_page_wrong_redirect_target_fails(self):
-        wrong = off_site_redirects(("development",)).replace(
-            OFF_SITE_GITHUB.format(name="development"), "/docs/development/"
-        )
-        problems = self.gate(
-            ONE_PAGE_NAV,
-            {"index.md": MIN_PAGE, "development.md": MIN_PAGE},
-            redirects=wrong,
-        )
-        self.assertTrue(
-            any(
-                "not " + OFF_SITE_GITHUB.format(name="development") in p
-                for p in problems
-            )
-        )
-
-    def test_missing_redirects_file_fails_when_off_site_pages_exist(self):
-        problems = self.gate(
-            ONE_PAGE_NAV,
-            {"index.md": MIN_PAGE, "development.md": MIN_PAGE},
-        )
-        self.assertTrue(
-            any("redirects.json" in p and "no such file" in p for p in problems)
-        )
-
-    def test_missing_redirects_file_passes_without_off_site_pages(self):
-        # Rule 6's subject is the off-site pages; a docs tree with none
-        # (every gate fixture until DC-2) needs no redirects file.
-        problems = self.gate(
-            ONE_PAGE_NAV,
-            {"index.md": MIN_PAGE},
+            nav, {"index.md": MIN_PAGE, "howto.md": "## A page\n\nText.\n"}
         )
         self.assertEqual(problems, [])
 
 
 GOLDEN_LABELS = [
     "Introduction",
-    "Getting started",
     "Common tasks",
     "Command palette",
     "Settings window",
@@ -321,28 +198,17 @@ GOLDEN_LABELS = [
     "Known issues",
     "Memory diagnostics",
     "Plugins",
-    "Authoring with the kit",
-    "The manifest",
-    "The runtime",
-    "Dialogs",
-    "Panels and panel views",
-    "Output and progress",
-    "State and clipboard",
     "Script commands",
     "Tab titles",
     "Styling",
-    "Status segments (retired)",
+    "Development",
+    "Testing",
+    "Architecture",
     "FAQ",
     "Release notes",
-    "Research & decision log",
 ]
 
 GOLDEN_CARDS = [
-    {
-        "path": "getting-started.md",
-        "icon": "arrow-down-to-line",
-        "blurb": "One command, one key: install DropTerm and press it.",
-    },
     {
         "path": "howto.md",
         "icon": "tasks",
