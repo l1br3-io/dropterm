@@ -2123,12 +2123,13 @@ def check_docs_home(site: Site):
         )
     for (href, inner), card in zip(cards, expected_cards):
         target = site.internal_target(home_rel, href)
+        expected_href = site.baseurl + docusaurus_route("docs/" + card["path"])
         expected_target = (
             site.build
             / docusaurus_route("docs/" + card["path"]).lstrip("/")
             / "index.html"
         )
-        if target != expected_target:
+        if href != expected_href or target != expected_target:
             problems.append(
                 f"docs/: a card links {href}, not the page for {card['path']!r}"
             )

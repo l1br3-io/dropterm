@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import site_inventory
+import site_check
 
 SCRIPT = Path(__file__).resolve().parent / "site_inventory.py"
 
@@ -49,6 +50,24 @@ def build_site(root, routes):
 
 def routes_of(inventory):
     return inventory["routes"]
+
+
+class DocsHomeLinksTests(unittest.TestCase):
+    def test_cards_reject_links_outside_the_site_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, build = site_check.write_fixture(Path(tmp))
+            site = site_check.Site(build, source)
+            self.assertEqual([], site_check.check_docs_home(site))
+            home = build / "docs" / "index.html"
+            html = home.read_text(encoding="utf-8")
+            home.write_text(
+                html.replace(
+                    'class="docs-home-card" href="/dropterm/docs/page/"',
+                    'class="docs-home-card" href="/docs/page/"',
+                ),
+                encoding="utf-8",
+            )
+            self.assertTrue(site_check.check_docs_home(site))
 
 
 class ScanTests(unittest.TestCase):

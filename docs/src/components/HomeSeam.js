@@ -7,6 +7,7 @@
 // carries them, and at phone width the same list sits behind the
 // menu button. Pure SSR: no browser API, no client JavaScript needed.
 import nav from "../../_data/docs_nav.json";
+import Link from "@docusaurus/Link";
 import { ICONS } from "./Icon";
 
 const routeOf = (pagePath) =>
@@ -24,11 +25,11 @@ export default function HomeSeam() {
     <>
       <div className="docs-home-cards">
         {nav.home_cards.map((card) => (
-          <a className="docs-home-card" href={routeOf(card.path)} key={card.path}>
+          <Link className="docs-home-card" to={routeOf(card.path)} key={card.path}>
             <span dangerouslySetInnerHTML={{ __html: ICONS[card.icon] }} />
             <span className="docs-home-card-title">{labels.get(card.path) ?? card.path}</span>
             <span className="docs-home-card-blurb">{card.blurb}</span>
-          </a>
+          </Link>
         ))}
       </div>
     </>
