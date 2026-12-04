@@ -14,8 +14,10 @@ This page covers the two modes, where and when the suggestions show, the keys th
 
 `input_mode` in [Configuration](configuration.md#auto-complete) (globally, or per profile through the profile field of the same name):
 
-- **`native` (the default)** - the bare shell. Every keystroke reaches the PTY verbatim; nothing suggests and nothing is drawn.
-- **`rich`** - your shell's own line with the suggestions over it. Every keystroke still reaches the shell as in `native`, so the shell's editing, history, and key bindings are yours; DropTerm reads the typed text off the screen and draws two overlays after it: the ghost and the completion menu.
+| Mode | Behavior |
+|---|---|
+| **`native`** (the default) | the bare shell. Every keystroke reaches the PTY verbatim; nothing suggests and nothing is drawn. |
+| **`rich`** | your shell's own line with the suggestions over it. Every keystroke still reaches the shell as in `native`, so the shell's editing, history, and key bindings are yours; DropTerm reads the typed text off the screen and draws two overlays after it: the ghost and the completion menu. |
 
 There is one input on screen either way - the shell's, with the shell's caret - and the shell keeps its line discipline, echo, and history. No shell integration is required.
 
@@ -47,10 +49,12 @@ The list opens three ways: as you type (with `input_auto_popup`), by a Tab that 
 
 The menu is a panel over the prompt row, never a second input:
 
-- **Rows** - two lines each: the label on top, its description in dim text under it, and the type badge (cmd, flag, folder, file, hist, env, sub) at the panel's right edge. `input_compact_rows` makes a row one line, the description right-aligned before the badge.
-- **Columns** - the row icons share one fixed column, as wide as the widest of them, so the labels start at one edge whatever their icon; the badges end at one edge. A label or description too long for its room is cut with an ellipsis.
-- **The panel** - about 560 px wide at the default font, at the pane's left edge. It sits above the prompt row when it fits there and otherwise below it. It shows at most 8 rows and never grows past about half the pane; the rest scroll under Up and Down.
-- **Sizes** - every size follows the character cell, so zooming the font scales the whole menu with the text.
+| Part | The fact |
+|---|---|
+| **Rows** | two lines each: the label on top, its description in dim text under it, and the type badge (cmd, flag, folder, file, hist, env, sub) at the panel's right edge. `input_compact_rows` makes a row one line, the description right-aligned before the badge. |
+| **Columns** | the row icons share one fixed column, as wide as the widest of them, so the labels start at one edge whatever their icon; the badges end at one edge. A label or description too long for its room is cut with an ellipsis. |
+| **The panel** | about 560 px wide at the default font, at the pane's left edge. It sits above the prompt row when it fits there and otherwise below it. It shows at most 8 rows and never grows past about half the pane; the rest scroll under Up and Down. |
+| **Sizes** | every size follows the character cell, so zooming the font scales the whole menu with the text. |
 
 ## The limits of the screen read
 
@@ -64,3 +68,6 @@ DropTerm reads your line off the screen, which sets these limits:
 ## The settings
 
 Settings' Auto complete page carries every key (see [Configuration](configuration.md#auto-complete) for the full table): the mode, the ghost and menu toggles, the auto-popup, and the menu's chrome - row descriptions, type badges, row icons, the argument hint line, each its own key, all default on, with `compact_rows` as the density switch.
+
+That is the whole overlay surface: what the overlays *say* is [Autosuggestions'](autosuggestions.md) page, the prompt marks beneath them are [shell integration](shell-integration.md)'s, and every key behind them is [configuration](configuration.md#auto-complete)'s.
+
