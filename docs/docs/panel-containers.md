@@ -1,4 +1,8 @@
 ---
+title: Panel containers
+sidebar_label: Panel containers
+hide_title: true
+description: "The shell side of the rails and bands a plugin's views seat into."
 redirect_from:
   - /panel-containers/
 ---
@@ -48,5 +52,5 @@ dock into - never a plugin surface themselves. Four kinds:
   either. The terminal keeps the keyboard around a floating Panel, and
   a field inside holds it as a rail field does.
 
-The container model's maintainer note: [development.md](development.md);
-walk rows: [testing.md](testing.md).
+The container model's maintainer note: [development.md(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md);
+walk rows: [testing.md(](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/testing.md).

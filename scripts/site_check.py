@@ -1308,7 +1308,7 @@ CTA_LEAD = "The release tarballs, the checksum steps, and a build from source."
 FOOTER_COLUMNS = (
     ("Get started", ("Download", "Documentation")),
     ("Learn", ("Introduction", "Common tasks", "FAQ", "Release notes")),
-    ("Contribute", ("GitHub", "Contributing", "Roadmap")),
+    ("Contribute", ("GitHub", "Contributing")),
 )
 
 
@@ -1958,8 +1958,7 @@ TOC_BLOCK = re.compile(r"theme-doc-toc-mobile")
 DOCS_HOME_H1 = "DropTerm"
 DOCS_HOME_INTRO = "Bind dropterm to a key."
 DOCS_HOME_POINTER = (
-    "Getting started installs the terminal, binds the key, and "
-    "presses it; the credits and the roadmap live on GitHub"
+    "The install walk, the shortcut setup, and credits live in the README on GitHub."
 )
 DOCS_HOME_RETIRED_HEADINGS = (
     "Start here",
@@ -2324,19 +2323,24 @@ def check_docs_sidebar_from_nav(site: Site):
     """The sidebar renders the approved navigation: the groups,
     entries, and labels equal docs_nav.json in the file's order;
     exactly one entry carries aria-current="page" and it is the page
-    itself; a research record — which the navigation does not list —
-    renders no sidebar at all (DD-8); every sidebar link resolves in
-    the build."""
+    itself; a research page the navigation does not list — the
+    records, and the index unlisted with them — renders no sidebar at
+    all (DD-8); every sidebar link resolves in the build."""
     data = nav_data(site.source)
     if data is None:
         return ["docs/_data/docs_nav.json: the source carries no navigation data"]
     expected_titles = [g["title"] for g in data["groups"]]
     expected_labels = [p["label"] for g in data["groups"] for p in g["pages"]]
+    nav_paths = {
+        docusaurus_route("docs/" + p["path"])
+        for g in data["groups"]
+        for p in g["pages"]
+    }
     problems = []
     for rel, raw, _page in docs_pages(site):
         stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
         page_url = ("/" + stem + "/") if stem else "/"
-        if page_url.startswith("/docs/research/") and page_url != "/docs/research/":
+        if page_url.startswith("/docs/research/") and page_url not in nav_paths:
             if '<aside class="theme-doc-sidebar-container"' in raw:
                 problems.append(f"{rel}: a research record carries a sidebar")
             continue
@@ -2483,10 +2487,10 @@ BREADCRUMB_BLOCK = re.compile(
 def check_docs_breadcrumbs(site: Site):
     """The breadcrumbs above the article (DS5): classic's home-icon
     crumb to the site root, then group › page for a page in the
-    navigation; a research record renders none — the navigation does
-    not list it — and the home renders none; the navigation element is
-    labelled, the icon crumb links the site root, and the page crumb
-    links this page."""
+    navigation; a research page the navigation does not list — the
+    records, and the index unlisted with them — renders none, and the
+    home renders none; the navigation element is labelled, the icon
+    crumb links the site root, and the page crumb links this page."""
     data = nav_data(site.source)
     if data is None:
         return ["docs/_data/docs_nav.json: the source carries no navigation data"]
@@ -2499,9 +2503,9 @@ def check_docs_breadcrumbs(site: Site):
         crumbs = BREADCRUMB_BLOCK.search(raw)
         stem = re.sub(r"(^|/)index\.html$", "", rel).rstrip("/")
         page_url = ("/" + stem + "/") if stem else "/"
-        is_record = (
-            page_url.startswith("/docs/research/") and page_url != "/docs/research/"
-        )
+        is_record = page_url.startswith("/docs/research/") and page_url not in {
+            e[0] for e in flat
+        }
         if is_record:
             if crumbs is not None:
                 problems.append(f"{rel}: breadcrumbs where classic renders none")
@@ -3005,10 +3009,8 @@ def fixture_docs_home():
         )
     parts.append("</div>")
     parts.append(
-        '<p><a href="https://site.test/docs/getting-started/">Getting '
-        "started</a> installs the terminal, binds the key, and presses "
-        "it; the credits and the roadmap live on "
-        '<a href="https://site.test/blob/main/ROADMAP">GitHub</a>.</p>'
+        "<p>The install walk, the shortcut setup, and credits live in the "
+        '<a href="https://site.test/blob/main/README">README</a> on GitHub.</p>'
         "</div></article></main>"
         '<a class="edit-this-page_x" '
         'href="https://github.com/l1br3-io/dropterm/edit/main/docs/docs/index.md">'
@@ -3558,7 +3560,6 @@ def write_fixture(root: Path):
         '<div class="footer-col"><h2 class="footer-heading">Contribute</h2><ul>'
         '<li><a href="https://github.com/l1br3-io/dropterm">GitHub</a></li>'
         '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md">Contributing</a></li>'
-        '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md">Roadmap</a></li>'
         "</ul></div>"
         "</div>"
         '<div class="container footer-inner">'

@@ -1,4 +1,8 @@
 ---
+title: Script commands
+sidebar_label: Script commands
+hide_title: true
+description: "Plugins registering keybindable commands: `dropterm.command`, the dispatch, `dropterm.send_text`."
 redirect_from:
   - /script-commands/
 ---

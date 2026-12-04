@@ -1,4 +1,8 @@
 ---
+title: Configuration
+sidebar_label: Configuration
+hide_title: true
+description: "All 60 config keys, profiles, and direct editing."
 redirect_from:
   - /configuration/
 ---
@@ -392,7 +396,7 @@ A binding spells modifier names (`Ctrl`, `Shift`, `Alt`, `Super`) plus a key nam
 
 One key loads and persists today but changes no behavior:
 
-- `output` (default unset) is **reserved** for monitor selection - naming the Wayland output the drop-down shows on. Nothing reads it yet; see the [roadmap](https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md).
+- `output` (default unset) is **reserved** for monitor selection - naming the Wayland output the drop-down shows on. Nothing reads it yet.
 
 ## The completions data file
 

@@ -1,4 +1,8 @@
 ---
+title: Theming
+sidebar_label: Theming
+hide_title: true
+description: "The Application theme pin, the 12 built-in color schemes, and your own scheme files."
 redirect_from:
   - /theming/
 ---

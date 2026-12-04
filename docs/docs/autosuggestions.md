@@ -1,4 +1,8 @@
 ---
+title: Autosuggestions
+sidebar_label: Autosuggestions
+hide_title: true
+description: "Fish-style ghost text from the tab's own history."
 redirect_from:
   - /autosuggestions/
 ---

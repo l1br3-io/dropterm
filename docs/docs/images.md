@@ -1,4 +1,8 @@
 ---
+title: Inline images
+sidebar_label: Inline images
+hide_title: true
+description: "`imgcat` and OSC 1337: images render in the terminal and scroll away with the output."
 redirect_from:
   - /images/
 ---

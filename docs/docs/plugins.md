@@ -1,4 +1,8 @@
 ---
+title: Plugins
+sidebar_label: Plugins
+hide_title: true
+description: "The plugin contract: your own Lua 5.4 scripts under `plugins/`, what a plugin can do, the trust model stated plainly, and the reference pages' one-sentence map."
 redirect_from:
   - /plugins/
 ---

@@ -1611,16 +1611,6 @@
    ],
    "kind": "content"
   },
-  "/docs/status-segments/": {
-   "h1": "script-status-segments",
-   "ids": [
-    "main-content",
-    "nav-toggle",
-    "script-status-segments",
-    "theme-toggle"
-   ],
-   "kind": "content"
-  },
   "/docs/styling/": {
    "h1": "styling",
    "ids": [
@@ -2039,12 +2029,6 @@
    "ids": [],
    "kind": "redirect",
    "target": "/docs/status-bar/"
-  },
-  "/status-segments/": {
-   "h1": null,
-   "ids": [],
-   "kind": "redirect",
-   "target": "/docs/status-segments/"
   },
   "/styling/": {
    "h1": null,

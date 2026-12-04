@@ -57,7 +57,6 @@ def scanned_files(root: Path) -> list[Path]:
         f
         for f in [
             root / "README.md",
-            root / "ROADMAP.md",
             root / "CONTRIBUTING.md",
             *sorted((root / "docs").rglob("*.md")),
             *sorted((root / "docs").rglob("*.mdx")),

@@ -385,12 +385,6 @@
   },
   {
     "from": [
-      "/status-segments/"
-    ],
-    "to": "/docs/status-segments/"
-  },
-  {
-    "from": [
       "/styling/"
     ],
     "to": "/docs/styling/"
