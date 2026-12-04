@@ -114,12 +114,20 @@ PAGE_CLASSES = {
 # (getting-started, the plugin API pages): missing files are skipped.
 # The home is the one page that must exist — DS-8's original pin.
 
-# The currently over-budget pages (chunk DR1, measured against this
-# tree at f72f98c4 plus docs-contributor-pages): each page task
-# removes its page; DR32 deletes the set. The set is spent as of DR15
-# (howto landed under its bar): DR32 removes this declaration whole.
+# The currently over-budget pages: re-installed 2026-12-04 for the
+# post-merge re-land (the owner's two main merges carried main's own
+# doc rewrites over the DR3/DR4/DR5/DR6/DR7/DR8/DR15 pages, restoring
+# their pre-rewrite word counts against main's newer facts). Each
+# re-land commit removes its page; DR32 deletes the set whole, as
+# before.
 PENDING_REWRITE = frozenset(
-    set(),
+    {
+        "README.md",
+        "howto.md",
+        "known-issues.md",
+        "plugins.md",
+        "releases.md",
+    }
 )
 
 # The standing exemptions (owner rulings 2026-12-04, chunks DR9,
