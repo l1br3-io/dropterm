@@ -7,6 +7,7 @@
 #     --version 2.692.3 \
 #     --sha256 b07159ef0811bc8cec28e3a3016e6ba9568d774b75b8333dc6a5f2acf7d2c3af \
 #     --core scripts/completions-core.txt \
+#     --dropterm scripts/completions-dropterm.json \
 #     --out-core data/completions.toml \
 #     --out-extended data/completions-extended.toml \
 #     --out-gz data/completions.toml.gz
@@ -20,6 +21,9 @@
 # maintainer's to grow — names go there, never in the script). The
 # companion tier, every other spec at the pin, is
 # data/completions-extended.toml; the two are disjoint by construction.
+# Beside the corpus, the core tier seats DropTerm's own CLI from
+# scripts/completions-dropterm.json — hand-maintained beside cli.rs, whose clap
+# surface it mirrors; the Rust suite gates the pair's drift.
 #
 # This table is the floor suggest-embed embeds into the binary,
 # gzip-compressed (the raw file beside it is the human-editable
@@ -35301,6 +35305,157 @@ name = "version"
 [[commands.args]]
 name = "command"
 optional = true
+[[commands]]
+name = "dropterm"
+description = "A native, Yakuake/Guake-style drop-down terminal for the COSMIC desktop"
+
+[[commands.subcommands]]
+name = "toggle"
+description = "Summon or dismiss the drop-down overlay"
+
+[[commands.subcommands]]
+name = "show"
+description = "Show the drop-down overlay"
+
+[[commands.subcommands]]
+name = "hide"
+description = "Hide the drop-down overlay"
+
+[[commands.subcommands]]
+name = "new-tab"
+description = "Open a new tab (implies showing the overlay)"
+
+[[commands.subcommands.flags]]
+name = "--cwd"
+description = "Working directory for the new tab"
+
+[[commands.subcommands.flags.args]]
+name = "DIR"
+description = "Defaults to the active tab's cwd"
+optional = true
+template = "folders"
+
+[[commands.subcommands.flags]]
+name = "--cmd"
+description = "Command line to run instead of the shell"
+
+[[commands.subcommands.flags.args]]
+name = "COMMAND"
+description = "Whitespace-split, no quoting support"
+optional = true
+
+[[commands.subcommands.flags]]
+name = "--profile"
+description = "Name of the profile to launch"
+
+[[commands.subcommands.flags.args]]
+name = "NAME"
+description = "Resolved against the running instance's config"
+optional = true
+
+[[commands.subcommands]]
+name = "close-tab"
+description = "Close a tab (the active one, or --tab-index)"
+
+[[commands.subcommands.flags]]
+name = "--tab-index"
+description = "1-based index of the tab to close"
+
+[[commands.subcommands.flags.args]]
+name = "N"
+optional = true
+
+[[commands.subcommands]]
+name = "select-tab"
+description = "Activate a tab by its 1-based index (shows the overlay)"
+
+[[commands.subcommands.args]]
+name = "INDEX"
+description = "1-based tab index"
+
+[[commands.subcommands]]
+name = "rename-tab"
+description = "Rename a tab; the empty title resets to the shell's titles"
+
+[[commands.subcommands.flags]]
+name = "--tab-index"
+description = "1-based index of the tab to rename"
+
+[[commands.subcommands.flags.args]]
+name = "N"
+optional = true
+
+[[commands.subcommands.args]]
+name = "TITLE"
+description = "New title (empty clears the sticky override)"
+
+[[commands.subcommands]]
+name = "duplicate-tab"
+description = "Duplicate a tab: a fresh shell in the same cwd"
+
+[[commands.subcommands.flags]]
+name = "--tab-index"
+description = "1-based index of the tab to duplicate"
+
+[[commands.subcommands.flags.args]]
+name = "N"
+optional = true
+
+[[commands.subcommands]]
+name = "switch-profile-tab"
+description = "Switch a live tab's profile in place"
+
+[[commands.subcommands.flags]]
+name = "--profile"
+description = "Name of the profile to switch to"
+
+[[commands.subcommands.flags.args]]
+name = "NAME"
+description = "Exact, case-sensitive, first-match"
+
+[[commands.subcommands.flags]]
+name = "--tab-index"
+description = "1-based index of the tab to switch"
+
+[[commands.subcommands.flags.args]]
+name = "N"
+optional = true
+
+[[commands.subcommands]]
+name = "quit"
+description = "Quit the running instance; the session persists"
+
+[[commands.subcommands]]
+name = "plugin"
+description = "Offline plugin-authoring verbs (no display server)"
+
+[[commands.subcommands.subcommands]]
+name = "validate"
+description = "Byte-compile and lint a plugins root or a single plugin dir"
+
+[[commands.subcommands.subcommands.args]]
+name = "DIR"
+description = "Defaults to the config dir's plugins/"
+optional = true
+template = "filepaths"
+
+[[commands.subcommands.subcommands]]
+name = "docs"
+description = "Print the plugin contract's vocabulary reference"
+
+[[commands.flags]]
+name = "--is-visible"
+description = "Print whether the overlay is visible (true/false) and exit; never summons"
+
+[[commands.flags]]
+name = "--help"
+description = "Print help"
+aliases = ["-h"]
+
+[[commands.flags]]
+name = "--version"
+description = "Print version"
+aliases = ["-V"]
 [[commands]]
 name = "du"
 description = "Display disk usage statistics"

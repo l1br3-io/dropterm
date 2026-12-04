@@ -4613,6 +4613,104 @@ static EXTENDED_TABLE: std::sync::LazyLock<Vec<SpecCommand>> = std::sync::LazyLo
     parse_completions(EXTENDED_TIER).expect("the generated extended tier parses under the schema")
 });
 
+/// The completions sidecar, the extractor's own input beside the core
+/// list: `DropTerm`'s CLI is not in the withfig corpus, so the core
+/// tier's `dropterm` entry is hand-maintained (beside cli.rs, whose
+/// clap surface it mirrors) and the extractor seats it into the tier.
+const DROPTERM_SIDECAR: &str = include_str!("../../../../../scripts/completions-dropterm.json");
+
+/// The sidecar's declared names, every depth: subcommand names under
+/// `subcommands`, and long flag names under `options` (a name may be
+/// one string or a list of forms; only the `--` long forms seat).
+fn sidecar_names(value: &serde_json::Value, subs: &mut Vec<String>, flags: &mut Vec<String>) {
+    if let Some(list) = value.get("subcommands").and_then(|v| v.as_array()) {
+        for sub in list {
+            if let Some(name) = sub.get("name").and_then(|v| v.as_str()) {
+                subs.push(name.to_string());
+                sidecar_names(sub, subs, flags);
+            }
+        }
+    }
+    if let Some(list) = value.get("options").and_then(|v| v.as_array()) {
+        for flag in list {
+            let forms: Vec<&str> = match flag.get("name") {
+                Some(serde_json::Value::String(text)) => vec![text.as_str()],
+                Some(serde_json::Value::Array(forms)) => {
+                    forms.iter().filter_map(|v| v.as_str()).collect()
+                }
+                _ => vec![],
+            };
+            for form in forms.into_iter().filter(|form| form.starts_with("--")) {
+                flags.push(form.to_string());
+            }
+        }
+    }
+}
+
+/// A spec tree's declared names, every depth: subcommand and flag
+/// names, the floor side of the sidecar parity.
+fn spec_tree_names(command: &SpecCommand, subs: &mut Vec<String>, flags: &mut Vec<String>) {
+    for sub in &command.subcommands {
+        subs.push(sub.name.clone());
+        spec_tree_names(sub, subs, flags);
+    }
+    for flag in &command.flags {
+        flags.push(flag.name.clone());
+    }
+}
+
+/// The floor-side gate of the sidecar chain (cli.rs's suite gates the
+/// sidecar against the clap surface; this one closes the chain to the
+/// shipped bytes): the embedded floor's `dropterm` entry must carry
+/// the sidecar's tree, name for name at every depth, both directions —
+/// a regeneration that skipped the sidecar, or a spec edit that never
+/// regenerated, drifts here by name.
+#[test]
+fn the_floor_seats_dropterms_own_cli_whole() {
+    let sidecar: serde_json::Value =
+        serde_json::from_str(DROPTERM_SIDECAR).expect("the sidecar parses as JSON");
+
+    let floor = builtin_specs()
+        .iter()
+        .find(|command| command.name == "dropterm")
+        .expect("dropterm keeps its seat in the embedded floor");
+    let mut side_subs = Vec::new();
+    let mut side_flags = Vec::new();
+    sidecar_names(&sidecar, &mut side_subs, &mut side_flags);
+    let mut floor_subs = Vec::new();
+    let mut floor_flags = Vec::new();
+    spec_tree_names(floor, &mut floor_subs, &mut floor_flags);
+
+    for name in &side_subs {
+        assert!(
+            floor_subs.contains(name),
+            "the floor's dropterm misses the sidecar subcommand '{name}' — \
+             regenerate data/ from the sidecar"
+        );
+    }
+    for name in &floor_subs {
+        assert!(
+            side_subs.contains(name),
+            "the floor's dropterm declares '{name}', a subcommand no sidecar declares — \
+             a stale regeneration rode into the tier"
+        );
+    }
+    for name in &side_flags {
+        assert!(
+            floor_flags.contains(name),
+            "the floor's dropterm misses the sidecar flag '--{name}' — \
+             regenerate data/ from the sidecar"
+        );
+    }
+    for name in &floor_flags {
+        assert!(
+            side_flags.contains(name),
+            "the floor's dropterm declares '--{name}', a flag no sidecar declares — \
+             a stale regeneration rode into the tier"
+        );
+    }
+}
+
 #[test]
 fn both_generated_tiers_parse_through_the_schema() {
     // The extractor's contract (suggest-corpus spec): the Rust parser
@@ -5529,12 +5627,14 @@ fn the_corpus_audit_names_its_gaps_against_warp() {
     merged.extend(tier_names(EXTENDED_TIER));
     merged.sort();
     merged.dedup();
-    // 92 core + 527 extended. The extractor seats the tier by
+    // 93 core + 527 extended. The extractor seats the tier by
     // DECLARED name because several Fig spec files declare one
     // command (`autojump` and `j`, `broot` and `br`, `ns`, `tns` and
     // `nativescript`, `swagger-typescript-api` and `sta`), so a
-    // census by spec file overcounts what a user can type.
-    assert_eq!(merged.len(), 619, "the merged corpus's unique commands");
+    // census by spec file overcounts what a user can type. The 93rd
+    // core name is `dropterm` itself, seated from the hand-maintained
+    // sidecar beside the corpus specs.
+    assert_eq!(merged.len(), 620, "the merged corpus's unique commands");
 
     let warp = warp_corpus_names();
     assert_eq!(warp.len(), 496, "the yardstick's commands");

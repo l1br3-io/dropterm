@@ -510,4 +510,116 @@ mod tests {
             assert_eq!(parse_forwarded_action(&words), Some(action));
         }
     }
+
+    /// The sidecar's declared names, every depth: subcommand names
+    /// under `subcommands`, and long flag names under `options` (a
+    /// name may be one string or a list of forms; only the `--` long
+    /// forms seat — short aliases are recognized-never-offered).
+    fn sidecar_names(value: &serde_json::Value, subs: &mut Vec<String>, flags: &mut Vec<String>) {
+        if let Some(list) = value.get("subcommands").and_then(|v| v.as_array()) {
+            for sub in list {
+                if let Some(name) = sub.get("name").and_then(|v| v.as_str()) {
+                    subs.push(name.to_string());
+                    sidecar_names(sub, subs, flags);
+                }
+            }
+        }
+        if let Some(list) = value.get("options").and_then(|v| v.as_array()) {
+            for flag in list {
+                let forms: Vec<&str> = match flag.get("name") {
+                    Some(serde_json::Value::String(text)) => vec![text.as_str()],
+                    Some(serde_json::Value::Array(forms)) => {
+                        forms.iter().filter_map(|v| v.as_str()).collect()
+                    }
+                    _ => vec![],
+                };
+                for form in forms.into_iter().filter(|form| form.starts_with("--")) {
+                    flags.push(form.trim_start_matches('-').to_string());
+                }
+            }
+        }
+    }
+
+    /// The clap surface's declared names, every depth: subcommand
+    /// names and long flags. `root` includes the auto `--help` and
+    /// `--version` (the sidecar's root entries); at subcommand depth
+    /// they are clap's own noise, not part of the declared surface.
+    fn clap_surface(
+        command: &clap::Command,
+        root: bool,
+        subs: &mut Vec<String>,
+        flags: &mut Vec<String>,
+    ) {
+        for sub in command.get_subcommands() {
+            // clap auto-seats `help` beside the derived verbs; the
+            // sidecar does not list it and no gate rides on it.
+            if sub.get_name() == "help" {
+                continue;
+            }
+            subs.push(sub.get_name().to_string());
+            clap_surface(sub, false, subs, flags);
+        }
+        for arg in command.get_arguments() {
+            let auto = matches!(arg.get_id().as_str(), "help" | "version");
+            if (root || !auto)
+                && let Some(long) = arg.get_long()
+            {
+                flags.push(long.to_string());
+            }
+        }
+    }
+
+    /// The completions sidecar (suggest-corpus): clap is the one truth
+    /// for this surface, and `scripts/completions-dropterm.json` — the
+    /// extractor's input for the core tier's `dropterm` entry — is the
+    /// derived shadow. The gate runs both directions: a verb or flag
+    /// added here without the sidecar fails by name, and a sidecar
+    /// name clap no longer speaks fails too. Positional argument names
+    /// are excluded by design (clap's ids and the fig-format display
+    /// names never agreed); short-form flag aliases are
+    /// recognized-never-offered and ride no gate.
+    #[test]
+    fn the_suggest_sidecar_tracks_the_clap_surface() {
+        use clap::CommandFactory;
+
+        let sidecar: serde_json::Value =
+            serde_json::from_str(include_str!("../../scripts/completions-dropterm.json"))
+                .expect("the sidecar parses as JSON");
+
+        let mut command = Args::command();
+        command.build();
+        let mut clap_subs = Vec::new();
+        let mut clap_flags = Vec::new();
+        clap_surface(&command, true, &mut clap_subs, &mut clap_flags);
+        let mut side_subs = Vec::new();
+        let mut side_flags = Vec::new();
+        sidecar_names(&sidecar, &mut side_subs, &mut side_flags);
+
+        for name in &clap_subs {
+            assert!(
+                side_subs.contains(name),
+                "the sidecar misses the subcommand '{name}' — update \
+                 scripts/completions-dropterm.json and regenerate data/"
+            );
+        }
+        for name in &side_subs {
+            assert!(
+                clap_subs.contains(name),
+                "the sidecar declares '{name}', a subcommand the clap surface does not speak"
+            );
+        }
+        for name in &clap_flags {
+            assert!(
+                side_flags.contains(name),
+                "the sidecar misses the flag '--{name}' — update \
+                 scripts/completions-dropterm.json and regenerate data/"
+            );
+        }
+        for name in &side_flags {
+            assert!(
+                clap_flags.contains(name),
+                "the sidecar declares '--{name}', a flag the clap surface does not speak"
+            );
+        }
+    }
 }

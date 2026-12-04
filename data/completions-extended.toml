@@ -7,6 +7,7 @@
 #     --version 2.692.3 \
 #     --sha256 b07159ef0811bc8cec28e3a3016e6ba9568d774b75b8333dc6a5f2acf7d2c3af \
 #     --core scripts/completions-core.txt \
+#     --dropterm scripts/completions-dropterm.json \
 #     --out-core data/completions.toml \
 #     --out-extended data/completions-extended.toml \
 #     --out-gz data/completions.toml.gz

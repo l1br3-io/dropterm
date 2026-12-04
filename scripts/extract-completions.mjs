@@ -14,6 +14,13 @@
 //   data/completions-extended.toml every other spec with a non-empty
 //                                  static subset (installed data file)
 //
+// DropTerm's own CLI rides beside the corpus (this binary is not in
+// it): a hand-maintained sidecar spec in the same Fig shape —
+//   scripts/completions-dropterm.json  (mirrors cli.rs; the Rust suite
+//     gates the pair's drift in both directions) — reduced through the
+// same reducer and the same invariants as any corpus spec, then seated
+// in the core tier.
+//
 // Pins (one version, one sha256, verified before extraction):
 //   @withfig/autocomplete@2.692.3 — the published build of
 //   aef52acff84c45edde61ae610cc2c964802b9a38 (the seed's own pin).
@@ -30,6 +37,7 @@
 //     --version 2.692.3 \
 //     --sha256 b07159ef0811bc8cec28e3a3016e6ba9568d774b75b8333dc6a5f2acf7d2c3af \
 //     --core scripts/completions-core.txt \
+//     --dropterm scripts/completions-dropterm.json \
 //     --out-core data/completions.toml \
 //     --out-extended data/completions-extended.toml \
 //     --out-gz data/completions.toml.gz
@@ -365,6 +373,7 @@ const reduceProbe = async (names) => {
 
 const EXTRACTION_DATE = "2026-11-07"; // pinned so regenerations are byte-identical
 const CORE_LIST = flag("core") ?? "scripts/completions-core.txt";
+const DROPTERM_SPEC = flag("dropterm") ?? "scripts/completions-dropterm.json";
 const OUT_CORE = flag("out-core") ?? "data/completions.toml";
 // The compressed floor (suggest-embed's 2026-11-07 amendment): the
 // same coreText bytes under gzip with a zeroed mtime, so the output
@@ -492,6 +501,7 @@ const RECIPE = [
   `#     --version ${PINNED_VERSION} \\`,
   `#     --sha256 ${PINNED_SHA256} \\`,
   `#     --core ${CORE_LIST} \\`,
+  `#     --dropterm ${DROPTERM_SPEC} \\`,
   `#     --out-core ${OUT_CORE} \\`,
   `#     --out-extended ${OUT_EXTENDED} \\`,
   `#     --out-gz ${OUT_GZ}`,
@@ -557,6 +567,9 @@ const coreHeader = () => [
   "# maintainer's to grow — names go there, never in the script). The",
   "# companion tier, every other spec at the pin, is",
   `# ${OUT_EXTENDED}; the two are disjoint by construction.`,
+  `# Beside the corpus, the core tier seats DropTerm's own CLI from`,
+  `# ${DROPTERM_SPEC} — hand-maintained beside cli.rs, whose clap`,
+  "# surface it mirrors; the Rust suite gates the pair's drift.",
   "#",
   "# This table is the floor suggest-embed embeds into the binary,",
   "# gzip-compressed (the raw file beside it is the human-editable",
@@ -662,9 +675,32 @@ const emit = async () => {
   const missing = coreNames.filter((name) => !rootNames.includes(name));
   if (missing.length > 0) fail(`core names absent from the corpus: ${missing.join(", ")}`);
 
+  // The sidecar seat: DropTerm's own CLI, reduced through the same
+  // reducer and the same invariants as any corpus spec, then seated
+  // in the core tier beside them. A corpus that someday carries the
+  // same declared name collides loudly rather than shadowing.
+  const sidecar = JSON.parse(readFileSync(DROPTERM_SPEC, "utf8"));
+  const sidecarReduced = await reduceCommand(sidecar, { resolve: false });
+  if (sidecarReduced === null || isEmptySubset(sidecarReduced)) {
+    fail(`the sidecar spec '${DROPTERM_SPEC}' reduced to nothing seatable`);
+  }
+  assertStatic(sidecarReduced, sidecarReduced.name);
+  assertFlagNames(sidecarReduced, sidecarReduced.name);
+  if (rootNames.includes(sidecarReduced.name)) {
+    fail(`the corpus already seats '${sidecarReduced.name}' — the sidecar's seat needs a human decision`);
+  }
+  if (coreNames.includes(sidecarReduced.name)) {
+    fail(`duplicate core name '${sidecarReduced.name}' (core list and sidecar)`);
+  }
+  const allCoreNames = [...coreNames, sidecarReduced.name];
+
   process.stdout.write(`reducing ${rootNames.length} specs …\n`);
-  const coreSet = new Set(coreNames);
+  const coreSet = new Set(allCoreNames);
   const reduced = new Map(); // name → serialized entry | "empty" | "load-failed"
+  reduced.set(sidecarReduced.name, {
+    name: sidecarReduced.name,
+    text: commandText(sidecarReduced),
+  });
   await mapPool(rootNames, 16, async (name) => {
     try {
       // The OQ-3 pair reduces stub-only (see RESOLUTION_SKIP).
@@ -707,7 +743,7 @@ const emit = async () => {
     }
   });
 
-  for (const name of coreNames) {
+  for (const name of allCoreNames) {
     const outcome = reduced.get(name);
     if (outcome === "empty") fail(`core name '${name}' reduced to an empty static subset`);
     if (outcome === "oversize") fail(`core name '${name}' exceeds the node budget`);
@@ -730,14 +766,14 @@ const emit = async () => {
         );
         return false;
       });
-  const core = byTier(coreNames);
+  const core = byTier(allCoreNames);
   const seated = (name) => {
     const outcome = reduced.get(name);
     return outcome !== "empty" && outcome !== "load-failed" && outcome !== "oversize" &&
       outcome !== "oversize-bytes";
   };
   const extendedNames = rootNames
-    .filter((name) => !coreNames.includes(name))
+    .filter((name) => !allCoreNames.includes(name))
     .filter(seated)
     .sort(byName);
   const skipped = rootNames.filter((name) => reduced.get(name) === "empty").sort(byName);
@@ -747,7 +783,7 @@ const emit = async () => {
     .filter((name) => reduced.get(name) === "oversize-bytes")
     .sort(byName);
 
-  const overlap = coreNames.filter((name) => extendedNames.includes(name));
+  const overlap = allCoreNames.filter((name) => extendedNames.includes(name));
   if (overlap.length > 0) fail(`names in both tiers: ${overlap.join(", ")}`);
 
   // The size gate (OQ-3): the pair already reduced stub-only; if the

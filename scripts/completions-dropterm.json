@@ -1,0 +1,211 @@
+{
+  "name": "dropterm",
+  "description": "A native, Yakuake/Guake-style drop-down terminal for the COSMIC desktop",
+  "options": [
+    {
+      "name": "--is-visible",
+      "description": "Print whether the overlay is visible (true/false) and exit; never summons",
+      "args": []
+    },
+    {
+      "name": ["--help", "-h"],
+      "description": "Print help",
+      "args": []
+    },
+    {
+      "name": ["--version", "-V"],
+      "description": "Print version",
+      "args": []
+    }
+  ],
+  "subcommands": [
+    {
+      "name": "toggle",
+      "description": "Summon or dismiss the drop-down overlay",
+      "options": [],
+      "subcommands": []
+    },
+    {
+      "name": "show",
+      "description": "Show the drop-down overlay",
+      "options": [],
+      "subcommands": []
+    },
+    {
+      "name": "hide",
+      "description": "Hide the drop-down overlay",
+      "options": [],
+      "subcommands": []
+    },
+    {
+      "name": "new-tab",
+      "description": "Open a new tab (implies showing the overlay)",
+      "options": [
+        {
+          "name": "--cwd",
+          "description": "Working directory for the new tab",
+          "args": [
+            {
+              "name": "DIR",
+              "description": "Defaults to the active tab's cwd",
+              "isOptional": true,
+              "template": "folders"
+            }
+          ]
+        },
+        {
+          "name": "--cmd",
+          "description": "Command line to run instead of the shell",
+          "args": [
+            {
+              "name": "COMMAND",
+              "description": "Whitespace-split, no quoting support",
+              "isOptional": true
+            }
+          ]
+        },
+        {
+          "name": "--profile",
+          "description": "Name of the profile to launch",
+          "args": [
+            {
+              "name": "NAME",
+              "description": "Resolved against the running instance's config",
+              "isOptional": true
+            }
+          ]
+        }
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "close-tab",
+      "description": "Close a tab (the active one, or --tab-index)",
+      "options": [
+        {
+          "name": "--tab-index",
+          "description": "1-based index of the tab to close",
+          "args": [
+            {
+              "name": "N",
+              "isOptional": true
+            }
+          ]
+        }
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "select-tab",
+      "description": "Activate a tab by its 1-based index (shows the overlay)",
+      "options": [],
+      "subcommands": [],
+      "args": [
+        {
+          "name": "INDEX",
+          "description": "1-based tab index"
+        }
+      ]
+    },
+    {
+      "name": "rename-tab",
+      "description": "Rename a tab; the empty title resets to the shell's titles",
+      "options": [
+        {
+          "name": "--tab-index",
+          "description": "1-based index of the tab to rename",
+          "args": [
+            {
+              "name": "N",
+              "isOptional": true
+            }
+          ]
+        }
+      ],
+      "subcommands": [],
+      "args": [
+        {
+          "name": "TITLE",
+          "description": "New title (empty clears the sticky override)"
+        }
+      ]
+    },
+    {
+      "name": "duplicate-tab",
+      "description": "Duplicate a tab: a fresh shell in the same cwd",
+      "options": [
+        {
+          "name": "--tab-index",
+          "description": "1-based index of the tab to duplicate",
+          "args": [
+            {
+              "name": "N",
+              "isOptional": true
+            }
+          ]
+        }
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "switch-profile-tab",
+      "description": "Switch a live tab's profile in place",
+      "options": [
+        {
+          "name": "--profile",
+          "description": "Name of the profile to switch to",
+          "args": [
+            {
+              "name": "NAME",
+              "description": "Exact, case-sensitive, first-match"
+            }
+          ]
+        },
+        {
+          "name": "--tab-index",
+          "description": "1-based index of the tab to switch",
+          "args": [
+            {
+              "name": "N",
+              "isOptional": true
+            }
+          ]
+        }
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "quit",
+      "description": "Quit the running instance; the session persists",
+      "options": [],
+      "subcommands": []
+    },
+    {
+      "name": "plugin",
+      "description": "Offline plugin-authoring verbs (no display server)",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "validate",
+          "description": "Byte-compile and lint a plugins root or a single plugin dir",
+          "options": [],
+          "subcommands": [],
+          "args": [
+            {
+              "name": "DIR",
+              "description": "Defaults to the config dir's plugins/",
+              "isOptional": true,
+              "template": "filepaths"
+            }
+          ]
+        },
+        {
+          "name": "docs",
+          "description": "Print the plugin contract's vocabulary reference",
+          "options": [],
+          "subcommands": []
+        }
+      ]
+    }
+  ]
+}
