@@ -2100,22 +2100,29 @@ fn remote_class() -> RowContent {
     }
 }
 
-/// An engine holding one manifest rule.
-fn engine_with_rule(
-    selector: &str,
-    declarations: &serde_json::Value,
+/// An engine holding manifest rules.
+fn engine_with_rules(
+    rules: &[(&str, serde_json::Value)],
 ) -> std::cell::RefCell<dropterm::core::style_engine::StyleSet> {
     use dropterm::core::style_engine::{Rule, RuleOrigin, StyleSet};
-    let parsed = dropterm::core::style_engine::parse_declarations(declarations);
-    assert!(parsed.drops.is_empty(), "{:?}", parsed.drops);
     let mut engine = StyleSet::default();
-    engine.replace_manifest(vec![Rule {
-        origin: RuleOrigin::Manifest {
-            plugin: "tabber".to_owned(),
-        },
-        selector: dropterm::core::style_engine::parse_selector(selector).expect("parses"),
-        declarations: parsed.declarations,
-    }]);
+    engine.replace_manifest(
+        rules
+            .iter()
+            .map(|(selector, declarations)| {
+                let parsed = dropterm::core::style_engine::parse_declarations(declarations);
+                assert!(parsed.drops.is_empty(), "{:?}", parsed.drops);
+                Rule {
+                    origin: RuleOrigin::Manifest {
+                        plugin: "tabber".to_owned(),
+                    },
+                    selector: dropterm::core::style_engine::parse_selector(selector)
+                        .expect("parses"),
+                    declarations: parsed.declarations,
+                }
+            })
+            .collect(),
+    );
     std::cell::RefCell::new(engine)
 }
 
@@ -2130,10 +2137,8 @@ fn a_tab_class_background_resolves_for_the_tab_that_wears_it() {
         classed_row(2, false, Some(remote_class())),
         classed_row(3, false, None),
     ];
-    let engine = engine_with_rule(
-        "tab.remote",
-        &serde_json::json!({ "background": "#331122" }),
-    );
+    let engine =
+        engine_with_rules(&[("tab.remote", serde_json::json!({ "background": "#331122" }))]);
     let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
     assert_eq!(
         styles[0].background, fill,
@@ -2158,10 +2163,10 @@ fn a_filled_tab_s_class_reaches_its_style_node() {
         classed_row(1, false, Some(remote_class())),
         classed_row(2, false, None),
     ];
-    let engine = engine_with_rule(
+    let engine = engine_with_rules(&[(
         "tab.remote",
-        &serde_json::json!({ "color": "red", "font-weight": "bold" }),
-    );
+        serde_json::json!({ "color": "red", "font-weight": "bold" }),
+    )]);
     let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
     assert_eq!(
         styles[0].color,
@@ -2172,6 +2177,56 @@ fn a_filled_tab_s_class_reaches_its_style_node() {
     assert_eq!(
         styles[1].color, None,
         "and the tab beside it keeps today's look"
+    );
+}
+
+/// A replaced tab wears its content's class and none of the badge
+/// hook's (tab-rows spec, R9): the badge hook's class reaches the
+/// style node only on a tab the app draws, where both classes ride
+/// side by side (R10).
+#[test]
+fn a_replaced_tab_wears_the_content_s_class_and_none_of_the_badge_hook_s() {
+    let badge = || TabDecoration {
+        class: Some("ssh".to_owned()),
+        ..full_decoration()
+    };
+    let mut rows = vec![
+        classed_row(
+            1,
+            false,
+            Some(RowContent {
+                class: Some("remote".to_owned()),
+                wrap: false,
+                items: vec![row_text(hsla(0, 0, 0), "a row")],
+            }),
+        ),
+        classed_row(2, false, Some(remote_class())),
+    ];
+    rows[0].decoration = Some(badge());
+    rows[1].decoration = Some(badge());
+    let engine = engine_with_rules(&[
+        ("tab.ssh", serde_json::json!({ "color": "red" })),
+        ("tab.remote", serde_json::json!({ "font-weight": "bold" })),
+    ]);
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
+    assert_eq!(
+        styles[0].color, None,
+        "a replaced tab wears none of the badge hook's class"
+    );
+    assert_eq!(
+        styles[0].weight,
+        Some(gpui::FontWeight::BOLD),
+        "and its content's class does reach it"
+    );
+    assert_eq!(
+        styles[1].color,
+        Some(hsla(200, 40, 40)),
+        "an app-drawn tab wears the badge hook's class beside the content's"
+    );
+    assert_eq!(
+        styles[1].weight,
+        Some(gpui::FontWeight::BOLD),
+        "with both rules on the one node"
     );
 }
 
@@ -2390,6 +2445,9 @@ fn a_replaced_tab_lays_its_marks_then_its_rows_then_the_close_glyph(cx: &mut gpu
     reframe(&mut visual, &host, |host| {
         host.pinned = vec![1];
         host.marked = vec![(1, Attention::Bell)];
+        // The badge hook answered for this tab too: a replaced tab
+        // wears none of it.
+        host.decorations = vec![(1, full_decoration())];
         host.content = vec![(
             1,
             RowContent {
@@ -2419,7 +2477,10 @@ fn a_replaced_tab_lays_its_marks_then_its_rows_then_the_close_glyph(cx: &mut gpu
         !paints(&mut visual, "tab-label-1"),
         "a replaced tab lays no label"
     );
-    assert!(!paints(&mut visual, "tab-badge-1"), "and wears no badge");
+    assert!(
+        !paints(&mut visual, "tab-badge-1"),
+        "and wears no badge, though the badge hook answered for it"
+    );
     assert!(
         paints(&mut visual, "tab-label-2"),
         "a tab beside it is the app's own"
