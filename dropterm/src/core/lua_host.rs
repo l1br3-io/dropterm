@@ -7568,7 +7568,7 @@ end)"
         events_until_quiet(host)
     }
 
-    /// The core chips' seven views, in the script's order.
+    /// The core chips' eight views, in the script's order.
     fn core_views() -> Vec<PanelViewRow> {
         [
             seated("process", "Process", "chips", "core-chips"),
@@ -7578,12 +7578,13 @@ end)"
             seated("scrolled", "Scrolled", "chips", "core-chips"),
             seated("clock", "Clock", "chips", "core-chips"),
             seated("activity", "Activity", "chips", "core-chips"),
+            seated("pasted", "Pasted images", "chips", "core-chips"),
         ]
         .to_vec()
     }
 
     #[test]
-    fn the_embedded_core_plugin_loads_first_and_seats_its_seven_views() {
+    fn the_embedded_core_plugin_loads_first_and_seats_its_eight_views() {
         let dir = TempDir::new("embedded-load");
         // Two user plugins, one whose id sorts before the core plugin's
         // and one after: each loads after it.
@@ -7611,6 +7612,76 @@ end)"
             loads,
             ["loaded core-chips", "loaded aaa", "loaded zzz"],
             "through the one load path, first"
+        );
+    }
+
+    /// The pasted chip's answer (py-6 revival): the ledger count off
+    /// the mirror, pluralized, the click the panel's door, and zero
+    /// or an absent key no chip at all — the visibility is the
+    /// conditionality.
+    #[test]
+    fn the_pasted_chip_answers_the_count_and_hides_at_zero() {
+        let dir = TempDir::new("embedded-pasted-chip");
+        let host = booted_host(&dir);
+        let _ = woken(&host);
+        let chip = |events: Vec<HostEvent>| {
+            events.iter().find_map(|event| match event {
+                HostEvent::PanelAnswer { values, .. } => match &values[0].content {
+                    Some(crate::core::slots::PanelContent::Rows { rows }) => match rows.first() {
+                        Some(crate::core::slots::PanelItem::Chip(chip)) => Some(chip.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            })
+        };
+        let two = chip(ask(
+            &host,
+            9,
+            &["pasted"],
+            serde_json::json!({ "pasted": 2 }),
+        ));
+        assert_eq!(
+            two.as_ref().and_then(|chip| chip.text.as_deref()),
+            Some("▦ 2 images"),
+            "the count, pluralized"
+        );
+        assert_eq!(
+            two.as_ref().and_then(|chip| chip.tip.as_deref()),
+            Some("2 pasted images. Click to open the images panel."),
+            "the tip names the count and the click"
+        );
+        assert_eq!(
+            two.and_then(|chip| chip.action),
+            Some(crate::core::slots::ChipAction::OpenImagesPanel),
+            "the click is the panel's door"
+        );
+        assert_eq!(
+            chip(ask(
+                &host,
+                10,
+                &["pasted"],
+                serde_json::json!({ "pasted": 1 })
+            ))
+            .and_then(|chip| chip.text)
+            .as_deref(),
+            Some("▦ 1 image"),
+            "singular at one"
+        );
+        assert!(
+            chip(ask(
+                &host,
+                11,
+                &["pasted"],
+                serde_json::json!({ "pasted": 0 })
+            ))
+            .is_none(),
+            "zero pastes reads as absent"
+        );
+        assert!(
+            chip(ask(&host, 12, &["pasted"], serde_json::Value::Null)).is_none(),
+            "the key absent reads as absent"
         );
     }
 

@@ -31,7 +31,7 @@ The layout is the format. A loose `.lua` file dropped directly in
 `plugins/` is skipped with one log line - plugins are directories now.
 A non-slug directory (say `Uptime` or `my_plugin`) is skipped the same
 way. Deeper nesting is ignored. A directory with a script but no
-manifest still loads as scripts always did - it just
+manifest still loads as scripts always did - it
 advertises nothing, and the log names the manifest it could have
 declared.
 
@@ -42,7 +42,7 @@ to copy from the
 [gallery](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
 and the reference section that pins it. An example is a working
 plugin: copy its folder into `plugins/` and it runs. Rows marked
-*manifest-only* need no script at all.
+*manifest-only* need no script.
 
 | Capability | What you get | Copy this example | Reference |
 |---|---|---|---|

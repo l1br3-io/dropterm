@@ -2,11 +2,11 @@
 title: Configuration
 sidebar_label: Configuration
 hide_title: true
-description: "All 57 config keys, profiles, and direct editing."
+description: "All 60 config keys, profiles, and direct editing."
 ---
 # Configuration
 
-DropTerm keeps every setting in plain RON files under one directory and reloads them live - a change made in [Settings](settings.md) or by editing a file directly applies without a restart.
+All settings live in plain RON files under one directory, reloaded live: a change in [Settings](settings.md) or a direct file edit applies without a restart.
 
 ```
 ~/.config/io.github.l1br3_io.dropterm/
@@ -16,7 +16,7 @@ DropTerm keeps every setting in plain RON files under one directory and reloads 
 └── completions.toml  optional: your own completions
 ```
 
-The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux; on macOS it is `~/Library/Application Support/io.github.l1br3_io.dropterm/`; on Windows it is `%APPDATA%\io.github.l1br3_io.dropterm\`. An absolute `$XDG_CONFIG_HOME` wins on every platform. Each `.ron` file is one map of keys, and none of them has to exist: a missing file, or a key a file leaves out, uses its default. So a `config.ron` can be as short as the keys you care about:
+Linux follows `$XDG_CONFIG_HOME` (`~/.config` when unset); macOS uses `~/Library/Application Support/io.github.l1br3_io.dropterm/`; Windows uses `%APPDATA%\io.github.l1br3_io.dropterm\`. An absolute `$XDG_CONFIG_HOME` wins on every platform. Each `.ron` file is one map of keys, and none must exist: a missing file, or a key a file leaves out, uses its default. So `config.ron` can hold only the keys you care about:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/config.ron
@@ -28,7 +28,7 @@ The directory follows `$XDG_CONFIG_HOME` (`~/.config` when it is unset) on Linux
 
 Most keys are editable in [Settings](settings.md); one is reserved for behavior that does not ship yet ([Parked and reserved keys](#parked-and-reserved-keys)).
 
-This layout starts fresh: versions before it kept settings under `~/.config/cosmic/<app id>/v1/` (one file per key, through cosmic-config), and nothing here reads or imports them - the first start of this version begins from the defaults. Copy over any setting you want to keep by writing it into the section file that owns it.
+Nothing reads or imports the old layout (`~/.config/cosmic/<app id>/v1/`, one file per key, through cosmic-config). The first start begins from the defaults; copy what you want to keep into the section file that owns it.
 
 ## How edits apply
 
@@ -39,12 +39,12 @@ This layout starts fresh: versions before it kept settings under `~/.config/cosm
 | **A file that parses replaces its section whole** | keys the file omits reset to their defaults on the live surface - the file is the section, not an overlay on the running values. (Keys a file leaves out when no file parsed before are simply defaults.) |
 | **At startup, a file that does not parse is moved aside** | to `<name>.bak` (`config.ron.bak`), its keys start from their defaults, the other files unaffected. Correct the `.bak` and move it back. |
 | **The drawer rewrites the whole file it saves** | it re-reads the file first, so hand-edited keys are kept - but every key is written out, and comments are not preserved. If the file does not parse at that moment, it is moved aside to `.bak` and the save starts from the settings DropTerm is running with, so a typo never turns one toggle into a reset. |
-| **Optional values are written `Some(...)`** | `shell`, `default_cwd`, `default_profile`, and `output` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse. |
+| **Optional values are written `Some(...)`** | `shell`, `default_cwd`, `default_profile`, `output`, and `background_image` are unset by leaving the key out (or writing `None`) and set as `Some("/usr/bin/fish")` - a bare `"/usr/bin/fish"` does not parse. |
 | **The bands' arrangement is state, not config** | `panels.ron` ([Bands](#bands)) is read once, at startup, and rewritten whole after you hide, move, or resize a band; the rules above are the config files'. |
 
 ## The default config directory
 
-A fresh install has no files here - each appears the first time something in it is saved. These are the defaults: every key that has one, with its value as it is written in `config.ron` (a genuine string quoted; an enum, a number, or a bool bare). Pinned to the code by a test, so it cannot drift:
+A fresh install has no files here - each appears on its first save. These are the defaults, with each value as written in `config.ron` (a genuine string quoted; an enum, number, or bool bare). Pinned to the code by a test, so it cannot drift:
 
 | Key | Default |
 |---|---|
@@ -60,6 +60,9 @@ A fresh install has no files here - each appears the first time something in it 
 | `color_scheme_dark` | `"GitHub Dark"` |
 | `color_scheme_light` | `"GitHub Light"` |
 | `opacity` | `100` |
+| `background_image` | unset |
+| `background_image_mode` | `Cover` |
+| `background_image_opacity` | `100` |
 | `scrollback_lines` | `10000` |
 | `hide_on_focus_loss` | `false` |
 | `hotkey` | `"Alt+Space"` (Linux, macOS) / `` "Ctrl+`" `` (Windows) |
@@ -117,12 +120,12 @@ The remaining keys default to unset or empty:
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `height_percent` | 10-100 | `50` | Surface height as a percentage of the output height. Written automatically after a grab-bar drag settles. In window mode (experimental) a resize of the window's border is never written here: that size is remembered for the session, and an edit to this key or to `width_percent`, or a grab-bar drag, replaces it. |
-| `width_percent` | 30-100 | `100` | Surface width as a percentage of the output width. `100` is the original full-width surface. On an X11 session the width is a share of the whole screen, every monitor together, so `100` spans them all (experimental [window mode](known-issues.md)). |
-| `h_align` | `Left`, `Center`, `Right` | `Center` | Horizontal placement of the surface. Only meaningful below `width_percent` 100. Applies on layer-shell desktops and on GNOME with the Shell extension switched on (experimental). Elsewhere a window-mode window is placed by the desktop. |
-| `edge` | `Top`, `Bottom` | `Top` | The screen edge the terminal drops from. Applies on layer-shell desktops and on GNOME with the Shell extension switched on (experimental). Elsewhere a window-mode window is placed by the desktop. On Windows the terminal drops from the configured edge of the work area - `Top` and `Bottom` both apply. |
+| `height_percent` | 10-100 | `50` | Surface height as a percentage of the output height. Written automatically after a grab-bar drag settles. In window mode (experimental) a border resize is never written here: that size is remembered for the session, and an edit to this key or to `width_percent`, or a grab-bar drag, replaces it. |
+| `width_percent` | 30-100 | `100` | Surface width as a percentage of the output width; `100` is the original full-width surface. On an X11 session the width is a share of the whole screen, every monitor together, so `100` spans them all (experimental [window mode](known-issues.md)). |
+| `h_align` | `Left`, `Center`, `Right` | `Center` | Horizontal placement of the surface. Only meaningful below `width_percent` 100. |
+| `edge` | `Top`, `Bottom` | `Top` | The screen edge the terminal drops from. On Windows the terminal drops from the configured edge of the work area - `Top` and `Bottom` both apply. |
 
-Geometry applies live: a shown surface is reshaped in place, a hidden one picks the new geometry up on its next show.
+`h_align` and `edge` apply on layer-shell desktops and on GNOME with the Shell extension on (experimental); elsewhere the desktop places a window-mode window. Geometry applies live: a shown surface is reshaped in place; a hidden one picks the change up at its next show.
 
 ## Appearance
 
@@ -134,12 +137,29 @@ Geometry applies live: a shown surface is reshaped in place, a hidden one picks 
 | `color_scheme_dark` | scheme name | `GitHub Dark` | Scheme used while the system is in dark mode. Settings' picker previews each scheme's actual eighteen colors. |
 | `color_scheme_light` | scheme name | `GitHub Light` | Scheme used while the system is in light mode. |
 | `theme_preference` | `System`, `Dark`, `Light` | `System` | Follow the OS light/dark setting, or pin one. |
+| `background_image` | image file path | unset | An image painted under the terminal grid, behind default-background cells - a cell the app paints itself keeps covering it. See [Background image](#background-image). |
+| `background_image_mode` | `Cover`, `Contain`, `Stretch` | `Cover` | How the image fills the pane: `Cover` fills and crops, `Contain` fits whole with the scheme background beside it, `Stretch` fills exactly. |
+| `background_image_opacity` | 0-100 | `100` | How much of the image shows through. |
 
-Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). A name the registry does not know falls back to the GitHub pair and is never rewritten. All six keys apply live.
+Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). An unknown name falls back to the GitHub pair and is never rewritten. All nine keys apply live.
+
+### Background image
+
+`background_image` (default unset) paints one image under the terminal grid, behind every default-background cell - a cell the app paints itself (a vim theme, `SGR 41`) keeps covering it. Unset, the panes show the flat scheme background and the other two keys do nothing.
+
+A leading `~` expands against your home directory (`~/Pictures/wall.jpg`; a bare `~` is the home itself). Nothing else expands - no `$VAR`, no `~user`. Any other path is used as given; a relative path resolves against the directory DropTerm was started from. The file keeps what you typed.
+
+`background_image_mode` (default `Cover`) sets the fill: `Cover` scales to fill and crops the overflow; `Contain` fits whole, centered, with the scheme background beside it; `Stretch` fills exactly, ignoring the image's proportions.
+
+`background_image_opacity` (default `100`) is how much of the image shows. It composes with `opacity`: the desktop shows through exactly `1 - opacity`, image or not; at `0` you are back to the flat paint.
+
+PNG, JPEG, GIF, and WebP decode under the same guard the inline images use: dimensions up to 8192 px a side and a 16.7-megapixel budget, so a 6K wallpaper exceeds it. An animated file paints its first frame.
+
+A dead or undecodable path logs one quiet `dropterm:` line and the panes stay on the flat scheme background - never an error surface. The cache keys by path, failures included: an edited file at the same path needs a restart to reload. The three keys apply live: a changed path, fit, or opacity lands on the running panes on the next tick.
 
 ## Bands
 
-The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band. You arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, `Ctrl+Shift+J` the tab strip (and brings it back once its own menu hid it), a band's right-click menu moves or hides it, and its handle resizes it.
+The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band; arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, `Ctrl+Shift+J` the tab strip (and brings it back once its own menu hid it), a band's right-click menu moves or hides it, its handle resizes it.
 
 What you do to a band is state, not config, and it lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.github.l1br3_io.dropterm/panels.ron`, or `~/.local/state/io.github.l1br3_io.dropterm/panels.ron` when `XDG_STATE_HOME` is unset (`$XDG_STATE_HOME` is honored when set to an absolute path).
 
@@ -162,14 +182,9 @@ What you do to a band is state, not config, and it lives in `panels.ron` under t
 
 ## Context menu
 
-A plugin can put its declared commands in the terminal's context menu
-with one manifest key, `menu` ([plugins](plugins.md) carries the
-author's side). The rows stand above "Settings…" behind a divider of
-their own, are always enabled, and a pick runs the command as a
-palette pick does.
+One manifest key, `menu`, puts a plugin's declared commands in the terminal's context menu ([plugins](plugins.md) is the author's side). The rows stand above "Settings…" behind a divider of their own, are always enabled, and a pick runs the command as a palette pick does.
 
-`context_menu_rows` (default unset) says which of them show, and in
-what order:
+`context_menu_rows` (default unset) says which of them show, and in what order:
 
 ```ron
     context_menu_rows: Some(["case-helpers/upper", "ops/search"]),
@@ -189,16 +204,9 @@ what order:
 
 ## Panel rail
 
-`panel_rail_enabled` (default `false`) stands the host-owned right
-edge rail - the container plugin views dock into (the panel-slot
-seam). Off, nothing in the composition changes; on, the rail stands
-beside the drawer's column at the rail's remembered width (280 px,
-nothing resizes it until a tenant needs to). Two plugin surfaces fill
-it, one titled section each: [panel views](plugins.md#panel-views)
-and [output channels](plugins.md#output-channels).
+`panel_rail_enabled` (default `false`) stands the host-owned right edge rail the container plugin views dock into. Off, nothing in the composition changes; on, the rail stands beside the drawer's column at its remembered width (280 px, resized only when a tenant needs it). Two plugin surfaces fill it, one titled section each: [panel views](plugins.md#panel-views) and [output channels](plugins.md#output-channels).
 
-`panel_rail_sections` (default unset) says which of those sections
-show, and in what order:
+`panel_rail_sections` (default unset) says which of those sections show, and in what order:
 
 ```ron
     panel_rail_sections: Some(["ops-helpers/build", "tasks", "ops-helpers/test"]),
@@ -221,10 +229,7 @@ show, and in what order:
 
 ### The left rail
 
-`left_rail_enabled` (default `false`) stands a second edge rail, at the
-drawer's left, and `left_rail_sections` (default unset) is that rail's
-own section list. Both take the right pair's rules above, one rail
-over:
+`left_rail_enabled` (default `false`) stands a second edge rail, at the drawer's left, and `left_rail_sections` (default unset) is that rail's own section list. Both take the right pair's rules above, one rail over:
 
 ```ron
     left_rail_enabled: true,
@@ -267,11 +272,11 @@ over:
 
 | Key | Default | What it does |
 |---|---|---|
-| `hide_on_focus_loss` | `false` | Hide the terminal when it loses keyboard focus. Off, the terminal stays open when you click another window and shares keyboard focus like a normal window - click away to type elsewhere, click the terminal to take focus back - instead of holding an exclusive grab; the summon key, the tray, the close button, or `Ctrl+Shift+Q` put it away. Write `true` for the hotkey-driven drop-down: click away, it is gone; press the key, it is back. Applies live: a shown drop-down's keyboard grab downgrades (or returns to the configured mode) in place; a hidden one resolves on its next show. A stay-open surface also follows the images panel's launches out on its own (Open / Open folder hand it a hide), so a launched viewer is never left sitting behind the mapped drop-down. Applies in window mode too: with the switch on, the window hides when it loses keyboard focus, and on an X11 session under a window manager set to focus-follows-mouse that means it hides as soon as the pointer leaves it (experimental [window mode](known-issues.md)). |
-| `hotkey` | Modifier+Key string | `Alt+Space` (macOS, Linux) / `` Ctrl+` `` (Windows) | The summon hotkey: `Modifier+…+Key`, e.g. `Alt+Space` or `Ctrl+Shift+T`, parsed by DropTerm's own truth table. On macOS it is the native in-app global summon key - pressing it anywhere toggles the drop-down, no Accessibility permission - and Settings' **Summon hotkey** field (the Drop-down card) edits it: submit commits, an invalid spec refuses and snaps back, and the field carries the registration state beneath it (the chord when registered, the refusal's reason when the key is taken), live re-registering on save. On Linux the key parses and is inert: the compositor's external binding stays the summon path (see [keybindings](keybindings.md)). |
-| `start_at_login` | `false` | Run at login (Windows): with the switch on, the login entry runs the binary `--hidden` at sign-in, so the summon key works after a reboot ([keybindings](keybindings.md)); off removes the entry. The setup wizard's **Start with Windows** page asks once and the Drop-down card's switch live-edits it. On macOS and Linux the key loads and does nothing - each OS keeps its own autostart. |
+| `hide_on_focus_loss` | `false` | Hide the terminal when it loses keyboard focus. Off, it stays open when you click another window and shares keyboard focus like a normal window instead of holding an exclusive grab; the summon key, the tray, the close button, or `Ctrl+Shift+Q` put it away. On is the hotkey-driven drop-down's mode. Applies live: a shown drop-down's keyboard grab downgrades (or returns to the configured mode) in place; a hidden one resolves on its next show. The images panel's Open / Open folder launches hand a stay-open surface a hide too, so a launched viewer is never left behind it. Window mode too: with the switch on, the window hides on keyboard focus loss - on an X11 session under a focus-follows-mouse window manager, as soon as the pointer leaves it (experimental [window mode](known-issues.md)). |
+| `hotkey` | Modifier+Key string | `Alt+Space` (macOS, Linux) / `` Ctrl+` `` (Windows) | The summon hotkey: `Modifier+…+Key`, e.g. `Alt+Space` or `Ctrl+Shift+T`, parsed by DropTerm's own truth table. On macOS it is the native in-app global summon key - pressing it anywhere toggles the drop-down, no Accessibility permission - edited by Settings' **Summon hotkey** field (the Drop-down card): submit commits, an invalid spec refuses and snaps back, the field shows its registration state beneath and re-registers live on save. On Linux the key parses and is inert: the compositor's external binding stays the summon path (see [keybindings](keybindings.md)). |
+| `start_at_login` | `false` | Run at login (Windows): the login entry runs the binary `--hidden` at sign-in, so the summon key works after a reboot ([keybindings](keybindings.md)); off removes the entry. The setup wizard's **Start with Windows** page asks once and the Drop-down card's switch live-edits it. On macOS and Linux the key loads and does nothing - each OS keeps its own autostart. |
 | `session_persistence_enabled` | `true` | Save the session on change and restore it on launch ([sessions](sessions.md)). `false` stops saves and skips restore; the saved file is never deleted, so re-enabling resumes over it. |
-| `slide_animation_enabled` | `false` | Animate show/hide with the 150 ms slide ([animation](animation.md)): on layer-shell desktops the app draws it, and `true` opts into the animation there. On GNOME (window mode, experimental) the slide is not supported - the walk found no animation - so the switch is disabled in Settings and the terminal appears and leaves at once whatever the file says ([known issues](known-issues.md)). On Windows the app draws the slide and `true` opts in. |
+| `slide_animation_enabled` | `false` | Animate show/hide with the 150 ms slide ([animation](animation.md)): on layer-shell desktops and on Windows the app draws it and `true` opts in. On GNOME (window mode, experimental) the slide is not supported, so the switch is disabled in Settings and the terminal appears and leaves at once whatever the file says ([known issues](known-issues.md)). |
 | `bell_notification_enabled` | `true` | Post a desktop notification when a bell rings while the terminal is hidden ([bell](bell.md)). |
 | `command_finish_notification_enabled` | `true` | Post a desktop notification when a command finishes while the terminal is hidden, carrying its duration and its name when one was sampled ([bell](bell.md)). One notification per tab per hide period; `false` silences them. |
 | `command_finish_notification_after_secs` | `5` | Minimum command duration, in seconds, that posts the finished-command notification. A hidden `ls` never pings; a finish exactly at the threshold counts. |
@@ -284,7 +289,7 @@ over:
 | `onboarding_start_at_login_settled` | `false` | The setup wizard's Start with Windows page, settled ([settings](settings.md)): `true` means the page was answered, by its switch or by **Skip**, and a cold start never offers it again. The switch itself is `start_at_login`; this key owns only the question. |
 | `new_tab_after_current` | `true` | New tabs land directly after the active tab. `false` appends at the end of the list (Guake's ordering); `duplicate-tab` always lands after the active tab. |
 | `hide_button_enabled` | `true` | A toggle on the tab strip that puts the terminal away, the `Ctrl+Shift+Q` action. Its arrow follows `edge`. It lays with the `+` and the gear, whenever the strip stands. Applies live. |
-| `scrollback_lines` | `10000` | Scrollback capacity per terminal - a hard ring cap. Applies to the next spawn - capacity is fixed when a terminal is created. Worst-case resident cost at the default and 200 columns: ~53 MB (50.5 MiB) per saturated tab - one 24-byte cell per column per line, history plus visible rows plus the engine's ≤1 000-row reallocation headroom - so ten saturated tabs sit near 0.5 GB; the cost scales linearly with this value. |
+| `scrollback_lines` | `10000` | Scrollback capacity per terminal - a hard ring cap, fixed when a terminal is created, so it applies to the next spawn. Worst-case resident cost at the default and 200 columns: ~53 MB (50.5 MiB) per saturated tab, scaling linearly with this value - ten saturated tabs sit near 0.5 GB. |
 
 The toggles apply at their next natural trigger - the session toggle at the next save/restore cycle, the slide toggle at the next transition, the bell toggle at the next bell, placement at the next new tab.
 
@@ -343,7 +348,7 @@ The alias map is written by hand in `config.ron`, one expansion per declared ali
 
 ## Profiles
 
-Profiles are named presets of what a tab runs, managed on [Settings](settings.md)' Profiles page - or hand-edited in `profiles.ron`, in this shape:
+Profiles are named presets of what a tab runs, managed on [Settings](settings.md)' Profiles page or hand-edited in `profiles.ron`, in this shape:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/profiles.ron
@@ -366,6 +371,8 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
     default_profile: Some("web-prod"),
 )
 ```
+
+Every unset field inherits the global value of the same name - fields resolve per field, never per profile; a set field wins.
 
 | Field | Default | What it does | Takes effect |
 |---|---|---|---|
@@ -435,7 +442,7 @@ One key loads and persists today but changes no behavior:
 
 ## The completions data file
 
-One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The embedded core tier is built into the binary, `git`, `cargo`, `docker`, `systemctl`, and `npm` among its commands; this file extends the table with your own commands - a command you declare adds beside the built-ins, and a command you re-declare replaces its built-in entry whole. DropTerm ships that tier's file to start from: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) in the repository - ninety-two commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT) - copy it to the config directory and edit from there. Whatever the file says reaches the screen only in [`rich` mode](rich-input.md#the-two-modes): the ghost and the completions menu need `input_mode` set to `Rich`, and under `native`, the default, an entry suggests nothing.
+One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The embedded core tier is built into the binary (`git`, `cargo`, `docker`, `systemctl`, and `npm` among its commands); this file adds your own commands - a command you declare adds beside the built-ins, a command you re-declare replaces its built-in entry whole. A starting tier ships: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) - ninety-two commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT); copy it to the config directory and edit from there. The file reaches the screen only in [`rich` mode](rich-input.md#the-two-modes): the ghost and the completions menu need `input_mode` set to `Rich`; under `native`, the default, an entry suggests nothing.
 
 ```toml
 # ~/.config/io.github.l1br3_io.dropterm/completions.toml

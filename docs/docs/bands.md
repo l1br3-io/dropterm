@@ -6,7 +6,7 @@ description: "The chips band and any band a plugin declares: the chip's keys and
 ---
 # Bands and chips
 
-Bands are the slim strips at the drop-down column's top and bottom edges: panel containers, like the right rail, where a plugin's views lay **chips** - labeled items that copy a value, run one host action, or report a press. DropTerm's own chips (process, directory, branch, last command, scrolled-back lines, clock, missed-activity mark) fill one band out of the box: one Lua plugin embedded in the binary, `core-chips`, all of it on this page. The tab strip is a band too: Lua lays widgets beside the tabs, decorates, fills, acts. [plugins](plugins.md) covers the runtime; quoted log lines follow `dropterm: plugins: `; examples assume `require('dropterm')` ([the runtime](plugins.md#the-runtime)).
+Bands are the slim strips at the drop-down column's top and bottom edges: panel containers, like the right rail, where a plugin's views lay **chips** - labeled items that copy a value, run one host action, or report a press. DropTerm's own chips (process, directory, branch, last command, scrolled-back lines, clock, missed-activity mark, pasted images) fill one band out of the box: one Lua plugin embedded in the binary, `core-chips`, all of it on this page. The tab strip is a band too: Lua lays widgets beside the tabs, decorates, fills, acts. [plugins](plugins.md) covers the runtime; quoted log lines follow `dropterm: plugins: `; examples assume `require('dropterm')` ([the runtime](plugins.md#the-runtime)).
 
 ## Declaring a band
 
@@ -53,7 +53,7 @@ A chip is a panel row carrying the key `chip` - seven keys, a closed set:
 | `tip` | optional: the hover tip |
 | `class` | optional: the style hook, the chip's `chip.<class>` rule ([styling](styling.md#the-addressable-tree)) |
 | `copy` | optional: clicking copies this value to the clipboard |
-| `action` | optional: clicking runs one host action - one word today, `scroll_to_bottom` |
+| `action` | optional: clicking runs one host action - two words today, `scroll_to_bottom` and `open_images_panel` |
 
 `copy` and `action` never stand together: a click does one thing. A wrong shape - foreign key, wrong type, `text`/`spans` both or neither, `copy`/`action` both, unknown `action`, empty `chip`, shared id - costs the answer one line, rejects it; the view keeps its prior content.
 
@@ -62,7 +62,7 @@ A chip is a panel row carrying the key `chip` - seven keys, a closed set:
 | The chip carries | A click |
 |---|---|
 | `copy` | the shell writes the value to the clipboard; the chip shows `✓` in place of its label for 800 ms. Nothing reaches Lua |
-| `action` | the shell runs it - `scroll_to_bottom` jumps the active terminal to its bottom. Nothing reaches Lua |
+| `action` | the shell runs it - `scroll_to_bottom` jumps the active terminal to its bottom; `open_images_panel` opens the [pasted-images panel](images.md), over the active tab wherever the chip sits. Nothing reaches Lua |
 | neither | the shell sends the owning plugin's handler a `slot-event` of kind `chip:press`, nobody else's: exactly `{ surface = 'panel', slot = <the view id>, element_id = <the chip id>, kind = 'chip:press' }` |
 
 Two embedded views - the clock with its copy value, the scrolled chip:
@@ -158,7 +158,7 @@ Three names address a chip ([styling](styling.md#the-addressable-tree)): `chip`,
 
 ## The core chips
 
-`core-chips`: embedded, never written to your plugins dir, no setting or profile (no Plugins-page card), loads before every dir plugin. Seven views in `chips`, one chip each: `process`, `cwd`, `branch`, `command`, `scrolled`, `clock`, `activity`. Replace one: register a view with its id in `chips` - later registration takes the seat, any plugin order, one line names it. Replace the set: a dir named `core-chips` shadows the embedded one whole, one line, the embedded script never runs.
+`core-chips`: embedded, never written to your plugins dir, no setting or profile (no Plugins-page card), loads before every dir plugin. Eight views in `chips`, one chip each: `process`, `cwd`, `branch`, `command`, `scrolled`, `clock`, `activity`, `pasted` - the last the tab's pasted-image count (`▦ 3 images`, singular at one), absent while the tab has none, its click the [images panel](images.md)'s door. Replace one: register a view with its id in `chips` - later registration takes the seat, any plugin order, one line names it. Replace the set: a dir named `core-chips` shadows the embedded one whole, one line, the embedded script never runs.
 
 ## Acting on tabs: `dropterm.tabs`
 
@@ -245,7 +245,7 @@ dropterm.on('slot-event', function(p)
 end)
 ```
 
-The app keeps the tab itself, on every tab: the close button and its gated close, the pin and attention marks (drawn ahead of the content on a filled tab), the right-click menu, drag to reorder, click to select, and double-click to rename. A press on text inside a tab is a press on the tab: it selects, and it may start a drag. Only a chip takes its own click, and a tab chip's click is one of a band chip's three: `copy` writes the clipboard and flashes `✓` for 800 ms; `action` runs its one host word (`scroll_to_bottom`) on the chip's own tab, active or not; a chip with either sends nothing to Lua. Any other chip reports its press to the plugin holding the seat alone, under `slot-event`'s four keys:
+The app keeps the tab itself, on every tab: the close button and its gated close, the pin and attention marks (drawn ahead of the content on a filled tab), the right-click menu, drag to reorder, click to select, and double-click to rename. A press on text inside a tab is a press on the tab: it selects, and it may start a drag. Only a chip takes its own click, and a tab chip's click is one of a band chip's three: `copy` writes the clipboard and flashes `✓` for 800 ms; `action` runs its host word — `scroll_to_bottom` on the chip's own tab, active or not, `open_images_panel` the [images panel](images.md) over the active tab; a chip with either sends nothing to Lua. Any other chip reports its press to the plugin holding the seat alone, under `slot-event`'s four keys:
 
 ```lua
 { surface = 'tab', slot = <the tab's id>, element_id = <the chip id>, kind = 'chip:press' }

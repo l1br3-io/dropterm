@@ -170,16 +170,16 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 }
 
 #[test]
-fn the_exactly_once_count_is_42() {
+fn the_exactly_once_count_is_45() {
     // One planned-write variant per exposed key, each in exactly one
-    // section: forty-two rows across the eleven pages; macOS's summon
+    // section: forty-five rows across the eleven pages; macOS's summon
     // hotkey row (macos-hotkey mh-4) adds the one more.
     #[cfg(target_os = "macos")]
-    assert_eq!(section_keys().len(), 43);
+    assert_eq!(section_keys().len(), 46);
     #[cfg(target_os = "windows")]
-    assert_eq!(section_keys().len(), 44);
+    assert_eq!(section_keys().len(), 47);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    assert_eq!(section_keys().len(), 42);
+    assert_eq!(section_keys().len(), 45);
 }
 
 /// The window lists eleven pages and no Status bar page
@@ -248,6 +248,12 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::ColorSchemeDark(String::new()),
         PlannedWrite::ColorSchemeLight(String::new()),
         PlannedWrite::ThemePreference(ThemePreference::System),
+        // The three background rows (pane-background): the path
+        // writes through `Option` like `default_cwd`, the fit is the
+        // bare enum, the opacity rides the clamp band.
+        PlannedWrite::BackgroundImage(None),
+        PlannedWrite::BackgroundImageMode(BackgroundImageMode::Cover),
+        PlannedWrite::BackgroundImageOpacity(100),
         // The summon hotkey's write (macos-hotkey mh-4; Windows's
         // twin is windows-hotkey task 4's).
         #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -345,6 +351,12 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::ColorSchemeDark, "color_scheme_dark"),
         (ConfigKey::ColorSchemeLight, "color_scheme_light"),
         (ConfigKey::ThemePreference, "theme_preference"),
+        (ConfigKey::BackgroundImage, "background_image"),
+        (ConfigKey::BackgroundImageMode, "background_image_mode"),
+        (
+            ConfigKey::BackgroundImageOpacity,
+            "background_image_opacity",
+        ),
         (ConfigKey::OnboardingDismissed, "onboarding_dismissed"),
         (ConfigKey::GnomeExtensionAsked, "gnome_extension_asked"),
         (
@@ -523,6 +535,24 @@ fn submitted_text_fields_commit_trimmed_values() {
 }
 
 #[test]
+fn submitted_background_image_text_commits_through_the_cwd_parse_rules() {
+    // The path row's commit (pane-background): an empty field clears
+    // to `None` (the flat background) and anything else lands
+    // verbatim through `parse_cwd` — reused, not twinned; the file
+    // keeps what the user typed, `~` expanding at resolve.
+    assert_eq!(
+        submit_write(TextField::BackgroundImage, "   "),
+        Some(PlannedWrite::BackgroundImage(None))
+    );
+    assert_eq!(
+        submit_write(TextField::BackgroundImage, " ~/My Pictures/wall.jpg "),
+        Some(PlannedWrite::BackgroundImage(Some(PathBuf::from(
+            "~/My Pictures/wall.jpg"
+        ))))
+    );
+}
+
+#[test]
 fn submitted_shell_text_commits_empty_as_unset() {
     // An emptied shell field writes "": `resolved_shell` filters
     // it back to the $SHELL fallback — same effect as a
@@ -601,6 +631,12 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // The left rail's section list (left-rail spec): the left rail
         // lays its sections in the new order on the next frame.
         ConfigKey::LeftRailSections,
+        // The three background rows (pane-background): a changed
+        // path, fit, or opacity lands on the running panes through
+        // the tick's reconcile — live, no restart.
+        ConfigKey::BackgroundImage,
+        ConfigKey::BackgroundImageMode,
+        ConfigKey::BackgroundImageOpacity,
     ] {
         assert_eq!(apply_timing(key), ApplyTiming::Live, "{key:?}");
     }
@@ -656,6 +692,7 @@ fn dropdown_selections_round_trip_through_their_options() {
         ConfigKey::ColorSchemeLight,
         ConfigKey::ThemePreference,
         ConfigKey::NewTabCwd,
+        ConfigKey::BackgroundImageMode,
     ] {
         let selected = dropdown_selected(key, &config, &[])
             .unwrap_or_else(|| panic!("{key:?} has no selection"));
@@ -668,6 +705,33 @@ fn dropdown_selections_round_trip_through_their_options() {
             dropdown_write(key, back, &[]).unwrap(),
             write,
             "{key:?} round trip"
+        );
+    }
+}
+
+#[test]
+fn background_image_mode_dropdown_round_trips_all_three_fits() {
+    // The mode's table is exactly the three fits, in declaration
+    // order (pane-background), and every row round-trips through
+    // selected→write — the dropdown can never invent a fit.
+    assert_eq!(
+        BACKGROUND_IMAGE_MODE_OPTIONS,
+        &[
+            (BackgroundImageMode::Cover, "Cover"),
+            (BackgroundImageMode::Contain, "Contain"),
+            (BackgroundImageMode::Stretch, "Stretch"),
+        ]
+    );
+    for (value, _) in BACKGROUND_IMAGE_MODE_OPTIONS {
+        let config = DropTermConfig {
+            background_image_mode: *value,
+            ..DropTermConfig::default()
+        };
+        let selected = dropdown_selected(ConfigKey::BackgroundImageMode, &config, &[])
+            .unwrap_or_else(|| panic!("{value:?} has no selection"));
+        assert_eq!(
+            dropdown_write(ConfigKey::BackgroundImageMode, selected, &[]),
+            Some(PlannedWrite::BackgroundImageMode(*value)),
         );
     }
 }
@@ -999,12 +1063,43 @@ fn the_default_profile_note_rides_the_three_plain_spawn_rows() {
     );
 }
 
+#[test]
+fn the_background_rows_carry_their_labels() {
+    // The three Appearance rows' copy (pane-background G2).
+    assert_eq!(ConfigKey::BackgroundImage.label(), "Background image");
+    assert_eq!(
+        ConfigKey::BackgroundImageMode.label(),
+        "Background image fit"
+    );
+    assert_eq!(
+        ConfigKey::BackgroundImageOpacity.label(),
+        "Background image opacity"
+    );
+    // None of the three carries a special drawer note: the plain
+    // timing label is the whole description.
+    assert_eq!(
+        drawer_description(ConfigKey::BackgroundImage),
+        "applies live"
+    );
+    assert_eq!(
+        drawer_description(ConfigKey::BackgroundImageMode),
+        "applies live"
+    );
+    assert_eq!(
+        drawer_description(ConfigKey::BackgroundImageOpacity),
+        "applies live"
+    );
+}
+
 // --- registry-fed scheme dropdowns ---
 
 #[test]
 fn scheme_keys_sit_in_appearance_after_opacity_and_leave_advanced() {
-    // The two scheme rows land in Appearance after Opacity; Advanced
-    // keeps the compositor-negotiation knobs behind it.
+    // The two scheme rows land in Appearance after Opacity, the
+    // theme preference closes the scheme cluster, and the three
+    // background rows close the section after it (pane-background) —
+    // the scheme pin untouched; Advanced keeps the
+    // compositor-negotiation knobs behind it.
     assert_eq!(
         Section::Appearance.keys(),
         &[
@@ -1014,6 +1109,9 @@ fn scheme_keys_sit_in_appearance_after_opacity_and_leave_advanced() {
             ConfigKey::ColorSchemeDark,
             ConfigKey::ColorSchemeLight,
             ConfigKey::ThemePreference,
+            ConfigKey::BackgroundImage,
+            ConfigKey::BackgroundImageMode,
+            ConfigKey::BackgroundImageOpacity,
         ]
     );
     assert_eq!(
@@ -1450,7 +1548,9 @@ fn buffer_default_directory_text_falls_back_to_the_config_path() {
 
 #[test]
 fn theme_preference_sits_in_appearance_after_the_scheme_rows() {
-    // The "Application theme" row lands after the scheme rows.
+    // The "Application theme" row lands after the scheme rows, and
+    // the three background rows close the section behind it
+    // (pane-background G2).
     assert_eq!(
         Section::Appearance.keys(),
         &[
@@ -1460,6 +1560,9 @@ fn theme_preference_sits_in_appearance_after_the_scheme_rows() {
             ConfigKey::ColorSchemeDark,
             ConfigKey::ColorSchemeLight,
             ConfigKey::ThemePreference,
+            ConfigKey::BackgroundImage,
+            ConfigKey::BackgroundImageMode,
+            ConfigKey::BackgroundImageOpacity,
         ]
     );
     assert_eq!(ConfigKey::ThemePreference.label(), "Application theme");
@@ -1656,6 +1759,16 @@ fn slider_release_commits_the_ranged_keys_clamped() {
         slider_release_write(ConfigKey::FontSize, 13.6),
         Some(PlannedWrite::FontSize(14))
     );
+    // The image opacity rides the same clamp as the surface's own
+    // (pane-background): release rounds, then clamps to at most 100.
+    assert_eq!(
+        slider_release_write(ConfigKey::BackgroundImageOpacity, 300.0),
+        Some(PlannedWrite::BackgroundImageOpacity(100))
+    );
+    assert_eq!(
+        slider_release_write(ConfigKey::BackgroundImageOpacity, 40.4),
+        Some(PlannedWrite::BackgroundImageOpacity(40))
+    );
 }
 
 #[test]
@@ -1670,6 +1783,17 @@ fn buffer_text_falls_back_to_the_config_value() {
     let buffer = SettingsBuffer::default();
     assert_eq!(buffer.text(TextField::Args, &config), "");
     assert_eq!(buffer.text(TextField::ScrollbackLines, &config), "10000");
+    // The background path shows the stored path verbatim, empty for
+    // `None` — the `default_cwd` display shape (pane-background).
+    assert_eq!(buffer.text(TextField::BackgroundImage, &config), "");
+    let with_image = DropTermConfig {
+        background_image: Some(PathBuf::from("~/wall.jpg")),
+        ..DropTermConfig::default()
+    };
+    assert_eq!(
+        buffer.text(TextField::BackgroundImage, &with_image),
+        "~/wall.jpg"
+    );
 }
 
 #[test]

@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use crate::core::config::store::{self, SETTINGS_FILE};
 use crate::core::config::{
-    DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode, Layer,
-    MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd,
+    BackgroundImageMode, DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode,
+    Layer, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd,
     ProfilesSection, ThemePreference,
 };
 use crate::core::keybinds;
@@ -84,6 +84,11 @@ impl Section {
                 ConfigKey::ColorSchemeDark,
                 ConfigKey::ColorSchemeLight,
                 ConfigKey::ThemePreference,
+                // The background rows (pane-background) close the
+                // section: the scheme rows keep their placement pin.
+                ConfigKey::BackgroundImage,
+                ConfigKey::BackgroundImageMode,
+                ConfigKey::BackgroundImageOpacity,
             ],
             Section::Window => &[
                 ConfigKey::HeightPercent,
@@ -274,6 +279,16 @@ pub enum ConfigKey {
     ColorSchemeDark,
     ColorSchemeLight,
     ThemePreference,
+    /// The backdrop's path (pane-background): the text row through
+    /// `parse_cwd` — an empty field clears to `None`, the path lands
+    /// verbatim; `~` expands at resolve, never in the file.
+    BackgroundImage,
+    /// The backdrop's fit (pane-background): the three-option
+    /// dropdown over [`BACKGROUND_IMAGE_MODE_OPTIONS`].
+    BackgroundImageMode,
+    /// The backdrop's readability knob (pane-background): the 0-100
+    /// slider riding `clamp_opacity`.
+    BackgroundImageOpacity,
     /// The wizard's summon page's settled flag (onboarding-wizard
     /// spec, R9, 2026-11-29) — written programmatically by the page's
     /// answers, never a drawer control row.
@@ -657,6 +672,9 @@ impl ConfigKey {
             ConfigKey::ColorSchemeDark => "color_scheme_dark",
             ConfigKey::ColorSchemeLight => "color_scheme_light",
             ConfigKey::ThemePreference => "theme_preference",
+            ConfigKey::BackgroundImage => "background_image",
+            ConfigKey::BackgroundImageMode => "background_image_mode",
+            ConfigKey::BackgroundImageOpacity => "background_image_opacity",
             ConfigKey::OnboardingDismissed => "onboarding_dismissed",
             ConfigKey::GnomeExtensionAsked => "gnome_extension_asked",
             ConfigKey::OnboardingAutocompleteSettled => "onboarding_autocomplete_settled",
@@ -732,6 +750,16 @@ pub enum PlannedWrite {
     ColorSchemeDark(String),
     ColorSchemeLight(String),
     ThemePreference(ThemePreference),
+    /// The backdrop's path write (pane-background): `None` clears the
+    /// image back to the flat background, `Some` lands the path
+    /// verbatim — `Option` on the wire like `default_cwd`'s.
+    BackgroundImage(Option<PathBuf>),
+    /// The backdrop's fit write (pane-background): the bare enum,
+    /// the dropdown's three rows.
+    BackgroundImageMode(BackgroundImageMode),
+    /// The backdrop's opacity write (pane-background): clamped to
+    /// 0-100 through `clamp_opacity` like `Opacity`.
+    BackgroundImageOpacity(u8),
     /// The wizard's summon page's settled write (onboarding-wizard
     /// spec, R9, 2026-11-29): the page's answers set it — a bound
     /// COSMIC shortcut satisfies the page without writing; the
@@ -834,6 +862,9 @@ impl PlannedWrite {
             PlannedWrite::ColorSchemeDark(_) => ConfigKey::ColorSchemeDark,
             PlannedWrite::ColorSchemeLight(_) => ConfigKey::ColorSchemeLight,
             PlannedWrite::ThemePreference(_) => ConfigKey::ThemePreference,
+            PlannedWrite::BackgroundImage(_) => ConfigKey::BackgroundImage,
+            PlannedWrite::BackgroundImageMode(_) => ConfigKey::BackgroundImageMode,
+            PlannedWrite::BackgroundImageOpacity(_) => ConfigKey::BackgroundImageOpacity,
             PlannedWrite::OnboardingDismissed(_) => ConfigKey::OnboardingDismissed,
             PlannedWrite::GnomeExtensionAsked(_) => ConfigKey::GnomeExtensionAsked,
             PlannedWrite::OnboardingAutocompleteSettled(_) => {
@@ -863,6 +894,11 @@ impl PlannedWrite {
                 PlannedWrite::WidthPercent(clamp_width_percent(*raw))
             }
             PlannedWrite::Opacity(raw) => PlannedWrite::Opacity(clamp_opacity(*raw)),
+            // The image opacity rides the same band as the surface's
+            // own (pane-background): one clamp, not a twin.
+            PlannedWrite::BackgroundImageOpacity(raw) => {
+                PlannedWrite::BackgroundImageOpacity(clamp_opacity(*raw))
+            }
             // Floor only — the cap needs the surface width the
             // render clamp owns; `None` (reset) passes through.
             other => other.clone(),
@@ -992,6 +1028,11 @@ impl PlannedWrite {
             PlannedWrite::ColorSchemeDark(value) => section.color_scheme_dark.clone_from(value),
             PlannedWrite::ColorSchemeLight(value) => section.color_scheme_light.clone_from(value),
             PlannedWrite::ThemePreference(value) => section.theme_preference = *value,
+            PlannedWrite::BackgroundImage(value) => section.background_image.clone_from(value),
+            PlannedWrite::BackgroundImageMode(value) => section.background_image_mode = *value,
+            PlannedWrite::BackgroundImageOpacity(value) => {
+                section.background_image_opacity = *value;
+            }
             PlannedWrite::OnboardingDismissed(value) => {
                 section.onboarding_dismissed = *value;
             }
@@ -1052,6 +1093,9 @@ pub enum TextField {
     CommandFinishNotificationAfterSecs,
     AutosuggestionsDelayMs,
     DefaultCwd,
+    /// The background path's draft (pane-background): the
+    /// `default_cwd` commit shape — empty clears to `None`.
+    BackgroundImage,
     /// The summon hotkey's draft (macos-hotkey mh-4, mac only).
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
@@ -1139,6 +1183,11 @@ pub fn submit_write(field: TextField, raw: &str) -> Option<PlannedWrite> {
         // (the pty default), any other path lands verbatim — a cwd can
         // never reject.
         TextField::DefaultCwd => Some(PlannedWrite::DefaultCwd(parse_cwd(raw))),
+        // The background path's commit (pane-background): the same
+        // `parse_cwd` rule, reused — an empty field clears the image
+        // to `None`, any other path lands verbatim (no expansion,
+        // no existence check; the resolve owns both).
+        TextField::BackgroundImage => Some(PlannedWrite::BackgroundImage(parse_cwd(raw))),
         // The hotkey's parse gate (macos-hotkey mh-4): the parser's
         // own verdict — an invalid spec returns None, no write is
         // planned, and the blur-revert machinery snaps the display
@@ -1273,6 +1322,12 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // re-arms the wait — no restart needed.
         | ConfigKey::AutosuggestionsDelayMs
         | ConfigKey::ThemePreference
+        // The three background rows (pane-background): a changed
+        // path, fit, or image opacity lands on the running panes
+        // through the tick's reconcile — live, no restart.
+        | ConfigKey::BackgroundImage
+        | ConfigKey::BackgroundImageMode
+        | ConfigKey::BackgroundImageOpacity
         // The panel-respect flip rezones a shown surface on the echo
         // itself (the `Rezone` intent, one recreate with the shape
         // standing); a hidden surface picks the zone up at its next
@@ -1353,6 +1408,11 @@ pub const INPUT_MODE_OPTIONS: &[(InputMode, &str)] = &[
     (InputMode::Native, "Native (the shell's line)"),
     (InputMode::Rich, "Rich (suggestions on the shell's line)"),
 ];
+pub const BACKGROUND_IMAGE_MODE_OPTIONS: &[(BackgroundImageMode, &str)] = &[
+    (BackgroundImageMode::Cover, "Cover"),
+    (BackgroundImageMode::Contain, "Contain"),
+    (BackgroundImageMode::Stretch, "Stretch"),
+];
 
 /// A scheme dropdown's selection: the config name's position in the
 /// merged options (the registry's names then the user schemes',
@@ -1397,6 +1457,9 @@ pub fn dropdown_selected(
         ConfigKey::InputMode => INPUT_MODE_OPTIONS
             .iter()
             .position(|(value, _)| *value == config.input_mode),
+        ConfigKey::BackgroundImageMode => BACKGROUND_IMAGE_MODE_OPTIONS
+            .iter()
+            .position(|(value, _)| *value == config.background_image_mode),
         _ => None,
     }
 }
@@ -1437,6 +1500,9 @@ pub fn dropdown_write(
         ConfigKey::InputMode => INPUT_MODE_OPTIONS
             .get(index)
             .map(|(value, _)| PlannedWrite::InputMode(*value)),
+        ConfigKey::BackgroundImageMode => BACKGROUND_IMAGE_MODE_OPTIONS
+            .get(index)
+            .map(|(value, _)| PlannedWrite::BackgroundImageMode(*value)),
         _ => None,
     }
 }
@@ -1461,6 +1527,9 @@ pub fn slider_release_write(key: ConfigKey, value: f32) -> Option<PlannedWrite> 
             Some(PlannedWrite::WidthPercent(clamp_width_percent(value as u8)))
         }
         ConfigKey::Opacity => Some(PlannedWrite::Opacity(clamp_opacity(value as u8))),
+        ConfigKey::BackgroundImageOpacity => Some(PlannedWrite::BackgroundImageOpacity(
+            clamp_opacity(value as u8),
+        )),
         ConfigKey::FontSize => Some(PlannedWrite::FontSize(value.max(0.0) as u16)),
         _ => None,
     }
@@ -1501,6 +1570,13 @@ impl SettingsBuffer {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
+            // The background path's display (pane-background): the
+            // same shape — the path verbatim, empty for `None`.
+            TextField::BackgroundImage => config
+                .background_image
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
             // The summon hotkey's stored spec (macos-hotkey mh-4).
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             TextField::Hotkey => config.hotkey.clone(),
@@ -1531,6 +1607,7 @@ impl SettingsBuffer {
             ConfigKey::WidthPercent => f32::from(config.width_percent),
             ConfigKey::Opacity => f32::from(config.opacity),
             ConfigKey::FontSize => f32::from(config.font_size),
+            ConfigKey::BackgroundImageOpacity => f32::from(config.background_image_opacity),
             _ => 0.0,
         })
     }
@@ -3419,7 +3496,7 @@ pub fn shell_dropdown_options() -> Vec<String> {
         let dirs: Vec<PathBuf> = std::env::var_os("PATH")
             .as_deref()
             .map(std::env::split_paths)
-            .map(|paths| paths.collect())
+            .map(Iterator::collect)
             .unwrap_or_default();
         with_wsl_rows(
             windows_shell_options_from(
@@ -3656,6 +3733,9 @@ impl ConfigKey {
             ConfigKey::ColorSchemeDark => "Dark color scheme",
             ConfigKey::ColorSchemeLight => "Light color scheme",
             ConfigKey::ThemePreference => "Application theme",
+            ConfigKey::BackgroundImage => "Background image",
+            ConfigKey::BackgroundImageMode => "Background image fit",
+            ConfigKey::BackgroundImageOpacity => "Background image opacity",
             ConfigKey::PanelRailEnabled => "Show the side panel",
             ConfigKey::PanelRailSections => "Side panel sections",
             ConfigKey::LeftRailEnabled => "Show the left side panel",

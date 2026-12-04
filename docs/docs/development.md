@@ -203,11 +203,11 @@ The harness is `scripts/vm.sh` behind `just vm-*` recipes:
 - `just vm-status` — the preflight doctor (agent, session, disk
   headroom, snapshots). Run it first, always.
 - `just vm-list` — the libvirt domains on this host with their state
-  and guest users, i.e. the targets any recipe accepts and the
+  and guest users — the targets any recipe accepts and the
   candidates for `VM_USER`.
 - `just vm-exec` / `just vm-exec-user` — run a command in the guest as
   root, or as the desktop user inside the session env (runtime dir +
-  session bus + Wayland socket), which is how the CLI toggles behave
+  session bus + Wayland socket), so the CLI toggles behave
   exactly as from a guest terminal.
 - `just vm-put` — transfer a file in, sha256 verified on both sides.
 - `just vm-screenshot` — capture the display for evidence.
@@ -387,10 +387,10 @@ gate, not a record: no green walk, no publish, and a red row is fixed
 on main before the tag moves (owner ruling, 2026-11-11: end-to-end
 green before any release). After the
 push it watches release.yml through its jobs and verifies the published
-asset set, re-printing the flight checklist at every gate so "what
-now" is answered before it is asked. Everything that reaches the
-public world is typed by you, every time — the two pushes. The steps
-below are what the command does; they remain the manual path.
+asset set, re-printing the flight checklist at every gate. Everything
+that reaches the public world is typed by you, every time — the two
+pushes. The steps below are what the command does; they remain the
+manual path.
 
 1. **Curate the release content** (uncommitted or committed, the recipe
    takes either):

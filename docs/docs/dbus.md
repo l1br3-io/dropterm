@@ -34,7 +34,7 @@ Read-only glance state: five properties, no methods. This is the surface to watc
 
 `Edge` and `HAlign` are the GNOME Shell extension's input (experimental): on a layer-shell desktop the compositor places the drop-down by them, and on GNOME the extension places the terminal window by them instead. They say what the configuration asks for, whatever desktop is running. `SlideAnimationEnabled` is the extension's third input (experimental): the extension animates a window's show and hide by it, and on every other desktop the app is its only reader, through the configuration itself. The walk on GNOME found the slide does not run there, so window mode serves `false` whatever the configuration asks ([known issues](known-issues.md)); on COSMIC and sway the configuration's value is served unchanged.
 
-Changes arrive as the standard `org.freedesktop.DBus.Properties.PropertiesChanged` signal for the interface - emitted only when a value actually changes, so a no-op edit on the app side emits nothing. Reading a property is the standard `Properties.Get` call; that is all `dropterm --is-visible` does ([CLI reference](cli.md#querying-visibility)).
+Changes arrive as the standard `org.freedesktop.DBus.Properties.PropertiesChanged` signal for the interface - emitted only when a value changes, so a no-op edit on the app side emits nothing. Reading a property is the standard `Properties.Get` call; that is all `dropterm --is-visible` does ([CLI reference](cli.md#querying-visibility)).
 
 ## `org.freedesktop.DbusActivation` - the verb interface
 
@@ -48,13 +48,13 @@ What a second launch - or your program, standing in for one - calls to make Drop
 
 The `a{sv} platform_data` dictionary (activation token, startup id) is accepted on the wire and dropped: DropTerm's surface is a layer surface, not the main window that token handling would unminimize.
 
-Every member is fire-and-forget, and that is the contract: the call always replies `Ok` - even when the verb's queue is full (bounded at 64 pending verbs; overflow is dropped with a server-side warning) or the receiver side has died. An `Ok` reply means the running instance's server accepted the call, never that the verb was applied - if you need to observe the effect, watch `Visible`/`TabCount`.
+Every member is fire-and-forget: the call always replies `Ok` - even when the verb's queue is full (bounded at 64 pending verbs; overflow is dropped with a server-side warning) or the receiver side has died. An `Ok` reply means the running instance's server accepted the call, never that the verb was applied - if you need to observe the effect, watch `Visible`/`TabCount`.
 
 The authority model is the CLI's own: any process in the same session can drive every verb, including spawning a command through `new-tab --cmd`. That is exactly the authority a `dropterm --cmd ...` launch has always had; the seam's trust boundary is the session bus ([Architecture](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/architecture.md)).
 
 ## The CLI verbs over the wire
 
-Each CLI verb is one `ActivateAction` call - the verb's own name plus its arguments as plain words, only the flags actually given. A bare `dropterm` is no exception: it sends `ActivateAction("toggle", [])`. The plain `Activate` member is served for the contract's completeness (a desktop-activation style caller), but DropTerm's own CLI never sends it.
+Each CLI verb is one `ActivateAction` call - the verb's own name plus its arguments as plain words, only the flags given. A bare `dropterm` is no exception: it sends `ActivateAction("toggle", [])`. The plain `Activate` member is served for the contract's completeness (a desktop-activation style caller), but DropTerm's own CLI never sends it.
 
 | CLI | Wire call |
 |---|---|

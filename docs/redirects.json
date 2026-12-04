@@ -241,6 +241,12 @@
   },
   {
     "from": [
+      "/research/package-manager-distribution/"
+    ],
+    "to": "/docs/research/package-manager-distribution/"
+  },
+  {
+    "from": [
       "/research/performance-measurement/"
     ],
     "to": "/docs/research/performance-measurement/"
