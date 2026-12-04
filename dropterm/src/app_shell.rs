@@ -1009,6 +1009,10 @@ pub(crate) struct Shell {
     /// now that flips exactly at the minute boundary, and reaches the
     /// bands through the mirror. Never formatted at render.
     status_clock: Option<String>,
+    /// The live elapsed's whole seconds from the last tick — the
+    /// figure the command chip displays, whose flip is what the tick
+    /// notifies.
+    status_elapsed_figure: Option<u64>,
     /// The band's font: the terminal's own resolved family (the
     /// reference band's rule — the band is the terminal speaking
     /// about itself).
@@ -1682,6 +1686,7 @@ impl Shell {
             palette_focus: None,
             modal_focus,
             status_clock: None,
+            status_elapsed_figure: None,
             band_font,
             paste_refusal: None,
             script_progress: None,
@@ -7586,19 +7591,20 @@ impl Shell {
         palette: &crate::band::ScriptPalette,
         fg: gpui::Hsla,
     ) -> Vec<ChipVm> {
+        // The sections lay once per band per paint, not once per
+        // seated view: `sections_laid` re-lays and clones every
+        // section's rows, and this loop runs it inside the view's own
+        // filter_map — O(views × all-rows) allocations each frame.
+        let laid = self.panel_rail.sections_laid(engine);
         self.panel_rail
             .band_views(band)
             .into_iter()
             .filter_map(|view| {
-                let section = self
-                    .panel_rail
-                    .sections_laid(engine)
-                    .into_iter()
-                    .find(|section| section.id == view.id)?;
-                Some(section.rows.into_iter().filter_map(|item| match item {
+                let section = laid.iter().find(|section| section.id == view.id)?;
+                Some(section.rows.iter().filter_map(|item| match item {
                     LaidItem::Chip(chip) => Some(chip_vm(
                         ChipSeat::View(view.id.clone()),
-                        &chip,
+                        chip,
                         engine,
                         palette,
                         fg,
@@ -8957,6 +8963,11 @@ impl Shell {
                 "dropterm: status clock flipped to {text} at +{}ms",
                 self.boot.elapsed().as_millis()
             );
+            // The flip is the paint the clock chip needs: notify
+            // here, not every tick (the scaffold's unconditional
+            // notify rebuilt the tree ten times a second busy or
+            // idle).
+            cx.notify();
         }
         self.status_clock = Some(text);
         let Some(pane) = self.active_pane() else {
@@ -9028,6 +9039,15 @@ impl Shell {
                     .map(scheme_red),
             )
         };
+        // The live elapsed's figure flips per second while a command
+        // runs: that flip is the paint the command chip needs, so the
+        // tick notifies on it (the scaffold notified every 100 ms
+        // unconditionally). Frozen pairs are static — nothing ticks.
+        let elapsed_figure = running_elapsed.map(|elapsed| elapsed.as_secs());
+        if self.status_elapsed_figure != elapsed_figure {
+            self.status_elapsed_figure = elapsed_figure;
+            cx.notify();
+        }
         // The ssh stand-in (status-remote spec): the cmdline read
         // waits for an ssh foreground, and the engine re-verifies the
         // comm before the read itself. Always gathered: the mirror
@@ -12025,11 +12045,13 @@ pub(crate) fn boot(
                 }
                 if pumped.quit {
                     cx.quit();
-                } else {
-                    // Keep frames flowing (the clock band) — the
-                    // scaffold's coexistence seam.
-                    shell.update(cx, |_, cx| cx.notify());
                 }
+                // No unconditional notify here: the tick's passes are
+                // change-gated and notify on their own flips (the
+                // clock and the live elapsed's seconds among them),
+                // and the scaffold's keep-frames-flowing notify made
+                // the shown surface repaint ten times a second busy
+                // or idle.
             });
         }
     })
