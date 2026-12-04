@@ -79,15 +79,19 @@ Two verbs author plugins against, and they never touch the display server or the
 
 Findings come in three classes:
 
-- **fault** - a plugin skipped (a manifest that does not parse, an id that would not register), or a script that does not compile. Any fault exits 1.
-- **warning** - something the plugin wrote was dropped: an unknown key, a wrong-typed row the scan skips. Each line names what was dropped.
-- **advisory** - an advisory vocabulary word was used. The word is legal and nothing was dropped; the note is information.
+| Class | What it names | Effect |
+|---|---|---|
+| **fault** | a plugin skipped (a manifest that does not parse, an id that would not register), or a script that does not compile | any fault exits 1 |
+| **warning** | something the plugin wrote was dropped: an unknown key, a wrong-typed row the scan skips; each line names what was dropped | exit stays 0 |
+| **advisory** | an advisory vocabulary word was used - the word is legal and nothing was dropped | the note is information |
 
-The script-side warnings read `plugin.lua` itself, once it byte-compiles. Comments and string literals are dropped first, so a name inside either is never read as code, and names are read in the `dropterm.` spelling and behind every alias the script binds with `local NAME = require('dropterm')`.
+The script-side lints read `plugin.lua` itself, once it byte-compiles. Comments and string literals are dropped first, so a name inside either is never read as code, and names are read in the `dropterm.` spelling and behind every alias the script binds with `local NAME = require('dropterm')`.
 
-- **unknown name** - the script names `dropterm.X`, and `X` is neither a module the runtime installs nor, under its module, a call it carries, so the call raises the first time it runs.
-- **command cross-check** - a command `plugin.json` declares that the script never registers with `dropterm.command('id', ...)` dispatches to nobody; a command the script registers that the manifest never declares can be neither bound nor shown. Each side warns once by its id.
-- **listener nothing can wake** - the script registers a `dropterm.on` listener while the manifest declares neither `on_startup` nor `on_startup_finished` nor any command. Nothing loads the script. A lazy plugin with a command loads on its first press, so its listener is left alone.
+| Lint | What it catches |
+|---|---|
+| **unknown name** | the script names `dropterm.X`, and `X` is neither a module the runtime installs nor, under its module, a call it carries, so the call raises the first time it runs |
+| **command cross-check** | a command `plugin.json` declares that the script never registers with `dropterm.command('id', ...)` dispatches to nobody; a command the script registers that the manifest never declares can be neither bound nor shown - each side warns once by its id |
+| **listener nothing can wake** | the script registers a `dropterm.on` listener while the manifest declares neither `on_startup` nor `on_startup_finished` nor any command - nothing loads the script; a lazy plugin with a command loads on its first press, so its listener is left alone |
 
 These lints read literal spellings. A name built at run time is invisible to them, a registration whose name is built at run time hides the declared side of the cross-check, and a field the plugin itself adds to the `dropterm` table reads as unknown.
 
@@ -118,3 +122,6 @@ manifest keys (10):
   commands - pinned
   ...
 ```
+
+That is the whole surface: the verbs ride [the D-Bus contract](dbus.md), the plugin verbs serve [Plugins](plugins.md), and the profile fields behind `--profile` live in [Configuration](configuration.md).
+
