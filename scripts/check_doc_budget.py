@@ -117,7 +117,6 @@ PAGE_CLASSES = {
 # removes its page; DR32 deletes the set.
 PENDING_REWRITE = frozenset(
     {
-        "settings.md",
         "bands.md",
         "autosuggestions.md",
         "shell-integration.md",
@@ -126,6 +125,14 @@ PENDING_REWRITE = frozenset(
         "howto.md",
     }
 )
+
+# The standing exemption (owner ruling 2026-12-04, chunk DR9):
+# settings.md's unique UI mechanics - the setup wizard's paths,
+# captures, and refusals, the profile form and draft rules, search,
+# the popup layering - floor at ~2,012 words with every fact kept;
+# the page is measured, classed Feature, and exempt from failing its
+# bar. DR32 does not touch this set.
+OVER_BAR_ALLOWED = frozenset({"settings.md"})
 
 
 def body_words(page_text: str) -> str:
@@ -180,7 +187,7 @@ def page_problems(page: Path, nav: dict) -> list[str]:
         return [f"{page}: on-site page with no class entry in check_doc_budget.py"]
     bar, drop_tables, blurbs = entry
     count = page_count(page.read_text(encoding="utf-8"), nav, drop_tables, blurbs)
-    if count > bar and page.name not in PENDING_REWRITE:
+    if count > bar and page.name not in PENDING_REWRITE and page.name not in OVER_BAR_ALLOWED:
         return [f"{page}: {count} words, over the {bar}-word bar by {count - bar}"]
     return []
 

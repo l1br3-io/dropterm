@@ -12,7 +12,7 @@ The site is the `docs/` directory built by Docusaurus under
 - [Getting started](https://l1br3-io.github.io/dropterm/docs/getting-started/): Install DropTerm with one command, bind dropterm to a key on your desktop, and press it: the terminal drops down, press again and it rises.
 - [Common tasks](https://l1br3-io.github.io/dropterm/docs/howto/): The task-shaped entry point: the exact key or verb for what you want to do, one hop from the detail.
 - [Command palette](https://l1br3-io.github.io/dropterm/docs/command-palette/): `Ctrl+Shift+P` over every app verb: fuzzy search, every action one keystroke away.
-- [Settings window](https://l1br3-io.github.io/dropterm/docs/settings/): The eleven pages and when each edit applies.
+- [Settings window](https://l1br3-io.github.io/dropterm/docs/settings/): The eleven pages, the setup wizard, and how the popup behaves.
 - [Bands and chips](https://l1br3-io.github.io/dropterm/docs/bands/): The chips band and any band a plugin declares: the chip's keys and its click, the ctx a chip reads, `dropterm.tabs`, `dropterm.tab_chips`.
 - [Panel containers](https://l1br3-io.github.io/dropterm/docs/panel-containers/): The shell side of the rails and bands a plugin's views seat into.
 - [Session persistence](https://l1br3-io.github.io/dropterm/docs/sessions/): What is saved, when, and how restore behaves.

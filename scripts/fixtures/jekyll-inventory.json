@@ -1530,27 +1530,24 @@
       "kind": "content"
     },
     "/docs/settings/": {
-      "h1": "settings",
+      "kind": "content",
       "ids": [
-        "input-ranges-and-limitations",
+        "__docusaurus",
+        "__docusaurus_skipToContent_fallback",
         "keybindings-page",
-        "main-content",
-        "nav-toggle",
-        "offered-profiles",
         "opening-settings",
         "plugins-page",
         "profiles-page",
         "search",
-        "settings",
         "side-panel-page",
         "the-edit-form",
         "the-header-and-the-layout",
         "the-sidebar",
-        "theme-toggle",
+        "theme-svg-external-link",
         "when-each-edit-takes-effect",
         "while-settings-is-open"
       ],
-      "kind": "content"
+      "h1": null
     },
     "/docs/shell-integration/": {
       "h1": "shell-integration",
