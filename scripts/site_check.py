@@ -1031,7 +1031,7 @@ CTA_LEAD = "The release tarballs, the checksum steps, and a build from source."
 FOOTER_COLUMNS = (
     ("Get started", ("Download", "Documentation")),
     ("Learn", ("Introduction", "Common tasks", "FAQ", "Release notes")),
-    ("Contribute", ("GitHub", "Contributing", "Roadmap", "Research & decision log")),
+    ("Contribute", ("GitHub", "Contributing", "Roadmap")),
 )
 
 
@@ -3102,7 +3102,6 @@ def write_fixture(root: Path):
         '<li><a href="https://github.com/l1br3-io/dropterm">GitHub</a></li>'
         '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/CONTRIBUTING.md">Contributing</a></li>'
         '<li><a href="https://github.com/l1br3-io/dropterm/blob/main/ROADMAP.md">Roadmap</a></li>'
-        '<li><a href="/dropterm/docs/page/">Research &amp; decision log</a></li>'
         "</ul></div>"
         "</div>"
         '<div class="container footer-inner">'
