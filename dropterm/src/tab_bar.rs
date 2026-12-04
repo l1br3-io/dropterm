@@ -208,9 +208,48 @@ pub(crate) enum RowItem {
 /// spans' runs, and the `row` node's resolved color and background.
 #[derive(Debug, Clone)]
 pub(crate) struct RowText {
-    pub(crate) runs: Vec<crate::band::StyledRun>,
+    pub(crate) runs: Vec<RowRun>,
     pub(crate) color: Option<gpui::Hsla>,
     pub(crate) background: Option<gpui::Hsla>,
+}
+
+/// One styled span of a filled tab's text row. A span's color and
+/// weight stay open when it set none: the tab's own paint them, and
+/// only the row knows the tab ([`run_paint`]).
+#[derive(Debug, Clone)]
+pub(crate) struct RowRun {
+    pub(crate) text: String,
+    pub(crate) color: Option<gpui::Hsla>,
+    pub(crate) background: Option<gpui::Hsla>,
+    pub(crate) weight: Option<dropterm::core::style_engine::FontWeight>,
+    pub(crate) slant: Option<dropterm::core::style_engine::FontSlant>,
+    pub(crate) decoration: Option<dropterm::core::style_engine::TextDecoration>,
+}
+
+/// What a tab's own text wears (tab-rows spec, R10): the row's resolved
+/// color, else the look's (full on the active tab, dimmed on the
+/// others), and the rule's weight.
+#[derive(Debug, Clone, Copy)]
+struct TabText {
+    color: gpui::Hsla,
+    weight: Option<gpui::FontWeight>,
+}
+
+/// How one span of a filled tab's text row paints: the span's own color
+/// and weight when it set them, else the `row` node's color, else the
+/// tab's own. So an inactive tab's rows dim like its siblings' titles,
+/// and a `tab.<class>` rule's `color` and `weight` reach a replaced tab.
+fn run_paint(run: &RowRun, row: &RowText, tab: &TabText) -> (gpui::Hsla, Option<gpui::FontWeight>) {
+    use dropterm::core::style_engine::FontWeight;
+    (
+        run.color.or(row.color).unwrap_or(tab.color),
+        run.weight.map_or(tab.weight, |weight| {
+            Some(match weight {
+                FontWeight::Bold => gpui::FontWeight::BOLD,
+                FontWeight::Normal => gpui::FontWeight::NORMAL,
+            })
+        }),
+    )
 }
 
 /// One tab's plain state — the GPUI-side record the shell's tab list
@@ -1789,7 +1828,17 @@ impl TabBarView {
                 .child(gpui_component::input::Input::new(state).appearance(false))
                 .into_any_element()
         } else if let Some(content) = row.content.as_ref().filter(|_| replaced) {
-            Self::content_slot(content, row, fg, chips, wrap_lines)
+            Self::content_slot(
+                content,
+                row,
+                fg,
+                chips,
+                wrap_lines,
+                TabText {
+                    color: text,
+                    weight: style.weight,
+                },
+            )
         } else {
             // One line, cut with an ellipsis (owner ruling 2026-12-03):
             // gpui's default wraps a label wider than its slot, and a
@@ -1980,13 +2029,15 @@ impl TabBarView {
     /// A replaced tab's content (tab-rows spec, R9, R13): the marks
     /// ahead as one text span, then the rows. Text rows are the part
     /// that gives, a chip keeps its width, and the row's cap clips
-    /// what does not fit.
+    /// what does not fit. `tab` is what the tab's own text wears, the
+    /// paint of a span that set none of its own.
     fn content_slot(
         content: &RowContent,
         row: &RowVm,
         fg: gpui::Hsla,
         chips: &ChipPaint,
         wrap_lines: usize,
+        tab: TabText,
     ) -> gpui::AnyElement {
         let row_number = row.id.0;
         let mut slot = gpui::div()
@@ -2010,7 +2061,7 @@ impl TabBarView {
             slot = slot.child(match item {
                 RowItem::Text(text) => {
                     let element =
-                        Self::text_row(text, row_number, text_index, content.wrap, wrap_lines);
+                        Self::text_row(text, row_number, text_index, content.wrap, wrap_lines, tab);
                     text_index += 1;
                     element
                 }
@@ -2040,6 +2091,7 @@ impl TabBarView {
         index: usize,
         wrap: bool,
         wrap_lines: usize,
+        tab: TabText,
     ) -> gpui::AnyElement {
         let mut row = gpui::div()
             .flex_shrink(1.)
@@ -2048,9 +2100,6 @@ impl TabBarView {
             .flex_row()
             .items_center()
             .debug_selector(move || format!("tab-text-{row_number}-{index}"));
-        if let Some(color) = text.color {
-            row = row.text_color(color);
-        }
         if let Some(background) = text.background {
             row = row.bg(background);
         }
@@ -2058,25 +2107,31 @@ impl TabBarView {
             text.runs
                 .iter()
                 .cloned()
-                .map(|run| Self::run_span(run, wrap, wrap_lines)),
+                .map(|run| Self::run_span(run, text, tab, wrap, wrap_lines)),
         )
         .into_any_element()
     }
 
-    /// One styled run of a filled tab's text row, as the band's
-    /// composer laid it: a shrinking item that gives its room up, on
-    /// one line cut with an ellipsis or, on a wrapping tab, on the
-    /// lines the row has room for. A span wraps within its own box, so
-    /// a row of several spans wraps span by span; the pinned toolkit
-    /// has no text element that flows one wrapped text across styled
-    /// runs.
-    fn run_span(run: crate::band::StyledRun, wrap: bool, wrap_lines: usize) -> gpui::Div {
-        use dropterm::core::style_engine::{FontSlant, FontWeight, TextDecoration};
+    /// One styled span of a filled tab's text row: a shrinking item
+    /// that gives its room up, on one line cut with an ellipsis or, on a
+    /// wrapping tab, on the lines the row has room for. A span wraps
+    /// within its own box, so a row of several spans wraps span by
+    /// span; the pinned toolkit has no text element that flows one
+    /// wrapped text across styled runs. Its paint is [`run_paint`]'s.
+    fn run_span(
+        run: RowRun,
+        text: &RowText,
+        tab: TabText,
+        wrap: bool,
+        wrap_lines: usize,
+    ) -> gpui::Div {
+        use dropterm::core::style_engine::{FontSlant, TextDecoration};
+        let (color, weight) = run_paint(&run, text, &tab);
         let mut child = gpui::div()
             .flex_shrink(1.)
             .min_w_0()
             .child(run.text)
-            .text_color(run.color);
+            .text_color(color);
         child = if wrap {
             child
                 .whitespace_normal()
@@ -2088,11 +2143,8 @@ impl TabBarView {
         if let Some(background) = run.background {
             child = child.bg(background);
         }
-        if let Some(weight) = run.weight {
-            child = child.font_weight(match weight {
-                FontWeight::Bold => gpui::FontWeight::BOLD,
-                FontWeight::Normal => gpui::FontWeight::NORMAL,
-            });
+        if let Some(weight) = weight {
+            child = child.font_weight(weight);
         }
         if run.slant == Some(FontSlant::Italic) {
             child = child.italic();

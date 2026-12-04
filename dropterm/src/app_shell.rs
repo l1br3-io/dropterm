@@ -1333,7 +1333,9 @@ fn chip_vm(
 }
 
 /// A filled tab's text row, laid as a view's is (tab-rows spec): the
-/// spans' runs, and the `row` node's resolved color and background.
+/// spans' runs, and the `row` node's resolved color and background. A
+/// span that set no color keeps none here: the tab's own text color
+/// paints it, which only the strip's row knows.
 fn tab_text(
     row: &dropterm::core::slots::PanelRow,
     engine: &dropterm::core::style_engine::StyleSet,
@@ -1359,15 +1361,22 @@ fn tab_text(
         inline: &row.style,
     });
     tab_bar::RowText {
-        runs: crate::band::paint_script_segment(
-            &dropterm::core::status::script_runs(
-                &dropterm::core::slots::SlotContent::Styled {
-                    spans: row.spans.clone(),
-                },
-                engine,
-            ),
-            palette,
-        ),
+        runs: dropterm::core::status::script_runs(
+            &dropterm::core::slots::SlotContent::Styled {
+                spans: row.spans.clone(),
+            },
+            engine,
+        )
+        .into_iter()
+        .map(|run| tab_bar::RowRun {
+            text: run.text,
+            color: paint(run.color.as_ref()),
+            background: paint(run.background.as_ref()),
+            weight: run.weight,
+            slant: run.slant,
+            decoration: run.decoration,
+        })
+        .collect(),
         color: paint(style.color.as_ref()),
         background: paint(style.background.as_ref()),
     }

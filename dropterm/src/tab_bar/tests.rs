@@ -2210,6 +2210,56 @@ fn an_active_tab_keeps_its_highlight_over_a_class_fill() {
     );
 }
 
+/// A filled tab's text wears the tab's own color and weight unless a
+/// span sets its own (tab-rows spec, R10): so an inactive tab's rows
+/// dim like its siblings' titles, and a `tab.<class>` rule's `color`
+/// and `weight` reach a replaced tab.
+#[test]
+fn a_span_that_sets_no_color_or_weight_takes_the_tab_s_own() {
+    use dropterm::core::style_engine::FontWeight;
+    let tab = TabText {
+        color: hsla(10, 20, 30),
+        weight: Some(gpui::FontWeight::BOLD),
+    };
+    let bare = RowText {
+        runs: Vec::new(),
+        color: None,
+        background: None,
+    };
+    let span = |color: Option<gpui::Hsla>, weight| RowRun {
+        text: "a".to_owned(),
+        color,
+        background: None,
+        weight,
+        slant: None,
+        decoration: None,
+    };
+    assert_eq!(
+        run_paint(&span(None, None), &bare, &tab),
+        (tab.color, Some(gpui::FontWeight::BOLD)),
+        "a span that sets neither takes the tab's own"
+    );
+    assert_eq!(
+        run_paint(
+            &span(Some(hsla(200, 40, 40)), Some(FontWeight::Normal)),
+            &bare,
+            &tab
+        ),
+        (hsla(200, 40, 40), Some(gpui::FontWeight::NORMAL)),
+        "a span that sets its own keeps it"
+    );
+    let classed = RowText {
+        runs: Vec::new(),
+        color: Some(hsla(40, 200, 40)),
+        background: None,
+    };
+    assert_eq!(
+        run_paint(&span(None, None), &classed, &tab).0,
+        hsla(40, 200, 40),
+        "the row node's color stands under the tab's own"
+    );
+}
+
 /// A decorated tab wears its badge inside its row, and no other tab
 /// wears one.
 #[gpui::test]
@@ -2296,14 +2346,15 @@ fn row_chip(tab: u32, fg: gpui::Hsla, id: &str, text: &str) -> crate::band::Chip
     }
 }
 
-/// A tab row's text row for the strip host: one plain run per span.
+/// A tab row's text row for the strip host: one plain run per span,
+/// each in the strip's foreground.
 fn row_spans(fg: gpui::Hsla, spans: &[&str]) -> RowItem {
     RowItem::Text(RowText {
         runs: spans
             .iter()
-            .map(|text| crate::band::StyledRun {
+            .map(|text| RowRun {
                 text: (*text).to_owned(),
-                color: fg,
+                color: Some(fg),
                 background: None,
                 weight: None,
                 slant: None,
