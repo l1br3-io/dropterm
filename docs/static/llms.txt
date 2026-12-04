@@ -40,7 +40,7 @@ The site is the `docs/` directory built by Docusaurus under
 - [Panels and panel views](https://l1br3-io.github.io/dropterm/docs/plugin-panels/): Panels and panel views: views docked into the rails, the fields they carry, and the Panel that groups them for the user to summon.
 - [Output and progress](https://l1br3-io.github.io/dropterm/docs/plugin-output/): Output and progress: the plugin's own visible log channels, and the progress chip with its percentage and cancel.
 - [State and clipboard](https://l1br3-io.github.io/dropterm/docs/plugin-state/): State and clipboard: the plugin's own key-value store across reloads and restarts, the clipboard verbs, and the change event.
-- [Script commands](https://l1br3-io.github.io/dropterm/docs/script-commands/): Plugins registering keybindable commands: `dropterm.command`, the dispatch, `dropterm.send_text`.
+- [Script commands](https://l1br3-io.github.io/dropterm/docs/script-commands/): Your plugin's commands as keybindable rows: `dropterm.command`, binding in Settings, `dropterm.send_text`.
 - [Tab titles](https://l1br3-io.github.io/dropterm/docs/tab-titles/): Plugins deriving the tabs' names: `dropterm.tab_title`, the asks, the stale ladder.
 - [Styling](https://l1br3-io.github.io/dropterm/docs/styling/): The CSS-convention style engine: declarations, compound selectors, the specificity cascade, and the two sources.
 - [FAQ](https://l1br3-io.github.io/dropterm/docs/faq/): The recurring questions, answered directly.

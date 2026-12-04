@@ -111,7 +111,7 @@ cost a green plugin its behavior once:
   ([Panel views](../docs/docs/plugins.md#panel-views)).
 - **Commands unbound.** A declared command reaches a chord or the
   palette only once the user binds or picks it
-  ([Binding and dispatch](../docs/docs/script-commands.md#binding-and-dispatch)).
+  ([Binding and dispatch](../docs/docs/script-commands.md#bind-a-chord)).
 - **Profiles are offers.** Nothing runs until the user adds one on
   Settings → Plugins, and adding is a snapshot the plugin never
   touches again ([Profiles](../docs/docs/plugins.md#profiles)).
