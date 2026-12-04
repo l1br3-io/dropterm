@@ -119,7 +119,6 @@ PAGE_CLASSES = {
 # removes its page; DR32 deletes the set.
 PENDING_REWRITE = frozenset(
     {
-        "autosuggestions.md",
         "shell-integration.md",
         "images.md",
         "faq.md",
@@ -127,16 +126,19 @@ PENDING_REWRITE = frozenset(
     }
 )
 
-# The standing exemptions (owner rulings 2026-12-04, chunks DR9
-# and DR10): settings.md's unique UI mechanics - the setup wizard's
-# paths, captures, and refusals, the profile form and draft rules,
-# search, the popup layering - floor at ~2,012 words with every fact
-# kept (Feature class); bands.md, reclassed Reference by ruling (its
-# enumerables live in tables, the plugin pages' class), floors at
-# ~1,828 prose words with every fact kept. Both are measured and
-# classed, and exempt from failing their bars. DR32 does not touch
-# this set.
-OVER_BAR_ALLOWED = frozenset({"settings.md", "bands.md"})
+# The standing exemptions (owner rulings 2026-12-04, chunks DR9,
+# DR10, and DR11): settings.md's unique UI mechanics - the setup
+# wizard's paths, captures, and refusals, the profile form and draft
+# rules, search, the popup layering - floor at ~2,012 words with every
+# fact kept (Feature class); bands.md, reclassed Reference by ruling
+# (its enumerables live in tables, the plugin pages' class), floors at
+# ~1,828 prose words with every fact kept; autosuggestions.md's
+# behavior rules - history seeding and prompt truth, the path and
+# catalog rule sets, the curated-table walk, the git-generator
+# contract, the menu's scoping - floor at ~2,880 words with every fact
+# kept (Feature class). All are measured and classed, and exempt from
+# failing their bars. DR32 does not touch this set.
+OVER_BAR_ALLOWED = frozenset({"settings.md", "bands.md", "autosuggestions.md"})
 
 
 def body_words(page_text: str) -> str:
