@@ -145,16 +145,9 @@ class DocBudgetTests(unittest.TestCase):
         self.assertEqual(self.tree({"README.md": README_1000}), [])
 
     def test_readme_one_word_over_fails(self):
-        # The bar bites once README.md is out of PENDING_REWRITE - the
-        # set is re-installed for the post-merge re-land (2026-12-04),
-        # so the bite is shown with the set cleared, as the pending
-        # test below does.
-        saved = check_doc_budget.PENDING_REWRITE
-        check_doc_budget.PENDING_REWRITE = frozenset()
-        try:
-            self.assertEqual(len(self.tree({"README.md": README_1001})), 1)
-        finally:
-            check_doc_budget.PENDING_REWRITE = saved
+        # The bar bites: README has no pending exemption to hide
+        # behind (DR32 deleted the set whole).
+        self.assertEqual(len(self.tree({"README.md": README_1001})), 1)
 
     def test_settings_exemption_is_a_standing_ruling(self):
         # Owner ruling 2026-12-04 (chunk DR9): settings.md's unique UI
@@ -314,20 +307,14 @@ class DocBudgetTests(unittest.TestCase):
         # DC-2); the site's bars are not its problem.
         self.assertEqual(self.tree({"development.md": " ".join(["word"] * 3000)}), [])
 
-    # --- PENDING_REWRITE: the temporary exemption (DR1) ---
+    # --- PENDING_REWRITE: deleted whole (DR32) ---
 
-    def test_pending_rewrite_exempts_an_over_bar_page(self):
-        # The pending set is spent (DR15: howto, its last member,
-        # landed under its bar): nothing exempts an over-bar page
-        # from its class bar any more - the set's whole point, shown
-        # from the failing side.
-        saved = check_doc_budget.PENDING_REWRITE
-        check_doc_budget.PENDING_REWRITE = frozenset()
-        try:
-            problems = self.tree({"howto.md": FEATURE_1501})
-            self.assertEqual(len(problems), 1)
-        finally:
-            check_doc_budget.PENDING_REWRITE = saved
+    def test_pending_rewrite_is_gone(self):
+        # DR32 deleted the temporary exemption set whole: the module
+        # carries no PENDING_REWRITE any more - an over-bar page has
+        # nothing to hide behind, and the class table is the whole of
+        # the enforcement.
+        self.assertFalse(hasattr(check_doc_budget, "PENDING_REWRITE"))
 
 
 if __name__ == "__main__":
