@@ -355,6 +355,21 @@ fn run_plugin_verb(command: &cli::PluginCommand) -> (String, i32) {
             ),
             0,
         ),
+        cli::PluginCommand::Install { .. } => (
+            "dropterm: plugins: install is not built in this binary yet (plugin-verbs PV-2)\n"
+                .to_string(),
+            1,
+        ),
+        cli::PluginCommand::List { .. } => (
+            "dropterm: plugins: list is not built in this binary yet (plugin-verbs PV-4)\n"
+                .to_string(),
+            1,
+        ),
+        cli::PluginCommand::Uninstall { .. } => (
+            "dropterm: plugins: uninstall is not built in this binary yet (plugin-verbs PV-4)\n"
+                .to_string(),
+            1,
+        ),
     }
 }
 

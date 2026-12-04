@@ -204,6 +204,90 @@
           "description": "Print the plugin contract's vocabulary reference",
           "options": [],
           "subcommands": []
+        },
+        {
+          "name": "install",
+          "description": "Install a plugin from a dir, a git URL, or an archive",
+          "options": [
+            {
+              "name": "--link",
+              "description": "Symlink the source instead of copying (Unix only)",
+              "args": []
+            },
+            {
+              "name": "--force",
+              "description": "Replace an installed plugin of the same id",
+              "args": []
+            },
+            {
+              "name": "--yes",
+              "description": "Skip the full-access confirm prompt",
+              "args": []
+            },
+            {
+              "name": "--ref",
+              "description": "Git sources: the branch, tag, or SHA to install",
+              "args": [
+                {
+                  "name": "REF",
+                  "description": "Defaults to the remote's HEAD"
+                }
+              ]
+            }
+          ],
+          "subcommands": [],
+          "args": [
+            {
+              "name": "SOURCE",
+              "description": "A plugin dir, a git URL, or an archive",
+              "isOptional": false
+            },
+            {
+              "name": "DIR",
+              "description": "Plugins root; defaults to the config dir's plugins/",
+              "isOptional": true,
+              "template": "filepaths"
+            }
+          ]
+        },
+        {
+          "name": "list",
+          "description": "List the plugins installed in a plugins root",
+          "options": [],
+          "subcommands": [],
+          "args": [
+            {
+              "name": "DIR",
+              "description": "Defaults to the config dir's plugins/",
+              "isOptional": true,
+              "template": "filepaths"
+            }
+          ]
+        },
+        {
+          "name": "uninstall",
+          "description": "Remove an installed plugin by id; settings stay",
+          "options": [
+            {
+              "name": "--yes",
+              "description": "Skip the confirm prompt",
+              "args": []
+            }
+          ],
+          "subcommands": [],
+          "args": [
+            {
+              "name": "ID",
+              "description": "The plugin id: its dir name",
+              "isOptional": false
+            },
+            {
+              "name": "DIR",
+              "description": "Plugins root; defaults to the config dir's plugins/",
+              "isOptional": true,
+              "template": "filepaths"
+            }
+          ]
         }
       ]
     }

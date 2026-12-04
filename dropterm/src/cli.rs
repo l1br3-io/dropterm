@@ -145,7 +145,10 @@ pub(crate) enum Action {
 }
 
 /// The offline plugin verbs' own subcommands (plugin-verbs chunk):
-/// both run against the filesystem alone — no display server, no bus.
+/// the filesystem is the only thing they touch — no display server,
+/// no bus, never forwarded, never a boot. `install` alone shells out
+/// (to `git`, for a URL source); every other verb stays strictly
+/// offline.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Subcommand)]
 pub(crate) enum PluginCommand {
     /// Scan plugin dirs, byte-compile every `plugin.lua` (compile
@@ -160,6 +163,54 @@ pub(crate) enum PluginCommand {
     /// Print the vocabulary reference: every closed name of the
     /// plugin contract, pinned and advisory marked.
     Docs,
+    /// Install a plugin from SOURCE — a local plugin dir, a git URL,
+    /// or an archive (zip, plain or compressed tar) — into the
+    /// plugins root: locate the dir, gate it through the checks
+    /// `validate` runs, confirm (unless `--yes`) with the full-access
+    /// warning, then land a verified copy. The install records where
+    /// the plugin came from; DropTerm picks it up at its next launch.
+    Install {
+        /// A local plugin dir, a git URL, or an archive file.
+        #[arg(value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        source: String,
+        /// Plugins root to install into; defaults to the config
+        /// dir's `plugins/`.
+        dir: Option<std::path::PathBuf>,
+        /// Symlink the source instead of copying it — the authoring
+        /// loop's free dev round. Unix only.
+        #[arg(long)]
+        link: bool,
+        /// Replace an installed plugin of the same id: the whole dir
+        /// swaps, contents never merge.
+        #[arg(long)]
+        force: bool,
+        /// Skip the confirm prompt; required when stdin is not a
+        /// terminal.
+        #[arg(long)]
+        yes: bool,
+        /// Git sources only: the branch, tag, or SHA to install;
+        /// defaults to the remote's HEAD.
+        #[arg(long = "ref")]
+        ref_: Option<String>,
+    },
+    /// List the plugins installed in the root: id, display name,
+    /// a `(linked)` marker, and the recorded origin.
+    List {
+        /// A plugins root; defaults to the config dir's `plugins/`.
+        dir: Option<std::path::PathBuf>,
+    },
+    /// Remove an installed plugin by id — its dir name. The user's
+    /// saved settings and state stay, so a reinstall restores them.
+    Uninstall {
+        /// The plugin id: its dir name in the plugins root.
+        id: String,
+        /// A plugins root; defaults to the config dir's `plugins/`.
+        dir: Option<std::path::PathBuf>,
+        /// Skip the confirm prompt; required when stdin is not a
+        /// terminal.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 impl std::fmt::Display for Action {
@@ -414,6 +465,146 @@ mod tests {
                 command: PluginCommand::Docs
             })
         );
+    }
+
+    /// `plugin install` parses its SOURCE positional and every flag,
+    /// with and without the explicit DIR root.
+    #[test]
+    fn plugins_verb_install_parses_source_flags_and_root() {
+        let bare = Args::try_parse_from(["dropterm", "plugin", "install", "/tmp/my-plugin"])
+            .expect("bare install parses");
+        assert_eq!(
+            bare.action,
+            Some(Action::Plugin {
+                command: PluginCommand::Install {
+                    source: "/tmp/my-plugin".to_string(),
+                    dir: None,
+                    link: false,
+                    force: false,
+                    yes: false,
+                    ref_: None,
+                }
+            })
+        );
+        let full = Args::try_parse_from([
+            "dropterm",
+            "plugin",
+            "install",
+            "--link",
+            "--force",
+            "--yes",
+            "--ref",
+            "v1.2",
+            "/tmp/my-plugin",
+            "/tmp/root",
+        ])
+        .expect("fully flagged install parses");
+        assert_eq!(
+            full.action,
+            Some(Action::Plugin {
+                command: PluginCommand::Install {
+                    source: "/tmp/my-plugin".to_string(),
+                    dir: Some("/tmp/root".into()),
+                    link: true,
+                    force: true,
+                    yes: true,
+                    ref_: Some("v1.2".to_string()),
+                }
+            })
+        );
+    }
+
+    /// `plugin list` parses with and without the DIR root.
+    #[test]
+    fn plugins_verb_list_parses_with_and_without_a_dir() {
+        let bare =
+            Args::try_parse_from(["dropterm", "plugin", "list"]).expect("bare list parses");
+        assert_eq!(
+            bare.action,
+            Some(Action::Plugin {
+                command: PluginCommand::List { dir: None }
+            })
+        );
+        let with_dir =
+            Args::try_parse_from(["dropterm", "plugin", "list", "/tmp/plugins"])
+                .expect("list DIR parses");
+        assert_eq!(
+            with_dir.action,
+            Some(Action::Plugin {
+                command: PluginCommand::List {
+                    dir: Some("/tmp/plugins".into())
+                }
+            })
+        );
+    }
+
+    /// `plugin uninstall` parses its ID positional, `--yes`, and the
+    /// DIR root.
+    #[test]
+    fn plugins_verb_uninstall_parses_id_yes_and_root() {
+        let bare =
+            Args::try_parse_from(["dropterm", "plugin", "uninstall", "git"]).expect("parses");
+        assert_eq!(
+            bare.action,
+            Some(Action::Plugin {
+                command: PluginCommand::Uninstall {
+                    id: "git".to_string(),
+                    dir: None,
+                    yes: false,
+                }
+            })
+        );
+        let full = Args::try_parse_from([
+            "dropterm",
+            "plugin",
+            "uninstall",
+            "--yes",
+            "git",
+            "/tmp/root",
+        ])
+        .expect("fully flagged uninstall parses");
+        assert_eq!(
+            full.action,
+            Some(Action::Plugin {
+                command: PluginCommand::Uninstall {
+                    id: "git".to_string(),
+                    dir: Some("/tmp/root".into()),
+                    yes: true,
+                }
+            })
+        );
+    }
+
+    /// The manager verbs ride the plugin verb's wire contract: the
+    /// Display name covers the whole `plugin` verb, the encoder
+    /// forwards no payload for them, and their own exit code — not a
+    /// bare first-launch exit-zero — is the contract's.
+    #[test]
+    fn plugins_manager_verbs_never_forward_and_own_their_exit() {
+        for command in [
+            PluginCommand::Install {
+                source: "/tmp/my-plugin".to_string(),
+                dir: None,
+                link: false,
+                force: false,
+                yes: false,
+                ref_: None,
+            },
+            PluginCommand::List { dir: None },
+            PluginCommand::Uninstall {
+                id: "git".to_string(),
+                dir: None,
+                yes: false,
+            },
+        ] {
+            let action = Action::Plugin { command };
+            assert_eq!(action.to_string(), "plugin");
+            assert!(forward_words(&action).is_empty());
+            assert!(
+                !first_launch_exits_zero(&action),
+                "the verb's own exit code is the contract's"
+            );
+        }
     }
 
     /// `plugin` alone is rejected (a subcommand is required), the

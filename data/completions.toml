@@ -35443,6 +35443,68 @@ template = "filepaths"
 name = "docs"
 description = "Print the plugin contract's vocabulary reference"
 
+[[commands.subcommands.subcommands]]
+name = "install"
+description = "Install a plugin from a dir, a git URL, or an archive"
+
+[[commands.subcommands.subcommands.flags]]
+name = "--link"
+description = "Symlink the source instead of copying (Unix only)"
+
+[[commands.subcommands.subcommands.flags]]
+name = "--force"
+description = "Replace an installed plugin of the same id"
+
+[[commands.subcommands.subcommands.flags]]
+name = "--yes"
+description = "Skip the full-access confirm prompt"
+
+[[commands.subcommands.subcommands.flags]]
+name = "--ref"
+description = "Git sources: the branch, tag, or SHA to install"
+
+[[commands.subcommands.subcommands.flags.args]]
+name = "REF"
+description = "Defaults to the remote's HEAD"
+
+[[commands.subcommands.subcommands.args]]
+name = "SOURCE"
+description = "A plugin dir, a git URL, or an archive"
+
+[[commands.subcommands.subcommands.args]]
+name = "DIR"
+description = "Plugins root; defaults to the config dir's plugins/"
+optional = true
+template = "filepaths"
+
+[[commands.subcommands.subcommands]]
+name = "list"
+description = "List the plugins installed in a plugins root"
+
+[[commands.subcommands.subcommands.args]]
+name = "DIR"
+description = "Defaults to the config dir's plugins/"
+optional = true
+template = "filepaths"
+
+[[commands.subcommands.subcommands]]
+name = "uninstall"
+description = "Remove an installed plugin by id; settings stay"
+
+[[commands.subcommands.subcommands.flags]]
+name = "--yes"
+description = "Skip the confirm prompt"
+
+[[commands.subcommands.subcommands.args]]
+name = "ID"
+description = "The plugin id: its dir name"
+
+[[commands.subcommands.subcommands.args]]
+name = "DIR"
+description = "Plugins root; defaults to the config dir's plugins/"
+optional = true
+template = "filepaths"
+
 [[commands.flags]]
 name = "--is-visible"
 description = "Print whether the overlay is visible (true/false) and exit; never summons"
