@@ -9,7 +9,7 @@ description: "Install DropTerm with one command, bind dropterm to a key on your 
 
 DropTerm is a drop-down terminal: bind `dropterm` to a key, press it, and the
 terminal drops down from the screen's edge with your shell running behind it;
-press the key again and it rises. Three steps: install, bind, press.
+press the key again and it rises.
 
 ## Install
 
@@ -23,9 +23,9 @@ curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/inst
 ```
 
 The command resolves the latest release, verifies it against its signed
-checksums, and lays down the `usr/` tree. You can inspect it before running,
-or take a tarball and verify it by hand, on the download page. On Windows, take
-the installer or the zip from the
+checksums, and lays down the `usr/` tree. You can inspect the install script
+before running it, or download a tarball and verify it by hand from the download
+page. On Windows, take the installer or the zip from the
 [releases page](https://github.com/l1br3-io/dropterm/releases). If your desktop
 is GNOME, log out and back in once after installing — GNOME's Shell reads its
 extension directory once per session, and the first DropTerm start after that
@@ -63,8 +63,7 @@ The other desktops bind the same command through their own settings:
   `dropterm toggle`, then press the key. An X11 session has no layer-shell
   either, so this summons the experimental window mode too.
 
-GNOME and X11 sessions summon an experimental window mode instead of the
-drop-down. Prefer an unshifted key like `F12` over combinations like
+Prefer an unshifted key like `F12` over combinations like
 `Ctrl+Shift+<digit>` — [known issues](known-issues.md) says why. You can also
 bind separate shortcuts to `dropterm show` and `dropterm hide` if you want
 dedicated show/hide keys instead of a toggle.
