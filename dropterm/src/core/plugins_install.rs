@@ -740,7 +740,9 @@ fn unique_sibling(root: &Path, prefix: &str) -> Result<PathBuf, InstallFault> {
             std::process::id()
         ));
         if !candidate.exists() {
-            std::fs::create_dir(&candidate)
+            // The wizard tells fresh installs their plugins dir may
+            // not exist yet: create it here, mkdir -p style.
+            std::fs::create_dir_all(&candidate)
                 .map_err(|err| InstallFault::new(format!("staging dir: {err}")))?;
             return Ok(candidate);
         }
@@ -887,8 +889,8 @@ fn install_with(
         use std::fmt::Write as _;
         let _ = write!(
             report,
-            "dropterm: plugins: install: {} {how}{commit_note} — DropTerm picks it up at \
-             its next launch",
+            "dropterm: plugins: install: {} {how}{commit_note} — DropTerm picks it up on \
+             its next plugins reload",
             staged.id
         );
     }
@@ -1805,7 +1807,7 @@ mod tests {
         )
         .expect("installs");
         assert!(report.contains("my-plugin"), "{}", report);
-        assert!(report.contains("next launch"), "{}", report);
+        assert!(report.contains("picks it up"), "{}", report);
         let manifest = std::fs::read_to_string(target.join("my-plugin").join("plugin.json"))
             .expect("the plugin landed");
         assert_eq!(manifest, MANIFEST);
@@ -1913,6 +1915,31 @@ mod tests {
         )
         .expect("accepted");
         assert!(target.join("my-plugin").join("plugin.json").exists());
+        drop(temp);
+        drop(target_temp);
+    }
+
+    /// The wizard tells users their plugins dir may not exist yet
+    /// (fresh installs create nothing): install creates it.
+    #[test]
+    fn an_install_into_a_missing_root_creates_it() {
+        let (temp, dir) = named_plugin_dir(&[("plugin.json", MANIFEST), ("plugin.lua", "return")]);
+        let (target_temp, config) = fixture_dir(&[]);
+        let root = config.join("plugins");
+        install_with(
+            &dir.to_string_lossy(),
+            None,
+            InstallOptions {
+                link: false,
+                force: false,
+                yes: true,
+                interactive: false,
+            },
+            &root,
+            &mut silent_input(),
+        )
+        .expect("the root is created");
+        assert!(root.join("my-plugin").join("plugin.json").exists());
         drop(temp);
         drop(target_temp);
     }
