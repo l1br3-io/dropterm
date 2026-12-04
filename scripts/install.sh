@@ -274,7 +274,7 @@ trap 'exit 143' TERM
 note "downloading $archive"
 download "$base/$archive" "$tmp/$archive" ||
     if [ "$os" = "Darwin" ]; then
-        die "cannot download $archive: v$version carries no macOS build. The releases carry one once the macOS port is complete; until then build from source - see the README's On macOS section"
+        die "cannot download $archive: v$version carries no macOS build - build from source, see the README's On macOS section"
     else
         die "cannot download $base/$archive (is v$version released?)"
     fi

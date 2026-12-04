@@ -1073,7 +1073,7 @@ release version:
     }
     # Every living download URL must already point at the new version.
     # releases.md keeps its history sections — excluded.
-    stale=$(grep -rn --exclude-dir=_site 'releases/download/v[0-9]' README.md docs res 2>/dev/null \
+    stale=$(grep -rn --exclude-dir=_site 'l1br3-io/dropterm/releases/download/v[0-9]' README.md docs res 2>/dev/null \
         | grep -v "releases/download/v$ver/" | grep -v '^docs/docs/releases.md:' || true)
     [ -z "$stale" ] || {
         echo "release: stale release URLs still point elsewhere than v$ver:" >&2
