@@ -441,7 +441,7 @@ A binding spells modifier names plus a key name:
 | an empty key | the cleared entry, as the `"hide"` line above: no chord fires the action until the entry is removed; write the `modifiers` list even when it is empty |
 | a chord two actions claim | resolves to the later id in the file |
 | unknown ids | skipped with a warning - never fatal |
-| live | the map is watched: the very next key press after a write uses the new bindings |
+| live | a write from Settings reaches the very next key press; a hand edit reaches the open tabs within a fraction of a second of the save |
 
 ## Parked and reserved keys
 

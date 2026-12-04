@@ -116,7 +116,7 @@ Rules:
 - One binding per action: a new chord replaces the action's previous bindings entirely; the row's undo affordance reverts to the defaults.
 - **Clear** removes the binding: the row reads `None`, no chord fires the action, and the chord is free for another row. **Revert** restores the defaults. A cleared action keeps its command-palette row and the context-menu rows it had.
 - A committed rebind applies to the very next key press and persists across restarts.
-- Editing the config file by hand while the app runs has the same effect - the file is watched. Entries with unknown ids are skipped with a warning, never fatal; an entry with an empty key clears the action.
+- Editing the config file by hand while the app runs has the same effect - the file is watched, and a save reaches the open tabs within a fraction of a second. Entries with unknown ids are skipped with a warning, never fatal; an entry with an empty key clears the action.
 - The on-disk shape is documented in [configuration](configuration.md#keybindings).
 
 The numbered activation rows are one per digit, 1 through 8, with 9 as "Activate last tab"; the per-profile new-tab actions are deliberately not keybindable.

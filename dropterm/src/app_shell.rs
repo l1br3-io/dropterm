@@ -7053,10 +7053,11 @@ impl Shell {
     /// `write_config`'s discipline): clamp, persist through the
     /// store, and let the watcher's echo drive every apply — the
     /// drawer never applies anything itself, and drawer writes and
-    /// hand edits remain one event stream. The rail's keys are the one
-    /// exception (rail-settings spec): a write to one of them lands on
-    /// the running config at once, because the echo drops the signal
-    /// of a write that lands inside its quiet window.
+    /// hand edits remain one event stream. The rail's keys (rail-settings
+    /// spec) and the keybind gestures (keybind-clear KC6) are the
+    /// exceptions: a write to one of them lands on the running config
+    /// at once, because the echo drops the signal of a write that lands
+    /// inside its quiet window.
     pub(crate) fn write_settings(&mut self, write: &dropterm::core::settings::PlannedWrite) {
         let dir = self
             .settings_dir
@@ -21528,8 +21529,7 @@ deploy:line('deploy started')";
     /// A keybinds write from Settings reaches a tab that is already open
     /// (keybind-clear KC5, KC6): `keybind_clear` hands the fleet the
     /// written map at once, with no echo and no tick, and the running
-    /// config carries it. A pane used to keep the map it booted on, so
-    /// a cleared chord went on firing in every open tab.
+    /// config carries it. Revert's write rides the same path.
     #[gpui::test]
     fn a_keybinds_write_hands_a_standing_pane_its_map_at_once(cx: &mut gpui::TestAppContext) {
         let (shell, pane) = shell_with_a_live_pane(cx);

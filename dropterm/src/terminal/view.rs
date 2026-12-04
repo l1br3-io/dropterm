@@ -207,7 +207,8 @@ pub(crate) struct TerminalPane {
     /// conversion is the precedent), and the pane sits below the
     /// bands; zero until the first frame paints.
     viewport_origin: Arc<Mutex<gpui::Point<Pixels>>>,
-    /// The effective chords (defaults + the config overlay).
+    /// The effective chords (defaults + the config overlay), swapped in
+    /// place by [`Self::set_binds`] when the config's key map changes.
     binds: std::collections::HashMap<Chord, TermAction>,
     /// The pane's engine options, retained for the zoom pass's
     /// `set_config` (the metrics reapply *is* the zoom).
