@@ -315,14 +315,17 @@ fn strip_archive_ext(file_name: &str) -> Option<String> {
     Some(file_name[..file_name.len() - suffix.len()].to_string())
 }
 
-/// The id's one sanitization pass: anything outside the slug alphabet
-/// collapses to one `-`, edge dashes and dots trim off, and a name
+/// The id's one sanitization pass, into the runtime's own slug rule:
+/// the scan skips any dir that is not a lowercase slug (letters,
+/// digits, hyphens, [`MAX_COMMAND_NAME_LEN`] max), so an id outside
+/// that alphabet lands a plugin the runtime would never load.
+/// Anything else collapses to one `-`, the edges trim, and a name
 /// with nothing left is `plugin` — never an empty dir name.
 fn sanitize_id(raw: &str) -> String {
     let mut out = String::new();
     let mut last_was_dash = true;
-    for c in raw.chars() {
-        if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+    for c in raw.to_ascii_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' {
             out.push(c);
             last_was_dash = false;
         } else if !last_was_dash {
@@ -330,11 +333,16 @@ fn sanitize_id(raw: &str) -> String {
             last_was_dash = true;
         }
     }
-    let trimmed = out.trim_matches(['-', '.']).to_string();
-    if trimmed.is_empty() {
+    let trimmed = out.trim_matches('-').to_string();
+    let capped = trimmed[..trimmed
+        .len()
+        .min(crate::core::keybinds::MAX_COMMAND_NAME_LEN)]
+        .to_string();
+    let capped = capped.trim_end_matches('-').to_string();
+    if capped.is_empty() {
         "plugin".to_string()
     } else {
-        trimmed
+        capped
     }
 }
 
@@ -1739,11 +1747,17 @@ mod tests {
 
     #[test]
     fn ids_collapse_to_the_slug_alphabet() {
-        assert_eq!(sanitize_id("My Plugin!"), "My-Plugin");
-        assert_eq!(sanitize_id("p@1.2"), "p-1.2");
+        // The runtime's scan skips any dir that is not a lowercase
+        // slug (letters, digits, hyphens, 64 max): the id an install
+        // lands must be one, or the plugin never loads.
+        assert_eq!(sanitize_id("My Plugin!"), "my-plugin");
+        assert_eq!(sanitize_id("p@1.2"), "p-1-2");
         assert_eq!(sanitize_id("!!"), "plugin");
         assert_eq!(sanitize_id("..hidden.."), "hidden");
-        assert_eq!(sanitize_id("already-slug_2"), "already-slug_2");
+        assert_eq!(sanitize_id("already-slug_2"), "already-slug-2");
+        let long = format!("{}{}", "a".repeat(70), "tail");
+        assert_eq!(sanitize_id(&long).len(), 64);
+        assert!(sanitize_id(&long).ends_with("aaa"));
     }
 
     #[test]
