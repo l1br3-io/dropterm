@@ -21359,11 +21359,43 @@ deploy:line('deploy started')";
         );
     }
 
-    /// The Clear button, end to end on a rendered row (keybind-clear KC3):
-    /// the press writes the one cleared entry; the echo turns the Copy row
-    /// into `None` with a Revert and no Clear while the other rows keep
-    /// theirs; and Revert's press empties the map and brings Copy's Clear
-    /// back. The rig carries no config watcher, so each echo is by hand.
+    /// What the Keybindings page shows after a repaint for two neighbouring
+    /// rows: the Copy row's Clear, its Revert, and Paste's Clear.
+    fn keybind_rows_show(settings: &mut gpui::VisualTestContext) -> (bool, bool, bool) {
+        settings.run_until_parked();
+        (
+            settings
+                .debug_bounds("settings-keybind-clear-copy")
+                .is_some(),
+            settings
+                .debug_bounds("settings-keybind-revert-copy")
+                .is_some(),
+            settings
+                .debug_bounds("settings-keybind-clear-paste")
+                .is_some(),
+        )
+    }
+
+    /// The rig's hand echo: the reload, then the notify the window
+    /// observes, then a repaint, as after the real tick. The rig carries
+    /// no config watcher.
+    fn echo_keybinds(cx: &mut gpui::VisualTestContext, shell: &Entity<Shell>, store: &ScratchDir) {
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    /// The Clear button, end to end on a rendered row (keybind-clear KC3,
+    /// KC6): the press writes the one cleared entry and lands it at once;
+    /// the Copy row loses its Clear and keeps its Revert while the other
+    /// rows keep theirs; and Revert's press empties the map and brings
+    /// Copy's Clear back. The rig carries no config watcher, so each echo
+    /// is by hand and must change nothing.
     #[gpui::test]
     fn the_clear_button_unbinds_the_row_and_leaves_its_revert(cx: &mut gpui::TestAppContext) {
         let (shell, mut settings, cx) =
@@ -21391,7 +21423,6 @@ deploy:line('deploy started')";
         );
         settings.simulate_click(clear_copy.center(), gpui::Modifiers::default());
         cx.run_until_parked();
-        settings.run_until_parked();
 
         // The file first.
         let cleared = std::collections::BTreeMap::from([(
@@ -21410,66 +21441,45 @@ deploy:line('deploy started')";
             cleared,
             "the press landed the map on the running config at once"
         );
-        // What the page shows after a repaint: the Copy row's Clear, its
-        // Revert, and Paste's Clear.
-        let shows = |settings: &mut gpui::VisualTestContext| {
-            settings.run_until_parked();
-            (
-                settings
-                    .debug_bounds("settings-keybind-clear-copy")
-                    .is_some(),
-                settings
-                    .debug_bounds("settings-keybind-revert-copy")
-                    .is_some(),
-                settings
-                    .debug_bounds("settings-keybind-clear-paste")
-                    .is_some(),
-            )
-        };
         assert_eq!(
-            shows(&mut settings),
+            keybind_rows_show(&mut settings),
             (false, true, true),
             "a cleared row has no chord to clear, its custom entry keeps the Revert, and the other rows keep their Clear"
         );
-        // The echo by hand: the rig carries no config watcher, and the
-        // window repaints on the shell's notify alone (it observes the
-        // shell), as it does after the real tick's reload.
-        let echo = |cx: &mut gpui::VisualTestContext| {
-            cx.update(|_, cx| {
-                shell.update(cx, |shell, cx| {
-                    let mut actions = Vec::new();
-                    shell.apply_config_reload(&store.0, &mut actions);
-                    cx.notify();
-                });
-            });
-            cx.run_until_parked();
-        };
-        echo(cx);
-        assert_eq!(
-            shows(&mut settings),
-            (false, true, true),
-            "the echo finds the file equal to the running config and changes nothing"
+        echo_keybinds(cx, &shell, &store);
+        assert!(
+            !cx.update(|_, cx| shell.read(cx).pending_binds),
+            "the echo stages nothing: the file already equals the running config"
         );
+        assert_eq!(
+            keybind_rows_show(&mut settings),
+            (false, true, true),
+            "the echo changes nothing the click already landed"
+        );
+
         let revert_copy = settings
             .debug_bounds("settings-keybind-revert-copy")
             .expect("the cleared row's Revert stands");
         settings.simulate_click(revert_copy.center(), gpui::Modifiers::default());
         cx.run_until_parked();
-        settings.run_until_parked();
         assert!(
             keybinds_section(&store).custom_key_binds.is_empty(),
             "the Revert's press emptied the map"
         );
         assert_eq!(
-            shows(&mut settings),
+            keybind_rows_show(&mut settings),
             (true, false, true),
             "the defaults are back and Clear with them, at once; no custom entry, no Revert"
         );
-        echo(cx);
+        echo_keybinds(cx, &shell, &store);
+        assert!(
+            !cx.update(|_, cx| shell.read(cx).pending_binds),
+            "and the echo stages nothing again"
+        );
         assert_eq!(
-            shows(&mut settings),
+            keybind_rows_show(&mut settings),
             (true, false, true),
-            "and the echo changes nothing"
+            "and changes nothing"
         );
     }
 
@@ -21619,7 +21629,8 @@ deploy:line('deploy started')";
     fn two_keybinds_writes_inside_the_echo_s_quiet_window_both_stand(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (shell, _pane) = shell_with_a_live_pane(cx);
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "keybinds-quiet-window", 1);
         let store = ScratchDir::new("keybinds-quiet-window");
         cx.update(|cx| {
             shell.update(cx, |shell, cx| {
@@ -21697,7 +21708,8 @@ deploy:line('deploy started')";
     /// hand edit.
     #[gpui::test]
     fn a_keybinds_write_keeps_a_hand_edit_its_echo_has_not_landed(cx: &mut gpui::TestAppContext) {
-        let (shell, _pane) = shell_with_a_live_pane(cx);
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "keybinds-hand-edit-kept", 1);
         let store = ScratchDir::new("keybinds-hand-edit-kept");
         cx.update(|cx| {
             shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
@@ -21775,6 +21787,76 @@ deploy:line('deploy started')";
         assert!(
             !pane_holds(&pane, &page_up, cx),
             "and lost the default the capture replaced"
+        );
+        let rebound = std::collections::BTreeMap::from([(
+            "prev_tab".to_owned(),
+            dropterm::core::keybinds::Binding {
+                modifiers: vec![dropterm::core::keybinds::ModifierName::Alt],
+                key: "P".to_owned(),
+            },
+        )]);
+        assert_eq!(
+            keybinds_section(&store).custom_key_binds,
+            rebound,
+            "the capture committed its chord to the file"
+        );
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.custom_key_binds.clone()),
+            rebound,
+            "and landed it on the running config at once"
+        );
+    }
+
+    /// The capture's conflict gate reads the file's current map (keybind-clear
+    /// KC6's rule, the gate's half): a chord a hand edit holds, whose echo
+    /// has not landed, is refused with that holder named, where a gate that
+    /// read the running config would have committed and erased the edit.
+    #[gpui::test]
+    fn the_capture_gate_reads_the_file_s_current_map(cx: &mut gpui::TestAppContext) {
+        let (shell, mut settings, _cx) =
+            search_rig(cx, dropterm::core::settings::SettingsPage::Keybindings);
+        let store = ScratchDir::new("keybind-capture-gate-reads-file");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        // A hand edit, saved and not echoed: new_tab on Alt+P.
+        let hand = std::collections::BTreeMap::from([(
+            "new_tab".to_owned(),
+            dropterm::core::keybinds::Binding {
+                modifiers: vec![dropterm::core::keybinds::ModifierName::Alt],
+                key: "P".to_owned(),
+            },
+        )]);
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::KEYBINDS_FILE),
+            &dropterm::core::config::KeybindsSection {
+                custom_key_binds: hand.clone(),
+            },
+        )
+        .expect("the hand edit lands in the store");
+        settings.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.keybind_capture_start("prev_tab".to_owned(), window, cx);
+                shell.keybind_capture_key(
+                    &gpui::Keystroke::parse("alt-p").expect("a keystroke"),
+                    window,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).settings.keybind_conflict.clone()),
+            Some(("prev_tab".to_owned(), "new_tab".to_owned())),
+            "the gate names the hand edit's holder"
+        );
+        assert_eq!(
+            keybinds_section(&store).custom_key_binds,
+            hand,
+            "and nothing writes: the hand edit stands as saved"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).settings.keybind_capture.is_some()),
+            "the capture stays armed, as on any conflict"
         );
     }
 
