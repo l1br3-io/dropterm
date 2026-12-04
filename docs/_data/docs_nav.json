@@ -42,6 +42,7 @@
       "title": "Extend it",
       "pages": [
         { "path": "plugins.md", "label": "Plugins" },
+        { "path": "plugin-gallery.md", "label": "Plugin Gallery" },
         { "path": "plugin-authoring.md", "label": "Authoring with the kit" },
         { "path": "plugin-manifest.md", "label": "The manifest" },
         { "path": "plugin-runtime.md", "label": "The runtime" },

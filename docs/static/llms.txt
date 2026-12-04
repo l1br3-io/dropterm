@@ -31,6 +31,7 @@ The site is the `docs/` directory built by Docusaurus under
 - [Known issues](https://l1br3-io.github.io/dropterm/docs/known-issues/): The rough edges, with upstream links.
 - [Memory diagnostics](https://l1br3-io.github.io/dropterm/docs/memory-diagnostics/): The always-on RAM log: where it lives, how to read the curve, and the capture ladder.
 - [Plugins](https://l1br3-io.github.io/dropterm/docs/plugins/): The plugin contract: your own Lua 5.4 scripts under `plugins/`, what a plugin can do, the trust model stated plainly, and the reference pages' one-sentence map.
+- [Plugin Gallery](https://l1br3-io.github.io/dropterm/docs/plugin-gallery/): The example plugins drawn as pictures: one figure per plugin, showing the surface it takes - the chips band, the rail, a band of your own, a filled tab, a dialog, a notification, and a style sheet.
 - [Authoring with the kit](https://l1br3-io.github.io/dropterm/docs/plugin-authoring/): Authoring with the kit: the loop from an example to the validator's green line, the offline verbs, the skill, and the chat-model prompt that carries the whole contract.
 - [The manifest](https://l1br3-io.github.io/dropterm/docs/plugin-manifest/): The manifest: every plugin.json key - commands, menu rows, settings, profiles, activation, permissions, panels - with the scan's exact log lines.
 - [The runtime](https://l1br3-io.github.io/dropterm/docs/plugin-runtime/): The runtime: the plugin's settings on ctx, the event bus, the terminal's seven events, styled answers, and the timeout and reload rules.

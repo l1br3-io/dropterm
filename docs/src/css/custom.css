@@ -247,3 +247,23 @@ html[class*="docs-doc-id-index"] .pagination-nav {
 .docs-home-group a {
   font-size: 0.9rem;
 }
+/* Plugin gallery figures: each card has two markdown images, the dark and the
+   light SVG. Docusaurus inlines small SVGs as data URIs, so the file name is
+   gone from src; the pair's SHAPE is the hook instead — the light variant is
+   always the second of two consecutive figure images (same alt prefix). */
+article img[alt^="The DropTerm window"] {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+article img[alt^="The DropTerm window"] + img[alt^="The DropTerm window"] {
+  display: none;
+}
+html[data-theme="light"] article img[alt^="The DropTerm window"]:has(+ img[alt^="The DropTerm window"]) {
+  display: none;
+}
+html[data-theme="light"] article img[alt^="The DropTerm window"] + img[alt^="The DropTerm window"] {
+  display: block;
+}
