@@ -207,7 +207,6 @@ GOLDEN_LABELS = [
     "Architecture",
     "FAQ",
     "Release notes",
-    "Research & decision log",
 ]
 
 GOLDEN_CARDS = [
