@@ -19,7 +19,9 @@ sessions, DropTerm starts in an experimental window mode: the same shortcut
 summons a normal window, without the drop-down's anchoring and always-on-top.
 On GNOME, the tarball's GNOME Shell extension (experimental)
 restores both, and slides the window in from its edge and back out.
-macOS installs from a release with the one-command installer
+macOS takes the one-command installer once a release carries the macOS
+build - Apple-Silicon only; no release carries one yet, so the path today
+is building from source
 ([README: On macOS](https://github.com/l1br3-io/dropterm#on-macos)). It follows the
 desktop's theme preference, ships twelve built-in color schemes, and honors
 the panel and dock unless told not to ([theming](theming.md)).
