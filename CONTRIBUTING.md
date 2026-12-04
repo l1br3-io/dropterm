@@ -1,6 +1,6 @@
 # Contributing to DropTerm
 
-Thanks for taking an interest. Issues and pull requests are both welcome; this file covers the bar they are held to.
+Issues and pull requests are both welcome; this file is the bar they are held to.
 
 ## Reporting a bug
 
@@ -10,27 +10,27 @@ Thanks for taking an interest. Issues and pull requests are both welcome; this f
 
 ## Scope: what we will (probably) not merge
 
-There are few hard-and-fast rules, but we typically do not merge - modeled on Zed's will-not-merge list:
+Typically not merged, modeled on Zed's will-not-merge list:
 
-- Capabilities the plugin system exists to provide. [Plugins](docs/docs/plugins.md) cover script commands, tab titles, status segments, terminal events, dialogs, and panel views - a core patch that duplicates one of those belongs on the plugin path instead. Changes to the plugin surface itself (the Lua API, the manifest schema) need a prior maintainer discussion.
+- Capabilities the plugin system exists to provide. [Plugins](docs/docs/plugins.md) cover script commands, tab titles, status segments, terminal events, dialogs, and panel views - a core patch that duplicates one of those belongs on the plugin path. Changes to the plugin surface itself (the Lua API, the manifest schema) need a prior maintainer discussion.
 - Giant refactorings.
 - Features whose complexity outweighs their benefit.
 - Self-certified runtime rows: a PR adds to [Testing](docs/docs/testing.md) any rows its change needs and leaves them unticked - the walk and the tick belong to the maintainers.
 
 ## Features: confirm before you build
 
-- New features need a maintainer-confirmed issue before the PR: open an issue describing the behavior and why, and a maintainer comment on the issue confirming DropTerm wants it is the green light to implement. A PR for an unconfirmed feature is likely to be closed without review, so get the confirmation first.
+- New features need a maintainer-confirmed issue before the PR: open an issue describing the behavior and why; a maintainer comment on the issue confirming DropTerm wants it is the green light to implement. A PR for an unconfirmed feature is likely to be closed without review.
 - One PR per confirmed issue, and the PR links it (the template's Linked-issue field).
 - Bug fixes, docs, and small enhancements go straight to PR - no confirmation needed.
-- Not sure whether it is a feature or just an idea? Open the feature-proposal template and let triage sort it out - an unconfirmed proposal costs nothing.
-- A maintainer-confirmed issue is a design DropTerm intends to accept: implementing it faithfully carries a high degree of certainty of being merged.
+- Feature or just an idea? Open the feature-proposal template and let triage sort it out; an unconfirmed proposal costs nothing.
+- A maintainer-confirmed issue is a design DropTerm intends to accept; implementing it faithfully is very likely to merge.
 
 ## Development setup
 
 The [Development](docs/docs/development.md) page is the full guide; the short version:
 
 - Rust stable via [rustup](https://rustup.rs/) and `just` itself; `just deps` checks and installs the build prerequisites through the system package manager.
-- `just dev-install` plus the `dropterm-dev` launcher gives you the dev loop with a fully isolated dev identity - config, state, and D-Bus name never touch an installed release (see [Development](docs/docs/development.md)).
+- `just dev-install` plus the `dropterm-dev` launcher: the dev loop with a fully isolated dev identity - config, state, and D-Bus name never touch an installed release (see [Development](docs/docs/development.md)).
 - `just check` is the bar: fmt-check, clippy, tests, the extension gate, and the docs link checker. It is silent on green; a failed gate prints what failed.
 - Runtime behavior is only testable on real Wayland desktops; the manual checklist in [Testing](docs/docs/testing.md) is walked by the maintainers on release trees. Unit tests cover what runs headless - write them for your change, inline in `#[cfg(test)] mod tests`.
 
@@ -45,7 +45,7 @@ The [Development](docs/docs/development.md) page is the full guide; the short ve
 
 - Opening a PR does not guarantee a merge.
 - Non-trivial changes without tests will not be merged; unit tests are inline in `#[cfg(test)] mod tests` (see Development setup above) and [Testing](docs/docs/testing.md) is the contract runtime behavior answers to.
-- Manually test your change before opening the PR: `just check` green is the floor, and for anything runtime-visible you walk the [Testing](docs/docs/testing.md) rows it touches and report the outcome in the PR - the maintainer re-walks and ticks those rows before merge. The PR template asks for the `just check` result plus one concise reproduction instruction.
+- Manually test your change before opening the PR: `just check` green is the floor; for anything runtime-visible, walk the [Testing](docs/docs/testing.md) rows it touches and report the outcome in the PR - the maintainer re-walks and ticks those rows before merge. The PR template asks for the `just check` result plus one concise reproduction instruction.
 - Performance changes carry before-and-after numbers for whatever the change moves (`just mem-churn` is the memory-churn probe); visual changes carry screenshots or video.
 - Reviews take as long as they take; pings do not raise a PR's priority.
 
