@@ -5529,11 +5529,11 @@ fn the_corpus_audit_names_its_gaps_against_warp() {
     merged.extend(tier_names(EXTENDED_TIER));
     merged.sort();
     merged.dedup();
-    // The extended tier ships duplicate top-level tables today
-    // (autojump, broot, ns — thrice — and swagger-typescript-api):
-    // 92 + 532 tables, 619 unique names. The extractor now dedupes
-    // at the source; the data collapses at the next regeneration
-    // (ask-first, the spec's own boundary) and this pin follows.
+    // 92 core + 527 extended. The extractor seats the tier by
+    // DECLARED name because several Fig spec files declare one
+    // command (`autojump` and `j`, `broot` and `br`, `ns`, `tns` and
+    // `nativescript`, `swagger-typescript-api` and `sta`), so a
+    // census by spec file overcounts what a user can type.
     assert_eq!(merged.len(), 619, "the merged corpus's unique commands");
 
     let warp = warp_corpus_names();
@@ -5707,7 +5707,7 @@ fn the_command_counter_counts_only_top_level_tables() {
     // top-level `[[commands]]` table is one command — nested
     // `[[commands.…]]` tables are a command's own shape, never
     // another command — pinned against the generated tier itself
-    // (532 commands, the corpus's own census).
+    // (527 commands, one per declared name).
     assert_eq!(count_commands(b"[[commands]]\nname = \"a\""), 1);
     assert_eq!(
         count_commands(b"# header\n[[commands]]\n[[commands.subcommands]]\n[[commands]]"),
@@ -5717,8 +5717,8 @@ fn the_command_counter_counts_only_top_level_tables() {
     assert_eq!(count_commands(b""), 0);
     assert_eq!(
         count_commands(EXTENDED_TIER.as_bytes()),
-        532,
-        "the generated extended tier carries its census'd 532 commands"
+        527,
+        "the generated extended tier carries its 527 commands, one per declared name"
     );
 }
 
