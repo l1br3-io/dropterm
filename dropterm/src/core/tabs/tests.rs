@@ -215,18 +215,6 @@ fn an_explicit_request_wins_in_default_mode_too() {
 }
 
 #[test]
-fn numbered_activation_targets_the_requested_index() {
-    assert_eq!(activate_index_target(3, 0), Some(0));
-    assert_eq!(activate_index_target(3, 2), Some(2));
-}
-
-#[test]
-fn numbered_activation_out_of_range_is_a_no_op() {
-    assert_eq!(activate_index_target(3, 3), None);
-    assert_eq!(activate_index_target(0, 0), None);
-}
-
-#[test]
 fn last_tab_activation_targets_the_final_index() {
     assert_eq!(activate_last_target(3), Some(2));
     assert_eq!(activate_last_target(1), Some(0));

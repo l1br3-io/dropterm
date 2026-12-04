@@ -119,7 +119,7 @@ Rules:
 - Editing the config file by hand while the app runs has the same effect - the file is watched, and a save reaches the open tabs within a fraction of a second. Entries with unknown ids are skipped with a warning, never fatal; an entry with an empty key clears the action.
 - The on-disk shape is documented in [configuration](configuration.md#keybindings).
 
-The numbered activation rows are one per digit, 1 through 8, with 9 as "Activate last tab"; the per-profile new-tab actions are deliberately not keybindable.
+The numbered activation rows are one per digit, 1 through 9, with 0 as "Activate last tab"; the per-profile new-tab actions are deliberately not keybindable.
 
 ## Profiles page
 

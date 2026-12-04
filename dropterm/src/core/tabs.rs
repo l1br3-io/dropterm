@@ -459,15 +459,18 @@ pub fn resolve_plain_spawn_cwd(
     }
 }
 
-/// Resolves a strict numbered activation (`Ctrl+Shift+1..8`) to the index
-/// to activate: the requested index when it exists, `None` — no-op —
-/// otherwise (cosmic-term `TabActivate0..7` semantics; out of range never
-/// wraps).
-pub fn activate_index_target(len: usize, requested: usize) -> Option<usize> {
-    (requested < len).then_some(requested)
+/// Resolves a numbered activation to the index to activate: the
+/// number is strict 1-based (`Ctrl+Shift+1..9`, the keybind seats;
+/// `select-tab N`, the remote verb), so `N` resolves to `N - 1`
+/// while it sits within `1..=len` — no wrap, no `9 = last` idiom.
+/// Anything else — zero, past the end, no tabs — is `None`, and the
+/// caller no-ops. The one 1-based→0-based conversion, at this
+/// boundary; every seat and verb rides it.
+pub fn select_tab_target(len: usize, one_based: usize) -> Option<usize> {
+    one_based.checked_sub(1).filter(|index| *index < len)
 }
 
-/// Resolves the `Ctrl+Shift+9` activation to the last tab's index
+/// Resolves the `Ctrl+Shift+0` activation to the last tab's index
 /// (cosmic-term `TabActivate8`): the final tab however many exist, `None`
 /// when there are none.
 pub fn activate_last_target(len: usize) -> Option<usize> {
@@ -485,17 +488,6 @@ pub fn remote_target_index(len: usize, one_based: Option<usize>, active: usize) 
         None => (active < len).then_some(active),
         Some(n) => n.checked_sub(1).filter(|index| *index < len),
     }
-}
-
-/// Resolves a remote `select-tab N` activation: the wire index is
-/// strict 1-based, so `N` resolves to `N - 1` while it sits within
-/// `1..=len` — no wrap, no `9 = last` idiom. Anything else — zero,
-/// past the end, no tabs — is `None`: the caller warns and no-ops,
-/// since the fire-and-forget CLI path cannot reply. Distinct from the
-/// 0-based keybind helper [`activate_index_target`]; the 1-based
-/// conversion happens once, here at this boundary.
-pub fn select_tab_target(len: usize, one_based: usize) -> Option<usize> {
-    one_based.checked_sub(1).filter(|index| *index < len)
 }
 
 /// Splits an explicit command line (the CLI's `--cmd`) into its

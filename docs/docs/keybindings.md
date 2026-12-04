@@ -29,8 +29,8 @@ Every app-level shortcut and its default chords, in the same groups Settings' ed
 | Previous tab | `Ctrl+PageUp` / `Ctrl+Shift+Tab` | `prev_tab` |
 | Move tab left | `Ctrl+Shift+PageUp` | `move_tab_left` |
 | Move tab right | `Ctrl+Shift+PageDown` | `move_tab_right` |
-| Activate tab 1-8 | `Ctrl+Shift+1` … `Ctrl+Shift+8` | `activate_tab_1` … `activate_tab_8` |
-| Activate last tab | `Ctrl+Shift+9` | `activate_last_tab` |
+| Activate tab 1-9 | `Ctrl+Shift+1` … `Ctrl+Shift+9` | `activate_tab_1` … `activate_tab_9` |
+| Activate last tab | `Ctrl+Shift+0` | `activate_last_tab` |
 | Zoom in | `Ctrl+=` / `Ctrl++` / `Ctrl+Shift+=` / `Ctrl+Shift++` | `zoom_in` |
 | Zoom out | `Ctrl+-` / `Ctrl+Shift+-` | `zoom_out` |
 | Zoom reset | `Ctrl+0` | `zoom_reset` |
@@ -48,7 +48,7 @@ Every app-level shortcut and its default chords, in the same groups Settings' ed
 
 Every default binds `Ctrl+Shift+<key>` on Linux (`Cmd+Shift+<key>` on macOS). The only exceptions are the three sanctioned families: the zoom cluster (`Ctrl+=`/`Ctrl++`/`Ctrl+-`/`Ctrl+0`, or `Cmd+` on macOS), tab cycling (`Ctrl+Tab`, `Ctrl+PageUp`/`Ctrl+PageDown`, or `Cmd+` on macOS), and `Shift+Insert` for primary paste. New defaults follow this standard; a bare `Ctrl+<letter>` is always the shell's byte, never the app's. `Ctrl+Space` is the shell's too - the NUL byte (readline's set-mark) - with one exception, a rule of `rich` mode and not a binding: at a live prompt `rich` mode takes plain `Ctrl+Space` to show or hide the completion list when a row has letters to add, as it takes Tab and Right when they have something to type ([the menu](autosuggestions.md#the-menu)).
 
-- The numbered activation binds are cosmic-term's exact rule: digits 1-8 activate that tab strictly, 9 always takes the last tab.
+- The numbered activation binds follow cosmic-term's strict rule, widened a digit: digits 1-9 activate that tab, and 0 always takes the last tab. On Linux, Shift+digit reports as the shifted glyph - `Ctrl+Shift+9` arrives as `Ctrl+( ` - and fires the same seat. On layouts where digits themselves sit behind Shift (AZERTY and friends), the numbered seats don't match out of the box; rebind the seat once on the Keybindings page and the captured chord works.
 - The cycling pair is browser-style: `Ctrl+Tab` / `Ctrl+Shift+Tab` walk the tab list alongside `Ctrl+PageUp`/`PageDown`.
 - `copy_primary` ships unbound: middle-click already pastes the primary selection; bindable like every other action.
 - `toggle_panel_rail` and `toggle_left_rail` ship unbound too: no chord was ruled for either; both bind the same way.

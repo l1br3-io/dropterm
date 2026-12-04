@@ -4721,7 +4721,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use dropterm::core::tabs::{
-            MoveDirection, activate_index_target, activate_last_target, cycle_next, cycle_prev,
+            MoveDirection, activate_last_target, cycle_next, cycle_prev, select_tab_target,
         };
         println!(
             "dropterm: shell verb {action:?} at +{}ms",
@@ -4763,7 +4763,7 @@ impl Shell {
             }
             crate::terminal::input::TermAction::ActivateTab(slot) => {
                 let len = self.tabs.records().len();
-                if let Some(index) = activate_index_target(len, usize::from(*slot))
+                if let Some(index) = select_tab_target(len, usize::from(*slot))
                     && let Some(tab) = self.tabs.records().get(index)
                 {
                     self.select_tab(tab.id, cx);
@@ -33762,6 +33762,49 @@ end)";
             reveal_seat(cx, &shell).as_deref(),
             Some("review"),
             "the verb reached the summon"
+        );
+    }
+
+    /// The numbered seat activates its own tab: seat 1 is the first
+    /// tab — 1-based, the registry labels' and the docs' contract —
+    /// and seat 3 the third. The dispatch once fed the 1-based slot
+    /// to the 0-based keybind helper, so every seat landed one tab
+    /// right of its own (the press the fold let through made it
+    /// visible).
+    #[gpui::test]
+    fn the_numbered_seat_activates_its_one_based_tab(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "seat-one-based", 3);
+        let mut visual = draw_float_probe(&shell, cx);
+        visual.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.shell_verb(
+                    &crate::terminal::input::TermAction::ActivateTab(1),
+                    TabId(0),
+                    window,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).tabs.active_index()),
+            0,
+            "seat 1 activates the first tab"
+        );
+        visual.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.shell_verb(
+                    &crate::terminal::input::TermAction::ActivateTab(3),
+                    TabId(0),
+                    window,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).tabs.active_index()),
+            2,
+            "seat 3 activates the third tab"
         );
     }
 

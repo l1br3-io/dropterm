@@ -50,7 +50,7 @@ pub(crate) enum TermAction {
     PrevTab,
     MoveTabLeft,
     MoveTabRight,
-    /// Activate tab N (1-based, 1..=8 — 9 is [`Self::ActivateLastTab`]).
+    /// Activate tab N (1-based, 1..=9 — 0 is [`Self::ActivateLastTab`]).
     ActivateTab(u8),
     ActivateLastTab,
     Settings,
@@ -127,7 +127,7 @@ impl TermAction {
 /// The stable string id of an action — the `custom_key_binds` key,
 /// identical to the libcosmic frontend's ids (the file-format
 /// contract one id set across frontends). The numbered seats are
-/// per-slot ids (`activate_tab_1` … `activate_tab_8`) and resolve
+/// per-slot ids (`activate_tab_1` … `activate_tab_9`) and resolve
 /// through [`activate_slot_id`]; the payload form carries no single
 /// id, so it answers `None`. A script command's id is its slug under
 /// core keybinds' `script/` namespace (owned — a command name is
@@ -224,13 +224,13 @@ pub(crate) fn action_from_id(id: &str) -> Option<TermAction> {
         "toggle_left_rail" => Some(TermAction::ToggleLeftRail),
         "command_palette" => Some(TermAction::CommandPalette),
         "quit" => Some(TermAction::Quit),
-        // The numbered seats (`activate_tab_1` … `activate_tab_8`);
-        // a seat past 8 is not this table's (9 is activate_last_tab).
+        // The numbered seats (`activate_tab_1` … `activate_tab_9`);
+        // a seat past 9 is not this table's.
         _ => {
             if let Some(slot) = id
                 .strip_prefix("activate_tab_")
                 .and_then(|slot| slot.parse::<u8>().ok())
-                .filter(|slot| (1..=8).contains(slot))
+                .filter(|slot| (1..=9).contains(slot))
             {
                 return Some(TermAction::ActivateTab(slot));
             }
@@ -313,8 +313,10 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     // (core `keybinds::BINDING_ROWS`), one chord for one verb, the
     // pane matching and the shell executing. The pair audit against
     // the pane's own fifteen above: every letter seat (t h d w r i
-    // p b o j) is fresh, the numbered seats ride Primary+Shift+1..9 where
-    // only the Primary-held 0/-/=/+ cluster lives, and the PageUp/Down
+    // p b o j) is fresh, the numbered seats ride Primary+Shift+1..9
+    // with the last-tab seat on Primary+Shift+0 — all outside the
+    // Primary-held 0/-/=/+ zoom cluster, whose Shift-held forms
+    // carry only +/=/- — and the PageUp/Down
     // seats split by modifier exactly as the reference does —
     // Primary+PageUp/Down cycles, Primary+Shift+PageUp/Down moves, the
     // bare Shift+PageUp/Down scroll staying the translation's own.
@@ -330,10 +332,10 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     map.insert(chord(cs, "tab"), TermAction::PrevTab);
     map.insert(chord(cs, "pageup"), TermAction::MoveTabLeft);
     map.insert(chord(cs, "pagedown"), TermAction::MoveTabRight);
-    for slot in 1..=8u8 {
+    for slot in 1..=9u8 {
         map.insert(chord(cs, &slot.to_string()), TermAction::ActivateTab(slot));
     }
-    map.insert(chord(cs, "9"), TermAction::ActivateLastTab);
+    map.insert(chord(cs, "0"), TermAction::ActivateLastTab);
     map.insert(chord(cs, "i"), TermAction::Settings);
     map.insert(chord(cs, "o"), TermAction::ImagesPanel);
     map.insert(chord(cs, "b"), TermAction::ToggleStatusBar);
@@ -417,8 +419,59 @@ pub(crate) fn effective_key_binds(
     binds
 }
 
+/// The digit a shifted glyph folds onto, or `None` when the key is
+/// not a digit row glyph: the Linux keystroke spells the produced
+/// character (`gpui_linux` folds the layout's keysym, so Shift+9
+/// arrives as `(`), while the seats bind the digit names — and the
+/// same spelling reaches the persisted bindings a Windows capture
+/// wrote. The fold runs at the match, the zoom cluster's
+/// multi-spelling answer expressed once instead of per chord.
+fn shifted_glyph_digit(key: &str) -> Option<u8> {
+    match key {
+        "!" => Some(1),
+        "@" => Some(2),
+        "#" => Some(3),
+        "$" => Some(4),
+        "%" => Some(5),
+        "^" => Some(6),
+        "&" => Some(7),
+        "*" => Some(8),
+        "(" => Some(9),
+        ")" => Some(0),
+        _ => None,
+    }
+}
+
+/// The digit a numbered-seat chord carries (`Ctrl+Shift+N`, `0` the
+/// last tab), or `None` for any other chord shape: the platform's
+/// primary modifier plus Shift over a digit key, nothing else held —
+/// the only shape the glyph fold serves.
+fn numbered_seat_digit(chord: &Chord) -> Option<u8> {
+    if !chord.modifiers.shift || chord.modifiers.alt {
+        return None;
+    }
+    let (primary, secondary) = if cfg!(target_os = "macos") {
+        (chord.modifiers.platform, chord.modifiers.control)
+    } else {
+        (chord.modifiers.control, chord.modifiers.platform)
+    };
+    if !primary || secondary {
+        return None;
+    }
+    chord.key.parse::<u8>().ok().filter(|digit| *digit <= 9)
+}
+
 /// Whether a keystroke matches a chord: exact on the four binding
-/// modifiers and the key name (function is not a binding modifier).
+/// modifiers and the key name (function is not a binding modifier),
+/// with one platform fold over the numbered seats. The Linux
+/// keystroke not only spells the produced glyph — it also consumes
+/// the shift bit once shift produced it (the dev trace: Ctrl+Shift+1
+/// arrives as key `!`, `shift=false`), so no modifier-set equality
+/// can ever pair the press with its Ctrl+Shift+digit chord. The fold
+/// keys the glyph back onto the seat's digit over the primary
+/// modifier, however the platform reports shift — and only there:
+/// the bare digit (Ctrl+2, the shell's byte) and the typed glyph
+/// (`!` with no modifier) never fold.
 pub(crate) fn chord_matches(chord: &Chord, keystroke: &Keystroke) -> bool {
     let m = &keystroke.modifiers;
     let state = Modifiers {
@@ -428,7 +481,17 @@ pub(crate) fn chord_matches(chord: &Chord, keystroke: &Keystroke) -> bool {
         platform: m.platform,
         function: false,
     };
-    state == chord.modifiers && keystroke.key == chord.key
+    if state == chord.modifiers && keystroke.key == chord.key {
+        return true;
+    }
+    numbered_seat_digit(chord).is_some_and(|digit| {
+        let (primary, secondary) = if cfg!(target_os = "macos") {
+            (m.platform, m.control)
+        } else {
+            (m.control, m.platform)
+        };
+        primary && !secondary && !m.alt && shifted_glyph_digit(&keystroke.key) == Some(digit)
+    })
 }
 
 /// The action a keystroke fires, if any — the entry the view's key
@@ -858,16 +921,16 @@ mod tests {
             let id = action_id(&action).expect("the payload-less verbs carry ids");
             assert_eq!(action_from_id(&id), Some(action));
         }
-        for slot in 1..=8u8 {
+        for slot in 1..=9u8 {
             assert_eq!(
                 action_from_id(&activate_slot_id(slot)),
                 Some(TermAction::ActivateTab(slot))
             );
         }
         // The payload form answers None (no single id), and the seat
-        // past 8 is not this table's — 9 is activate_last_tab.
+        // past 9 is not this table's — 0 is activate_last_tab.
         assert_eq!(action_id(&TermAction::ActivateTab(4)), None);
-        assert_eq!(action_from_id("activate_tab_9"), None);
+        assert_eq!(action_from_id("activate_tab_10"), None);
         assert_eq!(action_from_id("not_an_action"), None);
     }
 
@@ -1132,10 +1195,70 @@ mod tests {
         // clipboard pair, the primary paste, select-all,
         // clear-scrollback, the scroll-to-bottom jump, the zoom
         // cluster's six, the hide) plus the shell family's
-        // twenty-five (the six letter verbs, the cycle pair's four,
-        // the moves' two, the eight numbered seats, the last seat,
+        // twenty-six (the six letter verbs, the cycle pair's four,
+        // the moves' two, the nine numbered seats, the last seat,
         // settings, images, the band, the tab bar, the palette).
-        assert_eq!(default_key_binds().len(), 39);
+        assert_eq!(default_key_binds().len(), 40);
+    }
+
+    #[test]
+    fn shifted_digit_spellings_reach_the_numbered_seats() {
+        // The Linux spelling, trace-evidenced on the dev build: with
+        // Shift held, the digit row arrives as the produced glyph with
+        // the shift bit consumed (Ctrl+Shift+1 is `key "!"`,
+        // shift=false), while the seats bind Ctrl+Shift+digit chords.
+        // The fold serves the glyph to the seat's digit on the primary
+        // modifier, however the platform spells the shift bit — and
+        // stays off the bare digit, so Ctrl+2 without Shift remains
+        // the shell's byte and typing `!` still types.
+        for (glyph, slot) in [
+            ('!', 1),
+            ('@', 2),
+            ('#', 3),
+            ('$', 4),
+            ('%', 5),
+            ('^', 6),
+            ('&', 7),
+            ('*', 8),
+            ('(', 9),
+            (')', 0),
+        ] {
+            let expected = if slot == 0 {
+                TermAction::ActivateLastTab
+            } else {
+                TermAction::ActivateTab(slot)
+            };
+            // The trace's shape: the primary held, the shift bit
+            // cleared.
+            assert_eq!(
+                matched_action(&default_key_binds(), &key(ctrl(), &glyph.to_string(), None)),
+                Some(expected.clone()),
+                "Ctrl+Shift+{glyph} fires tab {slot}"
+            );
+            // A platform that keeps the shift bit matches too.
+            assert_eq!(
+                matched_action(
+                    &default_key_binds(),
+                    &key(primary_shift(), &glyph.to_string(), None)
+                ),
+                Some(expected),
+                "Ctrl+Shift+{glyph} (shift reported) fires tab {slot}"
+            );
+        }
+        // The bare digit stays the shell's: the fold keys on the
+        // glyph, never on the digit name itself.
+        assert_eq!(
+            matched_action(&default_key_binds(), &key(ctrl(), "2", None)),
+            None
+        );
+        // Typing the glyph without the primary modifier still types.
+        assert_eq!(
+            matched_action(
+                &default_key_binds(),
+                &key(Modifiers::default(), "!", Some("!"))
+            ),
+            None
+        );
     }
 
     #[test]

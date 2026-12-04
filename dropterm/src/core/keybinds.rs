@@ -249,8 +249,10 @@ const BINDING_ROWS: &[BindingRow] = &[
         defaults: &[(CS, "7")] },
     BindingRow { id: "activate_tab_8", label: "Activate tab 8", group: "Tabs",
         defaults: &[(CS, "8")] },
-    BindingRow { id: "activate_last_tab", label: "Activate last tab", group: "Tabs",
+    BindingRow { id: "activate_tab_9", label: "Activate tab 9", group: "Tabs",
         defaults: &[(CS, "9")] },
+    BindingRow { id: "activate_last_tab", label: "Activate last tab", group: "Tabs",
+        defaults: &[(CS, "0")] },
     // Zoom
     BindingRow { id: "zoom_in", label: "Zoom in", group: "Zoom",
         defaults: &[(CTRL, "="), (CTRL, "+"), (CS, "+"), (CS, "=")] },
@@ -847,12 +849,12 @@ mod registry_tests {
     fn every_binding_row_is_documented() {
         let docs = include_str!("../../../docs/docs/keybindings.md");
         // The numbered activation family ships one collapsed doc row
-        // (`activate_tab_1` … `activate_tab_8`), so the family's
+        // (`activate_tab_1` … `activate_tab_9`), so the family's
         // endpoints stand in for its middle ids.
         let collapsed = |id: &str| {
             id.starts_with("activate_tab_")
                 && docs.contains("`activate_tab_1`")
-                && docs.contains("`activate_tab_8`")
+                && docs.contains("`activate_tab_9`")
         };
         for row in binding_rows() {
             let id = row.id;
