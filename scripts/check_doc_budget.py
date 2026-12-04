@@ -148,8 +148,14 @@ PAGE_CLASSES = {
 # Alt-Tab absence, the tray and About card, the tab-strip scroll
 # mechanics, the single-instance design - floor at ~1,697 words with
 # every fact kept (Feature class), the same ruling pre-applied by the
-# owner at DR13. All are measured and classed, and exempt from failing
-# their bars. DR32 does not touch this set.
+# owner at DR13; howto.md's task-shaped bullets - the summon and tray
+# paths, the context menu's More folder, the Keys section's bind,
+# clear, and summon-key walks, the scripting and directory recipes -
+# floor at ~1,534 words with every fact kept (Feature class), the
+# keybind-clear chunk's "Clear one" bullet tipping the page over its
+# bar at the owner's ruling of 2026-12-05. All are measured and
+# classed, and exempt from failing their bars. DR32 does not touch
+# this set.
 OVER_BAR_ALLOWED = frozenset(
     {
         "settings.md",
@@ -158,6 +164,7 @@ OVER_BAR_ALLOWED = frozenset(
         "shell-integration.md",
         "images.md",
         "faq.md",
+        "howto.md",
     }
 )
 
