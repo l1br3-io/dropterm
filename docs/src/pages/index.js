@@ -64,37 +64,34 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* The five feature blocks (landing LD2): the spec's block
-            table, byte for byte. A div, not a section: the spec's rule
-            that every section after the hero has a heading leaves this
-            region no heading to carry, and inventing one is wording the
-            spec does not approve. */}
+        {/* The feature blocks have no section heading, so this region
+            remains a div rather than a section. */}
         <div className="feature-blocks">
           <div className="container">
             <article className="feature">
               <span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["panel-top-open"] }} />
               <h3 className="feature-title">A terminal you summon, not manage</h3>
-              <p className="feature-text">The panel anchors to a screen edge, stays out of Alt-Tab and the dock, and returns focus where it was when it hides. The session stays alive while it is hidden — only the surface goes.</p>
+              <p className="feature-text">Use your shortcut to summon the terminal, then hide it to return focus to your work. Your shell session stays alive while the terminal is hidden.</p>
             </article>
             <article className="feature">
               <span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["layers"] }} />
-              <h3 className="feature-title">Tabs, profiles, and sessions</h3>
-              <p className="feature-text">Tabs, rename, drag reorder, profiles that respawn a tab under <code>ssh web-prod</code> in place. Open tabs and their titles save across restarts; restore is automatic.</p>
+              <h3 className="feature-title">Tabs and profiles, ready when you are</h3>
+              <p className="feature-text">Organize work in tabs and launch a profile like <code>ssh web-prod</code>. With session saving on, your tabs and titles return after a restart; running processes do not.</p>
             </article>
             <article className="feature">
               <span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["activity"] }} />
               <h3 className="feature-title">The chips band</h3>
-              <p className="feature-text">A slim narrating strip: foreground process, directory with git branch, last command and its cost, scrolled-back lines, clock. Most chips copy on click.</p>
+              <p className="feature-text">See your foreground process, directory, git branch, last command and its cost, scrollback, and clock at a glance. Click most chips to copy their value.</p>
             </article>
             <article className="feature">
               <span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["sparkles"] }} />
-              <h3 className="feature-title">Rich input</h3>
-              <p className="feature-text">Opt in with <code>input_mode</code> and the tab's own history ghosts the rest of your command. Right accepts, Alt+Right takes a word, and your shell's own editing and history stay intact.</p>
+              <h3 className="feature-title">Suggestions from your history</h3>
+              <p className="feature-text">Set <code>input_mode</code> to <code>Rich</code> to see suggestions from the tab's own history. Press Right to accept a suggestion or Alt+Right to take one word; your shell's editing and history stay intact.</p>
             </article>
             <article className="feature">
               <span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["braces"] }} />
               <h3 className="feature-title">Extend it in Lua</h3>
-              <p className="feature-text">A plugin is a Lua 5.4 script in your config directory: commands for the keybindings editor, tab titles, chips, dialogs, panel views, state that survives restarts. Hot-reloaded, with the full-trust model stated plainly.</p>
+              <p className="feature-text">Write Lua 5.4 plugins for commands, tab titles, chips, dialogs, and panel views. Plugin edits reload when saved; plugins have full access to your system.</p>
             </article>
           </div>
 
@@ -112,7 +109,7 @@ export default function Landing() {
                 <div className="grid-card">
                   <span className="grid-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["monitor"] }} />
                   <h3 className="grid-title">The same key everywhere</h3>
-                  <p className="grid-text">Layer-shell on COSMIC and Wayland; a GNOME Shell extension and an X11 window mode where layer-shell is missing; source builds on macOS, a Windows port under way. Where a desktop can't do something — the slide on GNOME — DropTerm switches it off and the docs say so.</p>
+                  <p className="grid-text">Use DropTerm on Linux and macOS, with features adapted to your desktop and differences documented.</p>
                 </div>
                 <div className="grid-card">
                   <span className="grid-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["folder-cog"] }} />
@@ -127,7 +124,7 @@ export default function Landing() {
                 <div className="grid-card">
                   <span className="grid-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["plug"] }} />
                   <h3 className="grid-title">Scriptable over D-Bus</h3>
-                  <p className="grid-text">A documented V1 contract: the address, both interfaces' members, the CLI verbs' wire encoding, and the stability promise. Drive it from anything.</p>
+                  <p className="grid-text">Control DropTerm from scripts and other applications through a documented, stable D-Bus interface.</p>
                 </div>
                 <div className="grid-card">
                   <span className="grid-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS["git-branch"] }} />

@@ -374,47 +374,31 @@
 }
 .landing .docs-link:hover { color: var(--text); }
 
-/* The five feature blocks (landing LD2): icon and text side by
-   side, the icon alternating left and right on wide screens,
-   stacked in DOM order below 768 px. The icons take the text
-   colour through currentColor, so they dress in both modes. */
-.landing .feature-blocks .feature {
-  gap: var(--space-xs) var(--space-xl);
-  align-items: center;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+/* Keep the feature index aligned with the same reading order at every width. */
+.landing .feature-blocks > .container {
+  max-width: 64rem;
+  padding-bottom: var(--space-2xl);
 }
-.landing .feature-blocks .feature + .feature { margin-top: var(--space-2xl); }
-.landing .feature-blocks > .container { padding-bottom: var(--space-2xl); }
+.landing .feature-blocks .feature {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: var(--space-md) var(--space-lg);
+  align-items: start;
+  padding-block: var(--space-lg);
+}
+.landing .feature-blocks .feature:first-child { padding-top: 0; }
+.landing .feature-blocks .feature + .feature { border-top: 1px solid var(--border); }
 .landing .feature-blocks .feature-icon svg {
-  width: 44px;
-  height: 44px;
+  width: 32px;
+  height: 32px;
 }
 .landing .feature-blocks .feature-icon {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-  align-self: center;
-  justify-self: end;
   display: block;
+  color: var(--accent);
 }
-.landing .feature-blocks .feature-title { grid-column: 2; grid-row: 1; }
 .landing .feature-blocks .feature-text {
-  grid-column: 2;
-  grid-row: 2;
   font-size: .95rem;
   line-height: 1.6;
-}
-.landing .feature-blocks .feature:nth-child(even) .feature-icon {
-  grid-column: 2;
-  justify-self: start;
-}
-.landing .feature-blocks .feature:nth-child(even) .feature-title {
-  grid-column: 1;
-  text-align: right;
-}
-.landing .feature-blocks .feature:nth-child(even) .feature-text {
-  grid-column: 1;
-  text-align: right;
 }
 
 .landing .get-started {
@@ -479,20 +463,11 @@
 @media (max-width: 768px) {
   .landing .grid-cards { grid-template-columns: 1fr; }
   .landing .feature-blocks .feature {
-    gap: var(--space-xs);
-    grid-template-columns: 1fr;
+    grid-template-columns: 2rem minmax(0, 1fr);
+    gap: var(--space-xs) var(--space-md);
   }
-  .landing .feature-blocks .feature-icon,
-  .landing .feature-blocks .feature:nth-child(even) .feature-icon,
-  .landing .feature-blocks .feature-title,
-  .landing .feature-blocks .feature:nth-child(even) .feature-title,
-  .landing .feature-blocks .feature-text,
-  .landing .feature-blocks .feature:nth-child(even) .feature-text {
-    grid-column: 1;
-    grid-row: auto;
-    text-align: left;
-  }
-  .landing .feature-blocks .feature-icon { justify-self: start; }
+  .landing .feature-blocks .feature-icon { grid-row: 1 / span 2; }
+  .landing .feature-blocks .feature-text { grid-column: 2; }
   .landing .pipeline {
     flex-direction: column;
     align-items: center;
@@ -511,6 +486,8 @@
 }
 
 @media (max-width: 480px) {
+  .landing .feature-blocks .feature-icon { grid-row: auto; }
+  .landing .feature-blocks .feature-text { grid-column: 1 / -1; }
   .landing h1 {
     font-size: clamp(1.75rem, 8vw, 2.5rem);
   }

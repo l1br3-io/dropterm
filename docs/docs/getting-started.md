@@ -8,7 +8,7 @@ description: "Install DropTerm with one command, bind dropterm to a key on your 
 # Getting started
 
 DropTerm is a drop-down terminal: bind `dropterm` to a key, press it, and the
-terminal drops down from the screen's edge with your shell running behind it;
+terminal drops down from the screen's edge with your shell running;
 press the key again and it rises. Three steps: install, bind, press.
 
 ## Install
@@ -23,8 +23,8 @@ curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/inst
 ```
 
 The command resolves the latest release, verifies it against its signed
-checksums, and lays down the `usr/` tree. You can inspect it before running,
-or take a tarball and verify it by hand, on the download page. On Windows, take
+checksums, and lays down the `usr/` tree. The download page also shows how to
+inspect the script before running it or verify a tarball by hand. On Windows, take
 the installer or the zip from the
 [releases page](https://github.com/l1br3-io/dropterm/releases). If your desktop
 is GNOME, log out and back in once after installing — GNOME's Shell reads its
@@ -35,14 +35,14 @@ login offers to turn the extension on.
 
 Open DropTerm from your app library — a click with nothing running starts the
 app and drops the terminal down — or run `dropterm` from any terminal. One
-instance runs: every further launch toggles the overlay, showing or hiding it
-and then exiting. No key configured yet? A local run still opens and dismisses
+instance runs: every further launch shows or hides the overlay and then exits.
+No key configured yet? A local run still opens and dismisses
 the overlay — [Common tasks](howto.md) has the recipe.
 
 ## Bind the key
 
 COSMIC has no XDG `GlobalShortcuts` portal, so DropTerm cannot register its own
-hotkey, and the bind is yours to make. On COSMIC: Settings → Keyboard →
+hotkey. You need to set the binding. On COSMIC: Settings → Keyboard →
 Keyboard Shortcuts → Custom Shortcuts → Add shortcut, command `dropterm`, key
 `F12`. Or let DropTerm do it: open settings and, in the Keybindings tab's
 **Global** group (or answer the setup wizard's summon page), take **Configure
