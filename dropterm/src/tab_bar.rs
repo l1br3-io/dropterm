@@ -2012,7 +2012,7 @@ impl TabBarView {
                     let element =
                         Self::text_row(text, row_number, text_index, content.wrap, wrap_lines);
                     text_index += 1;
-                    element.into_any_element()
+                    element
                 }
                 RowItem::Chip(chip) => crate::band::TabChip::new(
                     row_number,
@@ -2029,40 +2029,62 @@ impl TabBarView {
     }
 
     /// A filled tab's text row, the `index`-th of the tab's text rows:
-    /// one line cut with an ellipsis, or, on a wrapping tab, the lines
-    /// the row has room for.
+    /// its spans side by side on one line, each cut with an ellipsis,
+    /// or, on a wrapping tab, each wrapped onto the lines the row has
+    /// room for. The spans are flex items: a plain `div` is
+    /// `display: block` in gpui, and block children stack, one line
+    /// per span.
     fn text_row(
         text: &RowText,
         row_number: u32,
         index: usize,
         wrap: bool,
         wrap_lines: usize,
-    ) -> gpui::Div {
+    ) -> gpui::AnyElement {
         let mut row = gpui::div()
             .flex_shrink(1.)
             .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
             .debug_selector(move || format!("tab-text-{row_number}-{index}"));
-        row = if wrap {
-            row.whitespace_normal()
-                .text_ellipsis()
-                .line_clamp(wrap_lines)
-        } else {
-            row.truncate()
-        };
         if let Some(color) = text.color {
             row = row.text_color(color);
         }
         if let Some(background) = text.background {
             row = row.bg(background);
         }
-        row.children(text.runs.iter().cloned().map(Self::run_span))
+        row.children(
+            text.runs
+                .iter()
+                .cloned()
+                .map(|run| Self::run_span(run, wrap, wrap_lines)),
+        )
+        .into_any_element()
     }
 
-    /// One styled run as the band's composer laid it, painted as a
-    /// view's row paints one.
-    fn run_span(run: crate::band::StyledRun) -> gpui::Div {
+    /// One styled run of a filled tab's text row, as the band's
+    /// composer laid it: a shrinking item that gives its room up, on
+    /// one line cut with an ellipsis or, on a wrapping tab, on the
+    /// lines the row has room for. A span wraps within its own box, so
+    /// a row of several spans wraps span by span; the pinned toolkit
+    /// has no text element that flows one wrapped text across styled
+    /// runs.
+    fn run_span(run: crate::band::StyledRun, wrap: bool, wrap_lines: usize) -> gpui::Div {
         use dropterm::core::style_engine::{FontSlant, FontWeight, TextDecoration};
-        let mut child = gpui::div().child(run.text).text_color(run.color);
+        let mut child = gpui::div()
+            .flex_shrink(1.)
+            .min_w_0()
+            .child(run.text)
+            .text_color(run.color);
+        child = if wrap {
+            child
+                .whitespace_normal()
+                .text_ellipsis()
+                .line_clamp(wrap_lines)
+        } else {
+            child.truncate()
+        };
         if let Some(background) = run.background {
             child = child.bg(background);
         }

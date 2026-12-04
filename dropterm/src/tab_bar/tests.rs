@@ -2296,20 +2296,28 @@ fn row_chip(tab: u32, fg: gpui::Hsla, id: &str, text: &str) -> crate::band::Chip
     }
 }
 
-/// A tab row's text row for the strip host: one plain run.
-fn row_text(fg: gpui::Hsla, text: &str) -> RowItem {
+/// A tab row's text row for the strip host: one plain run per span.
+fn row_spans(fg: gpui::Hsla, spans: &[&str]) -> RowItem {
     RowItem::Text(RowText {
-        runs: vec![crate::band::StyledRun {
-            text: text.to_owned(),
-            color: fg,
-            background: None,
-            weight: None,
-            slant: None,
-            decoration: None,
-        }],
+        runs: spans
+            .iter()
+            .map(|text| crate::band::StyledRun {
+                text: (*text).to_owned(),
+                color: fg,
+                background: None,
+                weight: None,
+                slant: None,
+                decoration: None,
+            })
+            .collect(),
         color: None,
         background: None,
     })
+}
+
+/// A tab row's text row for the strip host: one plain run.
+fn row_text(fg: gpui::Hsla, text: &str) -> RowItem {
+    row_spans(fg, &[text])
 }
 
 /// The filled content the strip pins lay: a chip, then a text row.
@@ -2503,5 +2511,49 @@ fn the_rename_box_takes_a_replaced_tab_and_hands_it_back(cx: &mut gpui::TestAppC
     assert!(
         paints(&mut visual, "tab-chip-1-run") && paints(&mut visual, "tab-text-1-0"),
         "and hands the row back once it closes"
+    );
+}
+
+/// A filled tab's text row of two spans lays on one line, its spans
+/// side by side (tab-rows spec, R4): as tall as a one-span row, never
+/// one line per span.
+#[gpui::test]
+fn a_text_row_of_two_spans_lays_on_one_line(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (host, mut visual, _scroll) = mount_section(cx, 2, 0, 0, Vec::new(), None);
+    let (_, fg) = strip_pair(None);
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            1,
+            RowContent {
+                class: None,
+                wrap: false,
+                items: vec![row_text(fg, "two spans")],
+            },
+        )];
+    });
+    let one = visual
+        .debug_bounds("tab-text-1-0")
+        .expect("the one-span row lays")
+        .size
+        .height;
+    reframe(&mut visual, &host, |host| {
+        host.content = vec![(
+            1,
+            RowContent {
+                class: None,
+                wrap: false,
+                items: vec![row_spans(fg, &["two ", "spans"])],
+            },
+        )];
+    });
+    let two = visual
+        .debug_bounds("tab-text-1-0")
+        .expect("the two-span row lays")
+        .size
+        .height;
+    assert_eq!(
+        two, one,
+        "a row of two spans is as tall as one span's: {two:?} against {one:?}"
     );
 }

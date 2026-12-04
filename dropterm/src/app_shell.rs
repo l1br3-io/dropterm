@@ -24671,8 +24671,9 @@ deploy:line('deploy started')";
 
     /// A tab asked to wrap lays the lines the row has room for (TR12,
     /// R12): one line in the default strip, and two once the strip is
-    /// dragged tall enough. Each height is read against a short label's
-    /// line, never a pixel count.
+    /// dragged tall enough, the app's own title and a filled tab's text
+    /// row alike. Each height is read against a short label's line,
+    /// never a pixel count.
     #[gpui::test]
     fn a_wrapped_title_lays_the_lines_the_row_has_room_for(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -24684,31 +24685,42 @@ deploy:line('deploy started')";
              d.tab_rows(function(tabs)\n\
                local out = {}\n\
                for _, tab in ipairs(tabs) do\n\
-                 if #tab.name > 24 then out[tab.id] = { wrap = true } end\n\
+                 if tab.title:match('^ssh ') then\n\
+                   out[tab.id] = { wrap = true, rows = { { text = tab.name } } }\n\
+                 elseif #tab.name > 24 then\n\
+                   out[tab.id] = { wrap = true }\n\
+                 end\n\
                end\n\
                return out\n\
              end)",
         )
         .expect("fixture script");
         let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-        let wrapping = cx.update(|cx| {
+        let [wrapping, filled] = cx.update(|cx| {
             shell.update(cx, |shell, cx| {
                 let wrapping = shell.tabs.spawn(false);
+                let filled = shell.tabs.spawn(false);
                 let _plain = shell.tabs.spawn(false);
+                let long = "a name with more than twenty-four letters in it";
+                assert!(shell.tabs.commit_rename(wrapping, long));
+                assert!(shell.tabs.commit_rename(filled, long));
                 assert!(
                     shell
                         .tabs
-                        .commit_rename(wrapping, "a name with more than twenty-four letters in it")
+                        .sync_title(filled, Some("ssh box".to_owned()), None)
                 );
                 Shell::sync_tab_titles(shell, cx);
-                wrapping
+                [wrapping, filled]
             })
         });
         settle_tab_asks(
             cx,
             &shell,
-            || tab_content(cx, &shell, wrapping).is_some(),
-            "the source's wrap choice lands",
+            || {
+                tab_content(cx, &shell, wrapping).is_some()
+                    && tab_content(cx, &shell, filled).is_some()
+            },
+            "the source's wrap choice lands on both tabs",
         );
         for (band, lines) in [(32., 1.), (60., 2.)] {
             cx.update(|cx| {
@@ -24716,19 +24728,24 @@ deploy:line('deploy started')";
             });
             let mut visual = draw_band_probe(&shell, None, cx);
             let short = visual
-                .debug_bounds("tab-label-1")
+                .debug_bounds("tab-label-2")
                 .expect("the short tab's label lays")
                 .size
                 .height;
-            let long = visual
+            let title = visual
                 .debug_bounds("tab-label-0")
                 .expect("the wrapping tab's label lays")
                 .size
                 .height;
+            let text = visual
+                .debug_bounds("tab-text-1-0")
+                .expect("the filled tab's text row lays")
+                .size
+                .height;
             assert_eq!(
-                long,
-                short * lines,
-                "a {band}px strip gives the wrapping tab {lines} line(s): {long:?} against one of {short:?}"
+                (title, text),
+                (short * lines, short * lines),
+                "a {band}px strip gives a wrapping tab {lines} line(s), its own title or its text row alike: {title:?} and {text:?} against one of {short:?}"
             );
         }
     }
