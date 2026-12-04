@@ -5,9 +5,13 @@ redirect_from:
 
 # Bell notifications
 
-A bell that rings while the terminal is hidden posts a desktop notification naming the tab's title (`printf '\a'` in a long-running build now finds you) - the one desktop-environment feature a hidden drop-down uniquely needs. On Windows the toast is posted under DropTerm's own identity, so it says DropTerm, not PowerShell.
+A bell while the terminal is hidden posts a desktop notification naming the
+tab's title (triggered by `printf '\a'`). On Windows the toast is posted
+under DropTerm's own identity, so it says DropTerm, not PowerShell.
 
-Delivery goes straight to the freedesktop notification interface over D-Bus, which cosmic-notifications serves on COSMIC; COSMIC implements no Notification portal, so no portal is involved. The rules:
+Delivery goes straight to the freedesktop notification interface over D-Bus,
+which cosmic-notifications serves on COSMIC; COSMIC implements no
+Notification portal, so no portal is involved. Rules:
 
 - Only while hidden: when the overlay is visible, the tab-bar 🔔 marker alone carries the signal.
 - One notification per tab per hide period: a bell storm (`while true; printf '\a'; done`) yields a single notification - the per-tab latch clears the next time the terminal is shown.
@@ -16,7 +20,11 @@ Delivery goes straight to the freedesktop notification interface over D-Bus, whi
 
 ## Finished-command notifications
 
-A command that finishes while the terminal is hidden posts its own desktop notification. The notification names the tab and reports the command's duration in the command chip's own `m:ss` / `h:mm:ss` shape, naming the command itself when the app sampled one while it ran ("cargo finished in 2:41"); an unsampled run falls back to "Command finished in 2:41" - the same honesty as the command chip's frozen pair. The rules:
+A command that finishes while the terminal is hidden posts its own desktop
+notification. It names the tab and reports the command's duration in the
+command chip's own `m:ss` / `h:mm:ss` shape, naming the command itself when
+the app sampled one while it ran ("cargo finished in 2:41"); an unsampled
+run falls back to "Command finished in 2:41". Rules:
 
 - Only while hidden: a visible terminal already carries the signal - the command chip's frozen pair on the active tab, the activity marker on the rest.
 - Only past the threshold: a hidden `ls` that finishes never pings. `command_finish_notification_after_secs` (default `5` seconds) sets the minimum duration; a finish exactly at the threshold counts.

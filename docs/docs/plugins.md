@@ -18,21 +18,23 @@ plugins/
     plugin.json       # the manifest - what the host advertises without running anything
 ```
 
-The setup wizard's plugins page names this folder once, as a heads-up ([settings](settings.md)).
+The setup wizard's plugins page names this folder once ([settings](settings.md)).
 
-The directory's name is the plugin's id: a lowercase slug - letters,
+The directory name is the plugin's id: a lowercase slug - letters,
 digits, hyphens, up to 64 characters. It is the persistent key
 everywhere the plugin is named: log lines, settings grouping, and the
 id a command binds under. A manifest `"name"` changes the display
 name only, never the id.
 
-The layout is the format. A loose `.lua` file dropped directly in
-`plugins/` is skipped with one log line - plugins are directories now.
-A non-slug directory (say `Uptime` or `my_plugin`) is skipped the same
-way. Deeper nesting is ignored. A directory with a script but no
-manifest still loads as scripts always did - it
-advertises nothing, and the log names the manifest it could have
-declared.
+The layout is the format:
+
+- A loose `.lua` file directly in `plugins/` is skipped with one log
+  line - plugins are directories.
+- A non-slug directory (`Uptime`, `my_plugin`) is skipped the same way.
+- Deeper nesting is ignored.
+- A directory with a script but no manifest still loads - it
+  advertises nothing, and the log names the manifest it could have
+  declared.
 
 ## What a plugin can do
 
@@ -72,53 +74,57 @@ place ([timeouts and reloads](#timeouts-and-reloads)), and none of
 this is a sandbox - [the trust model](#the-trust-model-stated-plainly)
 holds for every row.
 
-One surface is absent from the table on purpose: suggestions. The
-ghost text and the completions menu are not a plugin's to extend -
-they stay built in, and completions for your own commands go in
-`completions.toml` beside the config
+Suggestions are absent from the table on purpose: the ghost text and
+the completions menu are not a plugin's to extend - they stay built
+in. Completions for your own commands go in `completions.toml` beside
+the config
 ([the completions data file](configuration.md#the-completions-data-file)).
 
 A profile scopes the per-tab rows. Its `plugins` list names the
 plugins whose tab-facing output reaches that profile's tabs: tab titles
 and chips, terminal events, script commands, and context-menu rows
-([profiles](configuration.md#profiles)). Unset, the profile runs every
-plugin. The list is read at every dispatch, so an edit holds from the
-next one, with no respawn. Whatever the list says, the app-wide
-surfaces stay shared: panels, rail sections, bands, styles, dialogs,
-output channels, and plugin settings. The keybind editor lists every
-command; a chord bound to one the active tab's profile leaves out does
-nothing.
+([profiles](configuration.md#profiles)).
+
+- Unset, the profile runs every plugin.
+- The list is read at every dispatch: an edit holds from the next one,
+  with no respawn.
+- Whatever the list says, the app-wide surfaces stay shared: panels,
+  rail sections, bands, styles, dialogs, output channels, and plugin
+  settings.
+- The keybind editor lists every command; a chord bound to a command
+  the active tab's profile leaves out does nothing.
 
 ## Authoring a plugin with the kit
 
-Writing one from scratch - or handing the writing to an agent - starts
-at the plugin kit,
+Authoring starts at the plugin kit,
 [plugin-kit/](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/README.md)
-in the repository. Its README is the entry point and walks the loop:
-start from a whole
-[example](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
-edit the manifest against the
-[schema](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/plugin.schema.json)
-and the runtime's names against the
-[stub](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/dropterm.lua),
-and drive `dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate))
-to its bar: exit `0` with `0 warning(s)`, nothing dropped on the way.
-Installing is copying the dir into `plugins/`: that copy is the plugin's
-first execution, as you and unsandboxed, so an agent hands you the one
-command rather than running it; hot reload takes it from there. An agent
-harness can load the loop as a skill:
+in the repository - writing one from scratch, or handing the writing
+to an agent. Its README is the entry point and walks the loop:
+
+1. Start from a whole
+   [example](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md).
+2. Edit the manifest against the
+   [schema](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/plugin.schema.json)
+   and the runtime's names against the
+   [stub](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/dropterm.lua).
+3. Drive `dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate))
+   to its bar: exit `0` with `0 warning(s)`, nothing dropped on the way.
+
+Installing is copying the dir into `plugins/`: that copy is the
+plugin's first execution, as you and unsandboxed, so an agent hands
+you the one command rather than running it; hot reload takes it from
+there. An agent harness can load the loop as a skill:
 `npx skills add https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/skills/dropterm-plugin-authoring -y`,
-or copy that dir into the harness's skills dir. Both verbs the loop uses
-are offline and work headless: no display server, no running instance,
-which is where an authoring agent usually lives.
+or copy that dir into the harness's skills dir. Both verbs the loop
+uses are offline and work headless: no display server, no running
+instance.
 
 ### Authoring with a chat model
 
 The loop above assumes an agent harness - file tools, a shell, the
 validator one command away. A chat-only model (DeepSeek Chat or any
 assistant that reads what you paste and answers in text) writes the
-same two files, with you as its hands. The loop survives the move;
-only the carriage changes:
+same two files, with you as its hands:
 
 1. Paste the prompt below as your first message. It carries the whole
    contract: the two-file layout, the closed vocabularies, the
@@ -128,14 +134,12 @@ only the carriage changes:
    prompt's index names - a chat model cannot fetch it itself.
 3. The model answers with two files. Save them into one directory
    named after the plugin (a lowercase slug: `my-plugin`).
-4. Run `dropterm plugin validate <dir>` ([the CLI
-   reference](cli.md#plugin-validate)) and paste the whole output
-   back. The bar is exit `0` with `0 warning(s)`.
+4. Run `dropterm plugin validate <dir>` ([the CLI reference](cli.md#plugin-validate))
+   and paste the whole output back. The bar is exit `0` with `0 warning(s)`.
 5. Repeat. The prompt forbids the model to call the plugin done
-   before you paste a green line - the validator, not the model, is
-   the referee. If the model gropes for a name the prompt's lists do
-   not carry, run `dropterm plugin docs` and paste the vocabulary
-   reference it prints.
+   before you paste a green line. If the model gropes for a name the
+   prompt's lists do not carry, run `dropterm plugin docs` and paste
+   the vocabulary reference it prints.
 
 The model never installs anything: it hands you one copy command, and
 [the trust model](#the-trust-model-stated-plainly) applies to its
@@ -308,15 +312,15 @@ If unsure which applies, name the two closest and ask.
 ## The trust model, stated plainly
 
 A plugin is your own config executing as you, with the complete Lua
-5.4 standard library - `io`, `os`, everything. There is no sandbox and
-none is claimed: a plugin can read and write your files, spawn
-processes, and block. Treat a plugin the way you treat a shell rc
-file. The timeout machinery below is an escape hatch for runaway
-scripts, not a security boundary.
+5.4 standard library - `io`, `os`, everything. No sandbox, none
+claimed: a plugin can read and write your files, spawn processes, and
+block. Treat a plugin the way you treat a shell rc file. The timeout
+machinery below is an escape hatch for runaway scripts, not a security
+boundary.
 
-The same plainness applies to manifests and dialogs: a plugin can
-advertise commands and dialogs that look exactly like DropTerm's own.
-Read what asks before you answer.
+The same applies to manifests and dialogs: a plugin can advertise
+commands and dialogs that look exactly like DropTerm's own. Read what
+asks before you answer.
 
 ## The manifest
 
@@ -341,10 +345,10 @@ running its script:
 
 Keys are kebab-case, the vocabulary closed. A key outside the
 vocabulary costs one log line and is ignored; malformed JSON skips the
-plugin with one line. Duplicate command ids or setting keys inside one
-manifest keep the first and log once; a default of the wrong type for
-its row falls to that type's builtin default (`false`, `""`, `0`, the
-first enum value, `[]`, `{}`) with one line.
+plugin with one line. Duplicate command ids or setting keys keep the
+first and log once; a default of the wrong type for its row falls to
+that type's builtin default (`false`, `""`, `0`, the first enum value,
+`[]`, `{}`) with one line.
 
 ### Commands
 
@@ -375,9 +379,9 @@ one of the plugin's own commands:
 }
 ```
 
-The rows stand above "Settings…" behind a divider of their own, are
-always enabled, and a pick runs its command as a palette pick does - a
-lazy plugin loads for it the same way. Which of them show, and in what
+The rows stand above "Settings…" behind a divider of their own, always
+enabled; a pick runs its command as a palette pick does - a lazy
+plugin loads for it the same way. Which of them show, and in what
 order, is the user's say, through `context_menu_rows` on the
 [configuration page](configuration.md#context-menu).
 
@@ -387,9 +391,9 @@ order, is the user's say, through `context_menu_rows` on the
 | `command` | yes | the `id` of a command this manifest's `commands` declares; two rows may not share one |
 | `when` | no | `selection` shows the row only with a selection, `word` only with a word under the click; absent or `null` is always |
 
-`when` is judged each time the menu opens. A menu run's handler
-receives the keys a chord run gives it and three more beside them,
-each a string or nil:
+`when` is judged each time the menu opens. A menu run's handler gets
+the keys a chord run gives it and three more beside them, each a
+string or nil:
 
 ```lua
 local dropterm = require('dropterm')
@@ -407,10 +411,9 @@ pane's working directory.
 
 **The scan checks shape.** A wrong-shaped row costs one log line and
 the row - never a sibling row, never the plugin - in the
-`dropterm: plugins:` namespace, after `<plugin-id>: `. Each of these is
-a whole `menu` array, each scanned against a manifest that declares
-the commands `upper` and `lower`, and each costs exactly the line
-beside it:
+`dropterm: plugins:` namespace, after `<plugin-id>: `. Each row below
+is a whole `menu` array, scanned against a manifest that declares the
+commands `upper` and `lower`, and costs exactly the line beside it:
 
 | A row like this | The log line says | The row |
 |---|---|---|
@@ -425,11 +428,11 @@ beside it:
 | `[{ "label": "Upper", "command": "upper", "when": 1 }]` | `menu row 'Upper' has a 'when' that is not 'selection' or 'word'; skipping the row` | is skipped |
 | `[{ "label": "Upper", "command": "upper", "icon": "x" }]` | `ignoring unknown menu-row key 'icon'` | stands |
 
-A row carrying several faults costs the first line only, in the order
-of the table. A plugin with no `menu` key is untouched: it scans as
-before, at no line. A `menu` that is not an array, or an entry that is
-not an object, fails the manifest's parse: the plugin is skipped with
-one line, as any structural fault of a key does.
+A row carrying several faults costs the first line only, in table
+order. A plugin with no `menu` key is untouched, at no line. A `menu`
+that is not an array, or an entry that is not an object, fails the
+manifest's parse: the plugin is skipped with one line, as any
+structural fault of a key does.
 
 ### Settings rows
 
@@ -446,19 +449,19 @@ field name in the store and in `ctx.settings`), `label`, `type`, and
 | `array` | `[]` | a JSON text area |
 | `object` | `{}` | a JSON text area |
 
-Rows render on Settings' Plugins page, grouped by plugin,
-with no interpreter alive. A save writes the store and pushes the
-values to the host; an invalid JSON edit or a wrong-typed value keeps
-the prior value and shows the row's inline error. An enum default
-outside its value list, or an enum row without the list, is a row
-error - logged once, the row skipped.
+Rows render on Settings' Plugins page, grouped by plugin, with no
+interpreter alive. A save writes the store and pushes the values to
+the host; an invalid JSON edit or a wrong-typed value keeps the prior
+value and shows the row's inline error. An enum default outside its
+value list, or an enum row without the list: logged once, the row
+skipped.
 
 ### Profiles
 
 `profiles[]` declares shell profiles the plugin offers - nothing more.
 The host lists each one on Settings'
-[Plugins page](settings.md#plugins-page) with the command it would run,
-and nothing runs until you add it:
+[Plugins page](settings.md#plugins-page) with the command it would
+run; nothing runs until you add it:
 
 ```json
 {
@@ -492,8 +495,8 @@ either - so an added profile follows the global pick.
 
 **The scan checks shape.** A wrong-shaped row costs one log line and
 the row - never a sibling row, never the plugin - in the
-`dropterm: plugins:` namespace, after `<plugin-id>: `. Each of these is
-a whole `profiles` array, and each costs exactly the line beside it:
+`dropterm: plugins:` namespace, after `<plugin-id>: `. Each row below
+is a whole `profiles` array, and costs exactly the line beside it:
 
 | A row like this | The log line says | The row |
 |---|---|---|
@@ -512,18 +515,18 @@ a whole `profiles` array, and each costs exactly the line beside it:
 | `[{ "id": "web-prod", "name": "a", "command": "true", "scrollback-lines": 1.5 }]` | `profile 'web-prod' has a 'scrollback-lines' that is not a whole number from 0 to 4294967295; skipping the profile` | is skipped |
 | `[{ "id": "web-prod", "name": "a", "command": "true", "shell": "zsh" }]` | `ignoring unknown profile key 'shell'` | stands |
 
-A row carrying several faults costs the first line only, in the order
-of the table. An absent key, `null`, an empty `env`, and a blank `cwd`
-all read as unset.
+A row carrying several faults costs the first line only, in table
+order. An absent key, `null`, an empty `env`, and a blank `cwd` all
+read as unset.
 
 **The page checks everything else.** Whether the name is free, whether
-the scheme is in your registry, whether the font size sits in its band,
-and whether each env key is well-formed are judged by the profile
-form's own planner when the Plugins page lists the offer - one
-rulebook, the form's. A declaration the form would reject is listed
-with the form's reason and no button. A `cwd` that is right on the
-author's machine and wrong on yours passes both checks: it is on the
-card before you add it.
+the scheme is in your registry, whether the font size sits in its
+band, and whether each env key is well-formed: judged by the profile
+form's own planner when the Plugins page lists the offer - the form's
+rulebook. A declaration the form would reject is listed with the
+form's reason and no button. A `cwd` that is right on the author's
+machine and wrong on yours passes both checks: it is on the card
+before you add it.
 
 Each offer's card stands in one of four states:
 
@@ -534,20 +537,16 @@ Each offer's card stands in one of four states:
 | a profile of that name differs from the declaration | **Update**, with the hint `replaces your '<name>'` |
 | the profile form would reject it | the form's reason, and no button |
 
-**Adding is a snapshot.** **Add to profiles** copies the declared values
-into your profiles through the same write the form's Save makes. From
-then on the profile is yours: edit it, make it the default, remove the
-plugin - it stays, and the plugin's later changes do not touch it.
-Nothing records which declaration a profile came from beyond its name,
-so a profile of that name you never added from this plugin reads as
-**Added** or **Update** just the same: the page cannot tell the
-plugin's change from your own edit to the same name. **Update**
+**Adding is a snapshot.** **Add to profiles** copies the declared
+values into your profiles through the same write the form's Save
+makes. From then on the profile is yours: edit it, make it the
+default, remove the plugin - it stays, and the plugin's later changes
+do not touch it. Nothing records which declaration a profile came from
+beyond its name, so a profile of that name you never added from this
+plugin reads as **Added** or **Update** just the same. **Update**
 replaces whatever profile carries the name, on the click only - rename
 a profile you want to keep before accepting an update over it. An
 update changes the declared fields alone.
-
-A declared profile is an offer: the host lists it and runs nothing
-until you add it; read the command - it runs as you.
 
 ### Activation
 
@@ -566,12 +565,12 @@ Unknown tokens log once and are ignored; a manifest resolving both
 tokens takes the stronger (`on_startup`). Once a lazy plugin has
 activated it stays active for the session - teardowns and reloads
 recreate the interpreter with the current active set. A directory
-without a manifest loads eagerly (the activation story predates it);
-the log nudges toward declaring one.
+without a manifest loads eagerly (the activation story predates the
+manifest); the log nudges toward declaring one.
 
 ### Permissions
 
-`permissions[]` declares what a plugin asks to be told. It is a list of
+`permissions[]` declares what a plugin asks to be told: a list of
 slugs from a closed vocabulary; today one slug stands:
 
 | Permission | What it grants |
@@ -589,9 +588,9 @@ slugs from a closed vocabulary; today one slug stands:
 A permission is a declaration the user sees, not a boundary. The
 Settings' [Plugins page](settings.md#plugins-page) shows **Can
 watch the clipboard** on the plugin's card, and a plugin that declares
-only a permission still gets a card. It gates nothing a script can do:
-the [trust model](#the-trust-model-stated-plainly) is the same with or
-without one, and only the event is delivered by it.
+only a permission still gets a card. It gates nothing a script can
+do - the [trust model](#the-trust-model-stated-plainly) is the same
+with or without one; only the event is delivered by it.
 
 **A watcher declares `on_startup`.** An event never activates a lazy
 plugin - only a command press does - so a plugin that watches the
@@ -599,8 +598,8 @@ clipboard loads at host start, or its handler is not there to hear.
 
 **The scan checks shape.** A wrong entry costs one log line and the
 entry - never the plugin - in the `dropterm: plugins:` namespace,
-after `<plugin-id>: `. Each of these is a whole `permissions` value,
-and each costs exactly the line beside it:
+after `<plugin-id>: `. Each row below is a whole `permissions` value,
+and costs exactly the line beside it:
 
 | A `permissions` like this | The log line says | The permission |
 |---|---|---|
@@ -639,13 +638,13 @@ The id space is flat and shared: two plugins that declare one id
 declare one Panel, and the lowest plugin id's title and `on_summon`
 stand, at no line. A plugin may declare a Panel under its own id; a
 view of its that names no Panel then joins that one. Declaring needs
-no interpreter, so a Panel stands from the moment its plugin is
-installed, and its palette row with it.
+no interpreter: a Panel stands from the moment its plugin is
+installed, its palette row with it.
 
 **The scan checks shape.** A wrong row costs one log line and the row
 - never the plugin - in the `dropterm: plugins:` namespace, after
-`<plugin-id>: `. Each of these is a whole `panels` value, and each
-costs exactly the line beside it:
+`<plugin-id>: `. Each row below is a whole `panels` value, and costs
+exactly the line beside it:
 
 | A `panels` like this | The log line says | The row |
 |---|---|---|
@@ -661,8 +660,8 @@ costs exactly the line beside it:
 
 An unknown key in a row is one line and ignored, so a later host may
 add a field without breaking this one. A `panels` that is not an array
-is one line - `ignoring the 'panels' key: it is not an array` - and the
-plugin's other keys stand. A manifest without the key declares no
+is one line - `ignoring the 'panels' key: it is not an array` - and
+the plugin's other keys stand. A manifest without the key declares no
 Panel, at no line.
 
 ## Settings in ctx
@@ -683,12 +682,12 @@ end)
 ```
 
 Every declared row appears, filled with the stored value or the
-row's default - never missing, an empty table for a plugin with no
-rows. The event handler's payload stays exactly the documented shape;
-the settings ride the second argument. Values persist across relaunch
-in `plugins-settings.json` under the config dir - user config the
-Plugins page writes (atomically), scripts never touch. Hand edits to
-the file load at the next launch.
+row's default - never missing; an empty table for a plugin with no
+rows. The event handler's payload keeps its documented shape; the
+settings ride the second argument. Values persist across relaunch in
+`plugins-settings.json` under the config dir - user config the
+Plugins page writes (atomically), scripts never touch. Hand edits
+load at the next launch.
 
 ## The runtime
 
@@ -706,11 +705,11 @@ dropterm.emit('my-event', {}) -- reaches every registered handler
 
 `on(event, handler)` registers; `emit(event, payload)` dispatches to
 every handler registered for that event, in registration order, script
-to script. Events nobody registered for dispatch to nobody, silently.
-A handler that raises costs one log line and never stops its siblings.
+to script. Events nobody registered for go nowhere, silently. A
+handler that raises costs one log line and never stops its siblings.
 One host event has an audience of its own: `clipboard-change` reaches
-the plugins that declare the `clipboard-watch`
-[permission](#permissions) alone.
+only the plugins that declare the `clipboard-watch`
+[permission](#permissions).
 
 Every observable step logs one line in the `dropterm: plugins:`
 namespace - the host starting, each plugin activated or skipped with
@@ -718,7 +717,7 @@ its reason, each handler raise, each forwarded `print`.
 
 ### Terminal events
 
-The terminal's own life reaches the bus. Seven event names deliver
+The terminal's own life reaches the bus: seven event names delivered
 from real sources - five from the engine's event stream, two from the
 window's focus - each with a minimal payload:
 
@@ -744,7 +743,7 @@ Every slot's answer is one plain string, and a plain string stays
 valid forever. The typed-answers contract adds one more shape: a
 styled answer - an ordered list of flat spans, no nesting - which the
 painters resolve through the style engine: each span's
-classes, id, and inline declarations compete by the CSS cascade, the
+classes, id, and inline declarations compete by the CSS cascade; the
 glyph rides as an `icon` declaration:
 
 ```lua
@@ -760,7 +759,7 @@ end)
 
 The `icon` declaration's glyph is prepended like the chips band's
 builtin sigils (`{icon} {text}` - the chips band's ⎇ ⊞ ◉ shapes, not an
-icon font); a glyph works:
+icon font):
 
 ```lua
 { text = ' 1.2 MB/s', style = { color = 'green', icon = '↓' } }
@@ -782,8 +781,8 @@ The vocabulary is closed - every key it declares:
 
 The `style` table's words resolve against the chips band's palette:
 `accent` (the scheme's BrightBlue), `attention` (the scheme's red),
-`fg` (the pane's foreground), `bg` (the worn scheme's background),
-and the ANSI words - `black`,
+`fg` (the pane's foreground), `bg` (the worn scheme's background), and
+the ANSI words - `black`,
 `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, and
 their `bright_black`, `bright_red`, `bright_green`,
 `bright_yellow`, `bright_blue`, `bright_magenta`, `bright_cyan`,
@@ -795,20 +794,21 @@ builtin looks are the host's own rules in the same layer
 `color` there replaces one by ordinary cascade.
 A plain-string answer renders exactly as it always did.
 
-The evolution rule, stated plainly: the keyset grows additive-only -
-a new key arrives as a release, an existing key never changes meaning.
-Anything outside the vocabulary costs the answer exactly one log line
-and the slot keeps its prior - never a raise into the terminal.
+The evolution rule: the keyset grows additive-only - a new key arrives
+as a release, an existing key never changes meaning. Anything outside
+the vocabulary costs the answer exactly one log line and the slot
+keeps its prior - never a raise into the terminal.
 
 Interactive slots report back over the bus under one event name,
 `slot-event`, with one payload shape - four keys, no others:
-`surface`, `slot`, `element_id`, `kind`. The dialog surface, the
-chips band's [progress chip](#progress), the panel views, and a chip
-inside a tab row ([filling a tab](bands.md#filling-a-tab-droptermtab_rows))
-produce them today. The shape is pinned by test on
-both sides. On the tab surface `slot` is a number, the tab's id; on
-every other it is a string. A dialog's answer can carry two more keys, `request_id`
-and `value`, and only when it has them - [the input and pick
+`surface`, `slot`, `element_id`, `kind`. Produced today by the dialog
+surface, the chips band's [progress chip](#progress), the panel views,
+and a chip inside a tab row
+([filling a tab](bands.md#filling-a-tab-droptermtab_rows)); the shape
+is pinned by test on both sides. On the tab surface `slot` is a
+number, the tab's id; on every other it is a string. A dialog's answer
+can carry two more keys, `request_id` and `value`, and only when it
+has them - [the input and pick
 kinds](#input-and-pick-kinds) below; a panel field's two events carry
 `value` too ([panel fields](#panel-fields)); every other event has
 exactly the four.
@@ -855,12 +855,6 @@ id>, kind = 'press' }`; Escape, the scrim's press, and a focus escape
 each emit `kind = 'dismiss'` with no element id. The dialog holds the
 keyboard while it stands - Tab cycles the buttons, Enter presses the
 focused one.
-
-The trust model, stated as plainly as the plugins page's first: a
-plugin dialog mimics app UI by design - read before binding. A
-script's dialog can look exactly like DropTerm's own prompts, so read
-what asks before you answer, the same way you read a shell rc before
-you paste into it.
 
 ### Input and pick kinds
 
@@ -941,11 +935,6 @@ too - [panel fields](#panel-fields)). One live seat stands for the new
 kinds too: a second open replaces the first - one `dropterm:` line,
 and the replaced one emits nothing.
 
-An input dialog can ask for anything, and what is typed there reaches
-the script as plain text. That is the read-before-you-answer rule
-above with more at stake: a plugin's dialog can look exactly like a
-prompt you trust, and nothing marks it as the plugin's.
-
 ## Panel views
 
 `dropterm.panel_view(view_id, config, handler)` docks a view into a
@@ -957,12 +946,11 @@ declares ([the panel containers' page](panel-containers.md) covers the
 shell side, and [bands](bands.md) the bands). The host asks every
 registered view in one batched interpreter trip: at each show of the
 drop-down, at the standing cadence while it is shown (the
-once-a-second interval, plus a script's status-refresh pull), and
+once-a-second interval, plus a script's `status-refresh` pull), and
 whenever the set of registered views changes. The answer paints
 as the view's titled section. One seat per view id: a replacement
 takes it, logged. An interpreter reload clears the seats; the rail
-keeps its last painted content across the gap (the stale-degrade
-story, now for panels).
+keeps its last painted content across the gap.
 
 ```lua
 dropterm.panel_view('tasks', {
@@ -1000,8 +988,8 @@ config key ([configuration](configuration.md#panel-rail)) lists them,
 and a view the list leaves out stays registered and is still asked -
 only not painted.
 
-The `container` word decides the rail, and the user decides whether
-that rail stands: `left_rail_enabled` stands the left rail, and
+The user decides whether a rail stands: `left_rail_enabled` stands the
+left rail, and
 `left_rail_sections` lists its sections, the right pair's rules one
 rail over ([configuration](configuration.md#the-left-rail)). One ask
 covers the views of both rails, whichever gate is on, and an output
@@ -1026,9 +1014,8 @@ end)
 A view's rows can hold text fields beside its text rows. A row table
 with a `field` key is one: it paints as a single-line input in the
 rail, in row order among the rows, and the text rows stay the buttons.
-The example is a working filter - the field first, the rows that match
-after it, and a handler that keeps each change and pulls a refresh so
-the list narrows at once:
+The example is a working filter: the field first, the rows that match
+after it, a handler that keeps each change and pulls a refresh:
 
 ```lua
 local items = { 'alpha', 'bravo', 'charlie' }
@@ -1084,9 +1071,8 @@ older changes: while one of a field's changes waits, a newer one
 replaces it, and the handler sees the newest text once. A submit is
 never held back, and always carries its own text.
 
-The host keeps what the user typed. It asks the view every second and
-each answer replaces the view's whole content, so the typed text would
-be wiped each time if the script's answer decided it. A script sets or
+The host keeps what the user typed: it asks the view every second and
+each answer replaces the view's whole content. A script sets or
 clears the text with `value` and a changed `set`: an answer repeating
 the same `set` never replaces the typed text, however its `value`
 reads, and a set never comes back as an `input:change`. A field dies
@@ -1154,15 +1140,18 @@ log:line('review opened')
 
 The view's `panel` key and the channel's `panel` option each take a
 Panel's id, a slug; a bad value costs the call one `dropterm:` line -
-the view takes no seat, the channel answers `nil`. A view or a channel
-that names no Panel joins its own plugin's Panel, titled with the
-plugin's display name: a plugin that declares nothing has one Panel all
-the same. A Panel that sections name and no manifest declares stands
-under its id as its title. Only a view in the right rail joins a Panel:
-a view seated in a band or the tab strip is no member whatever its
-`panel` key says, and the key costs one line saying so while the seat
-stands. Two plugins that name one Panel id share one Panel, one
-palette row, and one floating window.
+the view takes no seat, the channel answers `nil`.
+
+- A view or a channel that names no Panel joins its own plugin's
+  Panel, titled with the plugin's display name: a plugin that declares
+  nothing has one Panel all the same.
+- A Panel that sections name and no manifest declares stands under its
+  id as its title.
+- Only a view in the right rail joins a Panel: a view seated in a band
+  or the tab strip is no member whatever its `panel` key says, and the
+  key costs one line saying so while the seat stands.
+- Two plugins that name one Panel id share one Panel, one palette row,
+  and one floating window.
 
 A plugin that declares a Panel and has no member in it holds its row
 from the moment it is installed. Summoning it wakes the plugin if it
@@ -1206,8 +1195,8 @@ bands' arrangement ([the panel containers](panel-containers.md));
 every Panel starts docked at launch.
 
 **A plugin's own calls.** A plugin can put a Panel in front of the
-user from its own code - a finished build, a selected item, a command
-- wherever a handler runs: a command, an event, or a panel view's ask.
+user from its own code, wherever a handler runs: a command, an event,
+or a panel view's ask.
 
 ```lua
 local dropterm = require('dropterm')
@@ -1228,22 +1217,25 @@ end)
 
 Each answers `true` or `false`: `true` when a Panel of that id stands
 and the call was queued, `false` when none stands, at one `dropterm:`
-line naming the call and the id. The id is a slug, the rule every
-script id follows; an id that is not a string or not a slug costs one
-line too. A call names any standing Panel, whoever declares it: the
-Panel ids are one flat space, as the palette rows are. The row's chord
-is a toggle, docking a floating Panel back into the rail; a call named
-`open` never docks, so a handler can make it again and again. There is
-no `close` call, because closing a Panel is docking it. A declared
-Panel whose plugin is still asleep wakes on `open` and on `float`, as
-its palette row does, and shows once its sections are in.
+line naming the call and the id.
+
+- The id is a slug, the rule every script id follows; an id that is
+  not a string or not a slug costs one line too.
+- A call names any standing Panel, whoever declares it: the Panel ids
+  are one flat space, as the palette rows are.
+- The row's chord is a toggle, docking a floating Panel back into the
+  rail; a call named `open` never docks, so a handler can make it
+  again and again. There is no `close` call, because closing a Panel
+  is docking it.
+- A declared Panel whose plugin is still asleep wakes on `open` and on
+  `float`, as its palette row does, and shows once its sections are
+  in.
 
 Every call works from every handler, a `slot-event` handler and a
 panel view's included, where `send_text` has no tab to write to and
-drops. Nothing is gated and nothing is asked: the calls are the
-plugin's own, and the user's drag, resize, dock button, and palette
-row keep their say. All three end in the moves the user's own controls
-make, so the Panel lands exactly where they would put it.
+drops. Nothing is gated and nothing is asked, and the user's drag,
+resize, dock button, and palette row keep their say. All three end in
+the moves the user's own controls make.
 
 `open` and `float` take a second argument, `bounds`: a suggestion for
 where the Panel first opens, as a table of four pixel numbers - `x`,
@@ -1322,14 +1314,10 @@ script that wants a clean log calls `clear()` as it loads. Nothing
 survives a restart - a channel is a view, not storage. Removing a
 plugin's directory drops its channels.
 
-A channel shows whatever a plugin writes, under a title the plugin
-chooses. That is the full-trust model again, with nothing at stake
-beyond the rail's space.
-
 ## State
 
-`dropterm.state` is a plugin's own key-value store, kept by the host: a
-script remembers something across dispatches, across reloads, and
+`dropterm.state` is a plugin's own key-value store, kept by the host:
+a script remembers something across dispatches, across reloads, and
 across restarts without writing a file itself.
 
 ```lua
@@ -1354,7 +1342,7 @@ nothing.
 State is each plugin's own. A call inside a handler belongs to the
 plugin that registered the handler, even when another plugin's handler
 called it - the rule [output channels](#output-channels) follow. Two
-plugins may both keep `runs`, and each counts its own.
+plugins may both keep `runs`, each counting its own.
 
 A table `get` hands back is the plugin's own copy: changing it changes
 nothing in the store. Change it, then `set` it back.
@@ -1429,7 +1417,7 @@ command, before it rebuilds the interpreter after a runaway script, and
 when it shuts down, so a value survives a hot reload, a hard-cap
 teardown, and a restart.
 
-Two limits follow. A process killed mid-dispatch loses that dispatch's
+Two limits: a process killed mid-dispatch loses that dispatch's
 writes, and only those. A script blocked inside a C call never ends its
 dispatch, so its writes never land - the full-trust limit [the timeout
 section](#timeouts-and-reloads) states.
@@ -1477,9 +1465,9 @@ dropterm.on('slot-event', function(p)
 end)
 ```
 
-The example shows each call's shape in turn. A real handler opens the
-item once, advances it from each dispatch as the job moves, and
-finishes it when the job ends, on its own or because the user clicked.
+A real handler opens the item once, advances it from each dispatch as
+the job moves, and finishes it when the job ends, on its own or
+because the user clicked.
 
 `progress` has three calls, and the id addresses the item across them:
 
@@ -1504,14 +1492,18 @@ zero or fractional `total`, a `by` that is not a positive whole
 number - costs one `dropterm:` line and changes nothing; the handler
 runs on.
 
-One item is live at a time. An `open` naming the id already standing
-costs one line and changes nothing. An `open` naming another id
-replaces the standing item, at the cost of one line naming both. An
-`advance` or `finish` naming an id nothing stands for costs one line.
-Advancing an item with no total is quiet: no line, no change.
+One item is live at a time:
 
-Reaching the total does not finish the item. The chip reads `100%`
-until the script calls `finish`, because wrap-up work is still work.
+- An `open` naming the id already standing costs one line and changes
+  nothing.
+- An `open` naming another id replaces the standing item, one line
+  naming both.
+- An `advance` or `finish` naming an id nothing stands for costs one
+  line.
+- Advancing an item with no total is quiet: no line, no change.
+
+Reaching the total does not finish the item: the chip reads `100%`
+until the script calls `finish`.
 
 **The cancel is an intent.** Clicking a cancellable chip emits
 `slot-event` with `{ surface = 'band', slot = 'progress',
@@ -1520,7 +1512,7 @@ keys. The chip stays where it is: the script decides what stopping
 means, and calls `finish` once the work has stopped. A chip that is not
 cancellable copies its text on click, like every other segment.
 
-The chip never outlives its interpreter. A hot reload or a hard-cap
+The chip never outlives its interpreter: a hot reload or a hard-cap
 teardown clears it, at the cost of one `dropterm:` line naming the
 item, and the reloaded script starts with an empty seat. Each call is
 its own dispatch: the host holds the item between them, so nothing has
@@ -1532,8 +1524,7 @@ again shows whatever still stands.
 
 ## Clipboard
 
-A plugin can read the clipboard's text and put text on it: a command
-that reformats what you copied, or a selection you want to keep.
+A plugin can read the clipboard's text and put text on it.
 `dropterm.clipboard` has two plain calls, and each answers at once.
 
 ```lua
@@ -1551,9 +1542,8 @@ local selection = dropterm.clipboard.read({ primary = true })
 dropterm.clipboard.write('chosen', { primary = true })
 ```
 
-The command's handler reads the clipboard and puts its upper-cased text
-back. The last two lines run when the script loads, so in a real plugin
-they belong inside a handler.
+The last two lines run when the script loads; in a real plugin they
+belong inside a handler.
 
 `clipboard` is the table's name on the port, and it has two calls:
 
@@ -1569,8 +1559,8 @@ The options are one key:
 | `primary` | `true` or `false`; `false` when absent. `true` addresses the primary selection instead of the clipboard |
 
 Text only, as UTF-8: an image is neither read nor written. An empty
-clipboard, or one holding only an image, reads `nil` and costs no line,
-because an empty clipboard is a state, not a failure. An empty string is
+clipboard, or one holding only an image, reads `nil` and costs no line
+- an empty clipboard is a state, not a failure. An empty string is
 text - `write('')` returns `true`, and an empty offer reads back as
 `''`, where `nil` means no text was offered.
 
@@ -1616,14 +1606,13 @@ handler shares one 100 ms round trip with every other plugin's, and
 one slow round drops them all.
 
 **Where the compositor offers no data-control protocol, both calls
-answer empty**: `nil` and `false`, at one line each, and nothing else
-changes. The terminal's own paste still works there.
+answer empty**: `nil` and `false`, at one line each. Nothing else
+changes, and the terminal's own paste still works there.
 
 ## Clipboard change
 
-A plugin can ask to be told each time the clipboard's text changes - a
-history, a reformatter that reacts to every copy, a note of what you
-copied. It declares the `clipboard-watch` [permission](#permissions)
+A plugin can be told each time the clipboard's text changes: it
+declares the `clipboard-watch` [permission](#permissions)
 and registers for the event:
 
 ```lua
@@ -1652,8 +1641,8 @@ change is its own dispatch, in order.
 
 **Only a plugin that declares the permission hears it.** A plugin
 without `clipboard-watch` gets no event and no line. A lazy plugin
-that declares it hears nothing until its script has loaded, which is
-why a watcher declares `on_startup`. The text that stood before the
+that declares it hears nothing until its script has loaded - why a
+watcher declares `on_startup`. The text that stood before the
 watch began is never an event: a plugin that wants it calls
 `clipboard.read()`.
 
@@ -1689,7 +1678,6 @@ Three cautions:
   fires the event again.
 - **A plugin with the permission hears every text copy made in any
   application** while it stands, a password manager's copy included.
-  That is what the permission declares and what the card says.
 - **A clipboard manager that takes ownership of each copy can make two
   events of one copy.** An applet that cares compares the text.
 

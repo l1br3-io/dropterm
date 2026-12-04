@@ -5,11 +5,14 @@ redirect_from:
 
 # Command palette
 
-One search box over every app verb: press `Ctrl+Shift+P`, type a fragment, press Enter. The palette opens over the live terminal as an in-window panel - the terminal stays visible beneath the dim scrim, and typing goes to the palette, never to the shell under it.
+One search box over every app verb: press `Ctrl+Shift+P`, type a fragment,
+press Enter. Opens over the live terminal as an in-window panel - the
+terminal stays visible beneath the dim scrim, and typing goes to the palette,
+never to the shell under it.
 
 ## What it lists
 
-The catalog composes fresh at every open, so it always matches the session as it stands:
+The catalog composes fresh at every open, matching the session as it stands:
 
 - **Every keybindable action** - the whole registry the [keybindings](keybindings.md) table documents, grouped under its four groups, each row showing its effective chord beside the label (your rebinds included)
 - **Close Other Tabs** and **Close Tabs to the Right** - the per-tab menu's verbs, acting on the active tab
@@ -20,11 +23,18 @@ The catalog composes fresh at every open, so it always matches the session as it
 - **<Panel title>** - one row per standing [Panel](plugins.md#panels), under **Plugin panels**: picking the row summons that Panel alone, revealing its sections in the side panel or floating them as a titled window inside the drop-down, and picking it again is the other way round; unbound until you bind `panel/<id>`
 - **Scheme: <name>** - every scheme in the merged registry (the built-ins plus your own [theme files](theming.md#user-defined-scheme-files)), applied live
 
-With an empty query the rows show under their section headers in registry order. Typing replaces the sections with one flat list of the matches, best first.
+With an empty query the rows show under their section headers in registry
+order. Typing replaces the sections with one flat list of the matches, best
+first.
 
 ## Searching
 
-The match is fuzzy, multi-word, and case-insensitive - the same matcher WezTerm, Zed, and Helix converged on: `scroll clear` finds Clear scrollback, `drac` finds Dracula, and a dropped letter (`scrllback`) still finds its row. Every keystroke re-scores the whole catalog: the top match is selected, Down/Up move, Enter or a click runs the selected row. Clearing the query returns the sectioned catalog with nothing selected, as it opened.
+Fuzzy, multi-word, case-insensitive - the same matcher WezTerm, Zed, and
+Helix converged on: `scroll clear` finds Clear scrollback, `drac` finds
+Dracula, a dropped letter (`scrllback`) still finds its row. Every keystroke
+re-scores the whole catalog: the top match is selected, Down/Up move, Enter
+or a click runs the selected row. Clearing the query returns the sectioned
+catalog with nothing selected, as it opened.
 
 ## Dismissal and the chord
 
