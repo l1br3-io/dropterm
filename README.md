@@ -1,10 +1,10 @@
 # DropTerm
 
-A native, Yakuake/Guake-style cross-platform drop-down terminal, written in Rust on [GPUI](https://github.com/zed-industries/gpui).
+The Yakuake/Guake drop-down you know, rebuilt to work everywhere: a true layer-shell overlay on Wayland, a real summonable window on macOS and Windows. Written in Rust on [GPUI](https://github.com/zed-industries/gpui).
 
-The terminal slides down from the top (or bottom) edge of the screen and is toggled with a global keyboard shortcut. It is a true layer-shell overlay - not a minimize/restore window trick - so it stays above other windows, is hidden from Alt-Tab and the dock, and keeps your shell session alive while hidden.
+A global key summons the terminal from the top (or bottom) edge of the screen, and it hides again when you're done - your shell session stays alive while hidden. Where layer-shell doesn't exist - on GNOME and other X11 sessions - DropTerm runs in an experimental window mode instead.
 
-On GNOME, which offers no layer-shell, and on X11 sessions, DropTerm runs in an experimental window mode instead: the same shortcut summons a normal terminal window. On GNOME, a GNOME Shell extension bundled with the tarball (experimental) gives that window the drop-down's shape at the top or bottom edge of the screen.
+Platform tiers: **Linux Wayland** is the per-release-tested primary; **GNOME/X11 and macOS** are milestone-tested secondaries; **Windows** builds in CI, with its own summon key registered and hardware walks still pending.
 
 - App ID: `io.github.l1br3_io.dropterm`
 - License: GPL-3.0-only (see [Credits](#credits))
@@ -55,14 +55,14 @@ The dev loop, the macOS and Windows cross-builds, and the module map live in [De
 
 ## Setting up the shortcut
 
-COSMIC has no global-hotkey portal, so the bind is yours: a COSMIC custom shortcut running `dropterm` (`F12` is a safe pick), or DropTerm's own **Configure for me** in settings. The walk, with every other desktop's recipe, is [Getting started](docs/docs/getting-started.md).
+On macOS and Windows DropTerm registers its own summon key, rebindable in the [Keybindings editor](docs/docs/keybindings.md); on Linux the bind is yours: a COSMIC custom shortcut running `dropterm` (`F12` is a safe pick), or DropTerm's own **Configure for me** in settings. The walk, with every other desktop's recipe, is [Getting started](docs/docs/getting-started.md).
 
 ## Documentation
 
 The docs live at [l1br3-io.github.io/dropterm/docs/](https://l1br3-io.github.io/dropterm/docs/); the pages a new reader wants:
 
 - [Common tasks](docs/docs/howto.md) - the recipe index
-- [Configuration](docs/docs/configuration.md) - all 57 config keys, profiles, direct editing
+- [Configuration](docs/docs/configuration.md) - all 60 config keys, profiles, direct editing
 - [Keybindings](docs/docs/keybindings.md) - every chord, and rebinding
 - [CLI reference](docs/docs/cli.md) - script the running instance
 - [Plugins](docs/docs/plugins.md) - Lua scripting, hot reload, the trust model
@@ -81,18 +81,18 @@ The docs live at [l1br3-io.github.io/dropterm/docs/](https://l1br3-io.github.io/
 
 ## Known risks
 
-A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (the toggle must be a COSMIC custom shortcut), no main-app Flatpak, and window mode on GNOME and X11 with its GNOME Shell extension, which is experimental and not yet fully walked by hand, and whose slide is not supported on GNOME (the settings pinned: slide animation off, respect panel on) — each detailed in [Known issues](docs/docs/known-issues.md).
+A few known rough edges — the surface recreate-on-hide workaround, Shift-modified custom shortcuts failing to fire, no GlobalShortcuts portal (on COSMIC the toggle must be a custom shortcut), no main-app Flatpak, and window mode on GNOME and X11 with its GNOME Shell extension, which is experimental and not yet fully walked by hand, and whose slide is not supported on GNOME (the settings pinned: slide animation off, respect panel on) — each detailed in [Known issues](docs/docs/known-issues.md).
 
 ## Non-goals
 
 - Flatpak packaging (COSMIC does not expose layer-shell/toplevel protocols to sandboxed clients)
-- Built-in global hotkey registration on Linux (no GlobalShortcuts portal on COSMIC yet; on Windows DropTerm registers its own hotkey - `` Ctrl+` `` by default)
+- Built-in global hotkey registration on Linux (no GlobalShortcuts portal on COSMIC yet; macOS and Windows register their own - `Alt+Space` and `` Ctrl+` `` by default)
 - Wrapping an external terminal emulator (may be reconsidered later; see the ROADMAP)
 
 ## Contributing
 
-Start from [CONTRIBUTING.md](CONTRIBUTING.md); the dev loop, the verification bar, and the module map: [Development](docs/docs/development.md), [Testing](docs/docs/testing.md), [Architecture](docs/docs/architecture.md). Runtime behavior is only testable on real COSMIC hardware, so the manual checklist is the contract every change answers to.
+Start from [CONTRIBUTING.md](CONTRIBUTING.md); the dev loop, the verification bar, and the module map: [Development](docs/docs/development.md), [Testing](docs/docs/testing.md), [Architecture](docs/docs/architecture.md). Runtime behavior is only testable on real desktop hardware - the Linux sessions and the Mac - so the manual checklist is the contract every change answers to.
 
 ## Credits
 
-DropTerm's terminal engine is adapted from [cosmic-term](https://github.com/pop-os/cosmic-term) (Copyright System76, GPL-3.0-only), reused under the same license per the file-level attributions in `dropterm/src/core/terminal/`. The single-instance/toggle pattern was cross-checked against [cosmic-ext-quake-terminal](https://github.com/M0Rf30/cosmic-ext-quake-terminal).
+DropTerm's terminal engine originated from [cosmic-term](https://github.com/pop-os/cosmic-term) (Copyright System76, GPL-3.0-only) and has since diverged substantially; the origin is acknowledged per the file-level attributions in `dropterm/src/core/terminal/` and `dropterm/src/core/theme_source.rs`. The single-instance/toggle pattern was cross-checked against [cosmic-ext-quake-terminal](https://github.com/M0Rf30/cosmic-ext-quake-terminal).

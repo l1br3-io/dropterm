@@ -21,7 +21,7 @@ gives every tab its shell's own OSC title, the way the old `Shell` title mode di
 
 ## The provider contract
 
-`dropterm.tab_title(handler)` registers the one provider. One provider globally, not one per tab: the handler derives every tab's title from the ctx it receives, and a later registration replaces an earlier one - one `dropterm:` log line each time, the replacement named as such (titles are stable, keybind-independent identity; a silent swap would read as breakage).
+`dropterm.tab_title(handler)` registers the one provider - globally, not one per tab: the handler derives every tab's title from the ctx it receives, and a later registration replaces an earlier one - one `dropterm:` log line each time, the replacement named as such (titles are stable, keybind-independent identity; a silent swap would read as breakage).
 
 The handler receives `{ tab, title }`, and two more keys when the tab has them:
 
@@ -34,7 +34,7 @@ It returns a string - the tab's new title, the empty string honored verbatim - o
 
 ## When tabs are re-asked
 
-Asks are change-gated, never per-tick. With no provider registered, nobody is asked at all, and every tab shows its default. A tab is asked when its row differs from the one its last ask sent: its title report moves (a shell setting or clearing its title), its directory or profile changes, or it spawns. A provider's arrival asks every tab once, in one batched dispatch - not one trip per tab - and a provider arrives when a load or a reload first names one: at launch, when the `plugins/` dir stood before the app started (the boot that wakes the host - the load's sync report is what names the provider).
+Asks are change-gated, never per-tick. With no provider registered, nobody is asked, and every tab shows its default. A tab is asked when its row differs from the one its last ask sent: its title report moves (a shell setting or clearing its title), its directory or profile changes, or it spawns. A provider's arrival asks every tab once, in one batched dispatch - not one trip per tab - and a provider arrives when a load or a reload first names one: at launch, when the `plugins/` dir stood before the app started (the boot that wakes the host - the load's sync report is what names the provider).
 
 Background tabs are asked on their own changes, never on the active tab's - the strip renders all tabs, so all titles must resolve, but each on its own material.
 

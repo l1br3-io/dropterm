@@ -843,11 +843,14 @@ pub struct PanelChip {
 }
 
 /// What a chip's click does in the shell (panel-bands spec): a
-/// closed set, one word today.
+/// closed set, two words today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChipAction {
     ScrollToBottom,
+    /// The pasted-images panel's door (py-6 revival): the panel
+    /// opens over the active tab, wherever the chip sits.
+    OpenImagesPanel,
 }
 
 /// One entry of a view's `rows` list: a text row (the button), a
@@ -1170,6 +1173,7 @@ fn parse_chip(
     let action = match map.get("action") {
         Some(raw) => Some(match raw.as_str().ok_or(PanelError::WrongType("action"))? {
             "scroll_to_bottom" => ChipAction::ScrollToBottom,
+            "open_images_panel" => ChipAction::OpenImagesPanel,
             word => return Err(PanelError::UnknownChipAction(word.to_owned())),
         }),
         None => None,
@@ -2811,6 +2815,40 @@ end)";
         );
     }
 
+    /// The action set's second word (py-6 revival): the pasted
+    /// chip's door, parsing to its variant.
+    #[test]
+    fn a_chip_takes_the_images_panel_action() {
+        let content = parse_panel_content(
+            &json!({
+                "rows": [{
+                    "chip": "pasted",
+                    "text": "▦ 2 images",
+                    "tip": "Pasted images in this tab. Click to open the panel",
+                    "action": "open_images_panel",
+                }],
+            }),
+            &mut Vec::new(),
+        )
+        .expect("a chip row parses");
+        let PanelContent::Rows { rows } = content else {
+            panic!("a rows table parses as Rows");
+        };
+        assert_eq!(
+            rows,
+            [PanelItem::Chip(PanelChip {
+                chip: "pasted".to_owned(),
+                text: Some("▦ 2 images".to_owned()),
+                spans: None,
+                badge: None,
+                tip: Some("Pasted images in this tab. Click to open the panel".to_owned()),
+                class: None,
+                copy: None,
+                action: Some(ChipAction::OpenImagesPanel),
+            })]
+        );
+    }
+
     /// Every bad chip shape is its typed error, and the whole answer
     /// is rejected.
     #[test]
@@ -2844,7 +2882,7 @@ end)";
             row[key] = json!(3);
             assert_eq!(error(row), PanelError::WrongType(key), "for {key}");
         }
-        // `action`: the closed set, one word today.
+        // `action`: the closed set, two words today.
         assert_eq!(
             error(json!({ "chip": "c", "text": "x", "action": 3 })),
             PanelError::WrongType("action")

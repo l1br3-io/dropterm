@@ -1355,13 +1355,19 @@ def check_no_stale_release_url(site: Site):
     sources, which the fetch script regenerates — neither is a
     DropTerm release URL written into a page. The home page's dead
     v0.5.0 links taught this check: a release URL written into a page
-    rots under it."""
+    rots under it. The research record package-manager-distribution.md
+    carries peer release URLs verbatim — alacritty's and tabby's
+    installers pinned as evidence at fetch date — and the record is
+    immutable (corrections land as new rows), so its file joins the
+    job-not-rot set; the breaker plants in howto.md, not in the exempt
+    file."""
     problems = []
     binary = {".woff2", ".woff", ".ttf", ".png", ".jpg", ".webp", ".ico", ".gz"}
     exempt = {
         "_data/release.json",
         "docs/assets/fonts/FONTS.sha256",
         "src/css/fonts/FONTS.sha256",
+        "docs/research/package-manager-distribution.md",
     }
     for path in sorted(site.source.rglob("*")):
         if not path.is_file() or path.suffix in binary:

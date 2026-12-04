@@ -127,6 +127,20 @@ pub enum ThemePreference {
     Light,
 }
 
+/// How the background image fills the pane
+/// ([`DropTermConfig::background_image`]). `Cover` — the default —
+/// scales to fill and crops the overflow at the pane's clip;
+/// `Contain` scales to fit whole and centers, the scheme background
+/// showing beside it; `Stretch` fills the pane exactly, ignoring the
+/// image's own proportions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackgroundImageMode {
+    #[default]
+    Cover,
+    Contain,
+    Stretch,
+}
+
 /// Where a plain new tab's working directory comes from (the
 /// `new_tab_cwd` Behavior dropdown): `Inherit` — the default — keeps
 /// today's exact chain (explicit `--cwd` → the active tab's cwd → the
@@ -217,6 +231,19 @@ pub struct DropTermConfig {
     pub color_scheme_light: String,
     /// Background opacity, 0-100.
     pub opacity: u8,
+    /// Path to an image painted under the terminal grid. `None` (the
+    /// default) is the flat scheme background. Resolved at boot and on
+    /// the tick — a dead or undecodable path logs one line and degrades
+    /// to the flat background, never an error surface.
+    pub background_image: Option<std::path::PathBuf>,
+    /// How the image fills the pane when one is set (see
+    /// [`BackgroundImageMode`]). Defaults to `Cover`.
+    pub background_image_mode: BackgroundImageMode,
+    /// How much of the image shows, 0-100 — the readability knob over
+    /// an image; the scheme background stays behind it. Defaults to
+    /// `100`, and clamps at use (the `opacity` rule): the store is
+    /// never rewritten to fix a value.
+    pub background_image_opacity: u8,
     /// Number of scrollback lines kept per terminal.
     pub scrollback_lines: u32,
     /// Hide the terminal when it loses keyboard focus. Defaults to
@@ -610,6 +637,9 @@ impl Default for DropTermConfig {
             color_scheme_dark: crate::core::theme_source::GITHUB_THEME_DARK.to_string(),
             color_scheme_light: crate::core::theme_source::GITHUB_THEME_LIGHT.to_string(),
             opacity: 100,
+            background_image: None,
+            background_image_mode: BackgroundImageMode::default(),
+            background_image_opacity: 100,
             scrollback_lines: 10_000,
             hide_on_focus_loss: false,
             hotkey: DEFAULT_HOTKEY.to_string(),
