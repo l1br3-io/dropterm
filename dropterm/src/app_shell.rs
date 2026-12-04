@@ -6116,6 +6116,14 @@ impl Shell {
     /// one (`write_settings`'s rule, so no test's keybinds write can
     /// touch a person's config file); the echo drives the apply.
     fn write_keybinds(&mut self, write: &dropterm::core::settings::KeybindsWrite) {
+        // The whole-map write replaces the file's one key, so a test that
+        // presses it without a scratch store would overwrite a person's
+        // `keybinds.ron`. Refused before anything is written.
+        #[cfg(test)]
+        assert!(
+            self.settings_dir.is_some(),
+            "a test's keybinds write needs a scratch store: set `settings_dir`"
+        );
         println!(
             "dropterm: keybinds write ({} custom entr{}) at +{}ms",
             write.0.len(),
@@ -21219,9 +21227,10 @@ deploy:line('deploy started')";
 
     /// The keybinds write lands where a test names its store (keybind-clear
     /// KD10): `write_keybinds` reads the `settings_dir` seam, the way
-    /// `write_settings` does, so no test's keybinds write can reach a
-    /// person's `keybinds.ron`. A source pin on purpose: the red of a
-    /// run would be that very write.
+    /// `write_settings` does, and a test build refuses a write that names
+    /// no store, so no test's keybinds write can reach a person's
+    /// `keybinds.ron`. A source pin on purpose: the red of a run would be
+    /// that very write.
     #[test]
     fn the_keybinds_write_lands_in_the_test_store() {
         let source = include_str!("app_shell.rs");
@@ -21237,6 +21246,10 @@ deploy:line('deploy started')";
         assert!(
             body.contains(".settings_dir"),
             "the keybinds write skips the test seam:\n{body}"
+        );
+        assert!(
+            body.contains("self.settings_dir.is_some()"),
+            "a test's keybinds write that names no store is not refused:\n{body}"
         );
     }
 
