@@ -172,6 +172,30 @@ class DocBudgetTests(unittest.TestCase):
             (check_doc_budget.FEATURE_BAR, False, False),
         )
 
+    def test_bands_exemption_is_a_standing_ruling(self):
+        # Owner ruling 2026-12-04 (chunk DR10): bands.md reclassed
+        # Reference, its prose floors at ~1,828 with every fact kept -
+        # exempt like settings. Over-bar and exempt passes...
+        self.assertEqual(
+            self.tree({"bands.md": " ".join(["word"] * 1828)}), []
+        )
+        # ...and removing the exemption makes it bite.
+        saved = check_doc_budget.OVER_BAR_ALLOWED
+        check_doc_budget.OVER_BAR_ALLOWED = frozenset()
+        try:
+            self.assertEqual(
+                len(self.tree({"bands.md": " ".join(["word"] * 1828)})), 1
+            )
+        finally:
+            check_doc_budget.OVER_BAR_ALLOWED = saved
+
+    def test_bands_class_entry_is_reference(self):
+        # The reclass: tables excluded from the count.
+        self.assertEqual(
+            check_doc_budget.PAGE_CLASSES["bands.md"],
+            (check_doc_budget.REFERENCE_BAR, True, False),
+        )
+
     # --- the class table is total over the on-site tree (DR-2) ---
 
     def test_unclassed_page_fails(self):
@@ -188,13 +212,13 @@ class DocBudgetTests(unittest.TestCase):
     # --- PENDING_REWRITE: the temporary exemption (DR1) ---
 
     def test_pending_rewrite_exempts_an_over_bar_page(self):
-        # bands.md is in the real pending set: over its bar and
-        # silent, until its task removes it.
-        self.assertEqual(self.tree({"bands.md": FEATURE_1501}), [])
+        # autosuggestions.md is in the real pending set: over its bar
+        # and silent, until its task removes it.
+        self.assertEqual(self.tree({"autosuggestions.md": FEATURE_1501}), [])
         saved = check_doc_budget.PENDING_REWRITE
         check_doc_budget.PENDING_REWRITE = frozenset()
         try:
-            problems = self.tree({"bands.md": FEATURE_1501})
+            problems = self.tree({"autosuggestions.md": FEATURE_1501})
             self.assertEqual(len(problems), 1)
         finally:
             check_doc_budget.PENDING_REWRITE = saved

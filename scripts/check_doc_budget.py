@@ -57,7 +57,6 @@ FEATURE_PAGES = frozenset(
         "plugins.md",
         "animation.md",
         "autosuggestions.md",
-        "bands.md",
         "bell.md",
         "command-palette.md",
         "faq.md",
@@ -80,8 +79,11 @@ FEATURE_PAGES = frozenset(
 
 # The reference class (DR-2): tables excluded from the count. The
 # seven plugin API pages register now; their files land in DR4/DR5.
+# bands.md joined by owner ruling 2026-12-04 (chunk DR10): API
+# reference whose enumerables live in tables, the plugin pages' class.
 REFERENCE_PAGES = frozenset(
     {
+        "bands.md",
         "cli.md",
         "configuration.md",
         "dbus.md",
@@ -117,7 +119,6 @@ PAGE_CLASSES = {
 # removes its page; DR32 deletes the set.
 PENDING_REWRITE = frozenset(
     {
-        "bands.md",
         "autosuggestions.md",
         "shell-integration.md",
         "images.md",
@@ -126,13 +127,16 @@ PENDING_REWRITE = frozenset(
     }
 )
 
-# The standing exemption (owner ruling 2026-12-04, chunk DR9):
-# settings.md's unique UI mechanics - the setup wizard's paths,
-# captures, and refusals, the profile form and draft rules, search,
-# the popup layering - floor at ~2,012 words with every fact kept;
-# the page is measured, classed Feature, and exempt from failing its
-# bar. DR32 does not touch this set.
-OVER_BAR_ALLOWED = frozenset({"settings.md"})
+# The standing exemptions (owner rulings 2026-12-04, chunks DR9
+# and DR10): settings.md's unique UI mechanics - the setup wizard's
+# paths, captures, and refusals, the profile form and draft rules,
+# search, the popup layering - floor at ~2,012 words with every fact
+# kept (Feature class); bands.md, reclassed Reference by ruling (its
+# enumerables live in tables, the plugin pages' class), floors at
+# ~1,828 prose words with every fact kept. Both are measured and
+# classed, and exempt from failing their bars. DR32 does not touch
+# this set.
+OVER_BAR_ALLOWED = frozenset({"settings.md", "bands.md"})
 
 
 def body_words(page_text: str) -> str:
@@ -187,7 +191,11 @@ def page_problems(page: Path, nav: dict) -> list[str]:
         return [f"{page}: on-site page with no class entry in check_doc_budget.py"]
     bar, drop_tables, blurbs = entry
     count = page_count(page.read_text(encoding="utf-8"), nav, drop_tables, blurbs)
-    if count > bar and page.name not in PENDING_REWRITE and page.name not in OVER_BAR_ALLOWED:
+    if (
+        count > bar
+        and page.name not in PENDING_REWRITE
+        and page.name not in OVER_BAR_ALLOWED
+    ):
         return [f"{page}: {count} words, over the {bar}-word bar by {count - bar}"]
     return []
 
