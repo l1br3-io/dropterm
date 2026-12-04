@@ -1291,6 +1291,18 @@ mod tests {
         ));
     }
 
+    /// A cleared action lends its chord to no surface (keybind-clear KD8):
+    /// the palette's toggle and the Settings popup's own close chord are
+    /// read off the effective map, and a cleared row is absent from it.
+    /// Each surface then closes on its Escape or its button alone.
+    #[test]
+    fn a_cleared_palette_or_settings_chord_binds_nothing() {
+        let cleared =
+            |id: &str| std::collections::BTreeMap::from([(id.to_string(), Binding::cleared())]);
+        assert_eq!(toggle_chord(&cleared("command_palette")), None);
+        assert_eq!(settings_chord_keystroke(&cleared("settings")), None);
+    }
+
     #[gpui::test]
     fn the_toggle_chord_dismisses_from_the_held_keyboard(cx: &mut gpui::TestAppContext) {
         let (mut cx, _palette, log) = mount(cx, &no_binds());

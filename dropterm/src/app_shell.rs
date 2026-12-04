@@ -6112,7 +6112,9 @@ impl Shell {
     }
 
     /// The one path every keybinds write takes: persist the whole
-    /// `custom_key_binds` map, the echo drives the apply.
+    /// `custom_key_binds` map to the store a test names, else the real
+    /// one (`write_settings`'s rule, so no test's keybinds write can
+    /// touch a person's config file); the echo drives the apply.
     fn write_keybinds(&mut self, write: &dropterm::core::settings::KeybindsWrite) {
         println!(
             "dropterm: keybinds write ({} custom entr{}) at +{}ms",
@@ -6120,7 +6122,11 @@ impl Shell {
             if write.0.len() == 1 { "y" } else { "ies" },
             self.boot.elapsed().as_millis()
         );
-        if let Err(err) = write.persist(&dropterm::core::config::store::store_dir()) {
+        let dir = self
+            .settings_dir
+            .clone()
+            .unwrap_or_else(dropterm::core::config::store::store_dir);
+        if let Err(err) = write.persist(&dir) {
             eprintln!("dropterm: failed to persist keybinds write: {err}");
         }
     }
@@ -9213,18 +9219,19 @@ impl Shell {
     /// R3, 2026-11-30): nothing while the key is off; otherwise the
     /// arrow by the terminal's edge and a tip naming the chord the
     /// keybind table holds for the hide action, the default or a
-    /// rebound one.
+    /// rebound one. A cleared `hide` names no chord: the bare label.
     fn hide_button(&self) -> Option<tab_bar::HideButton> {
         self.config
             .hide_button_enabled
             .then(|| tab_bar::HideButton {
                 icon: tab_bar::hide_button_icon(self.inputs.geometry.edge),
-                tip: format!(
-                    "Hide DropTerm ({})",
-                    dropterm::core::keybinds::effective_binding_display(
-                        "hide",
-                        &self.config.custom_key_binds,
-                    )
+                tip: dropterm::core::keybinds::effective_binding(
+                    "hide",
+                    &self.config.custom_key_binds,
+                )
+                .map_or_else(
+                    || "Hide DropTerm".to_owned(),
+                    |chord| format!("Hide DropTerm ({chord})"),
                 )
                 .into(),
             })
@@ -21193,6 +21200,31 @@ deploy:line('deploy started')";
         );
     }
 
+    // --- clearing a keybinding (keybind-clear) ---
+
+    /// The keybinds write lands where a test names its store (keybind-clear
+    /// KD10): `write_keybinds` reads the `settings_dir` seam, the way
+    /// `write_settings` does, so no test's keybinds write can reach a
+    /// person's `keybinds.ron`. A source pin on purpose: the red of a
+    /// run would be that very write.
+    #[test]
+    fn the_keybinds_write_lands_in_the_test_store() {
+        let source = include_str!("app_shell.rs");
+        let body = source
+            .split(
+                "    fn write_keybinds(&mut self, write: &dropterm::core::settings::KeybindsWrite) {",
+            )
+            .nth(1)
+            .expect("the keybinds write stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the write path's own body");
+        assert!(
+            body.contains(".settings_dir"),
+            "the keybinds write skips the test seam:\n{body}"
+        );
+    }
+
     // --- the palette's `Bands` rows and the chord (panel-bands, PB9) ---
 
     use dropterm::core::palette::{Command, Section, Verb};
@@ -21558,6 +21590,29 @@ deploy:line('deploy started')";
             shell.update(cx, |shell, _| shell.config.hide_button_enabled = false);
         });
         assert_eq!(shaped(cx), None, "the key off hands the strip nothing");
+    }
+
+    /// A cleared `hide` leaves the tip its bare label (keybind-clear KD7):
+    /// the bracket names a chord, and a cleared row has none, so the tip
+    /// reads `Hide DropTerm` where the display form would say `(None)`.
+    #[gpui::test]
+    fn the_hide_button_s_tip_drops_its_chord_when_hide_is_cleared(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "hide-button-cleared", 1);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.custom_key_binds.insert(
+                    "hide".to_owned(),
+                    dropterm::core::keybinds::Binding::cleared(),
+                );
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).hide_button())
+                .map(|hide| hide.tip),
+            Some("Hide DropTerm".into()),
+            "a cleared `hide` names no chord"
+        );
     }
 
     /// The shell passes the corner its two tips (close-button R5): in
