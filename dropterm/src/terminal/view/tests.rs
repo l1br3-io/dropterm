@@ -4305,8 +4305,8 @@ fn a_wheel_scrolls_the_scrollback_in_the_delta_direction(cx: &mut gpui::TestAppC
 /// own rules with no reboot. `prev_tab` owns `Ctrl+PageUp` by default;
 /// with the action cleared the press is any unbound chord, and its
 /// xterm sequence reaches the shell. The witness's tty goes raw with
-/// echo off once the prompt has printed, so `cat` records exactly
-/// what the pane wrote.
+/// echo off before the prompt prints, so the painted prompt proves raw
+/// mode and `cat` records exactly what the pane wrote.
 #[gpui::test]
 fn a_standing_pane_takes_the_key_map_it_is_handed(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| cx.background_executor().allow_parking());
@@ -4323,7 +4323,7 @@ fn a_standing_pane_takes_the_key_map_it_is_handed(cx: &mut gpui::TestAppContext)
         args: vec![
             "-c".to_string(),
             format!(
-                "printf 'P$ '; stty raw -echo 2>/dev/null; exec cat > '{}'",
+                "stty raw -echo 2>/dev/null; printf 'P$ '; exec cat > '{}'",
                 sink.display()
             ),
         ],
