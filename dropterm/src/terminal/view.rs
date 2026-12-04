@@ -899,6 +899,22 @@ impl TerminalPane {
         cx.notify();
     }
 
+    /// Swap the pane's effective chords (keybind-clear KC5): the shell hands
+    /// the fleet the config's new map, so a cleared, rebound, or
+    /// reverted action reaches a tab that is already open. The key
+    /// handler reads the field on each press, so nothing repaints and
+    /// no engine call is needed.
+    pub(crate) fn set_binds(&mut self, binds: std::collections::HashMap<Chord, TermAction>) {
+        self.binds = binds;
+    }
+
+    /// The pane's effective chords, for the shell's pins that prove a
+    /// standing pane is handed the config's new map.
+    #[cfg(test)]
+    pub(crate) fn binds(&self) -> &std::collections::HashMap<Chord, TermAction> {
+        &self.binds
+    }
+
     /// Swap the pane's shown backdrop (the boot and the tick's
     /// reconcile hand it in, G5): the field swap and the notify, and
     /// an early return when the pane already carries it — an idle

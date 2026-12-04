@@ -860,6 +860,11 @@ pub(crate) struct Shell {
     /// tabs already carry the value, their spawn reads the config
     /// the echo rewrote).
     pending_font_family: Option<String>,
+    /// A changed key map awaiting the tick's apply point (keybind-clear
+    /// KC5): every pane copies the effective chords at boot, so a hand
+    /// edit's echo reaches an open tab only when the fleet is handed the
+    /// new map. A Settings write hands its own map at once (KC6).
+    pending_binds: bool,
     /// The system-mode revision this shell last resolved against
     /// (theme-defaults td-2): a bump is an OS dark/light flip, and
     /// the tick's compare is what turns it into a staged re-theme.
@@ -1582,6 +1587,7 @@ impl Shell {
             pending_opacity: None,
             rendered_font_family,
             pending_font_family: None,
+            pending_binds: false,
             system_mode_revision: dropterm::core::system_mode::revision(),
             drag_walk: drag_walk.unwrap_or_default().into(),
             drag_release_at: None,
@@ -2969,9 +2975,13 @@ impl Shell {
         // gpui-tabs Task 1: the strip's placement, border, and title
         // mode read the live config at render/sync time, so the echo
         // lands the snapshot the next frame reads.
+        let binds_changed = config.custom_key_binds != self.config.custom_key_binds;
         self.config.clone_from(&config);
         self.after_config_swap();
         self.settings.config_epoch += 1;
+        // The key map is the fleet's to take on the tick (keybind-clear
+        // KC5), staged here because this reload has no context.
+        self.pending_binds |= binds_changed;
         // gpui-parity Task 1: the config echo reloads the
         // completions table on a background thread — an edited
         // `completions.toml` or the extended toggle's flip applies
@@ -3229,6 +3239,27 @@ impl Shell {
             pane.update(cx, |pane, cx| pane.set_opacity(opacity, cx));
         }
         self.rendered_opacity = global;
+    }
+
+    /// Every standing pane takes the config's effective chords (keybind-clear
+    /// KC5): a pane's map is the copy it booted with, so a cleared,
+    /// rebound, or reverted action reaches an open tab only when the
+    /// fleet is handed the new one. The map is built once.
+    fn hand_the_fleet_its_binds(&mut self, cx: &mut Context<Self>) {
+        let binds = crate::terminal::input::effective_key_binds(&self.config.custom_key_binds);
+        for pane in self.panes.values() {
+            pane.update(cx, |pane, _| pane.set_binds(binds.clone()));
+        }
+    }
+
+    /// The tick's key-map apply point: the echo stages the flag in
+    /// `apply_config_reload`, which has no context, and this pass hands
+    /// the fleet the map before the next frame. A Settings write hands
+    /// its own map at once (KC6), so its echo stages nothing.
+    fn apply_pending_binds(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pending_binds) {
+            self.hand_the_fleet_its_binds(cx);
+        }
     }
 
     /// The tick's background apply point (pane-background): every
@@ -6114,8 +6145,18 @@ impl Shell {
     /// The one path every keybinds write takes: persist the whole
     /// `custom_key_binds` map to the store a test names, else the real
     /// one (`write_settings`'s rule, so no test's keybinds write can
-    /// touch a person's config file); the echo drives the apply.
-    fn write_keybinds(&mut self, write: &dropterm::core::settings::KeybindsWrite) {
+    /// touch a person's config file). Once the file took it, the map
+    /// lands on the running config and every standing pane at once (the
+    /// rail keys' exception, keybind-clear KC6): the echo drops the
+    /// signal of a write that lands inside its quiet window, and a
+    /// write that only persisted left the running config behind the
+    /// file for the next gesture to plan from. Answers whether the file
+    /// took the write; a failed persist applies nothing.
+    fn write_keybinds(
+        &mut self,
+        write: &dropterm::core::settings::KeybindsWrite,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // The whole-map write replaces the file's one key, so a test that
         // presses it without a scratch store would overwrite a person's
         // `keybinds.ron`. Refused before anything is written.
@@ -6136,15 +6177,20 @@ impl Shell {
             .unwrap_or_else(dropterm::core::config::store::store_dir);
         if let Err(err) = write.persist(&dir) {
             eprintln!("dropterm: failed to persist keybinds write: {err}");
+            return false;
         }
+        self.config.custom_key_binds.clone_from(&write.0);
+        self.hand_the_fleet_its_binds(cx);
+        true
     }
 
     /// The Keybindings page's gestures (the libcosmic arms' rules):
     /// arm a row's capture (clearing any standing conflict), disarm,
-    /// revert a row's custom entry (its defaults come back on the
-    /// echo), clear a row's binding (the empty-key entry; no chord
+    /// revert a row's custom entry (its defaults come back at once),
+    /// clear a row's binding (the empty-key entry; no chord
     /// fires the action until the entry goes), and buffer the search
-    /// box.
+    /// box. A committed write reaches the running config and every open
+    /// tab at once (keybind-clear KC6).
     pub(crate) fn keybind_capture_start(
         &mut self,
         id: String,
@@ -6227,11 +6273,12 @@ impl Shell {
                     &id,
                     binding.clone(),
                 );
-                self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write));
-                println!(
-                    "dropterm: keybind captured for {id}: {}",
-                    dropterm::core::keybinds::binding_display(&binding)
-                );
+                if self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write), cx) {
+                    println!(
+                        "dropterm: keybind captured for {id}: {}",
+                        dropterm::core::keybinds::binding_display(&binding)
+                    );
+                }
                 self.keybind_capture_end(window, cx);
             }
             // Already the row's own: a silent disarm.
@@ -6253,8 +6300,9 @@ impl Shell {
         self.settings.keybind_conflict = None;
         let write =
             dropterm::core::keybinds::without_custom_binding(&self.config.custom_key_binds, id);
-        self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write));
-        println!("dropterm: keybind reverted for {id}");
+        if self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write), cx) {
+            println!("dropterm: keybind reverted for {id}");
+        }
         cx.notify();
     }
 
@@ -6266,8 +6314,9 @@ impl Shell {
         self.settings.keybind_conflict = None;
         let write =
             dropterm::core::keybinds::with_cleared_binding(&self.config.custom_key_binds, id);
-        self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write));
-        println!("dropterm: keybind cleared for {id}");
+        if self.write_keybinds(&dropterm::core::settings::KeybindsWrite(write), cx) {
+            println!("dropterm: keybind cleared for {id}");
+        }
         cx.notify();
     }
 
@@ -11877,6 +11926,9 @@ pub(crate) fn boot(
                 // The live-opacity fix: an opacity edit retunes every
                 // pane's skin on the same apply point.
                 shell.update(cx, Shell::apply_pending_opacity);
+                // keybind-clear KC5: a changed key map is handed to
+                // every standing pane on the same apply point.
+                shell.update(cx, Shell::apply_pending_binds);
                 // The live-font fix: a font edit retunes every pane's
                 // skin, engine, and the band's font on the same apply
                 // point.
@@ -21235,9 +21287,7 @@ deploy:line('deploy started')";
     fn the_keybinds_write_lands_in_the_test_store() {
         let source = include_str!("app_shell.rs");
         let body = source
-            .split(
-                "    fn write_keybinds(&mut self, write: &dropterm::core::settings::KeybindsWrite) {",
-            )
+            .split("    fn write_keybinds(")
             .nth(1)
             .expect("the keybinds write stands")
             .split("\n    }\n")
@@ -21394,6 +21444,193 @@ deploy:line('deploy started')";
                 .debug_bounds("settings-keybind-revert-copy")
                 .is_none(),
             "no custom entry, no Revert"
+        );
+    }
+
+    /// The signal-wire shell over a live pane under its one tab, with no
+    /// popup (keybind-clear KC5): the fleet a key-map hand reaches.
+    fn shell_with_a_live_pane(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Shell>, gpui::Entity<view::TerminalPane>) {
+        let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (tab, config, signals) = cx.update(|cx| {
+            let read = shell.read(cx);
+            (
+                read.tabs.records()[0].id,
+                read.config.clone(),
+                read.signals_tx.clone(),
+            )
+        });
+        let request = view::PaneRequest::for_command(
+            &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
+            None,
+            &config,
+            &[],
+        );
+        let (_terminal, pane) = cx
+            .update(|cx| view::boot_pane(cx, &config, request, None, tab, Some(signals)))
+            .expect("the pane boots");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.panes.insert(tab, pane.clone());
+            });
+        });
+        (shell, pane)
+    }
+
+    /// Whether the pane's effective map still fires `action`.
+    fn pane_matches(
+        pane: &gpui::Entity<view::TerminalPane>,
+        action: &crate::terminal::input::TermAction,
+        cx: &mut gpui::TestAppContext,
+    ) -> bool {
+        cx.update(|cx| pane.read(cx).binds().values().any(|bound| bound == action))
+    }
+
+    /// A keybinds write from Settings reaches a tab that is already open
+    /// (keybind-clear KC5, KC6): `keybind_clear` hands the fleet the
+    /// written map at once, with no echo and no tick, and the running
+    /// config carries it. A pane used to keep the map it booted on, so
+    /// a cleared chord went on firing in every open tab.
+    #[gpui::test]
+    fn a_keybinds_write_hands_a_standing_pane_its_map_at_once(cx: &mut gpui::TestAppContext) {
+        let (shell, pane) = shell_with_a_live_pane(cx);
+        let store = ScratchDir::new("keybind-clear-standing-pane");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
+        });
+        assert!(
+            pane_matches(&pane, &crate::terminal::input::TermAction::PrevTab, cx),
+            "the pane booted on the defaults"
+        );
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.keybind_clear("prev_tab", cx)));
+        assert!(
+            !pane_matches(&pane, &crate::terminal::input::TermAction::PrevTab, cx),
+            "the standing pane took the cleared map at once"
+        );
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.custom_key_binds.clone()),
+            std::collections::BTreeMap::from([(
+                "prev_tab".to_owned(),
+                dropterm::core::keybinds::Binding::cleared()
+            )]),
+            "the running config carries the write"
+        );
+    }
+
+    /// A hand edit's echo reaches the standing panes on the tick (keybind-clear
+    /// KC5): `apply_config_reload` has no context, so it stages the hand
+    /// and the tick's apply point gives every pane the config's map, the
+    /// opacity pass's shape. Before the tick, the pane keeps its old map.
+    #[gpui::test]
+    fn a_hand_edited_key_map_reaches_the_standing_panes_on_the_tick(cx: &mut gpui::TestAppContext) {
+        let (shell, pane) = shell_with_a_live_pane(cx);
+        let store = ScratchDir::new("keybind-clear-hand-edit");
+        let cleared = std::collections::BTreeMap::from([(
+            "prev_tab".to_owned(),
+            dropterm::core::keybinds::Binding::cleared(),
+        )]);
+        dropterm::core::config::store::save_atomic(
+            &store.0.join(dropterm::core::config::store::KEYBINDS_FILE),
+            &dropterm::core::config::KeybindsSection {
+                custom_key_binds: cleared,
+            },
+        )
+        .expect("the hand edit lands in the store");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut actions = Vec::new();
+                shell.apply_config_reload(&store.0, &mut actions);
+            });
+        });
+        assert!(
+            pane_matches(&pane, &crate::terminal::input::TermAction::PrevTab, cx),
+            "the echo stages the hand: the pane keeps its map until the tick"
+        );
+        cx.update(|cx| shell.update(cx, Shell::apply_pending_binds));
+        assert!(
+            !pane_matches(&pane, &crate::terminal::input::TermAction::PrevTab, cx),
+            "the tick's apply point hands the pane the config's map"
+        );
+    }
+
+    /// Two keybinds writes inside the echo's quiet window both stand
+    /// (keybind-clear KC6). The window drops the signal of a write that
+    /// lands inside it, so a write that only persisted left the running
+    /// config behind the file, and the next gesture planned the whole map
+    /// from it: the second Clear was lost. A Settings write lands on the
+    /// running config at once, the rail keys' rule.
+    #[gpui::test]
+    fn two_keybinds_writes_inside_the_echo_s_quiet_window_both_stand(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shell, _pane) = shell_with_a_live_pane(cx);
+        let store = ScratchDir::new("keybinds-quiet-window");
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.settings_dir = Some(store.0.clone());
+                // The echo's signal, pending inside the window: the drain
+                // returns before any reload.
+                let (config_tx, config_rx) = std::sync::mpsc::channel::<()>();
+                config_tx.send(()).expect("the signal queues");
+                shell.config_changes = config_rx;
+                shell.keybind_clear("copy", cx);
+                shell.keybind_clear("prev_tab", cx);
+                shell.config_quiet_until = Some(Instant::now() + Duration::from_hours(1));
+                let epoch = shell.settings.config_epoch;
+                shell.drain_config_changes(&mut Vec::new());
+                assert_eq!(
+                    shell.settings.config_epoch, epoch,
+                    "the quiet window returns before any reload"
+                );
+            });
+        });
+        let both = std::collections::BTreeMap::from([
+            (
+                "copy".to_owned(),
+                dropterm::core::keybinds::Binding::cleared(),
+            ),
+            (
+                "prev_tab".to_owned(),
+                dropterm::core::keybinds::Binding::cleared(),
+            ),
+        ]);
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.custom_key_binds.clone()),
+            both,
+            "the running config carries both writes, though their echoes were dropped"
+        );
+        assert_eq!(
+            keybinds_section(&store).custom_key_binds,
+            both,
+            "and the file holds both"
+        );
+    }
+
+    /// A keybinds write that fails to persist applies nothing (keybind-clear
+    /// KC6, the rail keys' rule): the running config and the panes take a
+    /// map only after the file took it, so a store that cannot hold the
+    /// file leaves both as they were.
+    #[gpui::test]
+    fn a_keybinds_write_that_fails_to_persist_applies_nothing(cx: &mut gpui::TestAppContext) {
+        let (shell, pane) = shell_with_a_live_pane(cx);
+        let store = ScratchDir::new("keybinds-write-failed");
+        // A store dir that cannot hold a file: a regular file stands
+        // where the directory would be.
+        let blocked = store.0.join("blocked");
+        std::fs::write(&blocked, b"").expect("the blocker file");
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| shell.settings_dir = Some(blocked));
+        });
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.keybind_clear("prev_tab", cx)));
+        assert!(
+            cx.update(|cx| shell.read(cx).config.custom_key_binds.is_empty()),
+            "a write the file did not take never reaches the running config"
+        );
+        assert!(
+            pane_matches(&pane, &crate::terminal::input::TermAction::PrevTab, cx),
+            "nor the standing pane"
         );
     }
 
