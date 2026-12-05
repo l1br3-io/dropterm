@@ -581,7 +581,7 @@ impl TabList {
     /// The tab rows source's ask material: one row per tab in strip
     /// order, [`Self::ask_rows`]' facts plus the tab's `name`, the
     /// title the strip shows (a user rename first, without the pin and
-    /// attention marks).
+    /// attention marks), and its label.
     pub(crate) fn rows_asks(&self) -> Vec<dropterm::core::tabs::TabRowsAsk> {
         self.tabs
             .iter()
@@ -594,6 +594,28 @@ impl TabList {
                     .as_ref()
                     .map(|path| path.to_string_lossy().into_owned()),
                 profile: tab.profile.clone(),
+                label: tab.label.clone(),
+            })
+            .collect()
+    }
+
+    /// The tab chips sources' ask material (tab-labels): one row per
+    /// tab in strip order, [`Self::ask_rows`]' facts plus the tab's
+    /// label. The title provider's own ask keeps [`Self::ask_rows`],
+    /// so a label change re-asks the chips sources and never the
+    /// title provider.
+    pub(crate) fn chips_ask_rows(&self) -> Vec<dropterm::core::tabs::TabChipsAsk> {
+        self.tabs
+            .iter()
+            .map(|tab| dropterm::core::tabs::TabChipsAsk {
+                tab: tab.id.0,
+                title: tab.shell_title.clone().unwrap_or_default(),
+                cwd: tab
+                    .cwd
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+                profile: tab.profile.clone(),
+                label: tab.label.clone(),
             })
             .collect()
     }
@@ -740,13 +762,6 @@ impl TabList {
     /// stood, `None` clears it — one label per tab, never a title
     /// move. Returns whether the tab exists; an unknown id writes
     /// nothing.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "the label verb's shell arm is the caller, landing next"
-        )
-    )]
     pub(crate) fn set_label(&mut self, id: TabId, label: Option<TabLabel>) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return false;

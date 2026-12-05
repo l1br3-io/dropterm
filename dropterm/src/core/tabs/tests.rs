@@ -1098,6 +1098,7 @@ fn a_rename_changes_the_tab_rows_ask_and_no_other() {
         name: "Terminal 1".to_owned(),
         cwd: None,
         profile: None,
+        label: None,
     }];
     let titles = vec![ask(0, "ssh box")];
     let _ = rows_asks
@@ -1127,6 +1128,66 @@ fn a_rename_changes_the_tab_rows_ask_and_no_other() {
     assert!(
         title_asks.ask_due(&titles).is_none(),
         "the naming and badge gate never saw the name, so nothing changed for it"
+    );
+}
+
+/// A label change is material for the chips and rows seats alone
+/// (tab-labels): the title ask's row carries no label, so its gate
+/// re-asks nobody while the other two see the change.
+#[test]
+fn a_label_change_re_asks_the_chips_and_rows_seats_but_not_the_title() {
+    let label = TabLabel {
+        text: "prod".to_owned(),
+        color: "red".to_owned(),
+    };
+    let mut title_asks = TabTitleAsks::default();
+    let mut chips_asks = TabTitleAsks::<TabChipsAsk>::default();
+    let mut rows_asks = TabTitleAsks::<TabRowsAsk>::default();
+    title_asks.note_provider(true);
+    chips_asks.note_provider(true);
+    rows_asks.note_provider(true);
+
+    let titles = vec![ask(0, "ssh box")];
+    let chips = vec![TabChipsAsk {
+        tab: 0,
+        title: "ssh box".to_owned(),
+        cwd: None,
+        profile: None,
+        label: None,
+    }];
+    let rows = vec![TabRowsAsk {
+        tab: 0,
+        title: "ssh box".to_owned(),
+        name: "Terminal 1".to_owned(),
+        cwd: None,
+        profile: None,
+        label: None,
+    }];
+    let _ = title_asks.ask_due(&titles).expect("the arrival asks");
+    let _ = chips_asks.ask_due(&chips).expect("the arrival asks");
+    let _ = rows_asks.ask_due(&rows).expect("the arrival asks");
+
+    let labelled_chips = vec![TabChipsAsk {
+        label: Some(label.clone()),
+        ..chips[0].clone()
+    }];
+    let labelled_rows = vec![TabRowsAsk {
+        label: Some(label),
+        ..rows[0].clone()
+    }];
+    assert_eq!(
+        chips_asks.ask_due(&labelled_chips).map(|(_, due)| due),
+        Some(labelled_chips.clone()),
+        "a label change re-asks the chips seat"
+    );
+    assert_eq!(
+        rows_asks.ask_due(&labelled_rows).map(|(_, due)| due),
+        Some(labelled_rows.clone()),
+        "a label change re-asks the rows seat"
+    );
+    assert!(
+        title_asks.ask_due(&titles).is_none(),
+        "the title seat's row carries no label, so a set re-asks it not"
     );
 }
 

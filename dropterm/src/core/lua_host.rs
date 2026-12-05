@@ -86,8 +86,8 @@ use crate::core::status::{
     StatusInputs,
 };
 use crate::core::tabs::{
-    TabChipValue, TabContent, TabDecoration, TabLabel, TabRowValue, TabRowsAsk, TabTitleAsk,
-    TabTitleValue, TabVerb, merge_decoration,
+    TabChipValue, TabChipsAsk, TabContent, TabDecoration, TabLabel, TabRowValue, TabRowsAsk,
+    TabTitleAsk, TabTitleValue, TabVerb, merge_decoration,
 };
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MultiValue, StdLib, Table, Value, VmState,
@@ -184,7 +184,7 @@ pub enum HostCommand {
         token: u64,
         /// Every tab's row, in strip order: the tab list's state each
         /// source reads the part of its owner's scope admits.
-        tabs: Vec<TabTitleAsk>,
+        tabs: Vec<TabChipsAsk>,
     },
     /// Ask the tab rows source over every tab, one interpreter trip
     /// (tab-rows spec). The reply lands as [`HostEvent::TabRows`]
@@ -4923,7 +4923,7 @@ fn tab_chips_sources(seat: &Table, events: &Sender<HostEvent>) -> Vec<TabChipsSo
 fn query_tab_chips(
     generation: &Generation,
     token: u64,
-    tabs: &[TabTitleAsk],
+    tabs: &[TabChipsAsk],
     scopes: &TabScopes,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
@@ -4955,6 +4955,7 @@ fn query_tab_chips(
                 let mut row = serde_json::json!({ "id": ask.tab, "title": ask.title });
                 if let Some(object) = row.as_object_mut() {
                     put_tab_facts(object, ask);
+                    put_tab_label(object, ask.label.as_ref());
                 }
                 row
             })
@@ -5121,6 +5122,7 @@ fn query_tab_rows(
                 serde_json::json!({ "id": ask.tab, "title": ask.title, "name": ask.name });
             if let Some(object) = row.as_object_mut() {
                 put_tab_facts(object, ask);
+                put_tab_label(object, ask.label.as_ref());
             }
             row
         })
@@ -5243,6 +5245,18 @@ fn put_tab_facts(
     }
     if let Some(profile) = ask.profile() {
         row.insert("profile".to_owned(), serde_json::json!(profile));
+    }
+}
+
+/// Put a tab's label on an ask row, only when the tab has one — the
+/// [`put_tab_facts`] rule: an absent fact is an absent key, never a
+/// null userdata a handler reads as true.
+fn put_tab_label(row: &mut serde_json::Map<String, serde_json::Value>, label: Option<&TabLabel>) {
+    if let Some(label) = label {
+        row.insert(
+            "label".to_owned(),
+            serde_json::json!({ "text": label.text, "color": label.color }),
+        );
     }
 }
 
@@ -10877,7 +10891,7 @@ end)"
     // --- the strip's decoration source (panel-bands decision 13) ---
 
     /// Send one tab-chips ask under `token`.
-    fn ask_chips(host: &LuaHost, token: u64, tabs: &[TabTitleAsk]) {
+    fn ask_chips(host: &LuaHost, token: u64, tabs: &[TabChipsAsk]) {
         host.send(HostCommand::QueryTabChips {
             token,
             tabs: tabs.to_vec(),
@@ -10885,14 +10899,91 @@ end)"
     }
 
     /// One ask row by hand: the tab and its raw report, with neither
-    /// a folder nor a profile name.
-    fn chips_row(tab: u32, title: &str) -> TabTitleAsk {
-        TabTitleAsk {
+    /// a folder nor a profile name nor a label.
+    fn chips_row(tab: u32, title: &str) -> TabChipsAsk {
+        TabChipsAsk {
             tab,
             title: title.to_owned(),
             cwd: None,
             profile: None,
+            label: None,
         }
+    }
+
+    /// The chips and rows asks carry the tab's label when it has one
+    /// (tab-labels), and no `label` key when it has none — an absent
+    /// fact is an absent key, the `put_tab_facts` rule.
+    #[test]
+    fn the_chip_and_row_asks_carry_a_label_when_the_tab_has_one() {
+        let dir = TempDir::new("asks-label");
+        script(
+            &dir,
+            "asks.lua",
+            &format!(
+                "{PORT}\n\
+                 local function note(seat, tabs)\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     local l = tab.label\n\
+                     print(seat .. ' ' .. tab.id .. ' '\n\
+                       .. (l and (l.text .. '|' .. l.color) or 'none'))\n\
+                   end\n\
+                 end\n\
+                 d.tab_chips(function(tabs) note('chip', tabs) return {{}} end)\n\
+                 d.tab_rows(function(tabs) note('row', tabs) return {{}} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        let label = TabLabel {
+            text: "prod".to_owned(),
+            color: "red".to_owned(),
+        };
+        ask_chips(
+            &host,
+            1,
+            &[
+                TabChipsAsk {
+                    tab: 0,
+                    title: String::new(),
+                    cwd: None,
+                    profile: None,
+                    label: Some(label.clone()),
+                },
+                chips_row(1, ""),
+            ],
+        );
+        let lines = logs_until(&host, |line| line.contains("chip 1 none"), LONG_WAIT);
+        assert!(
+            lines.iter().any(|line| line.contains("chip 0 prod|red")),
+            "the labelled tab's row carries the pair: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("chip 1 none")),
+            "a tab with no label has no key: {lines:?}"
+        );
+        ask_rows(
+            &host,
+            2,
+            &[
+                TabRowsAsk {
+                    tab: 0,
+                    title: String::new(),
+                    name: "Terminal 1".to_owned(),
+                    cwd: None,
+                    profile: None,
+                    label: Some(label),
+                },
+                rows_row(1, ""),
+            ],
+        );
+        let lines = logs_until(&host, |line| line.contains("row 1 none"), LONG_WAIT);
+        assert!(
+            lines.iter().any(|line| line.contains("row 0 prod|red")),
+            "the rows ask carries the pair too: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("row 1 none")),
+            "and an absent label stays absent: {lines:?}"
+        );
     }
 
     /// A plugin registering the decoration seat again replaces its own
@@ -10936,11 +11027,12 @@ end)"
             &[
                 chips_row(0, "ssh"),
                 chips_row(1, "part"),
-                TabTitleAsk {
+                TabChipsAsk {
                     tab: 2,
                     title: "seen".to_owned(),
                     cwd: Some("/srv/app".to_owned()),
                     profile: Some("ops".to_owned()),
+                    label: None,
                 },
                 chips_row(3, "empty"),
                 chips_row(4, "vim"),
@@ -11987,6 +12079,7 @@ end)"
             name: format!("Terminal {}", tab + 1),
             cwd: None,
             profile: None,
+            label: None,
         }
     }
 
@@ -12042,6 +12135,7 @@ end)"
                     name: "Terminal 3".to_owned(),
                     cwd: Some("/srv/app".to_owned()),
                     profile: Some("ops".to_owned()),
+                    label: None,
                 },
                 rows_row(3, "bare"),
                 rows_row(4, "empty"),

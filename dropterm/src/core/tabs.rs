@@ -672,6 +672,24 @@ pub struct TabTitleAsk {
     pub profile: Option<String>,
 }
 
+/// One entry of a tab chips ask (tab-labels): the tab title ask's
+/// row plus the tab's label, when it has one. The title ask's own row
+/// never carries a label — a label change is no title change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabChipsAsk {
+    /// The tab's id: the reply's match key and the chip press's slot.
+    pub tab: u32,
+    /// The raw report, `""` when none ever landed.
+    pub title: String,
+    /// The tab's working directory, when the engine reported one.
+    pub cwd: Option<String>,
+    /// The profile's name (a profile's name is its id), when the tab
+    /// launched under one.
+    pub profile: Option<String>,
+    /// The tab's label, when it has one.
+    pub label: Option<TabLabel>,
+}
+
 /// One entry of a tab rows ask (tab-rows spec): the wire form the
 /// shell sends the `dropterm.tab_rows` source for a tab. It is
 /// [`TabTitleAsk`] plus the tab's `name`: the title the strip shows, a
@@ -692,6 +710,8 @@ pub struct TabRowsAsk {
     /// The profile's name (a profile's name is its id), when the tab
     /// launched under one.
     pub profile: Option<String>,
+    /// The tab's label, when it has one.
+    pub label: Option<TabLabel>,
 }
 
 /// The facts every tab ask row carries: the tab it asks about, which
@@ -723,6 +743,20 @@ impl TabAsk for TabTitleAsk {
 }
 
 impl TabAsk for TabRowsAsk {
+    fn tab(&self) -> TabId {
+        TabId(self.tab)
+    }
+
+    fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
+    fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+}
+
+impl TabAsk for TabChipsAsk {
     fn tab(&self) -> TabId {
         TabId(self.tab)
     }

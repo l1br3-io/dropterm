@@ -133,7 +133,12 @@ fn stub_shapes_the_ctx_classes_carry_the_validators_fields() {
     assert_fields(
         &stub,
         "dropterm.TabInfo",
-        &["id", "title", "cwd", "profile"],
+        &["id", "title", "cwd", "profile", "label"],
+    );
+    assert_fields(
+        &stub,
+        "dropterm.TabRowsInfo",
+        &["id", "title", "name", "cwd", "profile", "label"],
     );
     assert_fields(&stub, "dropterm.TabDecoration", &["badge", "class", "tip"]);
     assert_fields(&stub, "dropterm.TabLabel", &["text", "color"]);

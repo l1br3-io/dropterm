@@ -284,12 +284,14 @@ local dropterm = {}
 ---@field profile? string
 
 ---One row of the tab-chips ask's list (docs/bands.md, "Decorating
----tabs"; `query_tab_chips` in `lua_host.rs`).
+---tabs"; `query_tab_chips` in `lua_host.rs`). `label` stands only
+---when the tab has one.
 ---@class dropterm.TabInfo
 ---@field id integer
 ---@field title string
 ---@field cwd? string
 ---@field profile? string
+---@field label? dropterm.TabLabel
 
 ---One tab's decoration (docs/bands.md; `tabs::parse_tab_decoration`):
 ---a badge, a class, a tip — never the label. An entry carrying no
@@ -303,13 +305,15 @@ local dropterm = {}
 ---One row of the tab-rows ask's list (docs/bands.md, "Filling a tab:
 ---`dropterm.tab_rows`"; `query_tab_rows` in `lua_host.rs`): the
 ---badge ask's row plus `name`, the title the strip shows on the tab
----(a user rename first, without the pin and attention marks).
+---(a user rename first, without the pin and attention marks), and
+---`label` when the tab has one.
 ---@class dropterm.TabRowsInfo
 ---@field id integer
 ---@field title string
 ---@field name string
 ---@field cwd? string
 ---@field profile? string
+---@field label? dropterm.TabLabel
 
 ---One tab's tab-rows answer (docs/bands.md; `tabs::parse_tab_content`):
 ---the tab's style class, whether its text wraps, and the rows that

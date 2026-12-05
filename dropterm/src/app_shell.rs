@@ -1059,9 +1059,10 @@ pub(crate) struct Shell {
     /// The strip's decoration ask state (panel-bands decision 13):
     /// `tab_titles`' shape behind the decoration seat's own provider
     /// truth, since a plugin may decorate tabs without naming them.
-    /// `sync_tab_titles` asks through it and the tick's drain lands
-    /// replies through it.
-    tab_chips: dropterm::core::tabs::TabTitleAsks,
+    /// Its row is [`dropterm::core::tabs::TabChipsAsk`], so a label
+    /// change re-asks the sources; `sync_tab_titles` asks through it
+    /// and the tick's drain lands replies through it.
+    tab_chips: dropterm::core::tabs::TabTitleAsks<dropterm::core::tabs::TabChipsAsk>,
     /// The decoration seat's sources as its last report named them
     /// (tab-chips-compose), in registration order: the list the next
     /// report is read against, so a reload that registers the same
@@ -7388,13 +7389,14 @@ impl Shell {
         }
         let rows = self.tabs.ask_rows();
         let titles = self.tab_titles.ask_due(&rows);
+        let chips = self.tabs.chips_ask_rows();
         let tab_rows = self.tabs.rows_asks();
         // The decoration source and the tab rows source receive the
         // whole list whenever their gate fires, so the due rows are the
         // gate's word alone.
-        if let Some((token, _)) = self.tab_chips.ask_due(&rows) {
+        if let Some((token, _)) = self.tab_chips.ask_due(&chips) {
             self.lua_host
-                .send(dropterm::core::lua_host::HostCommand::QueryTabChips { token, tabs: rows });
+                .send(dropterm::core::lua_host::HostCommand::QueryTabChips { token, tabs: chips });
         }
         if let Some((token, _)) = self.tab_rows.ask_due(&tab_rows) {
             self.lua_host
@@ -21091,7 +21093,8 @@ deploy:line('deploy started')";
                 shell.tab_chips.note_provider(true);
                 let rows = shell.tabs.ask_rows();
                 let _ = shell.tab_titles.ask_due(&rows).expect("the arrival ask");
-                let _ = shell.tab_chips.ask_due(&rows).expect("the arrival ask");
+                let chips = shell.tabs.chips_ask_rows();
+                let _ = shell.tab_chips.ask_due(&chips).expect("the arrival ask");
             });
         });
     }
@@ -21102,11 +21105,13 @@ deploy:line('deploy started')";
         cx.update(|cx| {
             shell.update(cx, |shell, _| {
                 let rows = shell.tabs.ask_rows();
-                let size = |ask: Option<(u64, Vec<_>)>| ask.map_or(0, |(_, tabs)| tabs.len());
-                (
-                    size(shell.tab_titles.ask_due(&rows)),
-                    size(shell.tab_chips.ask_due(&rows)),
-                )
+                let chips_rows = shell.tabs.chips_ask_rows();
+                let titles = shell.tab_titles.ask_due(&rows).map_or(0, |(_, t)| t.len());
+                let chips = shell
+                    .tab_chips
+                    .ask_due(&chips_rows)
+                    .map_or(0, |(_, t)| t.len());
+                (titles, chips)
             })
         })
     }
