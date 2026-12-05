@@ -39,7 +39,7 @@ The [Development](docs/docs/development.md) page is the full guide; the short ve
 
 - Rust stable via [rustup](https://rustup.rs/) and `just` itself; `just deps` checks and installs the build prerequisites through the system package manager.
 - `just dev-install` plus the `dropterm-dev` launcher: the dev loop with a fully isolated dev identity - config, state, and D-Bus name never touch an installed release (see [Development](docs/docs/development.md)).
-- `just check` is the bar: fmt-check, clippy, tests, the extension gate, and the docs link checker. It is silent on green; a failed gate prints what failed.
+- `just check` is the bar: fmt-check, clippy, tests, the 3,000-line file cap, the extension gate, and the docs link checker. It is silent on green; a failed gate prints what failed.
 - Runtime behavior is only testable on real Wayland desktops; the manual checklist in [Testing](docs/docs/testing.md) is walked by the maintainers on release trees. Unit tests cover what runs headless - write them for your change, inline in `#[cfg(test)] mod tests`.
 
 ## Pull requests

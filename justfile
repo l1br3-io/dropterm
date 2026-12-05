@@ -196,7 +196,7 @@ dev-desktop := dev-data-dir / 'applications' / (appid + '.Dev.desktop')
 # Release/install recipes stay per-package. clippy and test also run
 # each package once with `--features dev-identity`: cfg'd-out identity
 # code otherwise never compiles and breaks invisibly.
-check: fmt-check clippy test docs-check ext-check
+check: fmt-check clippy test size-check docs-check ext-check
 
 fmt:
     cargo fmt --all
@@ -463,6 +463,18 @@ docs-check:
         if out.returncode:
             sys.stderr.write(out.stdout + out.stderr)
             raise SystemExit(out.returncode)
+
+# The file-length cap, rustc's own number: tidy enforces
+# `const LINES: usize = 3000` on the compiler tree, and this gate adopts it
+# for dropterm/ (carried/ is vendored third-party code and is not
+# measured). Files already over the cap are pinned in
+# scripts/file-size-allowlist.txt at their length on adoption
+# (2026-12-06 — docs/docs/research/rust-file-size-guidance.md): a pinned
+# file may not grow, and its entry is deleted once the file drops back to
+# the cap. The list can only shrink.
+size-check:
+    {{just_executable()}} quietly 'python3 scripts/check_file_size.py'
+    {{just_executable()}} quietly 'python3 -m unittest scripts/check_file_size_test.py'
 
 # Install the docs toolchain from the committed lockfile (DD3 of
 # tasks/docs-docusaurus.md): the same shape as ext-deps — node 22 or
