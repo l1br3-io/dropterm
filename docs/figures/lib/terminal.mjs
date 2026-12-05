@@ -76,13 +76,13 @@ function tabStrip(opts, y) {
     const ty = y + (STRIP_H - 24) / 2;
     if (tab.active && !tab.accentText) {
       out.push(rrect(x, ty, w, 24, 6, "fl-acc"));
-      out.push(text(x + 10, ty + 16, tab.label, { size: 11.5, cls: "c-onacc" }));
+      out.push(text(x + 10, ty + 16, tab.label, { size: 11.5, cls: tab.cls || "c-onacc" }));
       const bx = x + w - 14 - (tab.badge ? badgeW : 0) - 2;
       if (tab.badge) out.push(badge(bx + 2, ty + 4, tab.badge, "c-onacc"));
       out.push(cross(x + w - 14, ty + 12, 3.2, "s-onacc"));
     } else {
-      out.push(rrect(x, ty, w, 24, 6, tab.remote ? "fl-rbg" : "fl-chip"));
-      const tc = tab.remote ? "c-rt" : tab.active ? "c-acc" : "c-dim";
+      out.push(rrect(x, ty, w, 24, 6, tab.fill || (tab.remote ? "fl-rbg" : "fl-chip")));
+      const tc = tab.cls || (tab.remote ? "c-rt" : tab.active ? "c-acc" : "c-dim");
       const mc = tab.remote ? "s-rt" : "s-dim";
       let cx = x + 10;
       if (tab.chips) {
@@ -107,11 +107,17 @@ function chipRow(chips, x0, y, xEnd, out) {
   let x = x0;
   const h = 22;
   const py = y + (BAND_H - h) / 2;
-  for (const [str, cls] of chips) {
-    const w = Math.round(str.length * adv(11) + 18);
+  for (const chip of chips) {
+    const runs = Array.isArray(chip) ? [[chip[0], chip[1]]] : chip.runs;
+    const label = runs.map(([str]) => str).join("");
+    const w = Math.round(label.length * adv(11) + 18);
     if (x + w > xEnd - 12) break;
-    out.push(rrect(x, py, w, h, 6, "fl-chip"));
-    out.push(text(x + 9, py + 15, str, { size: 11, cls }));
+    out.push(rrect(x, py, w, h, 6, (Array.isArray(chip) ? null : chip.fill) || "fl-chip"));
+    let cx = x + 9;
+    for (const [str, cls] of runs) {
+      out.push(text(cx, py + 15, str, { size: 11, cls }));
+      cx += str.length * adv(11);
+    }
     x += w + 8;
   }
 }
@@ -210,7 +216,7 @@ export function createFigure(opts = {}) {
   out.push(frame(0.5, MARGIN + 0.5, WIN_W - 1, WIN_H - 1, WIN_R, "s-border", 1));
   if (opts.notif) out.push(notification(MARGIN + WIN_W + 24, MARGIN + 40, opts.notif === true ? { title: "DropTerm", body: "Tab 3 rang the bell" } : opts.notif));
 
-  const css = `.iso{--anatomy-mono:${MONO}}text{font-family:${MONO}}${FIG_CLASSES}${figStyle(theme, opts.over)}`;
+  const css = `.iso{--anatomy-mono:${MONO}}text{font-family:${MONO}}${FIG_CLASSES}${figStyle(theme, opts.over)}${opts.css || ""}`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" class="iso" data-theme="${theme}"><style>${css}</style><defs><clipPath id="fig-win"><rect x="0" y="${MARGIN}" width="${WIN_W}" height="${WIN_H}" rx="${WIN_R}"/></clipPath><filter id="fig-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-opacity="0.38"/></filter></defs>${out.join("")}</svg>`;
 }
 
