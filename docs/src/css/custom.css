@@ -176,6 +176,47 @@ html[data-theme="light"] {
   backdrop-filter: blur(12px);
 }
 
+/* The appbar's content rides the docs band, not the viewport: the
+   inner row centers at RN's 1360px, so the wordmark and the right
+   items' edges land just inside the main wrapper's centered 1400px
+   band, the way reactnative.dev's navbar sits over its own band.
+   Without it the bar hugs the viewport edges while the band centers,
+   and on a wide screen the wordmark floats ~240px left of everything
+   under it. */
+.navbar .navbar__inner {
+  max-width: 1360px;
+  margin-inline: auto;
+}
+
+/* The navbar's GitHub icon (docusaurus.config.js's html item). The
+   html item renders as a plain .navbar__item wrapping the anchor, so
+   the wrapper keeps Infima's item padding and flex-centers the icon
+   on the row — the anchor's own padding would double the spacing and
+   the wrapper's line box sat the icon two pixels above center. */
+.navbar .navbar__item:has(> .navbar-github-link) {
+  align-items: center;
+  display: flex;
+}
+.navbar .navbar-github-link {
+  align-items: center;
+  color: var(--ifm-navbar-link-color);
+  display: inline-flex;
+  padding: 0;
+  transition: color 0.2s;
+}
+.navbar .navbar-github-link:hover {
+  color: var(--ifm-navbar-link-hover-color);
+}
+
+/* The app icon's canvas is centered in the navbar, but its drawing is
+   not centered in the canvas: the tile and wedge span y 4..54 of the
+   64-unit viewBox, a center above the middle, so the glyph rides high
+   beside the wordmark. Nudge the image down the owner-chosen 4px. */
+.navbar .navbar__logo img {
+  position: relative;
+  top: 4px;
+}
+
 /* Self-hosted Inter and JetBrains Mono, the same Latin subsets
    site.css served, now beside this file: the relative urls let
    webpack rebase them under the base URL. font-display: swap keeps
@@ -262,6 +303,21 @@ html[class*="docs-doc-id-"] {
        sheet with the higher specificity needs its own to win. */
     max-width: none !important;
   }
+}
+
+/* The docs columns breathe below the appbar: Infima's utility gives
+   the article column one rem under the bar (the sidebar's first entry
+   sat eight pixels under it), where reactnative.dev opens its columns
+   three rem down. Both columns now share that one offset — the
+   sidebar rule scopes to the desktop sidebar, so the mobile drawer's
+   menu keeps its own padding. */
+[class*="docMainContainer"] > .container {
+  /* Infima's padding-top--md utility pins its 1rem with !important;
+     the higher-specificity match outranks it only the same way. */
+  padding-top: 3rem !important;
+}
+.theme-doc-sidebar-container .menu {
+  padding-top: 3rem;
 }
 .markdown h1,
 .markdown h2,

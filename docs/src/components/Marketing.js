@@ -5,6 +5,7 @@
 // class names and link destinations are kept.
 import React, { useEffect, useState } from "react";
 import Link from "@docusaurus/Link";
+import useBaseUrl from "@docusaurus/useBaseUrl";
 import { ICONS } from "./Icon";
 
 export function Icon({ name }) {
@@ -60,7 +61,24 @@ export function MarketingNav() {
   return (
     <nav className="site-nav">
       <div className="container nav-inner">
-        <Link to="/" className="wordmark">dropterm</Link>
+        {/* The app icon rides the wordmark, the docs navbar's logo
+            treatment (landing.css's .nav-icon): both theme variants
+            render and the stylesheet picks one — the landing page has
+            no ThemedComponent wrapper to do it. Empty alt: the
+            wordmark text names it already. */}
+        <Link to="/" className="wordmark">
+          <img
+            className="nav-icon icon-light"
+            src={useBaseUrl("/docs/assets/icon.svg")}
+            alt=""
+          />
+          <img
+            className="nav-icon icon-dark"
+            src={useBaseUrl("/img/icon-dark.svg")}
+            alt=""
+          />
+          dropterm
+        </Link>
         <Link to="/docs/" className="nav-link">Docs</Link>
         <Link to="/download/" className="nav-link">Download</Link>
         <a href="https://github.com/l1br3-io/dropterm" className="github-link" aria-label="GitHub repository">

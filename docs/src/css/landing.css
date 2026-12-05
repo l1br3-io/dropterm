@@ -75,7 +75,24 @@
   color: var(--text);
   font-size: 1.25rem;
   font-weight: 700;
+  align-items: center;
+  gap: var(--space-sm);
+  display: inline-flex;
 }
+/* The nav's app icon: the docs navbar's logo treatment carried over —
+   sized to the wordmark's scale, nudged down the same 4px the docs
+   bar's image takes (the drawing sits high in its own canvas), and
+   theme-paired by hand: the dark variant shows by default, the light
+   swap rides the data-theme attribute the toggle sets. */
+.landing .nav-icon {
+  position: relative;
+  top: 4px;
+  width: 2rem;
+  height: 2rem;
+}
+.landing .nav-icon.icon-light { display: none; }
+html[data-theme="light"] .landing .nav-icon.icon-dark { display: none; }
+html[data-theme="light"] .landing .nav-icon.icon-light { display: inline; }
 .landing .nav-link {
   color: var(--text-muted);
   font-size: .875rem;
