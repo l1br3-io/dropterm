@@ -95,7 +95,11 @@ html[data-theme="light"] .landing .nav-icon.icon-dark { display: none; }
 html[data-theme="light"] .landing .nav-icon.icon-light { display: inline; }
 .landing .nav-link {
   color: var(--text-muted);
-  font-size: .875rem;
+  /* The docs navbar's size: its links set no font-size and inherit the
+     page base, which custom.css lifts to 17px on doc pages — so both
+     navs' Docs and Download links read the same across the seam. The
+     ported marketing value (.875rem = 14px) was the one that didn't. */
+  font-size: 17px;
   transition: color .2s;
 }
 .landing .nav-link:hover { color: var(--text); }
