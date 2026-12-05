@@ -2108,6 +2108,28 @@ mod tests {
         "bright_white",
     ];
 
+    /// The label's palette words are the band palette's own wordset
+    /// (tab-labels TL-1): every word the palette answers is a word a
+    /// label accepts, so an author is never refused a color the style
+    /// engine can paint.
+    #[test]
+    fn the_label_palette_words_are_the_palette_s_whole_wordset() {
+        let palette = fixture_palette();
+        for word in dropterm::core::tabs::PALETTE_WORDS {
+            assert!(
+                palette.color(word).is_some(),
+                "the label accepts `{word}`, so the palette must resolve it"
+            );
+        }
+        for word in SLOT_TOKENS {
+            assert!(
+                dropterm::core::tabs::PALETTE_WORDS.contains(&word),
+                "`{word}` is a palette word the label must accept"
+            );
+        }
+        assert_eq!(dropterm::core::tabs::PALETTE_WORDS.len(), SLOT_TOKENS.len());
+    }
+
     /// The `attention` token (panel-bands decision 31): the scheme's
     /// red through the strip's luminance flip, the rule
     /// `attention_color` states. A dark strip takes the bright red, a

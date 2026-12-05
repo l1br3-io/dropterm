@@ -1366,6 +1366,70 @@ fn the_stamp_display_restates_the_filename_for_reading() {
 }
 
 #[test]
+fn an_empty_label_text_clears() {
+    assert_eq!(check_label("", Some("red")), Ok(None));
+    assert_eq!(check_label("", None), Ok(None));
+}
+
+#[test]
+fn a_label_without_a_color_is_accent() {
+    assert_eq!(
+        check_label("prod", None),
+        Ok(Some(TabLabel {
+            text: "prod".to_owned(),
+            color: "accent".to_owned(),
+        }))
+    );
+}
+
+#[test]
+fn a_label_color_is_a_palette_word() {
+    assert_eq!(
+        check_label("prod", Some("red")),
+        Ok(Some(TabLabel {
+            text: "prod".to_owned(),
+            color: "red".to_owned(),
+        }))
+    );
+}
+
+#[test]
+fn a_label_text_over_32_characters_is_refused() {
+    assert_eq!(
+        check_label(&"x".repeat(32), None).map(|label| label.is_some()),
+        Ok(true)
+    );
+    assert_eq!(
+        check_label(&"x".repeat(33), None),
+        Err("rejected: the text is longer than 32 characters".to_owned())
+    );
+}
+
+#[test]
+fn a_label_text_with_a_line_break_is_refused() {
+    assert_eq!(
+        check_label("a\nb", None),
+        Err("rejected: the text must be one line".to_owned())
+    );
+    assert_eq!(
+        check_label("a\rb", None),
+        Err("rejected: the text must be one line".to_owned())
+    );
+}
+
+#[test]
+fn a_label_color_outside_the_palette_is_refused() {
+    assert_eq!(
+        check_label("prod", Some("orange")),
+        Err("rejected: the color must be a palette word or nil".to_owned())
+    );
+    assert_eq!(
+        check_label("prod", Some("#ff0000")),
+        Err("rejected: the color must be a palette word or nil".to_owned())
+    );
+}
+
+#[test]
 fn the_stamp_display_falls_back_verbatim_on_foreign_shapes() {
     // A hand-renamed cache file renders verbatim — the honest
     // fallback, never a guessed date: no `paste-` prefix, wrong part

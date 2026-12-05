@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::config::NewTabCwd;
 use crate::core::slots::{PanelError, PanelItem, parse_panel_rows};
 use crate::core::terminal::Terminal;
@@ -20,6 +22,79 @@ use crate::core::terminal::Terminal;
 /// while the app runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TabId(pub u32);
+
+/// One tab's label (tab-labels): a short text and the palette word
+/// its badge paints in. Saved with the tab, never part of its title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabLabel {
+    /// The marker's text: one line, at most [`MAX_LABEL_CHARS`].
+    pub text: String,
+    /// The palette word the badge paints in, one of
+    /// [`PALETTE_WORDS`].
+    pub color: String,
+}
+
+/// The longest label text, in characters: a marker beside a title,
+/// never a second title.
+pub const MAX_LABEL_CHARS: usize = 32;
+
+/// The color words a label may name — every word the band palette
+/// resolves by name, so an author is never refused a color the style
+/// engine can paint. `accent` and `bright_blue` resolve alike (the
+/// palette's alias), but both stand here: a word the engine answers
+/// is a word the label accepts.
+pub const PALETTE_WORDS: [&str; 20] = [
+    "accent",
+    "attention",
+    "bg",
+    "fg",
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright_black",
+    "bright_red",
+    "bright_green",
+    "bright_yellow",
+    "bright_blue",
+    "bright_magenta",
+    "bright_cyan",
+    "bright_white",
+];
+
+/// The `label` verb's checked shape (tab-labels): an empty text
+/// clears, a nil color is `accent`, and a text that is not one line
+/// of at most 32 characters or a color outside the palette is the
+/// refusal's line. The line lands after the verb's name at the port,
+/// so it is catchable headless without an interpreter.
+pub fn check_label(text: &str, color: Option<&str>) -> Result<Option<TabLabel>, String> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().count() > MAX_LABEL_CHARS {
+        return Err(format!(
+            "rejected: the text is longer than {MAX_LABEL_CHARS} characters"
+        ));
+    }
+    if text.contains(['\n', '\r']) {
+        return Err("rejected: the text must be one line".to_owned());
+    }
+    match color {
+        None => Ok(Some(TabLabel {
+            text: text.to_owned(),
+            color: "accent".to_owned(),
+        })),
+        Some(word) if PALETTE_WORDS.contains(&word) => Ok(Some(TabLabel {
+            text: text.to_owned(),
+            color: word.to_owned(),
+        })),
+        Some(_) => Err("rejected: the color must be a palette word or nil".to_owned()),
+    }
+}
 
 /// A tab's attention state, surfaced as a marker prefixed to its
 /// tab-bar title: a bell marks 🔔 (kitty's `bell_on_tab`),
