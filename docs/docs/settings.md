@@ -41,6 +41,7 @@ The page column on the left lists eleven pages under three headers, the open pag
 
 **Terminal**
 
+- **General** (the General information block - the version line, the **Open config file** button, the **Run setup again** button, the **About** button, and the project link - over the Advanced section's `respect_panel`, `layer`, `keyboard_mode` rows)
 - **Appearance** (the font picker, size, opacity, the dark and light color scheme pickers - [theming](theming.md#color-schemes) - and the Application theme dropdown)
 - **Window** (height, width, alignment, edge)
 - **Tabs** (the hide button, new-tab placement and directory, close confirmation, session persistence)
@@ -48,7 +49,6 @@ The page column on the left lists eleven pages under three headers, the open pag
 - **Dropdown** (hide on focus loss, slide animation)
 - **Terminal** (shell, arguments, default directory, scrollback, the scrollbar, bell notifications, inline images, shell integration)
 - **Auto complete** (input mode, the ghost, the suggestion menu - [configuration](configuration.md#auto-complete))
-- **General** (the General information block - the version line, the **Open config file** button, the **Run setup again** button, the **About** button, and the project link - over the Advanced section's `respect_panel`, `layer`, `keyboard_mode` rows)
 
 **Profiles & keys**
 

@@ -406,10 +406,14 @@ pub const fn page_section(page: SettingsPage) -> Option<Section> {
 /// The sidebar's three headers and their pages, in page order — the
 /// nav's single source, so no row can exist without a page to
 /// serve it. The palette's Settings rows follow the same order.
+/// General leads the Terminal group (owner feedback on the
+/// settings-general spec, 2026-12-06): the strip's first link is the
+/// page a new reader wants.
 pub const NAV_GROUPS: [(&str, &[SettingsPage]); 3] = [
     (
         "Terminal",
         &[
+            SettingsPage::Advanced,
             SettingsPage::Appearance,
             SettingsPage::Window,
             SettingsPage::Tabs,
@@ -417,7 +421,6 @@ pub const NAV_GROUPS: [(&str, &[SettingsPage]); 3] = [
             SettingsPage::Dropdown,
             SettingsPage::Terminal,
             SettingsPage::AutoComplete,
-            SettingsPage::Advanced,
         ],
     ),
     (
@@ -461,10 +464,11 @@ pub const fn page_title(page: SettingsPage) -> &'static str {
 }
 
 impl SettingsPage {
-    /// Every page, in page order — the nav's rows come from this
-    /// list and nothing else, and the palette's Settings rows
-    /// follow it too.
+    /// Every page, in page order (General first — [`NAV_GROUPS`]'s
+    /// lead) — the nav's rows come from this list and nothing else,
+    /// and the palette's Settings rows follow it too.
     pub const ALL: [SettingsPage; 11] = [
+        SettingsPage::Advanced,
         SettingsPage::Appearance,
         SettingsPage::Window,
         SettingsPage::Tabs,
@@ -472,7 +476,6 @@ impl SettingsPage {
         SettingsPage::Dropdown,
         SettingsPage::Terminal,
         SettingsPage::AutoComplete,
-        SettingsPage::Advanced,
         SettingsPage::Profiles,
         SettingsPage::Keybindings,
         SettingsPage::Plugins,

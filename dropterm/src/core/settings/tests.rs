@@ -62,17 +62,20 @@ fn the_pages_partition_every_section_exactly_once() {
 
 #[test]
 fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
-    // The sidebar's headers: the seven section pages and the Side
-    // panel page in page order under Terminal, the two manager pages
-    // under "Profiles & keys", then the plugin-declared rows' page
-    // under "Plugins". The flattened list is ALL — the page
-    // order the palette's Settings rows follow.
+    // The sidebar's headers: the General page leads the Terminal
+    // group's seven section pages and the Side panel page (owner
+    // feedback on the settings-general spec, 2026-12-06 — the
+    // strip's first link is the page a new reader wants), then the
+    // two manager pages under "Profiles & keys", then the
+    // plugin-declared rows' page under "Plugins". The flattened list
+    // is ALL — the page order the palette's Settings rows follow.
     assert_eq!(
         NAV_GROUPS,
         [
             (
                 "Terminal",
                 &[
+                    SettingsPage::Advanced,
                     SettingsPage::Appearance,
                     SettingsPage::Window,
                     SettingsPage::Tabs,
@@ -80,7 +83,6 @@ fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
                     SettingsPage::Dropdown,
                     SettingsPage::Terminal,
                     SettingsPage::AutoComplete,
-                    SettingsPage::Advanced,
                 ][..],
             ),
             (
