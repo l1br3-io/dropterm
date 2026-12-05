@@ -209,7 +209,9 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
 
 ## Panel rail
 
-`panel_rail_enabled` (default `false`) stands the host-owned right edge rail the container plugin views dock into. Off, nothing in the composition changes. On, the rail stands beside the drawer's column at its remembered width (280 px, resized only when a tenant needs it). Two plugin surfaces fill it, one titled section each: [panel views](plugins.md#panel-views) and [output channels](plugins.md#output-channels).
+`panel_rail_enabled` (default `false`) stands the host-owned right edge rail the container plugin views dock into. Off, nothing in the composition changes. On, the rail stands beside the drawer's column at its remembered width (280 px until you drag it). Two plugin surfaces fill it, one titled section each: [panel views](plugins.md#panel-views) and [output channels](plugins.md#output-channels).
+
+`panel_rail_width_px` (default `280`) is that remembered width. Dragging the rail's inner edge applies it live and a settled drag writes it here automatically, when the width changed; a restart reopens the rail at it. It floors at 160, and no ceiling lives in the file - the ceiling is the window's own room, keeping the drawer's column at least 320 px.
 
 `panel_rail_sections` (default unset) says which of those sections show, and in what order:
 
@@ -241,6 +243,8 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
     left_rail_enabled: true,
     left_rail_sections: Some(["notes"]),
 ```
+
+`left_rail_width_px` (default `280`) is the left rail's remembered width, the right rail's `panel_rail_width_px` one rail over: a settled drag on its inner edge writes it, and a restart reopens the rail at it.
 
 | `left_rail_sections` | |
 |---|---|

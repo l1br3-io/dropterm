@@ -22,7 +22,8 @@ The right and left rails are the containers plugin views dock into. You gate eac
 
 - The [output channels](plugins.md#output-channels) stand on the right rail alone, one titled section per `dropterm.output` channel.
 - Each rail has its own section list: `panel_rail_sections` and `left_rail_sections` ([configuration](configuration.md#panel-rail)). With a rail's key unset, the views stand in registration order and, on the right, the channels below them. With the key set, only the listed sections show, in list order.
-- With a gate off, nothing changes in the composition. With it on, the rail stands beside the drawer's column at 280 px: the right rail after the column, the left before it. Both may stand at once, the column between them.
+- With a gate off, nothing changes in the composition. With it on, the rail stands beside the drawer's column: the right rail after the column, the left before it. Both may stand at once, the column between them.
+- Each rail stands at 280 px until you resize it. Drag the rail's inner edge - the right rail's left edge, the left rail's right edge - and the rail follows the pointer in pixels, between 160 px and the width that leaves the drawer's column at least 320 px. A settled drag is remembered per rail: `panel_rail_width_px` and `left_rail_width_px` ([configuration](configuration.md#panel-rail)), so a restart reopens the rail at its dragged width.
 - A rail is display and click only, except its text fields. The terminal keeps the keyboard, and a field holds it while it has focus ([panel fields](plugins.md#panel-fields)).
 
 ## Bands
