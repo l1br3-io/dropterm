@@ -75,10 +75,11 @@ use crate::core::clipboard::{
 };
 use crate::core::context_menu::MenuSite;
 use crate::core::keybinds::{CommandRow, MAX_COMMAND_NAME_LEN, valid_command_name};
-use crate::core::links::LinkAsk;
+use crate::core::links::{LinkAsk, LinkHit, leave_payload};
 use crate::core::plugins_manifest;
 use crate::core::plugins_manifest::{
     Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin, StoreValues, clipboard_watchers,
+    link_watchers,
 };
 use crate::core::plugins_manifest::{STATE_FILE_NAME, StateValues, read_state};
 use crate::core::slots;
@@ -131,6 +132,13 @@ pub const CLIPBOARD_CHANGE_EVENT: &str = "clipboard-change";
 /// scripted `emit` of the name is an ordinary bus emit, never an ask
 /// — only [`HostCommand::LinkOpen`] draws a reply.
 pub const LINK_OPEN_EVENT: &str = "link-open";
+
+/// The link-hover event name (clickable-text spec, link-hooks Task
+/// 4): delivered by the host to the handlers of the plugins that
+/// declare `link-watch` alone, and only when the hovered link
+/// changes. Not reserved: a scripted `emit` of the name is an
+/// ordinary bus emit under the documented rule.
+pub const LINK_HOVER_EVENT: &str = "link-hover";
 
 /// The per-tab plugin scopes (plugin-audience): for each scoped tab,
 /// the ids of the plugins allowed to reach it. A tab absent from the
@@ -380,6 +388,20 @@ pub enum HostCommand {
         tab: u32,
         /// What was opened, and how.
         link: LinkAsk,
+    },
+    /// The hovered link changed, or the pointer left the last link
+    /// (clickable-text spec, link-hooks Task 4): delivered to the
+    /// handlers of the plugins that declare `link-watch` alone, and
+    /// only inside the tab's scope. `None` is the leave. Watch-only:
+    /// the handlers' returns are dropped and no reply is ever sent.
+    /// The shell sends it only while some loaded plugin declares the
+    /// permission, so motion over plain text never wakes the host.
+    LinkHover {
+        /// The tab the pointer is over: the scope key, and the
+        /// payload's `tab`.
+        tab: u32,
+        /// The link now under the pointer, or `None` for the leave.
+        link: Option<LinkHit>,
     },
 }
 
@@ -1690,6 +1712,73 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::LinkHover { tab, link } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // The payload (link-hooks Task 4): the shared shape
+                    // without a via — hover has one origin — or the
+                    // leave's tab alone.
+                    let json = match &link {
+                        Some(hit) => hit.payload(tab, None),
+                        None => leave_payload(tab),
+                    };
+                    let payload = match generation.lua.to_value(&json) {
+                        Ok(payload) => payload,
+                        Err(err) => {
+                            log(
+                                events,
+                                format!(
+                                    "the payload for '{LINK_HOVER_EVENT}' would not convert: {err}"
+                                ),
+                            );
+                            continue;
+                        }
+                    };
+                    frame.begin(
+                        true,
+                        format_args!("a handler for '{LINK_HOVER_EVENT}'"),
+                    );
+                    // The ctx tab is the hovered pane, so a handler's
+                    // calls act on the tab under the pointer; the
+                    // audience resolves after it is set, the Emit arm's
+                    // order.
+                    frame.ctx_tab.set(Some(tab));
+                    let scopes = tab_scopes.borrow();
+                    // The watch's audience: the link-watch declarers,
+                    // narrowed by the tab's scope — a scoped tab asks
+                    // only its allowed watchers, an unscoped one all of
+                    // them.
+                    let permitted = link_watchers(&state.plugins.borrow());
+                    let audience: BTreeSet<String> =
+                        match tab_audience(&scopes, &frame) {
+                            Some(allowed) => permitted
+                                .intersection(allowed)
+                                .cloned()
+                                .collect(),
+                            None => permitted,
+                        };
+                    // Watch-only: `dispatch` drops what returns, and
+                    // no reply arm exists for a hover.
+                    dispatch(
+                        &generation.lua,
+                        events,
+                        &generation.registry,
+                        LINK_HOVER_EVENT,
+                        &payload,
+                        &frame,
+                        &generation.settings,
+                        &generation.manifests,
+                        Audience::Plugins(&audience),
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::QueryTabChips { token, tabs } => {
                     if !scanned {
                         load(&mut state);
@@ -2151,7 +2240,8 @@ fn host_thread(
                             Ok(HostCommand::Reload) => {}
                             Ok(
                                 event @ (HostCommand::Emit { .. }
-                                | HostCommand::ClipboardChange { .. }),
+                                | HostCommand::ClipboardChange { .. }
+                                | HostCommand::LinkHover { .. }),
                             ) => {
                                 held = Some(event);
                                 break;
@@ -18219,6 +18309,156 @@ end)";
                 .iter()
                 .any(|event| matches!(event, HostEvent::LinkAnswer { .. })),
             "a scripted emit of the chain's name answers nothing"
+        );
+    }
+
+    // --- the link-hover forward (link-hooks Task 4) ---
+
+    /// A link-watch declarer's manifest: the permission plus the
+    /// startup load, since an event never activates a lazy plugin.
+    const LINK_WATCHER_MANIFEST: &str =
+        r#"{ "permissions": ["link-watch"], "activation": ["on_startup"] }"#;
+
+    /// Send one hover: the tagged hit for `url` on `tab`, or the
+    /// leave when `url` is none.
+    fn hover(host: &LuaHost, tab: u32, url: Option<&str>) {
+        host.send(HostCommand::LinkHover {
+            tab,
+            link: url.map(|url| LinkHit {
+                kind: LinkKind::Tagged,
+                url: url.to_owned(),
+                text: url.to_owned(),
+                path: None,
+                line: None,
+                col: None,
+            }),
+        });
+    }
+
+    #[test]
+    fn a_hover_reaches_a_link_watch_declarer_alone() {
+        // The watcher declares and hears; the quiet plugin registers
+        // for the same name and never does. The payload is the shared
+        // shape with no via: hover has one origin.
+        let dir = TempDir::new("link-hover-audience");
+        manifest(&dir, "watcher", LINK_WATCHER_MANIFEST);
+        script(
+            &dir,
+            "watcher.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-hover', function(p, ctx)\n\
+                   print('hover saw', p.tab, p.url, p.kind, p.via == nil, type(ctx))\n\
+                 end)"
+            ),
+        );
+        manifest(&dir, "quiet", r#"{ "activation": ["on_startup"] }"#);
+        script(
+            &dir,
+            "quiet.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-hover', function(p) print('quiet saw', p.url) end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        hover(&host, 5, Some("https://example.org"));
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("hover saw")),
+            LONG_WAIT,
+        );
+        let mut lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            prints(&lines),
+            ["hover saw\t5\thttps://example.org\ttagged\ttrue\ttable".to_owned()],
+            "the declarer's handler alone, the shared shape minus via: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_hover_leave_is_the_tab_alone() {
+        // The leave's payload is one key: the tab.
+        let dir = TempDir::new("link-hover-leave");
+        manifest(&dir, "watcher", LINK_WATCHER_MANIFEST);
+        script(
+            &dir,
+            "watcher.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-hover', function(p)\n\
+                   local keys = {{}}\n\
+                   for key in pairs(p) do keys[#keys + 1] = key end\n\
+                   table.sort(keys)\n\
+                   print('leave', table.concat(keys, ' '), p.tab)\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        hover(&host, 7, None);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("leave")),
+            LONG_WAIT,
+        );
+        let mut lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        lines.extend(logs_until_quiet(&host));
+        assert_eq!(
+            prints(&lines),
+            ["leave\ttab\t7".to_owned()],
+            "the leave carries the tab alone: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_hover_handlers_return_is_dropped() {
+        // Watch-only: whatever the handler answers, nothing comes
+        // back — no LinkAnswer ever leaves the host for a hover.
+        let dir = TempDir::new("link-hover-dropped");
+        manifest(&dir, "watcher", LINK_WATCHER_MANIFEST);
+        script(
+            &dir,
+            "watcher.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-hover', function(p) return {{ handled = true }} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        hover(&host, 5, Some("https://example.org"));
+        let events = events_until_quiet(&host);
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, HostEvent::LinkAnswer { .. })),
+            "a hover's returns are dropped: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_scripted_emit_of_link_hover_stays_an_ordinary_bus_emit() {
+        // The hover's name is not a reserved emit word either: a
+        // script emitting it dispatches over the bus.
+        let dir = TempDir::new("link-hover-emit");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-hover', function(p) print('bus', p.where) end)"
+            ),
+        );
+        script(&dir, "b.lua", &format!("{PORT}\nd.emit('link-hover', {{ where = 'here' }})"));
+        let host = LuaHost::new(&dir.0);
+        // One unrelated emit wakes the host, whose first load runs
+        // both scripts in dir order: a registers, b emits.
+        emit(&host, "unrelated");
+        let lines = logs_until_quiet(&host);
+        assert_eq!(
+            prints(&lines),
+            ["bus\there".to_owned()],
+            "the scripted emit dispatches over the bus: {lines:?}"
         );
     }
 }
