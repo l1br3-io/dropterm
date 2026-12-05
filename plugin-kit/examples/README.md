@@ -81,13 +81,14 @@ color-showcase shows them all in one window.
 A plugin lives in the config dir's `plugins/`, as its own folder:
 
 ```sh
-dropterm plugin install paste-uptime
+dropterm plugin install plugin-kit/examples/paste-uptime
 ```
 
-(From a checkout, name the folder's path:
-`dropterm plugin install plugin-kit/examples/paste-uptime`.) The install
-checks the example the way `plugin validate` does, says what it is
-about to run, and asks once. The layout is
+Install resolves that path against the directory you run the command
+from, so run it from the checkout's root - or pass the folder's
+absolute path from anywhere. The install checks the example the way
+`plugin validate` does, says what it is about to run, and asks once.
+The layout is
 the format: a folder whose name is the plugin's id - a lowercase slug -
 carrying `plugin.lua` (what runs) and `plugin.json` (what the host
 advertises without running anything). DropTerm hot-reloads `plugins/`:

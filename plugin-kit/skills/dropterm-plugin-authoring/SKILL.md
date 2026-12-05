@@ -38,10 +38,13 @@ Each path is repo-relative in a checkout; the URL beside it is the same file on
    start from the referee's output, where each warning names what was dropped
    and each fault names the line.
 3. **Hand off.** Give the user one install command and what they will see:
-   `dropterm plugin install <dir>` runs the checks you just ran, states
-   what it is about to run, and asks once. The install's copy is the
-   plugin's first execution, as the user, unsandboxed; it is the
-   user's to run.
+   `dropterm plugin install <abs path>` — the plugin dir's absolute path
+   on disk, since install resolves SOURCE against the user's shell CWD,
+   and a checkout-relative path resolves only if they happen to run
+   from that checkout's root. The install runs the checks you just
+   ran, states what it is about to run, and asks once. The install's
+   copy is the plugin's first execution, as the user, unsandboxed; it
+   is the user's to run.
 
 A plugin at the bar that still misbehaves is in the README's "what green does
 not cover"; the `dropterm: plugins:` log lines say what the host did.

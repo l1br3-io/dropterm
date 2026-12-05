@@ -69,10 +69,14 @@ offline: no display server, no running DropTerm, no bus.
    see:
 
    ```sh
-   dropterm plugin install <your-plugin-dir>
+   dropterm plugin install /absolute/path/to/your-plugin-dir
    ```
 
-   The install runs the same checks you just ran - a plugin that does
+   The path is absolute: the command runs in the user's shell,
+   wherever that sits, and install resolves the path against the
+   directory it runs from - a checkout-relative path lands only from
+   the checkout's root. The install runs the same checks you just
+   ran - a plugin that does
    not byte-compile installs nothing - states what it is about to
    run, and asks once: plugins run with full user access, as the
    user, unsandboxed, with `io` and `os`; it is the user's to run.
