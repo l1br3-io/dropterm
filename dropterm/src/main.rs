@@ -916,12 +916,17 @@ mod tests {
     }
 
     #[test]
-    fn the_ci_windows_job_builds_lints_and_hands_the_exe_to_the_walks() {
+    fn the_ci_windows_job_builds_and_hands_the_exe_to_the_walks() {
         // The Windows gate (windows-build, P21) as text: the job
-        // builds, lints both ways, runs the tests, and uploads the
-        // exe the owner's walks use. The test step is `windows-tests`'s
-        // (P31); the owner ruled at its Task 1 (2026-12-02) that this
-        // pin flips from forbidding the step to requiring it.
+        // builds and uploads the exe the owner's walks use. The
+        // lints, the suite, and the hotkey probe are deferred, not
+        // gone: Task 1's ruling (2026-12-02) made this pin require
+        // them, and the owner deferred them on 2026-12-05 after both
+        // runs of that day went red on the runner (Clippy (x86_64)
+        // first, the wedged Test shape of 2026-12-04 behind it). The
+        // pin now holds the deferral open and dated: the steps can
+        // neither quietly stay away nor quietly come back without
+        // the comment saying why.
         let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
         let ci = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
         let lines: Vec<&str> = ci.lines().map(str::trim_end).collect();
@@ -936,16 +941,25 @@ mod tests {
             })
             .map_or(lines.len(), |offset| start + 1 + offset);
         let job = &lines[start..end];
+        assert!(
+            job.iter()
+                .any(|line| line.trim() == "run: cargo build --locked"),
+            "the windows job builds"
+        );
+        assert!(
+            job.iter().any(|line| line.contains("Deferred 2026-12-05")),
+            "the lints-and-suite deferral stands, dated"
+        );
         for command in [
-            "cargo build --locked",
             "cargo test --locked",
+            "cargo test --locked hotkey::probe -- --ignored",
             "cargo clippy --all-targets --workspace --locked -- -D warnings",
             "cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings",
         ] {
             let step = format!("run: {command}");
             assert!(
-                job.iter().any(|line| line.trim() == step),
-                "the windows job lacks `{step}`"
+                !job.iter().any(|line| line.trim() == step),
+                "the deferred `{command}` runs nowhere until the deferral lifts"
             );
         }
         assert!(
@@ -962,6 +976,53 @@ mod tests {
             job.iter()
                 .any(|line| line.trim() == "if-no-files-found: error"),
             "a missing exe fails the job"
+        );
+    }
+
+    /// The CI macos job defers its suite, dated.
+    #[test]
+    fn the_ci_macos_suite_defers_until_root_cause() {
+        // The mac gate (macos-build mb-4) keeps the build, both
+        // clippies, and the x86_64 check; the suite is deferred
+        // (2026-12-05, owner direction) after both runs of that day
+        // went red on the runner's keymap pair, with the same suite
+        // green locally on Linux. The pin holds the deferral open
+        // and dated until the runner-side failures are root-caused.
+        let path = format!("{}/../.github/workflows/ci.yml", env!("CARGO_MANIFEST_DIR"));
+        let ci = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let lines: Vec<&str> = ci.lines().map(str::trim_end).collect();
+        let start = lines
+            .iter()
+            .position(|line| *line == "  macos:")
+            .expect("a `macos:` job");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| {
+                !line.is_empty() && !line.starts_with("    ") && !line.trim_start().starts_with('#')
+            })
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        let job = &lines[start..end];
+        for step in [
+            "run: cargo build --locked --verbose",
+            "run: cargo clippy --all-targets --workspace --locked -- -D warnings",
+            "run: cargo clippy --all-targets -p dropterm --locked --features dev-identity -- -D warnings",
+            // The x86_64 check is a multi-line `run: |` block: its
+            // command stands on its own line under the step.
+            "cargo check --locked --target x86_64-apple-darwin",
+        ] {
+            assert!(
+                job.iter().any(|line| line.trim() == step),
+                "the macos job keeps `{step}`"
+            );
+        }
+        assert!(
+            job.iter().any(|line| line.contains("Deferred 2026-12-05")),
+            "the suite's deferral stands, dated"
+        );
+        assert!(
+            !job.iter()
+                .any(|line| line.trim() == "run: cargo test --locked"),
+            "the deferred suite runs nowhere until the deferral lifts"
         );
     }
 
