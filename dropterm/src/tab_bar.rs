@@ -36,7 +36,7 @@ use crate::panels::strip_shows_chrome;
 use dropterm::core::config::Edge;
 use dropterm::core::context_menu::PluginTabMenuRow;
 use dropterm::core::tabs::{
-    Attention, CloseDecision, CloseSweep, MoveDirection, TabDecoration, TabId, close_tab,
+    Attention, CloseDecision, CloseSweep, MoveDirection, TabDecoration, TabId, TabLabel, close_tab,
     commit_rename, insert_new_tab, move_target, next_default_title, one_line, reorder_tabs,
     resolve_title, shell_title_from_report, sweep_targets, title_prefix,
 };
@@ -165,6 +165,10 @@ pub(crate) struct RowVm {
     /// The tab's name (tab-rows spec): the title without its marks. A
     /// replaced tab's hover tip, since it lays no title of its own.
     pub(crate) name: String,
+    /// The tab's label (tab-labels), when it has one: the marker a
+    /// filled tab's hover tip carries ahead of its name. Distinct from
+    /// `label` above, the row's whole painted text.
+    pub(crate) tab_label: Option<TabLabel>,
     pub(crate) is_active: bool,
     pub(crate) is_pinned: bool,
     pub(crate) attention: Attention,
@@ -254,6 +258,21 @@ fn run_paint(run: &RowRun, row: &RowText, tab: &TabText) -> (gpui::Hsla, Option<
     )
 }
 
+/// The hover tip a filled tab shows (tab-labels): the tab's label
+/// ahead of its name, the name alone when it has no label, and nothing
+/// for an empty name — an undecorated tab tips nothing either. The
+/// label rides ahead because it is the at-a-glance mark and the name
+/// the detail.
+pub(crate) fn filled_tab_tip(name: &str, label: Option<&TabLabel>) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    Some(match label {
+        Some(label) => format!("{} · {name}", label.text),
+        None => name.to_owned(),
+    })
+}
+
 /// One tab's plain state — the GPUI-side record the shell's tab list
 /// carries. Deliberately not core's `Tab`: that record owns a live
 /// `Terminal` plus the session/paste state the libcosmic app tracks;
@@ -294,6 +313,10 @@ pub(crate) struct TabRecord {
     /// rule).
     pub(crate) title_override: Option<String>,
     pub(crate) pinned: bool,
+    /// The tab's label (tab-labels): a short text and the palette word
+    /// its badge paints in. Saved with the session and carried by
+    /// Duplicate and restore; never part of the title.
+    pub(crate) label: Option<TabLabel>,
     pub(crate) attention: Attention,
     /// The last comm sampled running on this tab (gn-2, the frozen
     /// duration's pairing name — command-lifecycle OQ-1): per-tab,
@@ -354,6 +377,7 @@ impl TabList {
             cwd: None,
             title_override: None,
             pinned: false,
+            label: None,
             attention: Attention::None,
             last_running_comm: None,
             pasted_images: Vec::new(),
@@ -610,6 +634,7 @@ impl TabList {
                     one_line(&tab.title)
                 ),
                 name: one_line(&tab.title),
+                tab_label: tab.label.clone(),
                 is_active: index == active,
                 is_pinned: tab.pinned,
                 attention: tab.attention,
@@ -711,19 +736,42 @@ impl TabList {
         true
     }
 
+    /// Writes the tab's label (tab-labels): `Some` replaces whatever
+    /// stood, `None` clears it — one label per tab, never a title
+    /// move. Returns whether the tab exists; an unknown id writes
+    /// nothing.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the label verb's shell arm is the caller, landing next"
+        )
+    )]
+    pub(crate) fn set_label(&mut self, id: TabId, label: Option<TabLabel>) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return false;
+        };
+        tab.label = label;
+        true
+    }
+
     /// Spawns a duplicate of the tab with `source` — a fresh record
     /// (never the running terminal) in the source's cwd carrying its
     /// rename pin, landing after the *active* tab and activated, the
     /// reference `duplicate-tab` semantics. A missing source spawns
     /// the plain default record (the keybind's empty-list behavior).
     pub(crate) fn spawn_duplicate(&mut self, source: TabId) -> TabId {
-        let (cwd, title_override) = self
-            .tabs
-            .iter()
-            .find(|tab| tab.id == source)
-            .map_or((None, None), |tab| {
-                (tab.cwd.clone(), tab.title_override.clone())
-            });
+        let (cwd, title_override, label) =
+            self.tabs
+                .iter()
+                .find(|tab| tab.id == source)
+                .map_or((None, None, None), |tab| {
+                    (
+                        tab.cwd.clone(),
+                        tab.title_override.clone(),
+                        tab.label.clone(),
+                    )
+                });
         let id = TabId(self.next_id);
         self.next_id += 1;
         let mut tab = TabRecord {
@@ -739,6 +787,7 @@ impl TabList {
             bell_notified: false,
             title_override,
             pinned: false,
+            label,
             attention: Attention::None,
             profile: None,
             ephemeral: false,
@@ -800,6 +849,7 @@ impl TabList {
         pinned: bool,
         cwd: Option<PathBuf>,
         profile: Option<String>,
+        label: Option<TabLabel>,
     ) -> TabId {
         let id = TabId(self.next_id);
         self.next_id += 1;
@@ -813,6 +863,7 @@ impl TabList {
             cwd,
             title_override,
             pinned,
+            label,
             attention: Attention::None,
             last_running_comm: None,
             pasted_images: Vec::new(),
@@ -1957,8 +2008,8 @@ impl TabBarView {
             .map(crate::band::badge_tag);
         let tip: Option<std::rc::Rc<str>> = if replaced {
             // A tab with no name (a script's empty title) tips nothing,
-            // as an undecorated tab does.
-            (!row.name.is_empty()).then(|| row.name.as_str().into())
+            // as an undecorated tab does; the label rides ahead of it.
+            filled_tab_tip(&row.name, row.tab_label.as_ref()).map(Into::into)
         } else {
             row.decoration
                 .as_ref()

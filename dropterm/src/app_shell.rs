@@ -1162,6 +1162,7 @@ type SessionShape = (
         Option<String>,
         Option<std::path::PathBuf>,
         Option<String>,
+        Option<dropterm::core::tabs::TabLabel>,
     )>,
     usize,
 );
@@ -1179,6 +1180,7 @@ type SessionRow<'a> = (
     String,
     Option<&'a str>,
     bool,
+    Option<&'a dropterm::core::tabs::TabLabel>,
 );
 
 /// The shape of the fleet as it stands.
@@ -1193,6 +1195,7 @@ fn session_shape(tabs: &tab_bar::TabList) -> SessionShape {
                     tab.title_override.clone(),
                     tab.cwd.clone(),
                     tab.profile.clone(),
+                    tab.label.clone(),
                 )
             })
             .collect(),
@@ -3633,13 +3636,14 @@ impl Shell {
                     pane.spawn_program().to_string(),
                     tab.profile.as_deref(),
                     tab.ephemeral,
+                    tab.label.as_ref(),
                 ))
             })
             .collect();
         let snapshots: Vec<dropterm::core::session::TabSnapshot<'_>> = collected
             .iter()
             .map(
-                |(title, title_override, pinned, cwd, shell, profile, ephemeral)| {
+                |(title, title_override, pinned, cwd, shell, profile, ephemeral, label)| {
                     dropterm::core::session::TabSnapshot {
                         title,
                         title_override: *title_override,
@@ -3653,6 +3657,7 @@ impl Shell {
                         profile: *profile,
                         ephemeral: *ephemeral,
                         pinned: *pinned,
+                        label: *label,
                     }
                 },
             )
@@ -11798,6 +11803,7 @@ fn restore_fleet(
             spec.pinned,
             spec.cwd.clone(),
             spec.profile.as_ref().map(|profile| profile.name.clone()),
+            spec.label.clone(),
         );
         // The libcosmic `spawn_tab(Some(spec))` shape: the plan's
         // re-resolved profile runs the current definition with
@@ -13668,6 +13674,17 @@ mod tests {
         let mut renamed = two_tabs();
         renamed.commit_rename(first, "work");
         assert_ne!(session_shape(&renamed), baseline, "a rename pin marks");
+
+        let mut labelled = two_tabs();
+        let label = dropterm::core::tabs::TabLabel {
+            text: "prod".to_owned(),
+            color: "red".to_owned(),
+        };
+        labelled.set_label(first, Some(label));
+        assert_ne!(session_shape(&labelled), baseline, "a label marks");
+        let labelled_shape = session_shape(&labelled);
+        labelled.set_label(first, None);
+        assert_ne!(session_shape(&labelled), labelled_shape, "a clear marks");
 
         let mut switched = two_tabs();
         switched.select(second);

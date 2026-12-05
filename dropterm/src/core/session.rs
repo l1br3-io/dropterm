@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::core::profile::{Profile, find};
+use crate::core::tabs::TabLabel;
 
 /// The schema version this build writes and understands. Files carrying
 /// any other version are quarantined, never guessed at (see [`load`]).
@@ -57,6 +58,12 @@ pub struct SessionTab {
     /// (the `profile` field's additive precedent).
     #[serde(default)]
     pub pinned: bool,
+    /// The tab's label (tab-labels), or none. Absent in files written
+    /// before labels existed — `serde(default)` loads them unlabelled
+    /// — and an old build ignores the field in a new file (the
+    /// `pinned` precedent).
+    #[serde(default)]
+    pub label: Option<TabLabel>,
 }
 
 /// A borrowed view of one live tab at save time. `cwd` is the raw
@@ -79,6 +86,9 @@ pub struct TabSnapshot<'a> {
     /// Whether the tab is pinned — saved verbatim by [`capture`] and
     /// replayed onto the restored tab by the plan.
     pub pinned: bool,
+    /// The tab's label, saved verbatim by [`capture`] and replayed by
+    /// the plan (tab-labels).
+    pub label: Option<&'a TabLabel>,
 }
 
 /// Builds the saved state from per-tab snapshots, keeping each `cwd`
@@ -104,6 +114,7 @@ pub fn capture(snapshots: &[TabSnapshot<'_>], active: usize) -> SessionState {
             cwd: snap.cwd.filter(|cwd| cwd.is_dir()).map(Path::to_owned),
             profile: snap.profile.map(str::to_owned),
             pinned: snap.pinned,
+            label: snap.label.cloned(),
         });
     }
     SessionState {
@@ -131,6 +142,9 @@ pub struct SpawnSpec {
     /// The saved pin, replayed onto the restored tab: a pinned tab
     /// comes back pinned.
     pub pinned: bool,
+    /// The saved label, replayed verbatim onto the restored tab
+    /// (tab-labels).
+    pub label: Option<TabLabel>,
 }
 
 /// A valid restore plan: one [`SpawnSpec`] per saved tab, in order, plus
@@ -172,6 +186,7 @@ pub fn plan_restore(
                 title_override: tab.title_override.clone(),
                 shell: tab.shell.clone(),
                 pinned: tab.pinned,
+                label: tab.label.clone(),
                 // The familiar place: the saved cwd while still a
                 // directory, else the (current) profile's cwd while
                 // still a directory, else `$HOME`, else `None`.

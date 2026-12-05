@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 
+use crate::core::tabs::TabLabel;
+
 /// A per-test scratch directory under the system temp dir with a
 /// process- and test-unique name, removed (best-effort) on drop
 /// even when an assertion fails. Std only — no dev-dependency.
@@ -61,6 +63,7 @@ fn one_tab_state(version: u32) -> SessionState {
             cwd: Some(PathBuf::from("/tmp")),
             profile: None,
             pinned: false,
+            label: None,
         }],
     }
 }
@@ -77,6 +80,7 @@ fn session_state_round_trips_through_ron() {
             cwd: Some(PathBuf::from("/home/jpt/src")),
             profile: None,
             pinned: false,
+            label: None,
         }],
     };
     let text = ron::to_string(&state).expect("serialize");
@@ -96,6 +100,7 @@ fn a_profile_tab_round_trips_through_ron() {
             cwd: Some(PathBuf::from("/srv/web")),
             profile: Some("web-prod".to_owned()),
             pinned: false,
+            label: None,
         }],
     };
     let text = ron::to_string(&state).expect("serialize");
@@ -115,6 +120,7 @@ fn a_pinned_tab_round_trips_through_ron() {
             cwd: None,
             profile: None,
             pinned: true,
+            label: None,
         }],
     };
     let text = ron::to_string(&state).expect("serialize");
@@ -159,6 +165,7 @@ fn capture_maps_the_pin_verbatim() {
             ephemeral: false,
             profile: None,
             pinned: true,
+            label: None,
         },
         TabSnapshot {
             title: "loose",
@@ -168,6 +175,7 @@ fn capture_maps_the_pin_verbatim() {
             ephemeral: false,
             profile: None,
             pinned: false,
+            label: None,
         },
     ];
     let state = capture(&snapshots, 0);
@@ -190,6 +198,7 @@ fn plan_restore_replays_the_saved_pin() {
                 cwd: None,
                 profile: None,
                 pinned: true,
+                label: None,
             },
             SessionTab {
                 title: "loose".to_owned(),
@@ -198,12 +207,132 @@ fn plan_restore_replays_the_saved_pin() {
                 cwd: None,
                 profile: None,
                 pinned: false,
+                label: None,
             },
         ],
     };
     let plan = plan_restore(&state, None, &[]).expect("valid plan");
     assert!(plan.tabs[0].pinned);
     assert!(!plan.tabs[1].pinned);
+}
+
+#[test]
+fn a_labelled_tab_round_trips_through_ron() {
+    let state = SessionState {
+        version: SESSION_VERSION,
+        active: Some(0),
+        tabs: vec![SessionTab {
+            title: "vim".to_owned(),
+            title_override: None,
+            shell: "/bin/sh".to_owned(),
+            cwd: None,
+            profile: None,
+            pinned: false,
+            label: Some(TabLabel {
+                text: "prod".to_owned(),
+                color: "red".to_owned(),
+            }),
+        }],
+    };
+    let text = ron::to_string(&state).expect("serialize");
+    let back: SessionState = ron::from_str(&text).expect("deserialize");
+    assert_eq!(back, state);
+}
+
+#[test]
+fn a_pre_label_session_file_loads_with_no_label_and_no_quarantine() {
+    // Files written before labels existed lack the `label` field
+    // entirely; they must load with no label — the additive-field
+    // compatibility pin (the `pinned` precedent), with the version
+    // still 1 so nothing quarantines.
+    let dir = TempDir::new("load-pre-label");
+    let path = session_file(&dir);
+    write_session(
+        &path,
+        r#"(
+                version: 1,
+                active: Some(0),
+                tabs: [
+                    (title: "vim", title_override: None, shell: "/bin/sh", cwd: None, profile: None),
+                ],
+            )"#,
+    );
+    let state = load(&path).expect("a pre-label session file still loads");
+    assert_eq!(state.tabs.len(), 1);
+    assert_eq!(state.tabs[0].label, None);
+    assert!(!backup_of(&path).exists(), "version 1 never quarantines");
+}
+
+#[test]
+fn capture_maps_the_label_verbatim() {
+    // The label is saved state, not derived: whatever the live tab
+    // carried at save time is what the session records.
+    let label = TabLabel {
+        text: "prod".to_owned(),
+        color: "red".to_owned(),
+    };
+    let snapshots = [
+        TabSnapshot {
+            title: "labelled",
+            title_override: None,
+            shell: "/bin/sh",
+            cwd: None,
+            ephemeral: false,
+            profile: None,
+            pinned: false,
+            label: Some(&label),
+        },
+        TabSnapshot {
+            title: "plain",
+            title_override: None,
+            shell: "/bin/sh",
+            cwd: None,
+            ephemeral: false,
+            profile: None,
+            pinned: false,
+            label: None,
+        },
+    ];
+    let state = capture(&snapshots, 0);
+    assert_eq!(state.tabs[0].label.as_ref(), Some(&label));
+    assert_eq!(state.tabs[1].label, None);
+}
+
+#[test]
+fn plan_restore_replays_the_saved_label() {
+    // The label chain's plan half: a saved label reaches the restore
+    // plan's spawn spec verbatim, an unset one stays unset.
+    let label = TabLabel {
+        text: "prod".to_owned(),
+        color: "red".to_owned(),
+    };
+    let state = SessionState {
+        version: SESSION_VERSION,
+        active: Some(0),
+        tabs: vec![
+            SessionTab {
+                title: "labelled".to_owned(),
+                title_override: None,
+                shell: "/bin/sh".to_owned(),
+                cwd: None,
+                profile: None,
+                pinned: false,
+                label: Some(label.clone()),
+            },
+            SessionTab {
+                title: "plain".to_owned(),
+                title_override: None,
+                shell: "/bin/sh".to_owned(),
+                cwd: None,
+                profile: None,
+                pinned: false,
+                label: None,
+            },
+        ],
+    };
+    let plan = plan_restore(&state, None, &[]).expect("valid plan");
+    assert_eq!(plan.tabs[0].label.as_ref(), Some(&label));
+    assert_eq!(plan.tabs[1].label, None);
 }
 
 #[test]
@@ -237,6 +366,7 @@ fn capture_skips_ephemeral_tabs_and_remaps_active() {
             ephemeral: false,
             profile: None,
             pinned: false,
+            label: None,
         },
         TabSnapshot {
             title: "htop",
@@ -246,6 +376,7 @@ fn capture_skips_ephemeral_tabs_and_remaps_active() {
             ephemeral: true,
             profile: None,
             pinned: false,
+            label: None,
         },
         TabSnapshot {
             title: "src",
@@ -255,6 +386,7 @@ fn capture_skips_ephemeral_tabs_and_remaps_active() {
             ephemeral: false,
             profile: None,
             pinned: false,
+            label: None,
         },
     ];
     let state = capture(&snapshots, 2);
@@ -275,6 +407,7 @@ fn an_all_ephemeral_layout_saves_an_empty_session() {
         ephemeral: true,
         profile: None,
         pinned: false,
+        label: None,
     }];
     let state = capture(&snapshots, 0);
     assert!(state.tabs.is_empty(), "not empty: {:?}", state.tabs);
@@ -294,6 +427,7 @@ fn capture_keeps_only_cwds_that_are_directories() {
             ephemeral: false,
             profile: None,
             pinned: false,
+            label: None,
         },
         TabSnapshot {
             title: "dead",
@@ -303,6 +437,7 @@ fn capture_keeps_only_cwds_that_are_directories() {
             ephemeral: false,
             profile: None,
             pinned: false,
+            label: None,
         },
         TabSnapshot {
             title: "unset",
@@ -312,6 +447,7 @@ fn capture_keeps_only_cwds_that_are_directories() {
             ephemeral: false,
             profile: None,
             pinned: false,
+            label: None,
         },
     ];
     let state = capture(&items, 2);
@@ -332,6 +468,7 @@ fn capture_keeps_titles_overrides_and_shells() {
         ephemeral: false,
         profile: None,
         pinned: false,
+        label: None,
     }];
     let state = capture(&items, 0);
     assert_eq!(state.tabs[0].title, "vim");
@@ -353,6 +490,7 @@ fn capture_maps_the_profile_id_and_keeps_skipping_ephemerals() {
             ephemeral: false,
             profile: None,
             pinned: false,
+            label: None,
         },
         TabSnapshot {
             title: "web",
@@ -362,6 +500,7 @@ fn capture_maps_the_profile_id_and_keeps_skipping_ephemerals() {
             ephemeral: false,
             profile: Some("web-prod"),
             pinned: false,
+            label: None,
         },
         TabSnapshot {
             title: "gone",
@@ -371,6 +510,7 @@ fn capture_maps_the_profile_id_and_keeps_skipping_ephemerals() {
             ephemeral: true,
             profile: Some("web-prod"),
             pinned: false,
+            label: None,
         },
     ];
     let state = capture(&snapshots, 1);
@@ -400,6 +540,7 @@ fn plan_restore_keeps_live_cwds_and_falls_back_to_home() {
                 cwd: Some(live.clone()),
                 profile: None,
                 pinned: false,
+                label: None,
             },
             SessionTab {
                 title: "dead".to_owned(),
@@ -408,6 +549,7 @@ fn plan_restore_keeps_live_cwds_and_falls_back_to_home() {
                 cwd: Some(dead_path()),
                 profile: None,
                 pinned: false,
+                label: None,
             },
         ],
     };
@@ -431,6 +573,7 @@ fn plan_restore_without_home_spawns_without_a_cwd() {
             cwd: Some(dead_path()),
             profile: None,
             pinned: false,
+            label: None,
         }],
     };
     let plan = plan_restore(&state, None, &[]).expect("valid plan");
@@ -450,6 +593,7 @@ fn plan_restore_clamps_active_into_range() {
                 cwd: None,
                 profile: None,
                 pinned: false,
+                label: None,
             },
             SessionTab {
                 title: "b".to_owned(),
@@ -458,6 +602,7 @@ fn plan_restore_clamps_active_into_range() {
                 cwd: None,
                 profile: None,
                 pinned: false,
+                label: None,
             },
         ],
     };
@@ -477,6 +622,7 @@ fn plan_restore_defaults_active_to_zero_when_absent() {
             cwd: None,
             profile: None,
             pinned: false,
+            label: None,
         }],
     };
     let plan = plan_restore(&state, None, &[]).expect("valid plan");
@@ -540,6 +686,7 @@ fn plan_restore_re_resolves_a_saved_profile_id_to_the_current_definition() {
             cwd: None,
             profile: Some("web-prod".to_owned()),
             pinned: false,
+            label: None,
         }],
     };
     let profiles = [test_profile("web-prod", "ssh edited-host", None)];
@@ -572,6 +719,7 @@ fn plan_restore_missing_profile_id_spawns_the_plain_shell_without_chaining() {
             cwd: Some(live.clone()),
             profile: Some("ghost".to_owned()),
             pinned: false,
+            label: None,
         }],
     };
     let profiles = [test_profile("other", "ssh other-host", Some(decoy))];
@@ -600,6 +748,7 @@ fn plan_restore_keeps_a_live_saved_cwd_over_the_profile_cwd() {
             cwd: Some(saved.clone()),
             profile: Some("web-prod".to_owned()),
             pinned: false,
+            label: None,
         }],
     };
     let profiles = [test_profile("web-prod", "ssh web-prod", Some(preset))];
@@ -628,6 +777,7 @@ fn plan_restore_falls_back_to_a_live_profile_cwd_then_home() {
                 cwd: Some(dead_path()),
                 profile: Some("live-preset".to_owned()),
                 pinned: false,
+                label: None,
             },
             SessionTab {
                 title: "home".to_owned(),
@@ -636,6 +786,7 @@ fn plan_restore_falls_back_to_a_live_profile_cwd_then_home() {
                 cwd: Some(dead_path()),
                 profile: Some("dead-preset".to_owned()),
                 pinned: false,
+                label: None,
             },
         ],
     };
@@ -768,6 +919,7 @@ fn restorable_state() -> SessionState {
             cwd: None,
             profile: None,
             pinned: false,
+            label: None,
         }],
     }
 }
@@ -785,6 +937,7 @@ fn restore_stash_hands_its_plan_to_the_first_run_that_can_spawn() {
                 cwd: None,
                 profile: None,
                 pinned: false,
+                label: None,
             }],
             active: 0,
         })
