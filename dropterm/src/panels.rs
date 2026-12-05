@@ -45,8 +45,10 @@ impl RailEdge {
 /// The rail's width floor and default live in `core::config`
 /// (rail-resize spec): the config clamp and the rail model's resize
 /// both need them and core must not import shell code, so the
-/// constants sit beside the `width_percent` band and re-export here.
-pub use dropterm::core::config::{DEFAULT_RAIL_WIDTH, MIN_RAIL_WIDTH};
+/// constants sit beside the `width_percent` band and the floor
+/// re-exports here. The default has no shell-side reader - the
+/// config default is its only reader.
+pub use dropterm::core::config::MIN_RAIL_WIDTH;
 
 /// The open state's focus-return claim: an opaque token the shell
 /// maps to the real handle that held the keyboard at open. The
@@ -185,15 +187,9 @@ impl PanelContainer {
 impl EdgeRail {
     /// Resize the rail: the edge's memory, clamped to the floor.
     /// The memory survives open/close whole — there is no close for
-    /// a rail, only the gate. Nothing calls it: no rail resizes, and
-    /// the pin holds the clamp rule.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no rail resizes; the seam stands for one that will"
-        )
-    )]
+    /// a rail, only the gate. The echo's width sync calls it
+    /// (rail-resize spec); the settle lands through the target fn's
+    /// own bounds, the pin holds the clamp rule.
     pub fn resize(&mut self, width: u32) {
         self.width = width.max(MIN_RAIL_WIDTH);
     }
@@ -219,13 +215,6 @@ use dropterm::core::geometry::drag_apply_due;
 /// The drawer column's guaranteed room: a rail's ceiling sits this
 /// far below the window's width, so whichever rails stand, the
 /// column the terminal paints into keeps at least this much.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's rail drag wiring lands in rail-resize task 3"
-    )
-)]
 pub const MIN_COLUMN_ROOM_PX: f32 = 320.0;
 
 /// The pure anchor a rail width drag recomputes every target from:
@@ -245,9 +234,11 @@ pub struct RailDragAnchor {
 
 /// A live rail width drag's runtime state: which rail it moves, the
 /// pure anchor, the latest reported pointer x (the settle uses the
-/// latest move, not the last target the cadence landed), and the
-/// last live apply for the change-gated apply cadence. The state
-/// sits in the shell's one armed-drag slot, beside the containers —
+/// latest move, not the last target the cadence landed), the last
+/// live apply for the change-gated apply cadence, and the window
+/// width the last move ran under (the trailing fire's bounds
+/// context — the shell's tick keeps no window). The state sits in
+/// the shell's one armed-drag slot, beside the containers —
 /// `EdgeRail` is a plain value type and this carries an `Instant`,
 /// the height drag's own split (`Drag` on the machine, the height
 /// in the geometry).
@@ -260,27 +251,22 @@ pub struct RailDrag {
     pub pointer_x: f32,
     /// The last live apply, for the cadence gate.
     pub applied: Option<(Instant, u32)>,
+    /// The window's width as of the last move.
+    pub window_width: f32,
 }
 
-/// Arm-or-track a live rail width drag: arms on the first move —
+/// Arm-or-track a live rail width drag: arms on the press —
 /// anchored at the width the rail has right now — then retargets
 /// absolutely per move in pixels: one pixel of pointer travel is one
-/// pixel of rail. The first move always applies — no grab latency —
-/// and later applies pass the grab bar's shared cadence gate
+/// pixel of rail. The arming apply is the standing width, and later
+/// applies pass the grab bar's shared cadence gate
 /// (`drag_apply_due`): every apply reflows the terminal column and
 /// its pty, the same storm the height drag's interval bounds, so a
 /// fast drag cannot storm the pipeline; skipped targets land via the
 /// trailing apply, and the release settle is exact and immediate.
-/// `drag` is the caller's one armed slot (`None` before the first
-/// move), `rail` the dragged rail's container. Returns the width
-/// this move applied, `None` when the gate throttled it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's rail drag wiring lands in rail-resize task 3"
-    )
-)]
+/// `drag` is the caller's one armed slot (`None` before the press),
+/// `rail` the dragged rail's container. Returns the width this move
+/// applied, `None` when the gate throttled it.
 pub fn rail_drag_move(
     drag: &mut Option<RailDrag>,
     rail: &mut EdgeRail,
@@ -298,8 +284,10 @@ pub fn rail_drag_move(
         },
         pointer_x,
         applied: None,
+        window_width,
     });
     slot.pointer_x = pointer_x;
+    slot.window_width = window_width;
     let (anchor, applied) = (slot.anchor, slot.applied);
     let target = rail_drag_target_px(edge, window_width, anchor, pointer_x);
     if !drag_apply_due(applied, now, target) {
@@ -313,22 +301,15 @@ pub fn rail_drag_move(
 /// The trailing apply of a throttled live drag: recompute from the
 /// latest reported pointer and apply if the gate allows; a fire
 /// after the drag ended (or with nothing armed) does nothing — and
-/// never re-arms itself.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's rail drag wiring lands in rail-resize task 3"
-    )
-)]
+/// never re-arms itself. The window width comes from the slot (the
+/// shell's tick keeps no window).
 pub fn rail_drag_trailing(
     drag: &mut Option<RailDrag>,
     rail: &mut EdgeRail,
     now: Instant,
-    window_width: f32,
 ) -> Option<u32> {
     let armed = drag.as_ref()?;
-    let (edge, pointer_x) = (armed.edge, armed.pointer_x);
+    let (edge, pointer_x, window_width) = (armed.edge, armed.pointer_x, armed.window_width);
     rail_drag_move(drag, rail, edge, pointer_x, now, window_width)
 }
 
@@ -340,13 +321,6 @@ pub fn rail_drag_trailing(
 /// write-only-if-changed: a drag settling back on the standing width
 /// persists nothing. The slot is taken whole - a settle with nothing
 /// armed changes nothing, and one with a drag leaves the slot empty.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's rail drag wiring lands in rail-resize task 3"
-    )
-)]
 pub fn rail_drag_settle(
     drag: &mut Option<RailDrag>,
     rail: &mut EdgeRail,
@@ -368,13 +342,6 @@ pub fn rail_drag_settle(
 /// [`MIN_COLUMN_ROOM_PX`] below the window's width; the ceiling
 /// wins the collision (a window narrower than floor plus room), and
 /// the target never lands below zero.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's rail drag wiring lands in rail-resize task 3"
-    )
-)]
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -1000,7 +967,7 @@ pub fn fit_chips_leading<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dropterm::core::config::Edge;
+    use dropterm::core::config::{DEFAULT_RAIL_WIDTH, Edge};
     use dropterm::core::plugins_manifest::{
         Activation, DeclaredBand, DeclaredEdge, SHELL_BAND_ID, ScannedPlugin,
     };
@@ -1344,18 +1311,12 @@ mod tests {
             "the move inside the interval throttles"
         );
         assert_eq!(rail.width, 280);
-        let fired =
-            rail_drag_trailing(&mut drag, &mut rail, t0 + Duration::from_millis(95), 1280.0);
+        let fired = rail_drag_trailing(&mut drag, &mut rail, t0 + Duration::from_millis(95));
         assert_eq!(fired, Some(320), "the skipped target lands");
         assert_eq!(rail.width, 320);
         rail_drag_settle(&mut drag, &mut rail, 1280.0, 320);
         assert_eq!(
-            rail_drag_trailing(
-                &mut drag,
-                &mut rail,
-                t0 + Duration::from_millis(200),
-                1280.0
-            ),
+            rail_drag_trailing(&mut drag, &mut rail, t0 + Duration::from_millis(200)),
             None,
             "a fire after the release never re-arms"
         );

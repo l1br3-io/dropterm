@@ -72,12 +72,12 @@ use crate::executor::popup::{Action, PopUpExecutor as ShellExecutor};
 #[cfg(target_os = "linux")]
 use crate::executor::{Action, GpuiExecutor as ShellExecutor};
 use crate::panels::{
-    BandSet, DEFAULT_RAIL_WIDTH, FieldKey, FieldPlan, FloatingPanels, LaidItem, LaidRow,
-    OutputChannels, OutputSection, OverlayPanel, PanelBounds, PanelContainer, PanelFields,
-    PanelMember, PanelRail, PanelRegistry, PanelSectionVm, PanelSize, RailEdge, RailOrder,
-    RailSectionNotices, RailSectionRef, RailSettingRow, Summon, floating_members,
-    order_rail_sections, plan_rail_section_move, plan_rail_section_toggle, rail_setting_rows,
-    resolve_summon,
+    BandSet, FieldKey, FieldPlan, FloatingPanels, LaidItem, LaidRow, OutputChannels, OutputSection,
+    OverlayPanel, PanelBounds, PanelContainer, PanelFields, PanelMember, PanelRail, PanelRegistry,
+    PanelSectionVm, PanelSize, RailDrag, RailEdge, RailOrder, RailSectionNotices, RailSectionRef,
+    RailSettingRow, Summon, floating_members, order_rail_sections, plan_rail_section_move,
+    plan_rail_section_toggle, rail_drag_move, rail_drag_settle, rail_drag_trailing,
+    rail_setting_rows, resolve_summon,
 };
 use crate::tab_bar;
 use crate::terminal::view::{self, TerminalPane};
@@ -308,6 +308,14 @@ const DRAG_EDGE_CURSOR: gpui::CursorStyle = gpui::CursorStyle::ResizeUpDown;
 /// machine's drag stands — the strip is `DRAG_EDGE_PX` tall, so a
 /// drag leaves its hover behind on the first pixel.
 const DRAG_HELD_CURSOR: gpui::CursorStyle = gpui::CursorStyle::ClosedHand;
+
+/// The rail width drag's pointer, at rest on a rail's strip and held
+/// window-wide for the drag's whole life (rail-resize spec): the
+/// platform's horizontal-resize arrow — the strip resizes the width
+/// and nothing else, and keeps saying so while it does. The height
+/// drag's held `ClosedHand` is a grab metaphor; an edge resize
+/// keeps the resize cursor.
+const RAIL_DRAG_CURSOR: gpui::CursorStyle = gpui::CursorStyle::ResizeLeftRight;
 
 fn grab_bar_at_rest(machine: &SurfaceMachine) -> bool {
     dropterm::core::surface_lifecycle::grab_bar_acts_on(&machine.state, machine.slide.is_some())
@@ -675,6 +683,10 @@ pub(crate) struct Shell {
     /// container `panel-slot` docks into — sized by the per-edge
     /// memory, standing only behind the config gate.
     rail: PanelContainer,
+    /// The one armed rail width drag (rail-resize spec): the slot
+    /// the strips arm and the capture routes, `None` at rest. Only
+    /// one rail drags at a time — one pointer.
+    rail_drag: Option<RailDrag>,
     /// The drawer column's bands (panel-bands): what the manifests
     /// declare, merged with what `panels.ron` remembers. The shell
     /// owns the transitions.
@@ -1250,12 +1262,12 @@ impl SpecsWatch {
 /// state fresh.
 /// The plugin surfaces' construction (panel-containers PC2/PC3 +
 /// panel-slot): the images panel behind its container, the declared
-/// right rail at the shared memory's default, and the rail state
-/// fresh.
-fn plugin_surfaces() -> (PanelContainer, PanelContainer, PanelRail) {
+/// right rail at the config's width (rail-resize spec - a restart
+/// builds the rail from its key), and the rail state fresh.
+fn plugin_surfaces(width: u32) -> (PanelContainer, PanelContainer, PanelRail) {
     (
         PanelContainer::Overlay(OverlayPanel::default()),
-        PanelContainer::right_rail(DEFAULT_RAIL_WIDTH),
+        PanelContainer::right_rail(width),
         PanelRail::default(),
     )
 }
@@ -1556,7 +1568,10 @@ impl Shell {
             .iter()
             .flat_map(|plugin| plugin.styles.clone())
             .collect();
-        let (images_panel, rail, panel_rail) = plugin_surfaces();
+        let (images_panel, rail, panel_rail) = plugin_surfaces(config.panel_rail_width_px);
+        // The left rail's birth width, read before the struct literal
+        // moves the config (rail-resize spec).
+        let left_rail_width = config.left_rail_width_px;
         // The WSL list's boot read (windows-wsl, P64): its own
         // thread beside the hostname read — a distribution slower
         // than the deadline never holds the boot, and off Windows
@@ -1621,8 +1636,9 @@ impl Shell {
             about_focus: None,
             about_focus_repair: None,
             images_panel,
-            left_rail: PanelContainer::left_rail(DEFAULT_RAIL_WIDTH),
+            left_rail: PanelContainer::left_rail(left_rail_width),
             rail,
+            rail_drag: None,
             bands,
             status_mirror: serde_json::Value::Null,
             chip_copied: None,
@@ -2749,6 +2765,28 @@ impl Shell {
     /// rest) — and the settle release a beat after the last position.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn drag_walk_step(&mut self, actions: &mut Vec<Action>) {
+        // The rail width drag's trailing fire (rail-resize spec): a
+        // position the cadence gate skipped lands here, the tick
+        // being the shell's only timer. The window width comes from
+        // the slot — the tick keeps no window.
+        if self.rail_drag.is_some() {
+            let edge = {
+                let armed = self.rail_drag.as_ref().expect("checked armed above");
+                armed.edge
+            };
+            let container = match edge {
+                RailEdge::Right => &mut self.rail,
+                RailEdge::Left => &mut self.left_rail,
+            };
+            if let PanelContainer::Edge(rail) = container
+                && let Some(applied) = rail_drag_trailing(&mut self.rail_drag, rail, Instant::now())
+            {
+                println!(
+                    "dropterm: rail drag trailing applied width={applied}px at +{}ms",
+                    self.boot.elapsed().as_millis()
+                );
+            }
+        }
         if self.machine.drag.is_some() {
             let trailing = self.machine.drag_trailing(Instant::now(), self.inputs);
             if let Some(applied) = trailing.applied {
@@ -2914,6 +2952,145 @@ impl Shell {
         self.execute_into(intents, actions);
     }
 
+    /// The rail width drag's press (rail-resize spec): a left press
+    /// on a rail's strip arms the slot's drag anchored at the rail's
+    /// standing width — the arming apply is that width, so the press
+    /// itself moves nothing; the moves carry the travel. The strip
+    /// exists only while its rail paints, so no gate guards here,
+    /// and a press while a drag stands hands over to it (one
+    /// pointer, one drag).
+    pub(crate) fn rail_drag_press(&mut self, edge: RailEdge, pointer_x: f32, window_width: f32) {
+        if self.rail_drag.is_some() {
+            return;
+        }
+        println!(
+            "dropterm: rail drag press edge={edge:?} pointer_x={pointer_x:.0} at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        let container = match edge {
+            RailEdge::Right => &mut self.rail,
+            RailEdge::Left => &mut self.left_rail,
+        };
+        if let PanelContainer::Edge(rail) = container {
+            rail_drag_move(
+                &mut self.rail_drag,
+                rail,
+                edge,
+                pointer_x,
+                Instant::now(),
+                window_width,
+            );
+        }
+    }
+
+    /// The rail width drag's live move (rail-resize spec): only
+    /// while the slot holds the drag, the cadence-gated applies
+    /// riding the same machinery the model tests drove. The button
+    /// rule is the height drag's own: a move holding none cannot
+    /// belong to a held drag, so it ends it — the release settles at
+    /// the last held position.
+    pub(crate) fn rail_drag_move_handler(
+        &mut self,
+        pointer_x: f32,
+        button_held: bool,
+        window_width: f32,
+    ) {
+        if self.rail_drag.is_none() {
+            return;
+        }
+        if !button_held {
+            println!(
+                "dropterm: rail drag release recovered — a move with no button held reached an \
+                 armed drag; settling at the last held position at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            self.rail_drag_release();
+            return;
+        }
+        let edge = {
+            let armed = self.rail_drag.as_ref().expect("checked armed above");
+            armed.edge
+        };
+        let container = match edge {
+            RailEdge::Right => &mut self.rail,
+            RailEdge::Left => &mut self.left_rail,
+        };
+        if let PanelContainer::Edge(rail) = container
+            && let Some(width) = rail_drag_move(
+                &mut self.rail_drag,
+                rail,
+                edge,
+                pointer_x,
+                Instant::now(),
+                window_width,
+            )
+        {
+            println!(
+                "dropterm: rail drag applied width={width}px at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+        }
+    }
+
+    /// The rail width drag's release — the settle (rail-resize
+    /// spec): the dragged pixels settle whole, a changed width
+    /// persists through the one write path under its rail's key
+    /// (write-only-if-changed), and a release with nothing armed
+    /// does nothing.
+    pub(crate) fn rail_drag_release(&mut self) {
+        let Some(armed) = self.rail_drag.as_ref() else {
+            return;
+        };
+        let (edge, window_width) = (armed.edge, armed.window_width);
+        let container = match edge {
+            RailEdge::Right => &mut self.rail,
+            RailEdge::Left => &mut self.left_rail,
+        };
+        let PanelContainer::Edge(rail) = container else {
+            return;
+        };
+        let config_px = match edge {
+            RailEdge::Right => self.config.panel_rail_width_px,
+            RailEdge::Left => self.config.left_rail_width_px,
+        };
+        let write = rail_drag_settle(&mut self.rail_drag, rail, window_width, config_px);
+        let settled_px = rail.width;
+        println!(
+            "dropterm: rail drag release settled edge={edge:?} width={settled_px}px at +{}ms",
+            self.boot.elapsed().as_millis()
+        );
+        if let Some(px) = write {
+            let planned = match edge {
+                RailEdge::Right => dropterm::core::settings::PlannedWrite::PanelRailWidthPx(px),
+                RailEdge::Left => dropterm::core::settings::PlannedWrite::LeftRailWidthPx(px),
+            };
+            self.write_settings(&planned);
+        }
+    }
+
+    /// The rail containers' widths follow the config (rail-resize
+    /// spec): construction reads the keys, and every later config
+    /// landing — a drawer write's apply or an echo's reload — runs
+    /// this sync, each rail deferring while its own drag stands
+    /// armed (the settle's write outranks the file; the next
+    /// landing carries a deferred edit).
+    fn sync_rail_widths(&mut self) {
+        let right_armed = self
+            .rail_drag
+            .as_ref()
+            .is_some_and(|drag| drag.edge == RailEdge::Right);
+        if !right_armed && let PanelContainer::Edge(rail) = &mut self.rail {
+            rail.resize(self.config.panel_rail_width_px);
+        }
+        let left_armed = self
+            .rail_drag
+            .as_ref()
+            .is_some_and(|drag| drag.edge == RailEdge::Left);
+        if !left_armed && let PanelContainer::Edge(rail) = &mut self.left_rail {
+            rail.resize(self.config.left_rail_width_px);
+        }
+    }
+
     /// External config edits: coalesce every signaled change into one
     /// reload, recompute the decision inputs, and reshape the live
     /// surface if the geometry actually changed (the machine's own
@@ -2992,6 +3169,11 @@ impl Shell {
         let binds_changed = config.custom_key_binds != self.config.custom_key_binds;
         self.config.clone_from(&config);
         self.after_config_swap();
+        // The rails' widths follow the file on the echo (rail-resize
+        // spec), each deferring to an armed drag on its rail: the
+        // settle's write outranks the file, and the next echo carries
+        // a deferred edit.
+        self.sync_rail_widths();
         self.settings.config_epoch += 1;
         // The key map is the fleet's to take on the tick (keybind-clear
         // KC5), staged here because this reload has no context.
@@ -7099,6 +7281,17 @@ impl Shell {
             return;
         }
         write.apply_live(&mut self.config);
+        // The rails' width writes land on the containers at once too
+        // (rail-resize spec), each deferring to an armed drag on its
+        // rail - the settle's own write finds an empty slot and
+        // applies itself.
+        if matches!(
+            write,
+            dropterm::core::settings::PlannedWrite::PanelRailWidthPx(_)
+                | dropterm::core::settings::PlannedWrite::LeftRailWidthPx(_)
+        ) {
+            self.sync_rail_widths();
+        }
     }
 
     /// One title sync (the tick's apply point): each pane's polled
@@ -9416,7 +9609,11 @@ impl Shell {
     /// — the reference bar's own capture shape. The same canvas holds
     /// the drag's pointer (`DRAG_HELD_CURSOR`, window-wide, on every
     /// frame the drag is armed): the reference bar's "an active drag
-    /// grabs the cursor wherever it roams".
+    /// grabs the cursor wherever it roams". The rail width drag
+    /// (rail-resize spec) rides the same canvas: one capture shape,
+    /// one routing — an armed rail drag takes the move first (its
+    /// window width snapshotted at paint), the grab-bar path
+    /// otherwise; whichever drag is armed takes the release.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn drag_capture(cx: &mut Context<Self>) -> gpui::AnyElement {
         let move_shell = cx.entity();
@@ -9425,13 +9622,21 @@ impl Shell {
             move |_, _, _| (),
             move |_, (), window: &mut Window, cx: &mut App| {
                 // A window-wide style can be asked for in paint alone,
-                // so it is re-asked on every frame the drag stands —
+                // so it is re-asked on every frame a drag stands —
                 // the press, each move, and the release all notify the
                 // shell through `queue_shell_actions`, so the armed
                 // frames and the first one after them are painted.
-                if move_shell.read(cx).machine.drag.is_some() {
+                let rail_armed = move_shell.read(cx).rail_drag.is_some();
+                if rail_armed {
+                    window.set_window_cursor_style(RAIL_DRAG_CURSOR);
+                } else if move_shell.read(cx).machine.drag.is_some() {
                     window.set_window_cursor_style(DRAG_HELD_CURSOR);
                 }
+                // The rail drag's bounds context (rail-resize spec):
+                // snapshotted per paint, the listeners move it into
+                // the shell, and a window resize repaints before the
+                // next move reads it stale.
+                let window_width = window.viewport_size().width.as_f32();
                 window.on_mouse_event(
                     move |event: &gpui::MouseMoveEvent,
                           phase: gpui::DispatchPhase,
@@ -9445,14 +9650,28 @@ impl Shell {
                         // Gate before any update: no drag armed must
                         // not so much as notify (a redraw per mouse
                         // move would burn the frame budget).
-                        let (armed, ms) = {
+                        let (machine_armed, rail_armed, ms) = {
                             let shell = move_shell.read(cx);
                             (
                                 shell.machine.drag.is_some(),
+                                shell.rail_drag.is_some(),
                                 shell.boot.elapsed().as_millis(),
                             )
                         };
-                        if !armed {
+                        if !machine_armed && !rail_armed {
+                            return;
+                        }
+                        // The rail drag routes first: one armed slot,
+                        // and the shell's handlers ignore the other
+                        // drag's kind (rail-resize spec).
+                        if rail_armed {
+                            queue_shell_actions(&move_shell, cx, |shell, _| {
+                                shell.rail_drag_move_handler(
+                                    event.position.x.as_f32(),
+                                    event.pressed_button.is_some(),
+                                    window_width,
+                                );
+                            });
                             return;
                         }
                         // Every move the window receives during an
@@ -9485,7 +9704,15 @@ impl Shell {
                         if phase != gpui::DispatchPhase::Capture {
                             return;
                         }
-                        if up_shell.read(cx).machine.drag.is_some() {
+                        let (rail_armed, machine_armed) = {
+                            let shell = up_shell.read(cx);
+                            (shell.rail_drag.is_some(), shell.machine.drag.is_some())
+                        };
+                        if rail_armed {
+                            queue_shell_actions(&up_shell, cx, |shell, _| {
+                                shell.rail_drag_release();
+                            });
+                        } else if machine_armed {
                             queue_shell_actions(&up_shell, cx, |shell, actions| {
                                 shell.drag_edge_release(actions);
                             });
@@ -9722,19 +9949,23 @@ impl Shell {
         // and the column takes the rest. Both shrink by default, which
         // laid a standing rail narrower than the width the docs
         // promise.
-        let mut rail = div()
+        let mut scroll = div()
             .id(edge.element_id())
             .track_scroll(scroll)
             .h_full()
             .overflow_y_scroll()
-            .w(gpui::px(width))
-            .flex_none();
-        rail = if edge.is_left() {
-            rail.border_r_1()
+            .flex_1()
+            // The flex item's automatic minimum is the content's
+            // natural width (overflow-x is still visible here), which
+            // let a long line stretch the scroller past the seat box -
+            // the wrap test caught it. The width cap is the seat's.
+            .min_w_0();
+        scroll = if edge.is_left() {
+            scroll.border_r_1()
         } else {
-            rail.border_l_1()
+            scroll.border_l_1()
         };
-        let rail = rail
+        let scroll = scroll
             .border_color(shared.theme.border)
             .bg(shared
                 .color(panel.background.as_ref())
@@ -9767,16 +9998,51 @@ impl Shell {
                         }
                     }),
             );
-        // The left rail's selector lets a pin read its bounds, off the
-        // same id the scroll container wears; the right rail's tree
-        // gains none.
-        let rail = if edge.is_left() {
-            rail.debug_selector(|| edge.element_id().to_string())
+        // Both rails' selectors let a pin read their bounds, off the
+        // same ids the scroll containers wear (rail-resize spec: the
+        // right rail gained its own when the width became draggable).
+        let scroll = scroll.debug_selector(|| edge.element_id().to_string());
+        // The width strip (rail-resize spec): an 8 px hit zone on the
+        // rail's inner edge, laid out of flow over the scroll
+        // container — a child of the scroller would travel with the
+        // content, and a vertical scroll would take the strip away.
+        // At rest it wears `RAIL_DRAG_CURSOR`, announcing what it
+        // resizes before it is pressed; the press arms the drag
+        // anchored at the rail's standing width.
+        let strip_shell = cx.entity();
+        let strip = gpui::div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(gpui::px(DRAG_EDGE_PX))
+            .cursor(RAIL_DRAG_CURSOR)
+            .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+                let window_width = window.viewport_size().width.as_f32();
+                let pointer_x = event.position.x.as_f32();
+                queue_shell_actions(&strip_shell, cx, |shell, _| {
+                    shell.rail_drag_press(edge, pointer_x, window_width);
+                });
+            });
+        let strip = if edge.is_left() {
+            strip.right_0()
         } else {
-            rail
+            strip.left_0()
         };
+        // The seat's box: the width and the strip ride it, the scroll
+        // container fills it.
         drop(engine);
-        Some(rail.into_any_element())
+        Some(
+            div()
+                .h_full()
+                .w(gpui::px(width))
+                .flex_none()
+                .relative()
+                .flex()
+                .flex_row()
+                .child(scroll)
+                .child(strip)
+                .into_any_element(),
+        )
     }
 
     /// One rail view's section (panel-float spec): the `rail_column`
@@ -18832,6 +19098,37 @@ deploy:line('deploy started')";
             panels_state,
             cx,
         )
+    }
+
+    /// The rail's painted width follows its memory (rail-resize
+    /// spec): the seat box lays at the container's width, the scroll
+    /// container fills it, and both rails' selectors read their
+    /// bounds. The right rail gained its selector with the drag.
+    #[gpui::test]
+    fn the_rails_painted_width_follows_its_memory(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_host(
+            dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new()),
+            &absent_panels_state(),
+            cx,
+        );
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_enabled = true;
+                if let PanelContainer::Edge(rail) = &mut shell.rail {
+                    rail.resize(400);
+                }
+            });
+        });
+        let mut visual = draw_rail_probe(&shell, cx);
+        let rail = visual
+            .debug_bounds("panel-rail")
+            .expect("the right rail painted");
+        let width = rail.size.width.as_f32();
+        assert!(
+            (width - 400.0).abs() <= 2.0,
+            "the painted rail stands at the memory's width: {rail:?}"
+        );
     }
 
     /// A Shell over the host `boot` builds (panel-bands): the dir's
@@ -36482,6 +36779,158 @@ mod drag_tests {
         assert!(
             body.contains("set_window_cursor_style(DRAG_HELD_CURSOR)"),
             "the capture holds the drag's pointer window-wide:\n{body}"
+        );
+    }
+
+    /// The rail's width memory, read through the seat (the tests'
+    /// one accessor over the shell's two containers).
+    fn rail_width(shell: &Shell, edge: RailEdge) -> Option<u32> {
+        let container = match edge {
+            RailEdge::Right => &shell.rail,
+            RailEdge::Left => &shell.left_rail,
+        };
+        match container {
+            PanelContainer::Edge(rail) => Some(rail.width),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_rail_strip_wears_the_resize_pointer_at_rest_and_held() {
+        // The height drag's twin, one axis over (rail-resize spec):
+        // the strip announces the horizontal-resize arrow at rest and
+        // the capture holds it window-wide for the drag's whole life.
+        // The height drag's held `ClosedHand` is a grab metaphor; an
+        // edge resize keeps the resize cursor. The strip also lays
+        // out of flow over the scroller: a child of it would scroll
+        // away with the content, taking the hit zone with it.
+        assert_eq!(RAIL_DRAG_CURSOR, gpui::CursorStyle::ResizeLeftRight);
+        let body = shell_item_body("fn rail_element(");
+        assert!(
+            body.contains(".cursor(RAIL_DRAG_CURSOR)"),
+            "the rail strip declares its pointer:\n{body}"
+        );
+        assert!(
+            body.contains(".absolute()"),
+            "the strip lays out of flow over the scroller:\n{body}"
+        );
+        let capture = shell_item_body("fn drag_capture(");
+        assert!(
+            capture.contains("set_window_cursor_style(RAIL_DRAG_CURSOR)"),
+            "the capture holds the rail drag's pointer window-wide:\n{capture}"
+        );
+    }
+
+    /// The width drag's shell wiring (rail-resize spec), headless:
+    /// a release with nothing armed does nothing; the press arms at
+    /// the standing width; a move either throttles inside the
+    /// cadence interval or applies past it, tracking the pointer
+    /// either way; the release settles at the pointer's latest x,
+    /// writes the rail's key through the one write path, and leaves
+    /// the slot empty.
+    #[gpui::test]
+    fn a_rail_drag_settles_into_the_container_and_writes_its_key(cx: &mut gpui::TestAppContext) {
+        let (shell, store) = shown_shell(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_enabled = true;
+                // A release with nothing armed changes nothing.
+                shell.rail_drag_release();
+                assert_eq!(rail_width(shell, RailEdge::Right), Some(280));
+            });
+        });
+        // The press arms at the standing width: the arming apply is
+        // the width itself.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.rail_drag_press(RailEdge::Right, 720.0, 1000.0);
+                assert_eq!(rail_width(shell, RailEdge::Right), Some(280));
+            });
+        });
+        // The move toward 700 implies 280 + (720 - 700) = 300: inside
+        // the interval it throttles (the pointer still tracked), past
+        // it the apply lands - both roads end at 300, and a slow
+        // machine takes the second.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.rail_drag_move_handler(700.0, true, 1000.0);
+                let width = rail_width(shell, RailEdge::Right);
+                assert!(
+                    width == Some(280) || width == Some(300),
+                    "the move lands on one road or the other: {width:?}"
+                );
+            });
+        });
+        // The release settles at the pointer's latest x and writes
+        // the key.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.rail_drag_release();
+                assert_eq!(rail_width(shell, RailEdge::Right), Some(300));
+                assert_eq!(shell.config.panel_rail_width_px, 300);
+                assert!(shell.rail_drag.is_none(), "the settle took the slot");
+            });
+        });
+        let written =
+            std::fs::read_to_string(store.0.join(dropterm::core::config::store::SETTINGS_FILE))
+                .expect("the settle persisted the store");
+        assert!(
+            written.contains("panel_rail_width_px: 300"),
+            "the settled width landed in the store:\n{written}"
+        );
+    }
+
+    /// The sync's defer rule (rail-resize spec): the echo's sync
+    /// carries a config width to the container, a width edit landing
+    /// while that rail's drag is armed defers to the settle, and the
+    /// settle itself lands the whole picture - container, config,
+    /// store.
+    #[gpui::test]
+    fn a_width_edit_mid_drag_defers_to_the_settle(cx: &mut gpui::TestAppContext) {
+        let (shell, store) = shown_shell(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_enabled = true;
+                shell.config.left_rail_width_px = 400;
+                shell.sync_rail_widths();
+                assert_eq!(
+                    rail_width(shell, RailEdge::Left),
+                    Some(400),
+                    "the echo's sync carried the width"
+                );
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.rail_drag_press(RailEdge::Left, 400.0, 1000.0);
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_width_px = 200;
+                shell.sync_rail_widths();
+                assert_eq!(
+                    rail_width(shell, RailEdge::Left),
+                    Some(400),
+                    "the drag defers the edit"
+                );
+            });
+        });
+        // The settle lands the drag's width over the file's, and the
+        // write carries it everywhere.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.rail_drag_release();
+                assert_eq!(rail_width(shell, RailEdge::Left), Some(400));
+                assert_eq!(shell.config.left_rail_width_px, 400);
+            });
+        });
+        let written =
+            std::fs::read_to_string(store.0.join(dropterm::core::config::store::SETTINGS_FILE))
+                .expect("the settle persisted the store");
+        assert!(
+            written.contains("left_rail_width_px: 400"),
+            "the settled width outranked the file's 200:\n{written}"
         );
     }
 }
