@@ -48,7 +48,7 @@ The page column on the left lists eleven pages under three headers, the open pag
 - **Dropdown** (hide on focus loss, slide animation)
 - **Terminal** (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration)
 - **Auto complete** (input mode, the ghost, the suggestion menu - [configuration](configuration.md#auto-complete))
-- **Advanced** (`respect_panel`, `layer`, `keyboard_mode`), and the **Run setup again** button
+- **General** (the General information block - the version line, the **Open config file** button, the **Run setup again** button, the **About** button, and the project link - over the Advanced section's `respect_panel`, `layer`, `keyboard_mode` rows)
 
 **Profiles & keys**
 
@@ -119,7 +119,15 @@ The footer follows the origin:
 - Both Settings openers show the wizard over Settings; leaving it there, by **Close** or the header's close button, leaves the page unanswered and returns you to Settings as you left it.
 - A warm launch (a D-Bus forward, a toggle summon) never opens the wizard.
 
-The Advanced page ends with a **Setup** card whose row, **First-run setup**, carries a **Run setup again** button: it opens the wizard from its first page with every question it can ask, settled or not. An answer there settles the page like a first-run answer.
+The General page opens on the **General information** block, above the Advanced section's rows. The block's rows, top to bottom:
+
+- the version line,
+- **Open config file** - opens `config.ron`, this build's own store ([configuration](configuration.md)), in the system's default viewer,
+- **First-run setup**, whose **Run setup again** button opens the wizard from its first page with every question it can ask, settled or not (Linux only, where the wizard lives); an answer there settles the page like a first-run answer,
+- **About DropTerm**, whose **Open** button brings up the About card - the version, the description, the support link, the config path, and the license - over Settings,
+- **Project**, a link to the repository at `github.com/l1br3-io/dropterm`.
+
+The Advanced section keeps its heading and its rows beneath the block.
 
 The editor is a search box on top, then every bindable action grouped (Clipboard, Tabs, Zoom, Other). Each row shows its effective binding: the custom chord if one is set, otherwise every default chord joined (`Ctrl + + / Ctrl + = / Ctrl + Shift + + / Ctrl + Shift + =` for zoom-in), or `None` for actions that ship unbound or are cleared. The full default table lives in [keybindings](keybindings.md).
 

@@ -57,7 +57,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 - **See every default chord** - the full table with each action's config id ([keybindings](keybindings.md)).
 - **Rebind one** - Settings' Keybindings editor (arm, press the chord) or hand-edit `custom_key_binds`. A committed rebind applies to the next key press ([keybindings: customizing](keybindings.md#customizing)).
 - **Clear one** - the row's **Clear** button in Settings' Keybindings editor unbinds the action: no chord fires it and the row reads `None`. **Revert** brings the default back. By hand, an entry with an empty key does the same ([keybindings: customizing](keybindings.md#customizing)).
-- **Set the summon key from inside the app** - the Keybindings tab's Global group lists the chords that already summon DropTerm, and its "Set up the summon key…" button opens the summon page alone. On first launch with nothing bound the setup wizard opens on the same page, and any answer, Skip included, settles the page for good, as does any bound key ([settings: Keybindings](settings.md#keybindings-page)). To walk the questions again: Settings, the Advanced page, **Run setup again**.
+- **Set the summon key from inside the app** - the Keybindings tab's Global group lists the chords that already summon DropTerm, and its "Set up the summon key…" button opens the summon page alone. On first launch with nothing bound the setup wizard opens on the same page, and any answer, Skip included, settles the page for good, as does any bound key ([settings: Keybindings](settings.md#keybindings-page)). To walk the questions again: Settings, the General page, **Run setup again**.
 
 ## Scripting and control
 
