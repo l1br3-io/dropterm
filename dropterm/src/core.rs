@@ -47,6 +47,7 @@ pub mod global_shortcut;
 pub mod hotkey;
 pub mod intent;
 pub mod keybinds;
+pub mod links;
 pub mod lua_host;
 pub mod mem;
 pub mod onboarding;
