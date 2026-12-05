@@ -39,7 +39,7 @@ Right-click a row for the tab menu: **New Tab**, **Rename Tab**, **Duplicate Tab
 
 - **Rename** - `Ctrl+Shift+R`, or double-click the row, type, and press `Enter`. An empty name drops the rename and the derived title returns.
 - **Pin** - a pinned tab keeps its spot: it never closes, and it neither drags nor moves. **Unpin Tab** puts it back in play.
-- **Reorder** - drag a row onto another. The tab takes the place of the row you dropped it on. `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` move it one place.
+- **Reorder** - drag a row and the others make room: the rows you pass slide aside and the slot under the pointer opens, with a copy of the dragged row following the pointer. Release to drop it there; release away from the strip to put it back. `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` move it one place.
 
 ## Close tabs
 
