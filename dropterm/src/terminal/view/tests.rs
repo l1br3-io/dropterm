@@ -4643,6 +4643,25 @@ fn motion_to(
     });
 }
 
+/// A bare hover to the pane-local point, through the pane's own
+/// handler: no button held, the pointer's free-motion word.
+fn hover_at(
+    pane: &gpui::Entity<TerminalPane>,
+    visual: &mut gpui::VisualTestContext,
+    local: (f32, f32),
+) {
+    let origin = pane_origin(pane, visual);
+    let at = point(
+        px(origin.x.as_f32() + local.0),
+        px(origin.y.as_f32() + local.1),
+    );
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.on_motion(at, None, gpui::Modifiers::default(), cx);
+        });
+    });
+}
+
 #[gpui::test]
 fn the_strip_narrows_the_grid_and_leaves_it_when_off(cx: &mut gpui::TestAppContext) {
     // The reservation (terminal-scrollbar spec): while the setting
@@ -4791,6 +4810,70 @@ fn a_thumb_drag_moves_the_viewport_and_a_release_disarms(cx: &mut gpui::TestAppC
         after,
         "the release holds the viewport"
     );
+    std::mem::forget(terminal);
+}
+
+#[gpui::test]
+fn a_hover_over_the_strip_lights_it_without_indexing_past_the_grid(cx: &mut gpui::TestAppContext) {
+    // The right-edge crash (terminal-scrollbar spec): the strip is
+    // reserved past the grid's last column, so a motion there floored
+    // to column `columns` — `link_under_point`'s `grid[point]`
+    // panicked before the hover's own flag ever moved. The clamp
+    // keeps the lookup inside the last cell, so the corner hovers.
+    cx.update(|cx| cx.background_executor().allow_parking());
+    cx.update(gpui_component::init);
+    cx.update(bind_pane_keys);
+    let config = request_config();
+    let (terminal, pane, mut visual) = thumb_standing(cx, &config);
+    let (strip_x, pane_height, thumb_mid) = {
+        let terminal = terminal.lock().expect("engine lock");
+        let size = terminal.size();
+        let (start, end) = terminal.scrollbar().expect("the thumb stands");
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "surface px are far below 2^24: exact in f32"
+        )]
+        let (width, height) = (size.width as f32, size.height as f32);
+        let mid = start * height + (end - start) * height / 2.;
+        (width, height, mid)
+    };
+    // The top-right and bottom-right corners: both sit past the grid's
+    // last column, the bottom one past its last row too. The top
+    // corner is track, the bottom one the thumb itself.
+    hover_at(&pane, &mut visual, (strip_x + 4., 1.));
+    visual.update(|_, cx| {
+        let pane = pane.read(cx);
+        assert!(
+            pane.scrollbar_hovered,
+            "the top-right corner lights the strip"
+        );
+        assert!(
+            !pane.scrollbar_thumb_hovered,
+            "the track is not the thumb's grab"
+        );
+    });
+    hover_at(&pane, &mut visual, (strip_x + 4., pane_height - 1.));
+    visual.update(|_, cx| {
+        let pane = pane.read(cx);
+        assert!(
+            pane.scrollbar_hovered,
+            "the bottom-right corner lights the strip"
+        );
+        assert!(
+            pane.scrollbar_thumb_hovered,
+            "the bottom-right corner sits on the thumb's band"
+        );
+    });
+    // The thumb's own band carries the grab.
+    hover_at(&pane, &mut visual, (strip_x + 4., thumb_mid));
+    visual.update(|_, cx| {
+        let pane = pane.read(cx);
+        assert!(pane.scrollbar_hovered, "the thumb's hover stands");
+        assert!(
+            pane.scrollbar_thumb_hovered,
+            "the thumb's band feeds the grab cursor"
+        );
+    });
     std::mem::forget(terminal);
 }
 

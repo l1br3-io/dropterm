@@ -28,7 +28,7 @@ pub mod mouse_reporter;
 mod host;
 
 pub use engine::{
-    ProgramState, ProgramStatus, ProgressState, ReportedCwd, ReportedProgress, Terminal,
+    ProgramState, ProgramStatus, ProgressState, ReportedCwd, ReportedProgress, Size, Terminal,
     TerminalOptions, TerminalScroll,
 };
 

@@ -343,6 +343,10 @@ pub(crate) struct TerminalPane {
     /// widened draw), updated on every motion over the pane — the
     /// paint reads it beside the drag to pick the thumb's width.
     scrollbar_hovered: bool,
+    /// Whether that hover sits on the thumb's own band rather than
+    /// the track (terminal-scrollbar spec): the cursor's grab, and
+    /// nothing else, reads it.
+    scrollbar_thumb_hovered: bool,
 }
 
 impl TerminalPane {
@@ -394,12 +398,7 @@ impl TerminalPane {
         let position = self.pane_local(position);
         let terminal = self.terminal.lock().expect("engine lock");
         let size = terminal.size();
-        let (col, row) = selection::cell_at(
-            position.x.as_f32(),
-            position.y.as_f32(),
-            size.cell_width,
-            size.cell_height,
-        );
+        let (col, row) = selection::cell_in_grid(position.x.as_f32(), position.y.as_f32(), &size);
         // The rows lock the term themselves, so they are read first and
         // the selection in a block of its own: no term guard is ever
         // held across the other read's lock, which would hang the pane
@@ -518,6 +517,7 @@ impl TerminalPane {
             focus_wiring: None,
             scrollbar_drag: None,
             scrollbar_hovered: false,
+            scrollbar_thumb_hovered: false,
         }
     }
 
@@ -1023,8 +1023,11 @@ impl TerminalPane {
             return;
         }
         self.skin.scrollbar = visible;
-        // A drag on a leaving strip has nothing left to drag.
+        // A drag on a leaving strip has nothing left to drag, and its
+        // hover (and the grab cursor it feeds) leaves with it.
         self.scrollbar_drag = None;
+        self.scrollbar_hovered = false;
+        self.scrollbar_thumb_hovered = false;
         cx.notify();
     }
 
@@ -1785,12 +1788,7 @@ impl TerminalPane {
         let position = self.pane_local(position);
         let terminal = self.terminal.lock().expect("engine lock");
         let size = terminal.size();
-        let (col, row) = selection::cell_at(
-            position.x.as_f32(),
-            position.y.as_f32(),
-            size.cell_width,
-            size.cell_height,
-        );
+        let (col, row) = selection::cell_in_grid(position.x.as_f32(), position.y.as_f32(), &size);
         #[expect(
             clippy::cast_possible_truncation,
             reason = "clamped cell coordinates over a grid far below the u32 row"
@@ -1819,12 +1817,7 @@ impl TerminalPane {
         let local = self.pane_local(position);
         let terminal = self.terminal.lock().expect("engine lock");
         let size = terminal.size();
-        let (col, row) = selection::cell_at(
-            local.x.as_f32(),
-            local.y.as_f32(),
-            size.cell_width,
-            size.cell_height,
-        );
+        let (col, row) = selection::cell_in_grid(local.x.as_f32(), local.y.as_f32(), &size);
         let point =
             terminal.viewport_to_point(alacritty_terminal::index::Point::new(row, Column(col)));
         terminal.link_under_point(point).map(|link| link.hit)
@@ -1929,12 +1922,8 @@ impl TerminalPane {
         let (cell, geometry) = {
             let terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
-            let (col, row) = selection::cell_at(
-                position.x.as_f32(),
-                position.y.as_f32(),
-                size.cell_width,
-                size.cell_height,
-            );
+            let (col, row) =
+                selection::cell_in_grid(position.x.as_f32(), position.y.as_f32(), &size);
             (col, (size.cell_width, size.cell_height, row))
         };
         let (_, _, row) = geometry;
@@ -2009,6 +1998,7 @@ impl TerminalPane {
             }
         }
         self.scrollbar_hovered = true;
+        self.scrollbar_thumb_hovered = geometry.on_thumb(x, y);
         cx.notify();
     }
 
@@ -2021,19 +2011,23 @@ impl TerminalPane {
         if !self.skin.scrollbar {
             return;
         }
-        let hovered = {
+        let (hovered, on_thumb) = {
             let terminal = self.terminal.lock().expect("engine lock");
             let ratios = terminal.scrollbar();
             let size = terminal.size();
+            let (x, y) = (position.x.as_f32(), position.y.as_f32());
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "surface px are far below 2^24: exact in f32"
             )]
             ScrollbarGeometry::resolve(size.width as f32, size.height as f32, ratios)
-                .is_some_and(|geometry| geometry.in_strip(position.x.as_f32()))
+                .map_or((false, false), |geometry| {
+                    (geometry.in_strip(x), geometry.on_thumb(x, y))
+                })
         };
-        if self.scrollbar_hovered != hovered {
+        if self.scrollbar_hovered != hovered || self.scrollbar_thumb_hovered != on_thumb {
             self.scrollbar_hovered = hovered;
+            self.scrollbar_thumb_hovered = on_thumb;
             cx.notify();
         }
     }
@@ -2100,7 +2094,7 @@ impl TerminalPane {
         // it wherever its release went.
         if self.scrollbar_drag.is_some() && pressed != Some(gpui::MouseButton::Left) {
             self.scrollbar_drag = None;
-            self.refresh_scrollbar_hover(position, cx);
+            self.refresh_scrollbar_hover(self.pane_local(position), cx);
             return;
         }
         if self.dragging && pressed != Some(gpui::MouseButton::Left) {
@@ -2118,9 +2112,14 @@ impl TerminalPane {
         }
         // The hover and the drag read the strip before the
         // selection's drag path, which has nothing to do with it.
-        self.refresh_scrollbar_hover(position, cx);
+        // Both take pane-local points, like the press that armed the
+        // drag; the event carries window coordinates and the pane
+        // sits below the tab strip, so the unconverted y yanked the
+        // thumb by the strip's own height on the first motion.
+        let strip_point = self.pane_local(position);
+        self.refresh_scrollbar_hover(strip_point, cx);
         if let Some((start_y, start_scroll)) = self.scrollbar_drag {
-            self.drag_scrollbar(position, start_y, start_scroll, cx);
+            self.drag_scrollbar(strip_point, start_y, start_scroll, cx);
             return;
         }
         if !self.dragging && pressed.is_none() {
@@ -2145,12 +2144,7 @@ impl TerminalPane {
             let mut terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
             let local = self.pane_local(window);
-            let (col, row) = selection::cell_at(
-                local.x.as_f32(),
-                local.y.as_f32(),
-                size.cell_width,
-                size.cell_height,
-            );
+            let (col, row) = selection::cell_in_grid(local.x.as_f32(), local.y.as_f32(), &size);
             let point =
                 terminal.viewport_to_point(alacritty_terminal::index::Point::new(row, Column(col)));
             let under = terminal.link_under_point(point);
@@ -2199,6 +2193,14 @@ impl TerminalPane {
     /// the pointer next frame (nothing is asked while outside).
     fn on_pointer_exit(&mut self, cx: &mut Context<Self>) {
         self.pointer_inside = false;
+        // The strip's hover ends with the pointer (its flag drives the
+        // widened thumb and the grab cursor), or a re-enter elsewhere
+        // would keep the grab showing over text.
+        if self.scrollbar_hovered || self.scrollbar_thumb_hovered {
+            self.scrollbar_hovered = false;
+            self.scrollbar_thumb_hovered = false;
+            cx.notify();
+        }
         self.clear_hover(cx);
     }
 
@@ -2247,12 +2249,8 @@ impl TerminalPane {
         {
             let mut terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
-            let (col, row) = selection::cell_at(
-                position.x.as_f32(),
-                position.y.as_f32(),
-                size.cell_width,
-                size.cell_height,
-            );
+            let (col, row) =
+                selection::cell_in_grid(position.x.as_f32(), position.y.as_f32(), &size);
             let location =
                 terminal.viewport_to_point(alacritty_terminal::index::Point::new(row, Column(col)));
             let edge = selection::side_of(position.x.as_f32(), size.cell_width);
@@ -2464,12 +2462,8 @@ impl TerminalPane {
             let position = self.pane_local(position);
             let terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
-            let (col, row) = selection::cell_at(
-                position.x.as_f32(),
-                position.y.as_f32(),
-                size.cell_width,
-                size.cell_height,
-            );
+            let (col, row) =
+                selection::cell_in_grid(position.x.as_f32(), position.y.as_f32(), &size);
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "clamped cell coordinates over a grid far below the u32 row"
@@ -2755,6 +2749,13 @@ impl gpui::Render for TerminalPane {
         // keeps the entry anchor until the hit changes.
         let pane_cursor = if !self.pointer_inside {
             None
+        } else if self.scrollbar_drag.is_some() {
+            // The held grab (terminal-scrollbar spec): the pointer may
+            // leave the thumb's band mid-drag, the hand stays closed.
+            Some(gpui::CursorStyle::ClosedHand)
+        } else if self.scrollbar_thumb_hovered {
+            // The open hand over the thumb, the platform's `grab`.
+            Some(gpui::CursorStyle::OpenHand)
         } else if self.hovered.is_some() {
             Some(gpui::CursorStyle::PointingHand)
         } else {

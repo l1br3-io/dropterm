@@ -7,9 +7,11 @@
 //! The pointer gesture itself lives in the view; the alacritty
 //! `Selection` object it drives is the engine's own.
 
+use alacritty_terminal::grid::Dimensions as _;
 #[cfg(test)]
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::selection::SelectionRange;
+use dropterm::core::terminal::Size;
 
 /// One row's selected column span `[start, end)` — the overlay
 /// quad's cell arithmetic.
@@ -94,6 +96,20 @@ pub(crate) fn cell_at(x: f32, y: f32, cell_width: f32, cell_height: f32) -> (usi
         (y / cell_height).floor().max(0.) as usize,
     );
     cell
+}
+
+/// [`cell_at`] clamped into the terminal's grid: the pane's edges lie
+/// past the last cell — the reserved scrollbar strip is the standing
+/// 8 px of it — and alacritty's grid indexing panics on a column at
+/// `columns` (`link_under_point`'s `grid[point]`, the right-edge
+/// hover crash). Every pointer→cell conversion takes this door so no
+/// path can hand the grid an out-of-bounds point.
+pub(crate) fn cell_in_grid(x: f32, y: f32, size: &Size) -> (usize, usize) {
+    let (col, row) = cell_at(x, y, size.cell_width, size.cell_height);
+    (
+        col.min(size.columns().saturating_sub(1)),
+        row.min(size.screen_lines().saturating_sub(1)),
+    )
 }
 
 /// A pointer event's window-space position onto the pane's own
@@ -236,6 +252,31 @@ mod tests {
         assert_eq!(cell_at(-5., -5., 10., 20.), (0, 0), "clamped at the origin");
         assert_eq!(side_of(14.9, 10.), alacritty_terminal::index::Side::Left);
         assert_eq!(side_of(15.1, 10.), alacritty_terminal::index::Side::Right);
+    }
+
+    #[test]
+    fn the_grid_clamp_keeps_the_strip_and_the_edges_inside_the_last_cell() {
+        // The pane's right edge lies past the grid (the 8 px
+        // scrollbar strip): an unclamped floor lands at column
+        // `columns`, which alacritty's row indexing panics on.
+        let size = Size {
+            width: 80,
+            height: 60,
+            cell_width: 10.,
+            cell_height: 20.,
+        };
+        assert_eq!(cell_in_grid(100., 50., &size), (7, 2));
+        assert_eq!(cell_in_grid(79.9, 39.9, &size), (7, 1));
+        assert_eq!(
+            cell_at(100., 50., 10., 20.),
+            (10, 2),
+            "the raw floor is the out-of-grid point the clamp exists for"
+        );
+        assert_eq!(
+            cell_in_grid(-5., -5., &size),
+            (0, 0),
+            "the origin stays the origin"
+        );
     }
 
     #[test]
