@@ -189,6 +189,12 @@ Three element names address a chip ([styling](styling.md#the-addressable-tree)):
 
 To replace one chip, register a view with its id in the `chips` band. The later registration takes the seat, whatever the plugins' id order, and one log line names it (`panel_view 'clock' replaced (one live seat)`). To replace the whole set, put a plugin dir named `core-chips` in your plugins dir: it shadows the embedded plugin whole, at one line (`core-chips: shadowed whole by the user's plugin dir with its id`), and the embedded script never runs.
 
+## The core labels
+
+`core-labels` is a second plugin embedded in the binary, beside `core-chips`: it is never written to your plugins dir, it declares no setting and no profile, and it loads before every plugin in that dir. It paints each tab's label through [`dropterm.tab_chips`](#decorating-tabs-droptermtab_chips) - the label's text as the badge, its palette word as the class - and ships one `tab-badge.<word>` rule per palette word so a label's color lands on the badge alone ([styling](styling.md#the-addressable-tree)). It owns the label's door: one **Label…** row on the tab's own menu, under **Plugins**, running its `tab-label` command. The pick offers the labels used before, **New label…**, and **Clear label** only when the tab wears one; a new label is typed, then colored from a seven-word pick. The recents live in the plugin's `state`, eight at most.
+
+The command is a palette row and bindable, so a chord or palette run labels the active tab. To replace the plugin whole, put a plugin dir named `core-labels` in your plugins dir: it shadows the embedded plugin at one line (`core-labels: shadowed whole by the user's plugin dir with its id`), and the embedded script never runs. The label itself is the app's, not this plugin's: `dropterm.tabs.label` writes it, the session saves it, and another `tab_chips` source paints its badge if you retire this one.
+
 ## Acting on tabs: `dropterm.tabs`
 
 The `tabs` table (`dropterm.tabs`) holds eight verbs: your plugin can act on the tabs and build its own tab UI anywhere - in the rail, say. Each verb is checked at the call against the tab list the shell last pushed. A wrong-shaped argument, an id the list does not hold, or a `move` index outside the list answers `false`, with one log line naming the verb and the reason (`dropterm.tabs.select dropped: no tab has the id 9`); nothing raises. A good call answers `true`, and the shell applies it the way the tab strip's own controls do. None of the verbs is gated.
@@ -210,7 +216,7 @@ A plugin reaches a tab from the tab's own menu too: a manifest's [`tab-menu`](pl
 
 ## Decorating tabs: `dropterm.tab_chips`
 
-`dropterm.tab_chips(handler)` registers a tab strip decoration source. Every plugin may register one; a plugin registering again replaces its own source, logged. The `tab_chips` handler receives the tab list as an array, each row `{ id, title, cwd, profile }`, where `title` is the tab's raw OSC 0/2 report and `cwd` and `profile` stand only when the tab has them. It returns, per tab id, a table of `{ badge?, class?, tip? }`:
+`dropterm.tab_chips(handler)` registers a tab strip decoration source. Every plugin may register one; a plugin registering again replaces its own source, logged. The `tab_chips` handler receives the tab list as an array, each row `{ id, title, cwd, profile, label }`, where `title` is the tab's raw OSC 0/2 report, `cwd`, `profile`, and `label` stand only when the tab has them, and `label` is the tab's `{ text, color }`. It returns, per tab id, a table of `{ badge?, class?, tip? }`:
 
 ```lua
 -- The strip's decoration source: a badge, a class, a tip; never the label
@@ -242,7 +248,7 @@ Every registered source receives the tab list, over the tabs its plugin may reac
 
 ## Filling a tab: `dropterm.tab_rows`
 
-`dropterm.tab_rows(handler)` registers the tab rows source, a third seat beside the two above. There is one seat, and a replacement is logged. The source decides what each tab shows inside the tab the app draws. The handler receives the tab list as an array, each row `{ id, title, name, cwd, profile }`: `title` is the tab's raw OSC 0/2 report, `name` is the title the strip shows on the tab (a manual rename first, without the pin and attention marks), and `cwd` and `profile` stand only when the tab has them. It returns, per tab id, a table of three keys:
+`dropterm.tab_rows(handler)` registers the tab rows source, a third seat beside the two above. There is one seat, and a replacement is logged. The source decides what each tab shows inside the tab the app draws. The handler receives the tab list as an array, each row `{ id, title, name, cwd, profile, label }`: `title` is the tab's raw OSC 0/2 report, `name` is the title the strip shows on the tab (a manual rename first, without the pin and attention marks), and `cwd`, `profile`, and `label` stand only when the tab has them. It returns, per tab id, a table of three keys:
 
 | Key | Holds |
 |---|---|

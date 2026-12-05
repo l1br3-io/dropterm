@@ -18,7 +18,7 @@ stops saves *and* skips restore at launch - the app starts with a single
 fresh tab, and the existing `session.ron` is left untouched on disk, so
 re-enabling picks the session back up.
 
-What is saved - the same scope Guake and Yakuake settle on - is the session's nine schema fields:
+What is saved - the same scope Guake and Yakuake settle on - is the session's ten schema fields:
 
 | Field | What it holds |
 |---|---|
@@ -31,6 +31,7 @@ What is saved - the same scope Guake and Yakuake settle on - is the session's ni
 | per-tab `cwd` | the tab's `cwd` at save time (the shell's own report on Windows - a shell that reports none saves none, and the tab restores with no folder, the accepted degrade) |
 | per-tab `profile` | the `profile` id a tab launched under (if any) |
 | per-tab `pinned` | whether the tab is pinned (`pinned`) |
+| per-tab `label` | the tab's label, a `{ text, color }` pair, when it wears one (`label`) |
 
 Scrollback, environment, and running processes are deliberately *not* saved: a restored
 tab is a fresh spawn - your shell, or a profile's command - in a familiar
@@ -49,6 +50,10 @@ after the restart it refuses user closes and stays put as before, in its
 saved order. The `pinned` field rides the same additive rule as `profile` -
 a session file written before pins existed loads with every tab unpinned,
 and the schema version is unchanged.
+
+A label restores with its tab, the same way. The `label` field rides that
+additive rule too: a file written before labels existed loads with every tab
+unlabelled, and the version is unchanged.
 
 Saving happens on every layout change (open, close, reorder, rename, tab
 switch, or a shell's `cd`), debounced so continuous changes coalesce into
