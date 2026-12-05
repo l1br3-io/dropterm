@@ -860,6 +860,104 @@ fn a_decoration_entry_with_a_text_key_or_a_wrong_shape_is_refused() {
     );
 }
 
+// --- the merge of two sources (tab-chips-compose; TCC-1) ---
+
+/// A later source's key overwrites an earlier's, and every key the two
+/// both set comes back by name for the round's clash line.
+#[test]
+fn merge_decoration_lets_the_later_source_win_each_key_and_names_the_clashes() {
+    let mut into = TabDecoration {
+        badge: Some("first-badge".to_owned()),
+        class: Some("first-class".to_owned()),
+        tip: Some("first-tip".to_owned()),
+    };
+    let from = TabDecoration {
+        badge: Some("second-badge".to_owned()),
+        class: Some("second-class".to_owned()),
+        tip: Some("second-tip".to_owned()),
+    };
+    assert_eq!(
+        merge_decoration(&mut into, &from),
+        vec!["badge", "class", "tip"],
+        "every key the two both set is named"
+    );
+    assert_eq!(
+        into,
+        TabDecoration {
+            badge: Some("second-badge".to_owned()),
+            class: Some("second-class".to_owned()),
+            tip: Some("second-tip".to_owned()),
+        },
+        "the later source's value stands on every key"
+    );
+}
+
+/// A clash is named per key, only for the keys the later source set:
+/// a key the earlier source alone set stays standing.
+#[test]
+fn merge_decoration_names_only_the_keys_the_later_source_sets() {
+    let mut into = TabDecoration {
+        badge: None,
+        class: Some("first-class".to_owned()),
+        tip: Some("first-tip".to_owned()),
+    };
+    let from = TabDecoration {
+        badge: Some("second-badge".to_owned()),
+        class: None,
+        tip: Some("second-tip".to_owned()),
+    };
+    assert_eq!(merge_decoration(&mut into, &from), vec!["tip"]);
+    assert_eq!(
+        into,
+        TabDecoration {
+            badge: Some("second-badge".to_owned()),
+            class: Some("first-class".to_owned()),
+            tip: Some("second-tip".to_owned()),
+        }
+    );
+}
+
+/// An empty `from` changes nothing and returns no clash.
+#[test]
+fn merge_decoration_with_an_empty_from_changes_nothing() {
+    let mut into = TabDecoration {
+        badge: Some("badge".to_owned()),
+        class: Some("class".to_owned()),
+        tip: Some("tip".to_owned()),
+    };
+    let before = into.clone();
+    let from = TabDecoration {
+        badge: None,
+        class: None,
+        tip: None,
+    };
+    assert!(
+        merge_decoration(&mut into, &from).is_empty(),
+        "no key clashed"
+    );
+    assert_eq!(into, before, "nothing changed");
+}
+
+/// An empty `into` takes every key the later source set, with no clash.
+#[test]
+fn merge_decoration_into_an_empty_decoration_takes_every_key_without_a_clash() {
+    let mut into = TabDecoration {
+        badge: None,
+        class: None,
+        tip: None,
+    };
+    let from = TabDecoration {
+        badge: Some("badge".to_owned()),
+        class: Some("class".to_owned()),
+        tip: Some("tip".to_owned()),
+    };
+    assert!(
+        merge_decoration(&mut into, &from).is_empty(),
+        "no key clashed"
+    );
+    assert_eq!(into, from, "every key crossed whole");
+}
+
 // --- the tab rows content (tab-rows spec; TR1, TR9, R2, R4) ---
 
 use crate::core::slots::{PanelChip, PanelError, PanelItem, PanelRow, Span};
