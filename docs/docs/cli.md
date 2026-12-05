@@ -153,6 +153,7 @@ manifest keys (10):
 |---|---|
 | a plugin directory - carrying `plugin.json`, or exactly one subdir carrying it (the shape a GitHub zip download leaves) | The dir, copied in |
 | a git URL - `https://…`, `ssh://…`, `git@host:repo` | A clone via the `git` binary (your SSH keys and credential helpers work). Without `--ref`, HEAD. The history is stripped - the files alone land - and the resolved commit prints. A missing `git` errors |
+| a github.com path URL - `https://github.com/owner/repo/tree/REF/dir` or `https://github.com/owner/repo/dir` (a folder's address in the browser) | That folder, from one clone - one plugin lands, its id the folder's name. `tree/REF` pins a branch, tag, or commit; without it, the default branch. File views (`…/blob/…`) and paths with `..` are refused, and `--ref` beside a URL that already names one faults. Only github.com URLs carry a path: another host's URL past the repo clones whole (a tree view there is refused) |
 | an archive - `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz2` | The extracted dir. Entries escaping the staging dir, and symlinks, are refused |
 
 | Flag | What it does |
@@ -160,12 +161,14 @@ manifest keys (10):
 | `--link` | Symlink instead of copy - Unix only; edits to the source show on the next plugins reload without reinstalling |
 | `--force` | Replace an installed id: the whole dir swaps, contents never merge, and the old copy survives a failed landing |
 | `--yes` | Skip the confirm |
-| `--ref REF` | Git sources: the branch, tag, or commit SHA to install |
+| `--ref REF` | Git sources: the branch, tag, or commit SHA to install. A github.com path URL that already carries `tree/REF` refuses a second `--ref` |
 
-The id is the landed dir's name - source dir name, archive stem, or repo basename, lowercased into a slug (`My Plugin!` → `my-plugin`). Installs record their source; [`plugin list`](#plugin-list) reads it back. `DIR` is a plugins root. Without it, the verb uses the config dir's `plugins/`, created when missing.
+The id is the landed dir's name - source dir, archive stem, repo basename, or github dir, lowercased into a slug. Installs record their source; [`plugin list`](#plugin-list) reads it back. `DIR` is a plugins root. Without it, the verb uses the config dir's `plugins/`, created when missing.
 
 ```sh
 $ dropterm plugin install ~/src/paste-uptime
+dropterm: plugins: install: paste-uptime installed into /home/you/.config/io.github.l1br3_io.dropterm/plugins/paste-uptime — DropTerm picks it up on its next plugins reload
+$ dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/paste-uptime
 dropterm: plugins: install: paste-uptime installed into /home/you/.config/io.github.l1br3_io.dropterm/plugins/paste-uptime — DropTerm picks it up on its next plugins reload
 ```
 
