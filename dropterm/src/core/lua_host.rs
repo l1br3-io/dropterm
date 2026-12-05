@@ -523,10 +523,15 @@ pub enum HostEvent {
         stale: bool,
         values: Vec<TabChipValue>,
     },
-    /// The decoration seat's truth at every load/reload (panel-bands
-    /// decision 13): `true` when a `dropterm.tab_chips` handler
-    /// stands, `false` after a reload into none.
-    TabChipsProvider { present: bool },
+    /// The decoration seat's report at every load/reload (panel-bands
+    /// decision 13, tab-chips-compose): the owners of every
+    /// `dropterm.tab_chips` source, in registration order — the walk's
+    /// order, so another order is another merge — `None` for an entry
+    /// no loader stamped, and empty after a reload into none. The shell
+    /// keeps the last list: an empty one closes the asking gate, the
+    /// same non-empty one again is no arrival, and a different one arms
+    /// one whole-list re-ask.
+    TabChipsProvider { sources: Vec<Option<String>> },
     /// The tab rows seat's truth at every load/reload (tab-rows spec):
     /// `true` when a `dropterm.tab_rows` handler stands, `false` after
     /// a reload into none.
@@ -4620,12 +4625,17 @@ fn sync_tab_title_provider(seat: &Table, events: &Sender<HostEvent>) {
     let _ = events.send(HostEvent::TabTitleProvider { present });
 }
 
-/// Report the decoration seat's truth at every load/reload (panel-
-/// bands decision 13): present when any `dropterm.tab_chips` source
-/// stands, absent after a reload into none: the asking side's gate.
+/// Report the decoration seat's sources at every load/reload (panel-
+/// bands decision 13, tab-chips-compose): their owners in registration
+/// order, `sync_panel_views`' shape, and empty after a reload into none
+/// — the asking side's gate, and the list a changed set of sources is
+/// read against.
 fn sync_tab_chips_provider(seat: &Table, events: &Sender<HostEvent>) {
-    let present = !tab_chips_sources(seat, events).is_empty();
-    let _ = events.send(HostEvent::TabChipsProvider { present });
+    let sources = tab_chips_sources(seat, events)
+        .into_iter()
+        .map(|source| source.owner)
+        .collect();
+    let _ = events.send(HostEvent::TabChipsProvider { sources });
 }
 
 /// Report the tab rows seat's truth at every load/reload (tab-rows
@@ -10786,11 +10796,10 @@ end)"
                 .any(|line| bare(line) == "chips: the tab chips source was replaced"),
             "the replacement spends its: {lines:?}"
         );
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, HostEvent::TabChipsProvider { present: true })),
-            "the load reports the seat present: {events:?}"
+        assert_eq!(
+            chips_reports(&events),
+            vec![vec![Some("chips".to_owned())]],
+            "the load reports the plugin once, its entry replaced in place: {events:?}"
         );
         let Some(HostEvent::TabChips {
             token: 3,
@@ -11625,21 +11634,36 @@ end)"
         );
     }
 
-    /// The decoration seat reports at every load/reload (the title
-    /// seat's rule): present while a `dropterm.tab_chips` handler
-    /// stands, empty after a reload into none, and a source that went
-    /// answers nothing.
+    /// The decoration seat's reports among `events` (tab-chips-compose):
+    /// each report's owners, in registration order, as the seat named
+    /// them.
+    fn chips_reports(events: &[HostEvent]) -> Vec<Vec<Option<String>>> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::TabChipsProvider { sources } => Some(sources.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The decoration seat reports its owners at every load/reload
+    /// (tab-chips-compose): the sources in registration order, the same
+    /// list again after a reload into the same set, and empty after a
+    /// reload into none — and with no source standing, a round sends no
+    /// reply.
     #[test]
-    fn the_decoration_seat_reports_present_and_empty_across_a_reload() {
+    fn the_decoration_seat_reports_its_owners_across_a_reload() {
         let dir = TempDir::new("tabchips-reload");
-        script(
-            &dir,
-            "chips.lua",
-            &format!(
-                "{PORT}\n\
-                 d.tab_chips(function() return {{}} end)"
-            ),
-        );
+        let source = |id: &str| {
+            script(
+                &dir,
+                id,
+                &format!("{PORT}\nd.tab_chips(function() return {{}} end)"),
+            );
+        };
+        source("a.lua");
+        source("b.lua");
         let host = LuaHost::new(&dir.0);
         ask_chips(&host, 1, &[chips_row(0, "vim")]);
         let first = events_until(
@@ -11647,26 +11671,31 @@ end)"
             |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
             LONG_WAIT,
         );
-        assert!(
-            first
-                .iter()
-                .any(|event| matches!(event, HostEvent::TabChipsProvider { present: true })),
-            "the load reports the seat present: {first:?}"
+        let owners = vec![Some("a".to_owned()), Some("b".to_owned())];
+        assert_eq!(
+            chips_reports(&first),
+            vec![owners.clone()],
+            "the load reports the owners in registration order: {first:?}"
         );
-        // The edit drops the registration whole: a reload into a
-        // script with no source clears the seat, the empty report
-        // included.
-        script(&dir, "chips.lua", &format!("{PORT}\nprint('no source')"));
+        // The same set again: the reload registers both sources afresh,
+        // and the report names the same owners.
         host.send(HostCommand::Reload);
-        let reloaded = events_until(
-            &host,
-            |event| matches!(event, HostEvent::TabChipsProvider { present: false }),
-            LONG_WAIT,
+        let same = events_until_quiet(&host);
+        assert_eq!(
+            chips_reports(&same),
+            vec![owners],
+            "a reload into the same set reports the same list: {same:?}"
         );
-        assert!(
-            reloaded
-                .iter()
-                .any(|event| matches!(event, HostEvent::TabChipsProvider { present: false })),
+        // The edits drop the registrations whole: a reload into scripts
+        // with no source clears the seat, the empty report included.
+        let gone = |id: &str| script(&dir, id, &format!("{PORT}\nprint('no source')"));
+        gone("a.lua");
+        gone("b.lua");
+        host.send(HostCommand::Reload);
+        let reloaded = events_until_quiet(&host);
+        assert_eq!(
+            chips_reports(&reloaded),
+            vec![Vec::new()],
             "the reload reports the cleared seat: {reloaded:?}"
         );
         ask_chips(&host, 2, &[chips_row(0, "vim")]);
