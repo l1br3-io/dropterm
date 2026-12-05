@@ -734,6 +734,17 @@ static ROWS: &[VocabRow] = &[
             "the chain: the first handled or warn wins, core-links answers last; a scripted emit of the name stays a bus emit",
         ),
     },
+    VocabRow {
+        name: "link-hover",
+        group: VocabGroup::TerminalEvent,
+        pin: VocabPin::Pinned {
+            source: "hover forward in dropterm/src/app_shell.rs (Shell::apply_pane_signal's LinkHover arm)",
+        },
+        grammar: None,
+        note: Some(
+            "watch-only, sent only while a scanned plugin declares link-watch: reaches the declarers inside the hovered tab's scope, the leave fires with the tab alone, and a scripted emit of the name stays a bus emit",
+        ),
+    },
     // ── Other bus events ──
     VocabRow {
         name: "clipboard-change",
@@ -1286,7 +1297,7 @@ mod tests {
     }
 
     /// The counts the chunk's inventory states: eleven manifest keys,
-    /// six setting kinds, two tab-menu-row keys, seven terminal events,
+    /// six setting kinds, two tab-menu-row keys, nine terminal events,
     /// seventeen module names. A row added or dropped in these groups
     /// fails here before any consumer pin can.
     #[test]
@@ -1307,7 +1318,7 @@ mod tests {
         assert_eq!(count(VocabGroup::PermissionSlug), 2, "permission slugs");
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
-        assert_eq!(count(VocabGroup::TerminalEvent), 8, "terminal events");
+        assert_eq!(count(VocabGroup::TerminalEvent), 9, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
         assert_eq!(count(VocabGroup::ModuleName), 17, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 20, "nested calls");

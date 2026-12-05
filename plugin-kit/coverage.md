@@ -167,6 +167,7 @@ the surfaces its files demonstrate.
 | `focus-gained` | waived: the registration pattern is bell-notify's |
 | `focus-lost` | waived: the registration pattern is bell-notify's |
 | `link-open` | waived until the link-hooks module's `link-guard` example demonstrates it |
+| `link-hover` | waived: no example declares it; the `link-watch` permission it needs is waived above, and the registration pattern is bell-notify's |
 
 ## Other bus events
 

@@ -144,6 +144,13 @@ local dropterm = {}
 
 ---@alias dropterm.LinkOpenHandler fun(link: dropterm.EventLink): dropterm.LinkAnswer
 
+---The `link-hover` handler: watch-only (docs/plugin-runtime.md, "Link
+---events"). The payload is the shared link shape without `via`; the
+---leave's is `{ tab }` alone. Reaches the plugins declaring the
+---`link-watch` permission alone, inside the hovered tab's scope, and
+---whatever the handler returns is dropped.
+---@alias dropterm.LinkHoverHandler fun(link: dropterm.EventLink): nil
+
 ---@class dropterm.EventSlot
 ---The `slot-event` event: every interactive answer, from the dialog
 ---surface, the progress chip and the panel views (docs/plugins.md,

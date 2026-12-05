@@ -2792,10 +2792,7 @@ impl Shell {
                     .is_empty()
                 {
                     self.lua_host
-                        .send(dropterm::core::lua_host::HostCommand::LinkHover {
-                            tab: id.0,
-                            link,
-                        });
+                        .send(dropterm::core::lua_host::HostCommand::LinkHover { tab: id.0, link });
                 }
             }
             view::PaneSignal::Exited(id) => {
@@ -37864,6 +37861,120 @@ end)";
             "the pass rides the tick right beside the backdrop's: {near}"
         );
     }
+
+    // --- the hover forward (link-hooks Task 4) ---
+
+    /// The tagged hit the hover tests carry.
+    fn a_tagged_hit(url: &str) -> dropterm::core::links::LinkHit {
+        dropterm::core::links::LinkHit {
+            kind: dropterm::core::links::LinkKind::Tagged,
+            url: url.to_owned(),
+            text: url.to_owned(),
+            path: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    /// Apply one pane signal through the shell's own arm, the way the
+    /// pump's drain does.
+    fn apply_hover(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, signal: view::PaneSignal) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let mut actions = Vec::new();
+                let mut exited = Vec::new();
+                shell.apply_pane_signal(signal, cx, &mut actions, &mut exited);
+            });
+        });
+    }
+
+    /// The host's log lines, drained off the shell's own host with a
+    /// deadline: the thread works off its own clock.
+    fn host_log_lines(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut lines = Vec::new();
+        while Instant::now() < deadline {
+            let more = cx.update(|cx| {
+                shell.update(cx, |shell, _| {
+                    let mut more = Vec::new();
+                    while let Some(event) = shell.lua_host.try_event() {
+                        if let dropterm::core::lua_host::HostEvent::Log(line) = event {
+                            more.push(line);
+                        }
+                    }
+                    more
+                })
+            });
+            let saw_hover = more.iter().any(|line| line.contains("hover saw"));
+            lines.extend(more);
+            if saw_hover {
+                return lines;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        lines
+    }
+
+    #[gpui::test]
+    fn the_shell_forwards_a_hover_only_when_a_plugin_watches_links(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("link-hover-forward");
+        let plugins = dir.0.join("plugins");
+        keep_scratch(dir);
+        std::fs::create_dir_all(plugins.join("watcher")).expect("plugin dir");
+        std::fs::write(
+            plugins.join("watcher").join("plugin.json"),
+            r#"{ "permissions": ["link-watch"], "activation": ["on_startup"] }"#,
+        )
+        .expect("fixture manifest");
+        std::fs::write(
+            plugins.join("watcher").join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.on('link-hover', function(p) print('hover saw', p.url, p.tab) end)",
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(plugins, cx);
+        apply_hover(
+            &shell,
+            cx,
+            view::PaneSignal::LinkHover(TabId(3), Some(a_tagged_hit("https://example.org"))),
+        );
+        let lines = host_log_lines(&shell, cx);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("hover saw\thttps://example.org\t3")),
+            "the declarer's handler heard the forwarded hover: {lines:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn a_hover_without_a_watcher_leaves_a_dormant_host_asleep(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("link-hover-dormant");
+        let plugins = dir.0.join("plugins");
+        keep_scratch(dir);
+        let shell = shell_over_plugins(plugins, cx);
+        // A hit hover, then a leave: neither may wake the host or log.
+        apply_hover(
+            &shell,
+            cx,
+            view::PaneSignal::LinkHover(TabId(9), Some(a_tagged_hit("https://example.org"))),
+        );
+        apply_hover(&shell, cx, view::PaneSignal::LinkHover(TabId(9), None));
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(
+                    !shell.lua_host.spawned(),
+                    "a hover over a no-watcher session spawns nothing"
+                );
+                assert!(
+                    shell.lua_host.try_event().is_none(),
+                    "a hover over a no-watcher session logs nothing"
+                );
+            });
+        });
+    }
 }
 
 // The drag edge's tests, on every target. The shell suite above is
@@ -38403,123 +38514,5 @@ mod drag_tests {
             written.contains("left_rail_width_px: 400"),
             "the settled width outranked the file's 200:\n{written}"
         );
-    }
-
-    // --- the hover forward (link-hooks Task 4) ---
-
-    /// The tagged hit the hover tests carry.
-    fn a_tagged_hit(url: &str) -> dropterm::core::links::LinkHit {
-        dropterm::core::links::LinkHit {
-            kind: dropterm::core::links::LinkKind::Tagged,
-            url: url.to_owned(),
-            text: url.to_owned(),
-            path: None,
-            line: None,
-            col: None,
-        }
-    }
-
-    /// Apply one pane signal through the shell's own arm, the way the
-    /// pump's drain does.
-    fn apply_hover(
-        shell: &Entity<Shell>,
-        cx: &mut gpui::TestAppContext,
-        signal: view::PaneSignal,
-    ) {
-        cx.update(|cx| {
-            shell.update(cx, |shell, cx| {
-                let mut actions = Vec::new();
-                let mut exited = Vec::new();
-                shell.apply_pane_signal(signal, cx, &mut actions, &mut exited);
-            });
-        });
-    }
-
-    /// The host's log lines, drained off the shell's own host with a
-    /// deadline: the thread works off its own clock.
-    fn host_log_lines(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<String> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut lines = Vec::new();
-        while Instant::now() < deadline {
-            let more = cx.update(|cx| {
-                shell.update(cx, |shell, _| {
-                    let mut more = Vec::new();
-                    while let Some(event) = shell.lua_host.try_event() {
-                        if let dropterm::core::lua_host::HostEvent::Log(line) = event {
-                            more.push(line);
-                        }
-                    }
-                    more
-                })
-            });
-            let saw_hover = more.iter().any(|line| line.contains("hover saw"));
-            lines.extend(more);
-            if saw_hover {
-                return lines;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        lines
-    }
-
-    #[gpui::test]
-    fn the_shell_forwards_a_hover_only_when_a_plugin_watches_links(cx: &mut gpui::TestAppContext) {
-        cx.update(gpui_component::init);
-        let dir = ScratchDir::new("link-hover-forward");
-        keep_scratch(dir);
-        let plugins = dir.0.join("plugins");
-        std::fs::create_dir_all(plugins.join("watcher")).expect("plugin dir");
-        std::fs::write(
-            plugins.join("watcher").join("plugin.json"),
-            r#"{ "permissions": ["link-watch"], "activation": ["on_startup"] }"#,
-        )
-        .expect("fixture manifest");
-        std::fs::write(
-            plugins.join("watcher").join("plugin.lua"),
-            "local d = require('dropterm')\n\
-             d.on('link-hover', function(p) print('hover saw', p.url, p.tab) end)",
-        )
-        .expect("fixture script");
-        let shell = shell_over_plugins(plugins, cx);
-        apply_hover(
-            &shell,
-            cx,
-            view::PaneSignal::LinkHover(TabId(3), Some(a_tagged_hit("https://example.org"))),
-        );
-        let lines = host_log_lines(&shell, cx);
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("hover saw\thttps://example.org\t3")),
-            "the declarer's handler heard the forwarded hover: {lines:?}"
-        );
-    }
-
-    #[gpui::test]
-    fn a_hover_without_a_watcher_leaves_a_dormant_host_asleep(cx: &mut gpui::TestAppContext) {
-        cx.update(gpui_component::init);
-        let dir = ScratchDir::new("link-hover-dormant");
-        keep_scratch(dir);
-        let plugins = dir.0.join("plugins");
-        let shell = shell_over_plugins(plugins, cx);
-        // A hit hover, then a leave: neither may wake the host or log.
-        apply_hover(
-            &shell,
-            cx,
-            view::PaneSignal::LinkHover(TabId(9), Some(a_tagged_hit("https://example.org"))),
-        );
-        apply_hover(&shell, cx, view::PaneSignal::LinkHover(TabId(9), None));
-        cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                assert!(
-                    !shell.lua_host.spawned(),
-                    "a hover over a no-watcher session spawns nothing"
-                );
-                assert!(
-                    shell.lua_host.try_event().is_none(),
-                    "a hover over a no-watcher session logs nothing"
-                );
-            });
-        });
     }
 }

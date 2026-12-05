@@ -1739,10 +1739,7 @@ fn host_thread(
                             continue;
                         }
                     };
-                    frame.begin(
-                        true,
-                        format_args!("a handler for '{LINK_HOVER_EVENT}'"),
-                    );
+                    frame.begin(true, format_args!("a handler for '{LINK_HOVER_EVENT}'"));
                     // The ctx tab is the hovered pane, so a handler's
                     // calls act on the tab under the pointer; the
                     // audience resolves after it is set, the Emit arm's
@@ -1754,14 +1751,10 @@ fn host_thread(
                     // only its allowed watchers, an unscoped one all of
                     // them.
                     let permitted = link_watchers(&state.plugins.borrow());
-                    let audience: BTreeSet<String> =
-                        match tab_audience(&scopes, &frame) {
-                            Some(allowed) => permitted
-                                .intersection(allowed)
-                                .cloned()
-                                .collect(),
-                            None => permitted,
-                        };
+                    let audience: BTreeSet<String> = match tab_audience(&scopes, &frame) {
+                        Some(allowed) => permitted.intersection(allowed).cloned().collect(),
+                        None => permitted,
+                    };
                     // Watch-only: `dispatch` drops what returns, and
                     // no reply arm exists for a hover.
                     dispatch(
@@ -18449,7 +18442,11 @@ end)";
                  d.on('link-hover', function(p) print('bus', p.where) end)"
             ),
         );
-        script(&dir, "b.lua", &format!("{PORT}\nd.emit('link-hover', {{ where = 'here' }})"));
+        script(
+            &dir,
+            "b.lua",
+            &format!("{PORT}\nd.emit('link-hover', {{ where = 'here' }})"),
+        );
         let host = LuaHost::new(&dir.0);
         // One unrelated emit wakes the host, whose first load runs
         // both scripts in dir order: a registers, b emits.
