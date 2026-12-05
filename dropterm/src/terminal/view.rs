@@ -35,6 +35,7 @@ use gpui_component::ActiveTheme as _;
 use tokio::sync::mpsc;
 
 use dropterm::core::context_menu::{MenuSite, word_at};
+use dropterm::core::keybinds::ModifierName;
 use dropterm::core::links::{LinkHit, tooltip as link_tooltip};
 use dropterm::core::tabs::TabId;
 use dropterm::core::terminal::Terminal;
@@ -83,6 +84,26 @@ fn tab_keystroke(shift: bool) -> gpui::Keystroke {
             ..Default::default()
         },
         key_char: None,
+    }
+}
+
+/// Whether a persisted modifier name is held in a key or mouse
+/// event's modifiers - the name-to-flag mapping `chord` applies
+/// (`input.rs`), read the other way (link-open: the link modifier
+/// turns a click into an open).
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "link-open lands in two commits: the press that reads it is Task 2's"
+    )
+)]
+fn modifier_held(modifier: ModifierName, held: gpui::Modifiers) -> bool {
+    match modifier {
+        ModifierName::Ctrl => held.control,
+        ModifierName::Shift => held.shift,
+        ModifierName::Alt => held.alt,
+        ModifierName::Super => held.platform,
     }
 }
 

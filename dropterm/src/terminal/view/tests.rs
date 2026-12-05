@@ -5563,3 +5563,24 @@ fn a_hovered_tagged_link_yields_the_tagged_address(cx: &mut gpui::TestAppContext
     );
     std::mem::forget(terminal);
 }
+
+// --- the link modifier (link-open Task 1) ---
+
+#[test]
+fn a_held_modifier_is_read_from_the_matching_gpui_flag() {
+    // The name-to-flag mapping `chord` applies (input.rs), read the
+    // other way: Ctrl is the control flag, Super the platform flag.
+    let mut held = gpui::Modifiers::default();
+    assert!(!modifier_held(ModifierName::Ctrl, held));
+    held.control = true;
+    assert!(modifier_held(ModifierName::Ctrl, held));
+    assert!(!modifier_held(ModifierName::Super, held));
+    held.control = false;
+    held.platform = true;
+    assert!(modifier_held(ModifierName::Super, held));
+    assert!(!modifier_held(ModifierName::Ctrl, held));
+    held.shift = true;
+    assert!(modifier_held(ModifierName::Shift, held));
+    held.alt = true;
+    assert!(modifier_held(ModifierName::Alt, held));
+}

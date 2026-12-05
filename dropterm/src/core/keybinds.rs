@@ -195,6 +195,10 @@ pub const PRIMARY_MODIFIER: ModifierName = ModifierName::Super;
 /// on macOS, Control (`Ctrl`) everywhere else.
 #[cfg(not(target_os = "macos"))]
 pub const PRIMARY_MODIFIER: ModifierName = ModifierName::Ctrl;
+/// The key that turns a click on a link into an open (clickable-text
+/// spec, link-open): the primary modifier today, named apart so it
+/// can move without touching every shortcut.
+pub const LINK_MODIFIER: ModifierName = PRIMARY_MODIFIER;
 
 const CS: &[ModifierName] = &[PRIMARY_MODIFIER, ModifierName::Shift];
 const CTRL: &[ModifierName] = &[PRIMARY_MODIFIER];
@@ -616,6 +620,18 @@ mod registry_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_link_modifier_is_ctrl_off_macos_and_super_on_it() {
+        // One constant says which key turns a click on a link into an
+        // open (link-open spec, criterion 1): the primary modifier
+        // today, standing apart so it can move on its own.
+        assert_eq!(LINK_MODIFIER, PRIMARY_MODIFIER);
+        #[cfg(target_os = "macos")]
+        assert_eq!(LINK_MODIFIER, ModifierName::Super);
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(LINK_MODIFIER, ModifierName::Ctrl);
     }
 
     #[test]
