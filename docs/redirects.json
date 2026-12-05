@@ -379,9 +379,10 @@
   },
   {
     "from": [
-      "/status-bar/"
+      "/status-bar/",
+      "/docs/status-bar/"
     ],
-    "to": "/docs/status-bar/"
+    "to": "/docs/bands/"
   },
   {
     "from": [

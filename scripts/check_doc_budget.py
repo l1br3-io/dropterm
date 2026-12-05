@@ -56,12 +56,10 @@ REFERENCE_BAR = 1500
 README_BAR = 1000
 
 # The feature class (DR-2): the feature pages and the plugins
-# overview. The retired status-bar is an on-site page, so the
-# no-class rule gives it the feature bar; DR-10 shrank it to its
-# opening paragraph and the five headings releases.md cites.
-# status-segments left the tree in the owner's main merges
+# overview. DR-10 shrank the retired status-bar to its opening
+# paragraph; status-segments left the tree in the owner's main merges
 # (49b4f5d3 deleted the page, its nav entry, and its links); missing
-# files are skipped, so its old class entry is gone with it.
+# files are skipped, so an old class entry is gone with the page.
 FEATURE_PAGES = frozenset(
     {
         "plugins.md",
@@ -79,7 +77,6 @@ FEATURE_PAGES = frozenset(
         "sessions.md",
         "settings.md",
         "shell-integration.md",
-        "status-bar.md",
         "styling.md",
         "tab-titles.md",
         "tabs.md",

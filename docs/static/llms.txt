@@ -24,7 +24,6 @@ The site is the `docs/` directory built by Docusaurus under
 - [Shell integration](https://l1br3-io.github.io/dropterm/docs/shell-integration/): DropTerm's own emitter scripts for bash, zsh, and fish, injected at spawn.
 - [Inline images](https://l1br3-io.github.io/dropterm/docs/images/): `imgcat` and OSC 1337: images render in the terminal and scroll away with the output.
 - [Bell notifications](https://l1br3-io.github.io/dropterm/docs/bell/): Hidden-terminal bells and the per-tab latch.
-- [Status bar (retired)](https://l1br3-io.github.io/dropterm/docs/status-bar/): The strip beside the tabs.
 - [Configuration](https://l1br3-io.github.io/dropterm/docs/configuration/): All 60 config keys, profiles, and direct editing.
 - [Keybindings](https://l1br3-io.github.io/dropterm/docs/keybindings/): Every default chord and how to rebind.
 - [CLI reference](https://l1br3-io.github.io/dropterm/docs/cli/): Every verb and flag, with full semantics — the plugin verbs included.

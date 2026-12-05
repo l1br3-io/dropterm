@@ -24,8 +24,7 @@
         { "path": "autosuggestions.md", "label": "Autosuggestions" },
         { "path": "shell-integration.md", "label": "Shell integration" },
         { "path": "images.md", "label": "Inline images" },
-        { "path": "bell.md", "label": "Bell notifications" },
-        { "path": "status-bar.md", "label": "Status bar (retired)" }
+        { "path": "bell.md", "label": "Bell notifications" }
       ]
     },
     {
