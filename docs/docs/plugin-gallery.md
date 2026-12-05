@@ -14,8 +14,9 @@ dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-ki
 
 The window in every figure is the same DropTerm window - tab strip, pane, chips band and rail - with the plugin's own surface as the one lit part, wearing the plugin's colors at the app's default scheme. Every visible string comes from the plugin's source. All twenty examples are drawn here, and the shipped core chips too.
 
-> [!WARNING]
-> Settings' Plugins page lists a plugin only when its manifest declares something for it - a settings row (an entry in `settings[]`, see [Settings rows](plugin-manifest.md#settings-rows)), an offered profile, or a permission. Most of the examples here declare none, so a plugin can work exactly as drawn and still never appear on that page.
+:::warning
+Settings' Plugins page lists a plugin only when its manifest declares something for it - a settings row (an entry in `settings[]`, see [Settings rows](plugin-manifest.md#settings-rows)), an offered profile, or a permission. Most of the examples here declare none, so a plugin can work exactly as drawn and still never appear on that page.
+:::
 
 ## paste-uptime — a chord that types
 
