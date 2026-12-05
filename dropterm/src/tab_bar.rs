@@ -51,6 +51,146 @@ gpui::actions!(dropterm_gpui, [CancelTabRename]);
 #[derive(Clone, Copy)]
 pub(crate) struct TabDrag(pub(crate) TabId);
 
+// -- the drag preview's model (tab-drag-preview) --------------------------
+//
+// While a row is dragged the strip shows where it will land: the row
+// lifts, the rows between its own slot and the pointer slide one slot
+// toward its own place, and the landing slot opens under the pointer.
+// The model is pure over what the strip painted last — the rows'
+// x-ranges — and the pointer.
+
+/// A tab row's drag as the strip previews it: the lifted tab, its own
+/// index, the landing slot, the pointer, and the grip.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strip and the shell read the model from the drag preview's next tasks on"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DragPreview {
+    /// The lifted tab.
+    pub(crate) dragged: TabId,
+    /// The lifted tab's index in the tab list, which stands still for
+    /// the drag's whole life (the list changes only at the drop).
+    pub(crate) from: usize,
+    /// The landing slot: the index the dragged tab takes if the drop
+    /// lands now. It starts at the lifted row's own index and follows
+    /// the pointer ([`landing_index`]).
+    pub(crate) to: usize,
+    /// The pointer's x in window pixels: where the floating row floats.
+    pub(crate) pointer_x: f32,
+    /// Where in its row the pointer holds the lift — its x minus the
+    /// row's left edge when the row lifted — so the floating row keeps
+    /// the same grip on the pointer.
+    pub(crate) grab_x: f32,
+}
+
+impl DragPreview {
+    /// The preview as a row lifts: the landing slot is the row's own
+    /// index until the pointer crosses a neighbor's midpoint.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the strip and the shell read the model from the drag preview's next tasks on"
+        )
+    )]
+    pub(crate) fn lift(dragged: TabId, from: usize, pointer_x: f32, grab_x: f32) -> Self {
+        Self {
+            dragged,
+            from,
+            to: from,
+            pointer_x,
+            grab_x,
+        }
+    }
+
+    /// How far row `index` slides under this drag.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the strip and the shell read the model from the drag preview's next tasks on"
+        )
+    )]
+    pub(crate) fn shift(&self, index: usize) -> Shift {
+        row_shift(self.from, self.to, index)
+    }
+}
+
+/// Which way a row slides while a drag stands: one slot toward the
+/// lifted row's own slot, or not at all.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strip and the shell read the model from the drag preview's next tasks on"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shift {
+    Left,
+    None,
+    Right,
+}
+
+/// How far row `index` slides while the tab at `from` is lifted toward
+/// the slot at `to`: the rows between the two move one slot toward the
+/// lifted row's own slot, and every other row — the lifted one included
+/// — moves none. A slot equal to the lifted row's own moves nothing.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strip and the shell read the model from the drag preview's next tasks on"
+    )
+)]
+pub(crate) fn row_shift(from: usize, to: usize, index: usize) -> Shift {
+    if from < index && index <= to {
+        Shift::Left
+    } else if to <= index && index < from {
+        Shift::Right
+    } else {
+        Shift::None
+    }
+}
+
+/// The pixels a displaced row travels: the lifted row's painted width
+/// plus the row gap, which leaves the lifted row a gap on each side of
+/// its landing.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strip and the shell read the model from the drag preview's next tasks on"
+    )
+)]
+pub(crate) fn slot_px(lifted_width: f32) -> f32 {
+    lifted_width + BUTTON_GAP
+}
+
+/// The landing slot for a pointer at `pointer_x`, against `spans`: each
+/// non-lifted row's painted x-range in the strip, in strip order. The
+/// slot is the number of rows whose center lies left of the pointer, so
+/// a row swaps with the slot once per crossing of its midpoint, in
+/// either direction, and never again while the pointer rests in the
+/// slot the swap opened.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strip and the shell read the model from the drag preview's next tasks on"
+    )
+)]
+pub(crate) fn landing_index(spans: &[(f32, f32)], pointer_x: f32) -> usize {
+    spans
+        .iter()
+        .filter(|&&(start, end)| start.midpoint(end) < pointer_x)
+        .count()
+}
+
 /// The drag's floating chip: the lifted row's label following the
 /// cursor while it is held.
 struct TabDragChip {
