@@ -12,7 +12,10 @@ A DropTerm plugin is a directory under the config dir's `plugins/`,
 carrying one Lua script and one optional manifest. On an installed
 build, that dir is `~/.config/io.github.l1br3_io.dropterm/plugins/`.
 On Windows, it is `%APPDATA%\io.github.l1br3_io.dropterm\plugins\`.
-The dev identity uses its own dir:
+A `dev-identity` build uses its own dir and shares no files with the
+installed app: `~/.config/io.github.l1br3_io.dropterm.Dev/plugins/`
+on Linux, or `%APPDATA%\io.github.l1br3_io.dropterm.Dev\plugins\` on
+Windows. Both use the same layout:
 
 ```
 plugins/
