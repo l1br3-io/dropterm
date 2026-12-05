@@ -1006,10 +1006,11 @@ mod tests {
 
     /// The styling page's element+class words: the addressable
     /// tree's names, the pin's second half.
-    const DOCUMENTED_TREE_WORDS: [&str; 32] = [
+    const DOCUMENTED_TREE_WORDS: [&str; 33] = [
         "tabstrip",
         "tab",
         "tab.active",
+        "tab-badge",
         "chip",
         "chip.attention",
         "chip.scrolled",

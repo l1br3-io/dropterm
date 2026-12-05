@@ -2351,8 +2351,53 @@ fn a_decorated_tab_s_class_reaches_its_style_node() {
     );
 }
 
-// --- a filled tab's class and fill (tab-rows spec; TR13, R10) ---
+/// A badge rule reaches the badge node alone (tab-labels): a
+/// `tab-badge.<class>` rule colors the badge's text and background,
+/// while the title keeps what its own `tab.<class>` rule set; with no
+/// rule the badge keeps the Tag's own look.
+#[test]
+fn a_badge_rule_colors_the_badge_alone_and_leaves_the_title() {
+    use dropterm::core::style_engine::StyleSet;
+    let mut row = classed_row(1, false, None);
+    row.decoration = Some(TabDecoration {
+        class: Some("red".to_owned()),
+        ..full_decoration()
+    });
+    let rows = vec![row];
+    let engine = engine_with_rules(&[
+        ("tab.red", serde_json::json!({ "color": "green" })),
+        (
+            "tab-badge.red",
+            serde_json::json!({ "color": "red", "background": "#331122" }),
+        ),
+    ]);
+    let (_, styles) = resolve_strip_styles(&engine.borrow(), &strip_palette(), &rows);
+    assert_eq!(
+        styles[0].badge_color,
+        Some(hsla(200, 40, 40)),
+        "the badge wears its own node's color"
+    );
+    assert_eq!(
+        styles[0].badge_background,
+        crate::band::parse_hex("#331122"),
+        "and its own background"
+    );
+    assert_eq!(
+        styles[0].color,
+        Some(hsla(40, 200, 40)),
+        "the title keeps the color its `tab` node set"
+    );
+    // An unresolved node leaves the Tag's look.
+    let (_, styles) = resolve_strip_styles(
+        &std::cell::RefCell::new(StyleSet::default()).borrow(),
+        &strip_palette(),
+        &rows,
+    );
+    assert_eq!(styles[0].badge_color, None);
+    assert_eq!(styles[0].badge_background, None);
+}
 
+// --- a filled tab's class and fill (tab-rows spec; TR13, R10) ---
 /// A hand-built row for the resolve pins: unmarked, undecorated, and
 /// wearing `content` when given.
 fn classed_row(id: u32, is_active: bool, content: Option<RowContent>) -> RowVm {
@@ -2518,6 +2563,8 @@ fn an_active_tab_keeps_its_highlight_over_a_class_fill() {
         color: None,
         weight: None,
         background: Some(fill),
+        badge_color: None,
+        badge_background: None,
     };
     assert_eq!(
         row_fill(true, style, pill),

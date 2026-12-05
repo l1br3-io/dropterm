@@ -1402,6 +1402,15 @@ fn resolve_strip_styles(
                 id: None,
                 inline: &[],
             });
+            // The badge's own node (tab-labels) wears the row's
+            // classes, so a `tab-badge.<class>` rule colors the badge
+            // alone; unresolved leaves the Tag's look.
+            let badge = engine.resolve(&dropterm::core::style_engine::StyleNode {
+                element: "tab-badge",
+                classes: &classes,
+                id: None,
+                inline: &[],
+            });
             TabStyle {
                 color: resolved.color.as_ref().and_then(resolve_color),
                 weight: resolved.weight.map(|weight| match weight {
@@ -1409,6 +1418,8 @@ fn resolve_strip_styles(
                     dropterm::core::style_engine::FontWeight::Normal => gpui::FontWeight::NORMAL,
                 }),
                 background: resolved.background.as_ref().and_then(resolve_color),
+                badge_color: badge.color.as_ref().and_then(resolve_color),
+                badge_background: badge.background.as_ref().and_then(resolve_color),
             }
         })
         .collect();
@@ -1416,12 +1427,15 @@ fn resolve_strip_styles(
 }
 
 /// One tab row's resolved style (SE3): the cascade's answer for
-/// that row's `tab` node — `None` leaves today's look.
+/// that row's `tab` node — `None` leaves today's look — and for its
+/// `tab-badge` node (tab-labels), which colors the badge alone.
 #[derive(Debug, Clone, Copy)]
 struct TabStyle {
     color: Option<gpui::Hsla>,
     weight: Option<gpui::FontWeight>,
     background: Option<gpui::Hsla>,
+    badge_color: Option<gpui::Hsla>,
+    badge_background: Option<gpui::Hsla>,
 }
 
 /// The lines a wrapping tab has room for (TR12): the row's height over
@@ -2020,7 +2034,19 @@ impl TabBarView {
                     .and_then(|decoration| decoration.badge.as_deref())
             })
             .flatten()
-            .map(crate::band::badge_tag);
+            .map(|badge| {
+                // The `tab-badge` node's answer (tab-labels) refines
+                // the Tag after its own colors; unset leaves the look.
+                let tag = crate::band::badge_tag(badge);
+                let tag = match style.badge_color {
+                    Some(color) => tag.text_color(color),
+                    None => tag,
+                };
+                match style.badge_background {
+                    Some(background) => tag.bg(background),
+                    None => tag,
+                }
+            });
         let tip: Option<std::rc::Rc<str>> = if replaced {
             // A tab with no name (a script's empty title) tips nothing,
             // as an undecorated tab does; the label rides ahead of it.
