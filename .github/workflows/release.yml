@@ -199,10 +199,16 @@ jobs:
         run: cargo build --release --locked -p dropterm
 
       # Inno Setup 6.7.1 is on the windows-latest image's Tools list
-      # (Windows Server 2025, image version 20261124.341.2); whether
-      # iscc is on PATH is the dry run's to show.
+      # (Windows Server 2025, image version 20261124.341.2). Git Bash's
+      # MSYS runtime rewrites a native program's `/D…` argument into a
+      # Windows path, which iscc then reads as a second script name
+      # (2026-12-05 dry run: "You may not specify more than one script
+      # filename"); the exclusion is prefix-matched, so only the
+      # preprocessor define is exempt (MSYS2 filesystem-paths docs).
       - name: Compile the installer
         shell: bash
+        env:
+          MSYS2_ARG_CONV_EXCL: '/DDropTermVersion='
         run: |
           ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
           iscc "/DDropTermVersion=$ver" "res/packaging/windows/dropterm.iss"
