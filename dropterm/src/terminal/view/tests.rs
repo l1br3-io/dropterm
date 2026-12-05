@@ -3398,8 +3398,12 @@ fn a_released_drag_includes_both_boundary_cells(cx: &mut gpui::TestAppContext) {
 /// working directory as the engine reports it.
 #[gpui::test]
 fn menu_site_reads_the_word_the_selection_and_the_cwd(cx: &mut gpui::TestAppContext) {
-    let (mut cx, terminal, pane) =
-        staged_pane_over(cx, "/bin/sh", &["-c", "printf 'git status\\n'; sleep 30"]);
+    let (mut cx, terminal, pane) = staged_pane_over(
+        cx,
+        "/bin/sh",
+        &["-c", "printf 'git status\\n'; sleep 30"],
+        None,
+    );
     // The line must be in the grid before its cells are addressed.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let line_row = loop {
@@ -3508,16 +3512,19 @@ fn staged_pane(
     Arc<Mutex<Terminal>>,
     Entity<TerminalPane>,
 ) {
-    staged_pane_over(cx, "/bin/sleep", &["60"])
+    staged_pane_over(cx, "/bin/sleep", &["60"], None)
 }
 
 /// [`staged_pane`] over a chosen program — the reporting pins' own
 /// child, which has to speak (enable mouse tracking, record its
-/// stdin) where the selection pins' `sleep` stays silent.
+/// stdin) where the selection pins' `sleep` stays silent. `signals`
+/// hands the pane its shell channel (`None` keeps the walk shape);
+/// the hover pins read the pane's handed-up signals through it.
 fn staged_pane_over(
     cx: &mut gpui::TestAppContext,
     program: &str,
     args: &[&str],
+    signals: Option<std::sync::mpsc::Sender<PaneSignal>>,
 ) -> (
     gpui::VisualTestContext,
     Arc<Mutex<Terminal>>,
@@ -3547,7 +3554,7 @@ fn staged_pane_over(
                     opacity: config.opacity,
                 },
             };
-            boot_pane(cx, &config, request, None, TabId(0), None)
+            boot_pane(cx, &config, request, None, TabId(0), signals)
         })
         .expect("boot the quiet pane");
     let handle = cx
@@ -3749,6 +3756,7 @@ fn a_mouse_reporting_press_reports_the_cell_under_the_pointer(cx: &mut gpui::Tes
                 sink.display()
             ),
         ],
+        None,
     );
     paint_until(
         &mut cx,
@@ -5208,5 +5216,256 @@ fn a_pane_mounted_again_reshapes_no_standing_row(cx: &mut gpui::TestAppContext) 
         "a pane mounted again re-shapes none of its standing rows"
     );
     visual.update(|window, _| window.remove_window());
+    std::mem::forget(terminal);
+}
+
+// --- the hovered link (link-hover spec) ---
+
+use dropterm::core::links::LinkKind;
+
+/// A staged pane whose shell channel stands: the hover pins read the
+/// pane's handed-up signals through the returned receiver.
+fn staged_pane_with_signals(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::VisualTestContext,
+    Arc<Mutex<Terminal>>,
+    Entity<TerminalPane>,
+    std::sync::mpsc::Receiver<PaneSignal>,
+) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (cx, terminal, pane) = staged_pane_over(cx, "/bin/sleep", &["60"], Some(tx));
+    (cx, terminal, pane, rx)
+}
+
+/// Write bytes straight into the staged engine's term — the
+/// engine-pin probe door (`terminal/grid.rs`'s): no PTY, no echo.
+/// One `update()` afterwards rebuilds the spotted list the hover's
+/// lookup reads.
+fn feed_pane(terminal: &Arc<Mutex<Terminal>>, bytes: &[u8]) {
+    use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+    let mut processor: Processor<StdSyncHandler> = Processor::new();
+    let mut engine = terminal.lock().expect("engine lock");
+    {
+        let mut term = engine.term.lock();
+        processor.advance(&mut *term, bytes);
+    }
+    engine.update();
+}
+
+#[gpui::test]
+fn the_pointer_arriving_at_a_link_sends_one_hover_and_nothing_on_the_next_cell_of_the_same_link(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut cx, terminal, pane, signals) = staged_pane_with_signals(cx);
+    feed_pane(&terminal, b"https://example.com/a?b=1\r\n");
+    paint_frame(&mut cx);
+    let arrive = cx.read(|cx| over_cell(pane.read(cx), 0., 5., 0.5));
+    cx.simulate_mouse_move(arrive, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let signal = signals.try_recv().expect("one hover for the arrival");
+    let PaneSignal::LinkHover(id, link) = signal else {
+        panic!("a link hover rides the channel");
+    };
+    assert_eq!(id, TabId(0));
+    let hit = link.expect("the arrival carries the hit");
+    assert_eq!(hit.kind, LinkKind::Spotted);
+    assert_eq!(hit.url, "https://example.com/a?b=1");
+
+    let next_cell = cx.read(|cx| over_cell(pane.read(cx), 0., 9., 0.5));
+    cx.simulate_mouse_move(next_cell, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        signals.try_recv().is_err(),
+        "the same link's next cell is no hit change: nothing sends"
+    );
+    std::mem::forget(terminal);
+}
+
+#[gpui::test]
+fn moving_to_a_different_link_sends_the_new_link(cx: &mut gpui::TestAppContext) {
+    let (mut cx, terminal, pane, signals) = staged_pane_with_signals(cx);
+    feed_pane(&terminal, b"https://one.example\r\nhttps://two.example\r\n");
+    paint_frame(&mut cx);
+    let first = cx.read(|cx| over_cell(pane.read(cx), 0., 2., 0.5));
+    cx.simulate_mouse_move(first, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let PaneSignal::LinkHover(_, link) = signals.try_recv().expect("the first link's arrival")
+    else {
+        panic!("a link hover rides the channel");
+    };
+    assert_eq!(link.expect("a hit").url, "https://one.example");
+
+    let second = cx.read(|cx| over_cell(pane.read(cx), 1., 2., 0.5));
+    cx.simulate_mouse_move(second, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let PaneSignal::LinkHover(_, link) = signals.try_recv().expect("the second link's arrival")
+    else {
+        panic!("a link hover rides the channel");
+    };
+    assert_eq!(link.expect("a hit").url, "https://two.example");
+    std::mem::forget(terminal);
+}
+
+#[gpui::test]
+fn leaving_every_link_sends_the_leave_and_leaving_the_pane_clears_the_hover(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut cx, terminal, pane, signals) = staged_pane_with_signals(cx);
+    feed_pane(&terminal, b"https://one.example\r\n");
+    paint_frame(&mut cx);
+    let on = cx.read(|cx| over_cell(pane.read(cx), 0., 2., 0.5));
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(signals.try_recv().is_ok(), "the arrival stands");
+
+    // Off the link to plain text: the leave, exactly once.
+    let plain = cx.read(|cx| over_cell(pane.read(cx), 0., 40., 0.5));
+    cx.simulate_mouse_move(plain, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let PaneSignal::LinkHover(_, link) = signals.try_recv().expect("the leave") else {
+        panic!("a link hover rides the channel");
+    };
+    assert!(link.is_none(), "plain text is no link");
+    assert!(signals.try_recv().is_err(), "one leave, not two");
+
+    // The pane exit's word, driven on the pane itself: gpui's
+    // `MouseExitEvent` is the platform's pointer-left-the-window
+    // event, which a simulated within-window move never produces —
+    // the handler, not the dispatch, is what the pin owns. The exit
+    // with no hover standing sends nothing.
+    cx.update(|_window, cx| pane.update(cx, TerminalPane::on_pointer_exit));
+    cx.run_until_parked();
+    assert!(
+        cx.read(|cx| pane.read(cx).hovered.is_none()),
+        "the pane's hover stands clear outside"
+    );
+    assert!(
+        signals.try_recv().is_err(),
+        "a leave with no hover sends nothing"
+    );
+
+    // Back on, then out again: the exit is the leave's word.
+    let back = cx.read(|cx| over_cell(pane.read(cx), 0., 2., 0.5));
+    cx.simulate_mouse_move(back, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(signals.try_recv().is_ok(), "the second arrival stands");
+    cx.update(|_window, cx| pane.update(cx, TerminalPane::on_pointer_exit));
+    cx.run_until_parked();
+    let PaneSignal::LinkHover(_, link) = signals.try_recv().expect("the pane exit's leave") else {
+        panic!("a link hover rides the channel");
+    };
+    assert!(link.is_none(), "leaving the pane leaves the link");
+    std::mem::forget(terminal);
+}
+
+#[gpui::test]
+fn a_scrolled_or_rewritten_screen_recomputes_the_hovered_link(cx: &mut gpui::TestAppContext) {
+    let (mut cx, terminal, pane, signals) = staged_pane_with_signals(cx);
+    feed_pane(&terminal, b"https://one.example\r\n");
+    paint_frame(&mut cx);
+    let on = cx.read(|cx| over_cell(pane.read(cx), 0., 2., 0.5));
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let PaneSignal::LinkHover(_, link) = signals.try_recv().expect("the arrival stands") else {
+        panic!("a link hover rides the channel");
+    };
+    assert!(link.is_some(), "the hover stands on the link");
+
+    // Thirty new lines: the link scrolls off the top. The next
+    // frame's recompute must retire the hover — the underline never
+    // outlives its link.
+    feed_pane(&terminal, &b"\r\n".repeat(30));
+    paint_frame(&mut cx);
+    cx.run_until_parked();
+    assert!(
+        cx.read(|cx| pane.read(cx).hovered.is_none()),
+        "the scrolled-off link's hover is gone"
+    );
+    let PaneSignal::LinkHover(_, link) = signals.try_recv().expect("the recompute's leave") else {
+        panic!("a link hover rides the channel");
+    };
+    assert!(link.is_none(), "the scroll sends the leave");
+    std::mem::forget(terminal);
+}
+
+#[gpui::test]
+fn hover_with_mouse_reporting_on_forwards_nothing_to_the_child(cx: &mut gpui::TestAppContext) {
+    // The reporting child records its stdin; a hover that forwarded
+    // anything — a press, a drag, a release, a motion — would land
+    // in the witness. The pointer carries no button through the
+    // whole pin, so nothing may arrive.
+    let sink =
+        std::env::temp_dir().join(format!("dropterm-hover-report-{}.bin", std::process::id()));
+    let _ = std::fs::remove_file(&sink);
+    let (mut cx, terminal, pane) = staged_pane_over(
+        cx,
+        "/bin/sh",
+        &[
+            "-c",
+            &format!(
+                "stty raw -echo 2>/dev/null; printf '\\033[?1002h\\033[?1006h'; exec cat > '{}'",
+                sink.display()
+            ),
+        ],
+        None,
+    );
+    paint_until(
+        &mut cx,
+        &terminal,
+        |engine| engine.term.lock().mode().contains(TermMode::SGR_MOUSE),
+        "the child never enabled SGR mouse reporting",
+    );
+    feed_pane(&terminal, b"https://one.example\r\n");
+    paint_frame(&mut cx);
+    let on = cx.read(|cx| over_cell(pane.read(cx), 0., 2., 0.5));
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.read(|cx| pane
+            .read(cx)
+            .hovered
+            .as_ref()
+            .is_some_and(|hover| hover.hit.url == "https://one.example")),
+        "the hover tracks under a reporting program too"
+    );
+    // A beat for any wrongly forwarded byte to land, then the
+    // silence pin.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let witness = std::fs::read_to_string(&sink).unwrap_or_default();
+    assert_eq!(witness, "", "hover never forwards anything to the child");
+    std::mem::forget(terminal);
+    let _ = std::fs::remove_file(&sink);
+}
+
+#[gpui::test]
+fn a_selection_drag_does_not_track_the_hover(cx: &mut gpui::TestAppContext) {
+    let (mut cx, terminal, pane, signals) = staged_pane_with_signals(cx);
+    feed_pane(&terminal, b"https://one.example\r\nhttps://two.example\r\n");
+    paint_frame(&mut cx);
+    // The drag runs over plain rows, both links out of its path.
+    let press = cx.read(|cx| over_cell(pane.read(cx), 3., 2., 0.5));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+    let drag = cx.read(|cx| over_cell(pane.read(cx), 4., 20., 0.5));
+    cx.simulate_mouse_move(drag, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        signals.try_recv().is_err(),
+        "a drag motion never tracks the hover"
+    );
+    cx.simulate_mouse_up(drag, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert!(signals.try_recv().is_err(), "nor does the release");
+
+    // The gesture over, the first free motion tracks again.
+    let on = cx.read(|cx| over_cell(pane.read(cx), 0., 2., 0.5));
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let PaneSignal::LinkHover(_, link) = signals
+        .try_recv()
+        .expect("the hover resumes after the gesture")
+    else {
+        panic!("a link hover rides the channel");
+    };
+    assert_eq!(link.expect("a hit").url, "https://one.example");
     std::mem::forget(terminal);
 }

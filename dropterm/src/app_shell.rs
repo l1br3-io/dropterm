@@ -2771,8 +2771,25 @@ impl Shell {
                     self.boot.elapsed().as_millis()
                 );
                 self.dump_visible_grid("pane-hide", cx);
+                // The hide takes the window with it: every pane's
+                // hover dies here, so no pane wakes with a stale
+                // underline (or a stale tooltip anchor) when the tab
+                // fleet next shows.
+                for pane in self.panes.values() {
+                    pane.update(cx, TerminalPane::clear_hover);
+                }
                 let intents = self.machine.decide_hide(self.inputs);
                 self.execute_into(intents, actions);
+            }
+            view::PaneSignal::LinkHover(id, link) => {
+                // One log line and nothing else: telling plugins is
+                // link-hooks' door (link-hover spec).
+                println!(
+                    "dropterm: pane {id:?} link hover {} at +{}ms",
+                    link.as_ref()
+                        .map_or("left".to_string(), |hit| hit.url.clone()),
+                    self.boot.elapsed().as_millis()
+                );
             }
             view::PaneSignal::Exited(id) => {
                 // A shell exit closes its tab ungated (never the

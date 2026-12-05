@@ -35,6 +35,7 @@ use gpui_component::ActiveTheme as _;
 use tokio::sync::mpsc;
 
 use dropterm::core::context_menu::{MenuSite, word_at};
+use dropterm::core::links::LinkHit;
 use dropterm::core::tabs::TabId;
 use dropterm::core::terminal::Terminal;
 use dropterm::core::terminal::TerminalOptions;
@@ -128,6 +129,12 @@ pub(crate) enum PaneSignal {
     /// image path's, so the shell drops whatever veil stands over
     /// the band — no ledger row, the text itself leaves none.
     TextPasted,
+    /// The hovered link changed (link-hover spec): `Some` is the new
+    /// hit, `None` the pointer left the last link. The tab rides the
+    /// signal because the shell drains one shared channel for every
+    /// pane; telling plugins about the hover is link-hooks, so the
+    /// shell only logs for now.
+    LinkHover(TabId, Option<LinkHit>),
 }
 
 /// The pane's polled attention latch (the tab markers' input): bell
@@ -193,11 +200,26 @@ struct GridGeometry {
     cell_height: Pixels,
 }
 
+/// The link under the pointer: the hit and the window point its
+/// tooltip anchors to (the pointer's x, the hovered row's bottom
+/// edge, so the tooltip opens under the link's own row). Private to
+/// the pane; the shell hears the hit alone.
+struct Hover {
+    hit: LinkHit,
+    /// Read by the pane's tooltip request (the hand-pointer task's
+    /// consumer); the hover state is born carrying it.
+    #[expect(
+        dead_code,
+        reason = "the tooltip request reads it from the hand-pointer task on"
+    )]
+    anchor: gpui::Point<gpui::Pixels>,
+}
+
 /// The pane view: one engine terminal, its resolved scheme, and the
 /// base font the host measured the cell through.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the pane's own state flags: each bool is one independent switch the frame and the pointer paths read (a drag, a gesture, a reveal timer, a strip hover); regrouping changes none of their truths"
+    reason = "the pane's own state flags: each bool is one independent switch the frame and the pointer paths read (a drag, a reported gesture, a pointer inside, a reveal timer, a strip hover); regrouping changes none of their truths"
 )]
 pub(crate) struct TerminalPane {
     pub(crate) terminal: Arc<Mutex<Terminal>>,
@@ -246,6 +268,16 @@ pub(crate) struct TerminalPane {
     /// included — so a bypass that starts as a selection never hands
     /// the child a release it never saw).
     reporting_gesture: bool,
+    /// The link under the pointer, with its tooltip anchor (`None`
+    /// when no link sits under it). Set on a hit change only — one
+    /// lookup per motion, and the work (repaint, pane signal)
+    /// happens only when the hit changed (link-hover spec).
+    hovered: Option<Hover>,
+    /// Whether the pointer stands inside the pane's frame: the
+    /// render's recompute gate (a scrolled or rewritten screen
+    /// re-answers the hover before the frame is built) and the
+    /// cursor-style's off switch outside.
+    pointer_inside: bool,
     /// The pane's signals handed up to a shell that owns the tab
     /// fleet (`None` in the standalone walk harness — the Hide
     /// action only logs there).
@@ -454,6 +486,8 @@ impl TerminalPane {
             scroll_lines: 0.,
             reporter: MouseReporter::default(),
             reporting_gesture: false,
+            hovered: None,
+            pointer_inside: false,
             shell_signals: None,
             lua_bus: None,
             shell: None,
@@ -1987,6 +2021,9 @@ impl TerminalPane {
     /// a release can be lost below the pane (gpui's wayland client
     /// drops a button event that follows a pointer leave) and the
     /// drag then followed the bare pointer as if Shift were held.
+    /// A free motion (no drag stands, no button held) also tracks
+    /// the hovered link — before the drag branch's work, and never
+    /// while a gesture is in flight.
     fn on_motion(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
@@ -2026,7 +2063,84 @@ impl TerminalPane {
             self.drag_scrollbar(position, start_y, start_scroll, cx);
             return;
         }
+        if !self.dragging && pressed.is_none() {
+            self.track_hover(position, cx);
+        }
         self.on_left_drag(position, cx);
+    }
+
+    /// The lookup behind the pointer, one motion at a time: the
+    /// window→pane→grid path the drag uses, then the engine's hit
+    /// test. A hit change stores the hover, repaints, and hands the
+    /// shell one signal (the pointer left the last link when the new
+    /// answer is `None`); an unchanged hit costs the lookup alone.
+    fn track_hover(&mut self, window: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.pointer_inside = true;
+        let hover = {
+            let terminal = self.terminal.lock().expect("engine lock");
+            let size = terminal.size();
+            let local = self.pane_local(window);
+            let (col, row) = selection::cell_at(
+                local.x.as_f32(),
+                local.y.as_f32(),
+                size.cell_width,
+                size.cell_height,
+            );
+            let point =
+                terminal.viewport_to_point(alacritty_terminal::index::Point::new(row, Column(col)));
+            let hit = terminal.link_at(point);
+            hit.map(|hit| {
+                let origin = *self.viewport_origin.lock().expect("pane origin");
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a row count times one cell height: exact enough in f32, the tooltip anchors under the row"
+                )]
+                let row_bottom = ((row + 1) as f32) * size.cell_height;
+                let anchor = gpui::point(window.x, gpui::px(row_bottom) + origin.y);
+                Hover { hit, anchor }
+            })
+        };
+        if self.hovered.as_ref().map(|hover| &hover.hit) != hover.as_ref().map(|hover| &hover.hit) {
+            self.hovered = hover;
+            let link = self.hovered.as_ref().map(|hover| hover.hit.clone());
+            match &self.shell_signals {
+                Some(signals) => {
+                    let _ = signals.send(PaneSignal::LinkHover(self.id, link));
+                }
+                None => {
+                    println!(
+                        "dropterm: pane link hover {:?} (no shell in the walk harness)",
+                        link.as_ref().map(|hit| hit.url.as_str())
+                    );
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    /// The pointer left the pane's frame: the hover's outside word.
+    /// The cursor style hands back to whatever element sits under
+    /// the pointer next frame (nothing is asked while outside).
+    fn on_pointer_exit(&mut self, cx: &mut Context<Self>) {
+        self.pointer_inside = false;
+        self.clear_hover(cx);
+    }
+
+    /// Clear the hover exactly once: a link leave, a pane leave, and
+    /// a hide all land here, and only a standing hover sends the
+    /// leave signal. The shell's hide path calls it for every pane.
+    pub(crate) fn clear_hover(&mut self, cx: &mut Context<Self>) {
+        if self.hovered.take().is_some() {
+            match &self.shell_signals {
+                Some(signals) => {
+                    let _ = signals.send(PaneSignal::LinkHover(self.id, None));
+                }
+                None => {
+                    println!("dropterm: pane link left (no shell in the walk harness)");
+                }
+            }
+            cx.notify();
+        }
     }
 
     /// A drag motion while the left button holds: extend the
@@ -2310,6 +2424,16 @@ impl gpui::Render for TerminalPane {
             self.focus.focus(window, cx);
         }
         self.wire_focus(window, cx);
+        // The hover's second word: while the pointer stands inside,
+        // the frame's own pointer answers again before anything
+        // paints — a scroll or a rewritten screen must never leave
+        // an underline on dead text. An unchanged hit costs one
+        // lookup; a changed one lands through track_hover's change
+        // path (store, signal, repaint).
+        if self.pointer_inside {
+            let position = window.mouse_position();
+            self.track_hover(position, cx);
+        }
         let terminal = Arc::clone(&self.terminal);
         let skin = self.skin.clone();
         let walk_log = Arc::clone(&self.walk_log);
@@ -2426,6 +2550,16 @@ impl gpui::Render for TerminalPane {
                     pane.update(cx, |pane, cx| {
                         pane.on_wheel(event.delta, event.position, event.modifiers, cx);
                     });
+                }
+            })
+            // The pointer leaving the frame: the hover's outside word
+            // (the motion listener is hover-gated on the hitbox, so a
+            // leave never reaches on_motion). `on_mouse_exit` needs no
+            // element id, unlike `on_hover`.
+            .on_mouse_exit({
+                let pane = pane.clone();
+                move |_event: &gpui::MouseExitEvent, _window, cx| {
+                    pane.update(cx, TerminalPane::on_pointer_exit);
                 }
             })
             .on_key_down({
