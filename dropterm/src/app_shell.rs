@@ -20588,8 +20588,8 @@ deploy:line('deploy started')";
                 .collect();
             assert_eq!(
                 ids,
-                ["core-chips"],
-                "the boot scan merges the embedded plugin"
+                ["core-chips", "core-labels"],
+                "the boot scan merges the embedded plugins"
             );
             assert!(
                 !shell.lua_host.spawned(),

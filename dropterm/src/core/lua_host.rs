@@ -7882,7 +7882,12 @@ end)"
             .collect();
         assert_eq!(
             loads,
-            ["loaded core-chips", "loaded aaa", "loaded zzz"],
+            [
+                "loaded core-chips",
+                "loaded core-labels",
+                "loaded aaa",
+                "loaded zzz"
+            ],
             "through the one load path, first"
         );
     }

@@ -47,6 +47,12 @@ pub const CORE_CHIPS_ID: &str = "core-chips";
 /// palette's row name it.
 pub const CHIPS_BAND_ID: &str = "chips";
 
+/// The core labels plugin's id (tab-labels spec): the embedded plugin
+/// that paints each tab's label through `tab_chips` and owns the
+/// "Label…" door on the tab menu. A user plugin dir with the same id
+/// shadows it whole.
+pub const CORE_LABELS_ID: &str = "core-labels";
+
 /// One plugin shipped inside the binary (panel-bands spec). Its
 /// manifest and its script are text in the binary, never files on the
 /// user's disk.
@@ -57,14 +63,21 @@ pub struct EmbeddedPlugin {
     pub script: &'static str,
 }
 
-/// The plugins the binary ships inside itself (panel-bands spec): one
-/// list, the core chips.
+/// The plugins the binary ships inside itself (panel-bands spec): the
+/// core chips, then the core labels (tab-labels).
 pub fn core_plugins() -> &'static [EmbeddedPlugin] {
-    &[EmbeddedPlugin {
-        id: CORE_CHIPS_ID,
-        manifest: include_str!("plugins/core-chips/plugin.json"),
-        script: include_str!("plugins/core-chips/plugin.lua"),
-    }]
+    &[
+        EmbeddedPlugin {
+            id: CORE_CHIPS_ID,
+            manifest: include_str!("plugins/core-chips/plugin.json"),
+            script: include_str!("plugins/core-chips/plugin.lua"),
+        },
+        EmbeddedPlugin {
+            id: CORE_LABELS_ID,
+            manifest: include_str!("plugins/core-labels/plugin.json"),
+            script: include_str!("plugins/core-labels/plugin.lua"),
+        },
+    ]
 }
 
 /// The settings store's file name, under the config dir — the same
@@ -5055,11 +5068,17 @@ mod tests {
     }
 
     #[test]
-    fn the_core_plugin_declares_the_chips_band_and_nothing_else() {
-        let [core] = core_plugins() else {
-            panic!("one embedded plugin: {:?}", core_plugins())
-        };
-        assert_eq!(core.id, CORE_CHIPS_ID);
+    fn the_core_plugins_are_the_chips_and_the_labels() {
+        assert_eq!(
+            core_plugins().len(),
+            2,
+            "the binary ships the core chips and the core labels: {:?}",
+            core_plugins()
+        );
+        let core = core_plugins()
+            .iter()
+            .find(|plugin| plugin.id == CORE_CHIPS_ID)
+            .expect("the core chips ride the list");
         let (data, logs) = parse_manifest(core.id, core.manifest);
         assert!(logs.is_empty(), "{logs:?}");
         let data = data.expect("the embedded manifest parses");
@@ -5082,6 +5101,80 @@ mod tests {
         assert!(!core.script.trim().is_empty(), "the script rides along");
     }
 
+    /// Both embedded scripts byte-compile under the crate's vendored
+    /// Lua (never executed here — the runtime pins exercise them):
+    /// a syntax error in the binary's own text fails the gate.
+    #[test]
+    fn the_embedded_scripts_byte_compile_under_the_vendored_lua() {
+        let lua = mlua::Lua::new();
+        for plugin in core_plugins() {
+            lua.load(plugin.script)
+                .set_name(plugin.id)
+                .into_function()
+                .unwrap_or_else(|err| panic!("{} would not compile: {err}", plugin.id));
+        }
+    }
+
+    #[test]
+    fn the_core_labels_plugin_declares_its_door_and_a_rule_per_word() {
+        use crate::core::slots::SlotColor;
+        use crate::core::style_engine::{Declaration, StyleNode};
+
+        let core = core_plugins()
+            .iter()
+            .find(|plugin| plugin.id == CORE_LABELS_ID)
+            .expect("the core labels ride the list");
+        let (data, logs) = parse_manifest(core.id, core.manifest);
+        assert!(logs.is_empty(), "{logs:?}");
+        let data = data.expect("the embedded manifest parses");
+        assert_eq!(data.activation, Activation::AtStartup);
+        assert_eq!(
+            data.commands,
+            vec![DeclaredCommand {
+                id: "tab-label".to_owned(),
+                description: "Label the tab, or clear its label".to_owned(),
+            }],
+            "the command the row runs and the palette lists"
+        );
+        assert_eq!(
+            data.tab_menu,
+            vec![DeclaredTabMenuRow {
+                label: "Label…".to_owned(),
+                command: "tab-label".to_owned(),
+            }],
+            "the one row on the tab's menu, under Plugins"
+        );
+        assert!(
+            data.settings.is_empty() && data.profiles.is_empty(),
+            "no settings row, no profile"
+        );
+        assert_eq!(
+            data.styles.len(),
+            crate::core::tabs::PALETTE_WORDS.len(),
+            "one rule per palette word"
+        );
+        for word in crate::core::tabs::PALETTE_WORDS {
+            let node = StyleNode {
+                element: "tab-badge",
+                classes: &[word],
+                id: None,
+                inline: &[],
+            };
+            let rule = data
+                .styles
+                .iter()
+                .find(|rule| rule.selector.matches(&node))
+                .unwrap_or_else(|| panic!("no `tab-badge.{word}` rule"));
+            assert!(
+                rule.declarations
+                    .contains(&Declaration::Color(SlotColor::Token(word.to_owned()))),
+                "`tab-badge.{word}` declares color {word}: {:?}",
+                rule.declarations
+            );
+        }
+        assert!(!core.script.trim().is_empty(), "the script rides along");
+    }
+
     #[test]
     fn the_merge_makes_the_core_plugin_stand_over_a_missing_dir() {
         let root = TempDir::new("embedded-missing");
@@ -5092,7 +5185,7 @@ mod tests {
             "the scan of a missing dir is empty"
         );
         merge_embedded(&mut scan, core_plugins());
-        assert_eq!(ids(&scan), ["core-chips"]);
+        assert_eq!(ids(&scan), ["core-chips", "core-labels"]);
         let core = &scan.plugins[0];
         assert!(
             core.embedded && core.has_script && core.has_manifest,
@@ -5118,8 +5211,8 @@ mod tests {
         merge_embedded(&mut scan, core_plugins());
         assert_eq!(
             ids(&scan),
-            ["core-chips", "aaa", "zzz"],
-            "first, whatever the plugin ids' order"
+            ["core-chips", "core-labels", "aaa", "zzz"],
+            "first, in list order, whatever the plugin ids' order"
         );
         assert!(scan.logs.is_empty(), "{:?}", scan.logs);
     }
@@ -5130,14 +5223,41 @@ mod tests {
         plugin_dir(&root, "core-chips", r#"{ "name": "The user's own" }"#);
         let mut scan = scan(&root.0);
         merge_embedded(&mut scan, core_plugins());
-        assert_eq!(ids(&scan), ["core-chips"], "the user's, once");
-        let user = &scan.plugins[0];
+        assert_eq!(
+            ids(&scan),
+            ["core-labels", "core-chips"],
+            "the embedded labels first, then the user's chips in its place"
+        );
+        let user = &scan.plugins[1];
         assert!(!user.embedded, "the user's dir, not the binary's");
         assert_eq!(user.display_name.as_deref(), Some("The user's own"));
         assert_eq!(
             scan.logs,
             vec![format!(
                 "{CORE_CHIPS_ID}: shadowed whole by the user's plugin dir with its id"
+            )],
+            "one line"
+        );
+    }
+
+    #[test]
+    fn a_user_dir_with_the_core_labels_s_id_shadows_it_whole_at_one_line() {
+        let root = TempDir::new("embedded-shadow-labels");
+        plugin_dir(&root, "core-labels", r#"{ "name": "The user's own" }"#);
+        let mut scan = scan(&root.0);
+        merge_embedded(&mut scan, core_plugins());
+        assert_eq!(
+            ids(&scan),
+            ["core-chips", "core-labels"],
+            "the chips first, then the user's labels in its place"
+        );
+        let user = &scan.plugins[1];
+        assert!(!user.embedded, "the user's dir, not the binary's");
+        assert_eq!(user.display_name.as_deref(), Some("The user's own"));
+        assert_eq!(
+            scan.logs,
+            vec![format!(
+                "{CORE_LABELS_ID}: shadowed whole by the user's plugin dir with its id"
             )],
             "one line"
         );

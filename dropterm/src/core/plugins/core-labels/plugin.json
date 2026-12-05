@@ -1,0 +1,30 @@
+{
+  "name": "Core labels",
+  "activation": ["on_startup"],
+  "commands": [
+    { "id": "tab-label", "description": "Label the tab, or clear its label" }
+  ],
+  "tab-menu": [{ "label": "Label…", "command": "tab-label" }],
+  "styles": [
+    { "selector": "tab-badge.accent", "declarations": { "color": "accent" } },
+    { "selector": "tab-badge.attention", "declarations": { "color": "attention" } },
+    { "selector": "tab-badge.bg", "declarations": { "color": "bg" } },
+    { "selector": "tab-badge.fg", "declarations": { "color": "fg" } },
+    { "selector": "tab-badge.black", "declarations": { "color": "black" } },
+    { "selector": "tab-badge.red", "declarations": { "color": "red" } },
+    { "selector": "tab-badge.green", "declarations": { "color": "green" } },
+    { "selector": "tab-badge.yellow", "declarations": { "color": "yellow" } },
+    { "selector": "tab-badge.blue", "declarations": { "color": "blue" } },
+    { "selector": "tab-badge.magenta", "declarations": { "color": "magenta" } },
+    { "selector": "tab-badge.cyan", "declarations": { "color": "cyan" } },
+    { "selector": "tab-badge.white", "declarations": { "color": "white" } },
+    { "selector": "tab-badge.bright_black", "declarations": { "color": "bright_black" } },
+    { "selector": "tab-badge.bright_red", "declarations": { "color": "bright_red" } },
+    { "selector": "tab-badge.bright_green", "declarations": { "color": "bright_green" } },
+    { "selector": "tab-badge.bright_yellow", "declarations": { "color": "bright_yellow" } },
+    { "selector": "tab-badge.bright_blue", "declarations": { "color": "bright_blue" } },
+    { "selector": "tab-badge.bright_magenta", "declarations": { "color": "bright_magenta" } },
+    { "selector": "tab-badge.bright_cyan", "declarations": { "color": "bright_cyan" } },
+    { "selector": "tab-badge.bright_white", "declarations": { "color": "bright_white" } }
+  ]
+}
