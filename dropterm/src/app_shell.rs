@@ -5792,6 +5792,15 @@ impl Shell {
             TabMenuPick::SwitchProfile(profile_index) => {
                 self.switch_tab_profile(id, profile_index, cx);
             }
+            // A plugin's `tab-menu` row (plugin-tab-menu spec): the
+            // command runs on the clicked tab through the palette's
+            // door, the handler's ctx `{ tab, settings }`, and nothing
+            // activates the tab. The host holds the scope gate and the
+            // lazy load behind the row's dispatch.
+            TabMenuPick::Command(name) => {
+                self.lua_host
+                    .send(dropterm::core::lua_host::HostCommand::RunCommand { name, tab: id.0 });
+            }
         }
     }
 
@@ -8709,6 +8718,27 @@ impl Shell {
         plugin_scope(&self.config.profiles, profile)
     }
 
+    /// Each tab's plugin rows for its own right-click menu
+    /// (plugin-tab-menu spec), composed under that tab's own scope:
+    /// a tab whose profile leaves every declaring plugin out stands
+    /// in no entry, and its menu shows no `Plugins` entry.
+    fn tab_plugin_rows(
+        &self,
+    ) -> HashMap<TabId, Vec<dropterm::core::context_menu::PluginTabMenuRow>> {
+        self.tabs
+            .records()
+            .iter()
+            .filter_map(|tab| {
+                let scope = self.tab_scope(Some(tab.id));
+                let rows = dropterm::core::context_menu::compose_tab_menu(
+                    &self.plugin_manifests,
+                    Some(&scope),
+                );
+                (!rows.is_empty()).then_some((tab.id, rows))
+            })
+            .collect()
+    }
+
     /// The scope map over the live tabs, the shape
     /// [`dropterm::core::lua_host::HostCommand::SetTabScopes`]
     /// carries: a tab stands in it only under [`PluginScope::Only`],
@@ -9488,6 +9518,9 @@ impl Shell {
                     .map(|profile| profile.name.clone())
                     .collect(),
             )
+            // Each tab's plugin rows (plugin-tab-menu spec), composed
+            // per tab under that tab's own scope at the render.
+            .plugin_menu_rows(self.tab_plugin_rows())
             // The hide button (close-button R1 to R3): shown while the
             // key is on, its arrow by the edge, its tip naming the
             // chord the keybind table holds for the hide action.
@@ -29270,6 +29303,163 @@ end)";
                 "a paneless session hands the pick to nobody"
             );
         });
+    }
+
+    // --- plugin rows on a tab's own menu (plugin-tab-menu, PTM-3) ---
+
+    /// A plugins dir with one plugin, `ops`, loaded at startup: it
+    /// declares the command `pin-this`, puts it on a tab's menu, and the
+    /// handler writes the ctx it ran with to a channel: its keys sorted,
+    /// then the tab.
+    fn tab_menu_plugins(tag: &str) -> std::path::PathBuf {
+        let dir = ScratchDir::new(tag);
+        let root = dir.0.join("plugins");
+        let ops = root.join("ops");
+        std::fs::create_dir_all(&ops).expect("the plugin dir");
+        std::fs::write(
+            ops.join("plugin.json"),
+            r#"{ "activation": ["on_startup"], "commands": [
+                { "id": "pin-this", "description": "Pin or unpin" }
+            ], "tab-menu": [
+                { "label": "Pin or unpin", "command": "pin-this" }
+            ] }"#,
+        )
+        .expect("the manifest");
+        std::fs::write(
+            ops.join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.command('pin-this', 'Pin or unpin', function(p)\n\
+             local names = {}\n\
+             for key in pairs(p) do names[#names + 1] = key end\n\
+             table.sort(names)\n\
+             d.output('ctx'):line(table.concat(names, ',') .. '|' .. tostring(p.tab))\n\
+             end)\n\
+             d.output('zz-sentinel')",
+        )
+        .expect("the script");
+        keep_scratch(dir);
+        root
+    }
+
+    /// A pick on a plugin's tab-menu row (plugin-tab-menu spec) runs
+    /// the command on the tab the menu opened on, the inactive one, and
+    /// activates nothing: the handler's ctx is `settings` and `tab`, the
+    /// clicked tab's id, and the active tab stands.
+    #[gpui::test]
+    fn a_tab_menu_pick_runs_its_command_on_the_clicked_tab_and_activates_it_not(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let root = tab_menu_plugins("tab-menu-pick");
+        let shell = shell_over_plugins(root, cx);
+        let cx = cx.add_empty_window();
+        // Two tab records: the menu opens on the first, and the second
+        // is the active tab, since a spawn activates the tab it adds.
+        let (clicked, active) = cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                (shell.tabs.spawn(false), shell.tabs.spawn(false))
+            })
+        });
+        cx.update(|_window, cx| wake_host(cx, &shell));
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the host is up and the plugin loaded"
+        );
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.tab_menu_pick(
+                    clicked,
+                    tab_bar::TabMenuPick::Command("pin-this".to_owned()),
+                    window,
+                    cx,
+                );
+            });
+        });
+        let landed =
+            |shell: &Shell| output_lines(shell, "ops", "ctx").is_some_and(|lines| lines.len() == 1);
+        assert!(
+            drain_until(cx, &shell, landed),
+            "the pick's run lands one line on the live host"
+        );
+        cx.update(|_window, cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                output_lines(shell, "ops", "ctx"),
+                Some(vec![format!("settings,tab|{}", clicked.0)]),
+                "the handler ran on the clicked tab with a chord run's ctx"
+            );
+            assert_eq!(
+                shell.tabs.active_id(),
+                Some(active),
+                "the pick activates nothing"
+            );
+        });
+    }
+
+    /// Each tab's plugin rows are its own: the shell composes them under
+    /// that tab's plugin scope, so a tab whose profile leaves the
+    /// declaring plugin out has none (plugin-tab-menu spec).
+    #[gpui::test]
+    fn each_tab_s_plugin_rows_compose_under_that_tab_s_own_scope(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("tab-menu-rows");
+        let ops = dir.0.join("plugins").join("ops");
+        std::fs::create_dir_all(&ops).expect("the plugin dir");
+        std::fs::write(
+            ops.join("plugin.json"),
+            r#"{ "commands": [
+                { "id": "pin-this", "description": "Pin" }
+            ], "tab-menu": [
+                { "label": "Pin or unpin", "command": "pin-this" }
+            ] }"#,
+        )
+        .expect("the manifest");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        cx.update(|cx| shell.update(cx, Shell::rescan_manifests));
+        // Three tabs: the first under a profile that lets only `ops`
+        // reach its tabs, the second plain, the third under one that
+        // lets only `nvim`.
+        let ids = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![
+                    plugin_profile("ssh", "ssh web-prod", &["ops"]),
+                    plugin_profile("web", "htop", &["nvim"]),
+                ];
+                [Some("ssh"), None, Some("web")].map(|profile| {
+                    let id = shell.tabs.spawn(false);
+                    shell
+                        .tabs
+                        .note_spawn_facts(id, profile.map(str::to_owned), false);
+                    id
+                })
+            })
+        });
+        let rows = cx.update(|cx| shell.read(cx).tab_plugin_rows());
+        let row = || {
+            vec![dropterm::core::context_menu::PluginTabMenuRow {
+                plugin: "ops".to_owned(),
+                row: dropterm::core::plugins_manifest::DeclaredTabMenuRow {
+                    label: "Pin or unpin".to_owned(),
+                    command: "pin-this".to_owned(),
+                },
+            }]
+        };
+        assert_eq!(
+            rows.get(&ids[0]),
+            Some(&row()),
+            "the `ssh` profile lists `ops`"
+        );
+        assert_eq!(
+            rows.get(&ids[1]),
+            Some(&row()),
+            "a plain tab reaches every plugin"
+        );
+        assert_eq!(
+            rows.get(&ids[2]),
+            None,
+            "the `web` profile leaves `ops` out, so its tab shows no row"
+        );
     }
 
     /// The sentinel every channel fixture opens last.

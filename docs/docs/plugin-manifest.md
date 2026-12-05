@@ -170,6 +170,8 @@ before, at no line. A `tab-menu` that is not an array, or an entry that
 is not an object, fails the manifest's parse: the plugin is skipped with
 one line, as any structural fault of a key does.
 
+**What a pick does.** The rows stand on every tab's menu under one `Plugins` entry, a submenu in scan order. A tab's profile filters them ([profiles](configuration.md#profiles)): a tab whose profile leaves every declaring plugin out shows no `Plugins` entry. A pick runs its command on the tab the menu opened on - the clicked tab, active or not - and nothing activates the tab. The run is a chord's, not the terminal menu's: the handler receives `{ tab, settings }`, `tab` the clicked tab's id, so `dropterm.send_text` writes to that tab. The host's scope gate stands behind the row filter: a command whose plugin the tab's profile leaves out is dropped with one log line. A command a lazy plugin declares loads that plugin first.
+
 ### Settings rows
 
 Each entry in `settings[]` declares one row: `key` (unique per plugin
