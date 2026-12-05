@@ -169,7 +169,7 @@ Band state lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.githu
 
 | The file holds | |
 |---|---|
-| `version` | the file's schema version, `1` today |
+| `version` | the file's schema version, `1` |
 | `bands` | one entry per band, keyed by the band's id |
 
 An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden`, and `height_px`.
@@ -322,7 +322,7 @@ The suggestions over the prompt line. `input_mode` picks whether they show: `Nat
 | `autosuggestions_commands_enabled` | `true` | Command-name completion joins the suggestions: at the command position the typed word ghosts its shortest match among the executables on the tab's spawn-time `$PATH` (ties alphabetical; the match must extend the word) - a fresh tab with an empty history finishes `gi` → `git`, and after one real run history takes over invisibly ([autosuggestions](autosuggestions.md)). A spawn-time snapshot, never rescanned; local-machine knowledge - silent over ssh. `false` restores history-only suggestions. |
 | `autosuggestions_completions_extended` | `true` | The installed extended completions tier: the packaged `completions-extended.toml`, found in the XDG data dirs, adds beside the embedded floor while the key is on - a default install knows 620 commands' subcommands, flags, and argument suggestions instead of 93 ([autosuggestions](autosuggestions.md)). Defaults to `true`: the file ships inside the package, so the toggle is the kill switch, not the opt-in. An absent, unreadable, or invalid file answers the embedded floor whatever the key says; the user's own `completions.toml` overrides both tiers. Flips apply live. |
 | `autosuggestions_history_context` | `true` | History remembers its directory: an Enter-committed command records the shell's working directory beside it and merges into DropTerm's own `history.ron` under the XDG state seat (`~/.local/state/…`), capped, deduped, and seeded back at boot before the shell's own contextless history file - commands you ran in this project carry this project's context. The menu's history rows and the ghost rank cwd-matching entries first, recency among equals. `false` restores the recency-only ring exactly - no cwd capture, and an off run never touches the store file. Applies live at the next commit. |
-| `autosuggestions_delay_ms` | `0` | The suggest idle delay, in milliseconds: a qualifying suggestion is withheld until the typed segment has been stable this long - no ghost churns while you type fast, it appears once at the pause (200-300 suits that; `0` is fish parity, today's behavior). Any keystroke restarts the wait and dismisses a showing ghost instantly; Right/Alt+Right are unchanged the moment the ghost shows. Changes *when* a suggestion is seen, never *which* one wins ([autosuggestions](autosuggestions.md)). Applies live. |
+| `autosuggestions_delay_ms` | `0` | The suggest idle delay, in milliseconds: a qualifying suggestion is withheld until the typed segment has been stable this long - no ghost churns while you type fast, it appears once at the pause (200-300 suits that; `0` is fish parity). Any keystroke restarts the wait and dismisses a showing ghost instantly; Right/Alt+Right are unchanged the moment the ghost shows. Changes *when* a suggestion is seen, never *which* one wins ([autosuggestions](autosuggestions.md)). Applies live. |
 | `autosuggestions_aliases` | `{}` | The user-declared alias map, hand-edited in the config file: alias → expansion, `gc = "git checkout"`, re-targeting the specs and catalog completions at the expansion's words - a mapped alias ghosts what its expansion ghosts (`gc --dr` ghosts git's `--dry-run`); history still outranks, and it is silent over ssh. Authoritative for exactly what you declare: DropTerm never reads or parses your shell rc files and never runs anything in the session to discover aliases, and an accept still writes only the suggestion's suffix - never the expansion unless you accepted ghost text that spelled it ([autosuggestions](autosuggestions.md)). Chains resolve recursively, depth-capped at 3 and cycle-safe. Applies live at the next typed prefix. |
 
 The alias map is written by hand in `config.ron`, one expansion per declared alias:
@@ -445,7 +445,7 @@ A binding spells modifier names plus a key name:
 
 ## Parked and reserved keys
 
-One key loads and persists today but changes no behavior:
+One key loads and persists but changes no behavior:
 
 - `output` (default unset) is **reserved** for monitor selection - naming the Wayland output the drop-down shows on. Nothing reads it yet.
 

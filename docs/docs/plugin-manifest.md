@@ -227,7 +227,7 @@ then on the profile is yours: edit it, make it the default, remove the
 plugin - it stays, and the plugin's later changes do not touch it.
 Nothing records which declaration a profile came from beyond its name,
 so a profile of that name you never added from this plugin reads as
-**Added** or **Update** just the same: the page cannot tell the
+**Added** or **Update**: the page cannot tell the
 plugin's change from your own edit to the same name. **Update**
 replaces whatever profile carries the name, on the click only - rename
 a profile you want to keep before accepting an update over it. An
@@ -246,7 +246,7 @@ load). Beyond that:
 | Token | Load timing |
 |---|---|
 | *(none)* | lazy - nothing loads until a declared command's first press |
-| `on_startup` | at host start, eagerly - today's behavior |
+| `on_startup` | at host start, eagerly |
 | `on_startup_finished` | at the first painted frame plus 50 ms - and if boot took longer than 50 ms to get there, at the first idle moment after (VS Code's measured rule) |
 
 Unknown tokens log once and are ignored; a manifest resolving both
@@ -259,7 +259,7 @@ the log nudges toward declaring one.
 ### Permissions
 
 `permissions[]` declares what a plugin asks to be told. It is a list of
-slugs from a closed vocabulary; today one slug stands:
+slugs from a closed vocabulary; the vocabulary holds one slug:
 
 | Permission | What it grants |
 |---|---|

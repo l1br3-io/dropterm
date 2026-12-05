@@ -27,7 +27,7 @@ What is saved - the same scope Guake and Yakuake settle on - is the session's ni
 | per-tab `title` | the tab's title |
 | per-tab `title_override` | a user rename, if any |
 | per-tab `shell` | the `shell` recorded when the tab was spawned |
-| per-tab `cwd` | the tab's `cwd` at save time (the shell's own report on Windows - a shell that reports none saves none, and the tab restores with no folder, the current degrade) |
+| per-tab `cwd` | the tab's `cwd` at save time (the shell's own report on Windows - a shell that reports none saves none, and the tab restores with no folder, the accepted degrade) |
 | per-tab `profile` | the `profile` id a tab launched under (if any) |
 | per-tab `pinned` | whether the tab is pinned (`pinned`) |
 
@@ -70,4 +70,4 @@ The state lives in its own file, fully separate from the config (the directory i
 | A corrupt, unreadable, or future-versioned file | moved to `session.ron.bak` (replacing any older backup), logged at `warn`, and the app starts fresh. Rename it back to `session.ron` to give it another chance. |
 | A saved `cwd` that no longer exists | that shell spawns in `$HOME` (a profile tab first tries the profile's current `cwd`, then `$HOME`). |
 
-The toggle is [configuration](configuration.md)'s `session_persistence_enabled` row and the Tabs page of [Settings](settings.md); the profile fields a session saves are [configuration](configuration.md#profiles)'.
+Where to read more: the `session_persistence_enabled` row in [configuration](configuration.md) and the Tabs page of [Settings](settings.md); the profile fields a session saves in [configuration](configuration.md#profiles).

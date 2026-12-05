@@ -9,7 +9,7 @@ redirect_from:
 
 # Bands and chips
 
-Bands are the slim strips at the top and bottom edges of the drop-down's column - panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, the missed-activity mark, and the tab's pasted images - one Lua plugin embedded in the binary (`core-chips`), everything it does on this page. The tab strip is a band too: Lua can lay widgets beside the tabs, decorate them, fill them, act on them.
+Bands are the slim strips at the top and bottom edges of the drop-down's column - panel containers, like the right rail, where a plugin's views lay **chips**: small labeled items that copy a value, run one host action, or report a press. DropTerm's own chips fill one band out of the box: the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, the missed-activity mark, and the tab's pasted images - one Lua plugin embedded in the binary (`core-chips`), and everything it does is on this page. The tab strip is a band too ([the tab strip](tabs.md) is its page): Lua can lay widgets beside the tabs, decorate them, fill them, act on them.
 
 The [plugins page](plugins.md) covers the runtime these scripts run on: the host, hot reload, timeouts, and the trust model. Every log line this page quotes carries the `dropterm: plugins: ` prefix. The Lua examples assume `local dropterm = require('dropterm')` at the top of the script ([the runtime](plugins.md#the-runtime)).
 
@@ -127,8 +127,7 @@ A view seated in a band, `tab-strip` too, receives the status mirror flattened i
 `shell`, `zoom_adj`, `zoom_step_mul_100`, and `missed_activity` are always there; the rest stand only when the terminal has the fact. The core command chip reads three of them. On Windows the running fact is the shell's own `C` mark - the prompt zone - and the exit verdict comes from its `D` mark, PowerShell reporting both; a shell that reports nothing shows the chip without them, no elapsed and no verdict (cmd and Git Bash, [known issues](known-issues.md)):
 
 ```lua
--- A duration as the old band wrote it: `0:04`, `2:41`, and `1:00:00`
--- past the hour.
+-- Durations read `0:04`, `2:41`, and `1:00:00` past the hour.
 local function format(seconds)
   seconds = math.floor(seconds)
   local hours = math.floor(seconds / 3600)
@@ -172,7 +171,7 @@ Every registered view, in the rail and in the bands, is asked together in one in
 - at each show: one ask lands when a hidden drop-down is shown;
 - while shown, when the status mirror changed since the last trip, and never sooner than 250 ms after the previous ask. Only a registry holding a view seated in a band reads the mirror, since a rail view does not;
 - while shown, once a second regardless, so a view that polls its own state (`io.popen`, a file) refreshes with no input change;
-- while shown, when a script pulls: `dropterm.emit('status-refresh', {}).
+- while shown, when a script pulls: `dropterm.emit('status-refresh', {})`.
 
 Hidden, none of the last four fires: the bands keep what they show until the next summon.
 
@@ -196,7 +195,7 @@ The `tabs` table, `dropterm.tabs`, holds seven verbs: a plugin can act on the ta
 |---|---|
 | `new` | `dropterm.tabs.new([profile])` opens a tab: the plain default spawn, or the named profile's |
 | `select` | `dropterm.tabs.select(id)` activates the tab |
-| `close` | `dropterm.tabs.close(id)` closes the tab through the close gate: a pinned tab is refused, and a running command may be asked about |
+| `close` | `dropterm.tabs.close(id)` closes the tab through the close gate: a pinned tab is refused, and a running command may raise the still-running warning |
 | `rename` | `dropterm.tabs.rename(id, title)` is the user's rename, which wins over every plugin's title. An empty title clears it |
 | `duplicate` | `dropterm.tabs.duplicate(id)` opens a copy: a fresh plain shell in the tab's directory, landed after the active tab |
 | `move` | `dropterm.tabs.move(id, index)` moves the tab to `index`, counted from 1 as Lua counts. A pinned tab refuses |

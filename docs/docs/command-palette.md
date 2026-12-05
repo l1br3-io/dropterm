@@ -45,6 +45,6 @@ Four ways out: Escape, a click on the scrim outside the panel, the keyboard leav
 
 While the palette holds the keyboard, other app chords wait - typing filters, never reaching the terminal. The chord is a normal bindable action (`command_palette`): rebind it in the [keybindings editor](keybindings.md#customizing) like any other, and the palette answers the chord your config holds, not the default. The default is the peers' `P`; the images panel rides `Ctrl+Shift+O`, and one chord is one action.
 
-## Not in it (yet)
+## What is not in it
 
-The palette runs no shell commands - no surveyed terminal's palette does. Your own rows are still to come where they are shell commands; for a plugin's commands they are here, in the palette's Script commands section: every `dropterm.command` a plugin registers is a row ([script commands](script-commands.md)), and a plugin's Panels are here too, under Plugin panels ([panels](plugins.md#panels)). The [research record](research/command-palette.md) carries the survey and that seam's shape.
+The palette runs no shell commands - no surveyed terminal's palette does. A plugin's commands are here, in the palette's Script commands section: every `dropterm.command` a plugin registers is a row ([script commands](script-commands.md)), and a plugin's Panels are here too, under Plugin panels ([panels](plugins.md#panels)). The [research record](research/command-palette.md) carries the survey and that seam's shape.

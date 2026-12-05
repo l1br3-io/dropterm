@@ -4112,8 +4112,7 @@ end)";
     /// stands raises on its first ask. The example carries the
     /// function ahead of the spec's text, which follows verbatim.
     const COMMAND_CHIP_EXAMPLE: &str = "\
--- A duration as the old band wrote it: `0:04`, `2:41`, and `1:00:00`
--- past the hour.
+-- Durations read `0:04`, `2:41`, and `1:00:00` past the hour.
 local function format(seconds)
   seconds = math.floor(seconds)
   local hours = math.floor(seconds / 3600)

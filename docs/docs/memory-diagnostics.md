@@ -38,7 +38,7 @@ release's files.
 
 **Rotation:** two-file A/B with a hard 2 048-row cap per file (tens
 of KB - 86 KB for a full slot as measured). At cap, the next row
-opens the *other* file fresh (truncating it): the oldest quarter of
+opens the *other* file fresh (truncating it): the oldest half of
 the window drops, never the fresh sample. On startup the sampler
 keeps the newer file and opens the older one - the previous
 session's tail survives restarts. The window is therefore

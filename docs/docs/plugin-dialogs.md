@@ -38,7 +38,7 @@ The spec is closed - every key it declares:
 | `id` | inside each button | the press event's `element_id`, and the button's `#id` for the cascade |
 | `label` | inside each button | the visible label |
 | `class` | inside each button | optional; the `accent` class marks the primary action - the host builtin rule on `dialog-button.accent` carries the look, and a plugin's own rule out-styling it replaces it by cascade |
-| `accent` | (removed) | was a button flag; one `dropterm:` line and ignored - `class = 'accent'` now |
+| `accent` | (removed) | was a button flag; one `dropterm:` line and ignored - `class = 'accent'` instead |
 
 A wrong shape costs the call one `dropterm:` log line and opens
 nothing. A button press emits `slot-event` with

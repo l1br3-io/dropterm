@@ -2,14 +2,14 @@
 title: Getting started
 sidebar_label: Getting started
 hide_title: true
-description: "Install DropTerm with one command, bind dropterm to a key on your desktop, and press it: the terminal drops down, press again and it rises."
+description: "Install DropTerm, press a key, and the terminal drops down from the screen's edge with your shell running; press again and it rises."
 ---
 
 # Getting started
 
-DropTerm is a drop-down terminal: bind `dropterm` to a key, press it, and the
-terminal drops down from the screen's edge with your shell running;
-press the key again and it rises.
+DropTerm is a drop-down terminal: press its key and the terminal drops down
+from the screen's edge with your shell running; press the key again and it
+rises.
 
 ## Install
 
@@ -25,27 +25,36 @@ curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/inst
 The command resolves the latest release, verifies it against its signed
 checksums, and lays down the `usr/` tree. You can inspect the install script
 before running it, or download a tarball and verify it by hand from the download
-page. On Windows, take the installer or the zip from the
-[releases page](https://github.com/l1br3-io/dropterm/releases). If your desktop
-is GNOME, log out and back in once after installing — GNOME's Shell reads its
-extension directory once per session, and the first DropTerm start after that
-login offers to turn the extension on.
+page.
+
+On Windows, take the installer or the zip from the
+[releases page](https://github.com/l1br3-io/dropterm/releases) — a per-user
+install with a Start-menu entry and no password. The files are unsigned, so the
+first run meets Windows' "Windows protected your PC" warning — **More info**,
+then **Run anyway**.
+
+If your desktop is GNOME, log out and back in once after installing — GNOME's
+Shell reads its extension directory once per session, and the first DropTerm
+start after that login offers to turn the extension on.
 
 ## First launch
 
-Open DropTerm from your app library — a click with nothing running starts the
-app and drops the terminal down — or run `dropterm` from any terminal. One
-instance runs: every further launch shows or hides the overlay and then exits.
-No key configured yet? A local run still opens and dismisses
-the overlay — [Common tasks](howto.md) has the recipe.
+Open DropTerm from your app library (the Start menu on Windows) — a click with
+nothing running starts the app and drops the terminal down — or run `dropterm`
+from any terminal. One instance runs: every further launch shows or hides the
+overlay and then exits. No key configured yet? A local run still opens and
+dismisses the overlay — [Common tasks](howto.md) has the recipe.
 
-## Bind the key
+## The summon key
 
-COSMIC has no XDG `GlobalShortcuts` portal, so DropTerm cannot register its own
-hotkey. You need to set the binding. On COSMIC: Settings → Keyboard →
+On macOS and Windows there is nothing to bind: DropTerm registers its own
+summon key — `Alt+Space` on macOS, `` Ctrl+` `` on Windows — and you can change
+it in [Settings](settings.md)' **Summon hotkey** field. On Linux you set the
+binding yourself: COSMIC has no XDG `GlobalShortcuts` portal, so DropTerm
+cannot register its own hotkey there. On COSMIC: Settings → Keyboard →
 Keyboard Shortcuts → Custom Shortcuts → Add shortcut, command `dropterm`, key
-`F12`. Or let DropTerm do it: open settings and, in the Keybindings tab's
-**Global** group (or answer the setup wizard's summon page), take **Configure
+`F12`. Or let DropTerm do it: open DropTerm's Settings and, in the Keybindings tab's
+**Global** group (or answer the setup wizard's summon page), press **Configure
 for me**, then **Use F12** — or choose your own chord. DropTerm writes the
 custom shortcut itself (COSMIC Settings lists it as "DropTerm"), and the Global
 row's **Remove the key DropTerm set** undoes exactly that entry later.
@@ -64,7 +73,7 @@ The other desktops bind the same command through their own settings:
   either, so this summons the experimental window mode too.
 
 Prefer an unshifted key like `F12` over combinations like
-`Ctrl+Shift+<digit>` — [known issues](known-issues.md) says why. You can also
+`Ctrl+Shift+<digit>` — [Known issues](known-issues.md) says why. You can also
 bind separate shortcuts to `dropterm show` and `dropterm hide` if you want
 dedicated show/hide keys instead of a toggle.
 

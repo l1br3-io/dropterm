@@ -47,7 +47,7 @@ With the menu closed, every key is the shell's except the few named here:
 | any other key | the shell's | closes the menu, then the key's own meaning |
 
 - The list opens three ways: as you type (with `input_auto_popup`), by a typing Tab, and by Ctrl+Space. Ctrl+Space opens with nothing typed and closes on a second press; with no row able to add letters it is the shell's own key.
-- Tab never only opens the list and never moves the highlight (the arrow keys do that): it types, or it is the shell's own key.
+- Tab never merely opens the list and never moves the highlight (the arrow keys do that): it types, or it is the shell's own key.
 - When DropTerm knows the candidates, the letters are the ones bash's own Tab would type; when it does not (no exact match, a loose match such as another case, nothing left to add, or matches that share no next letter), the shell completes its own way or lists; type on until a row matches.
 - Completions see through `$(...)` substitutions, pipes, and `;` chains - the segment the cursor stands in is what completes.
 
@@ -71,4 +71,4 @@ The line is read off the screen; that sets these limits:
 
 ## The settings
 
-Settings' Auto complete page carries every key, each its own, all default on (see [Configuration](configuration.md#auto-complete) for the full table): the mode, the ghost and menu toggles, the auto-popup, and the menu's chrome - row descriptions, type badges, row icons, the argument hint line - with `compact_rows` as the density switch.
+Settings' Auto complete page carries every key, each its own (see [Configuration](configuration.md#auto-complete) for the full table): the mode, the ghost and menu toggles, the auto-popup, and the menu's chrome - row descriptions, type badges, row icons, the argument hint line - with `compact_rows` as the density switch.

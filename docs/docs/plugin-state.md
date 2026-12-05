@@ -217,8 +217,8 @@ see the text, as with any copy.
 behind them.** A `read` waits on the app that holds the clipboard: one
 that never answers parks every plugin until it does, and [the timeout
 machinery](plugin-runtime.md#timeouts-and-reloads) cannot cut the call short. Keep the
-calls in a command handler or an event handler. A segment or view
-handler shares one 100 ms round trip with every other plugin's, and
+calls in a command handler or an event handler. A band view's ask
+shares one 100 ms round trip with every other plugin's, and
 one slow round drops them all.
 
 **Where the compositor offers no data-control protocol, both calls

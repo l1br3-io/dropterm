@@ -8,8 +8,8 @@ description: "The runtime: the plugin's settings on ctx, the event bus, the term
 ## Settings in ctx
 
 Every dispatch carries the dispatching plugin's current settings as a
-Lua table on the ctx - command handlers, event handlers, segment
-handlers, tab titles, panel views:
+Lua table on the ctx - command handlers, event handlers, band views,
+tab titles, panel views:
 
 ```lua
 dropterm.command('paste-uptime', 'Paste system uptime', function(p)
@@ -117,8 +117,8 @@ The vocabulary is closed - every key it declares:
 | `class` | inside each span | optional; space-separated class names, the rules' `.class` parts |
 | `id` | inside each span | optional; the span's `#id` |
 | `style` | inside each span | optional; the inline declarations table - one kebab-case property with one value, the engine's closed vocabulary (`color`, `background`, `font-weight`, `font-style`, `text-decoration`, `icon`) |
-| `color` | (removed) | was a span key; one `dropterm:` line and ignored - `style = { color = ... }` or a rule now |
-| `icon` | (removed) | was a span key; one `dropterm:` line and ignored - the `icon` declaration now |
+| `color` | (removed) | was a span key; one `dropterm:` line and ignored - `style = { color = ... }` or a rule instead |
+| `icon` | (removed) | was a span key; one `dropterm:` line and ignored - the `icon` declaration instead |
 
 The `style` table's words resolve against the chips band's palette:
 `accent` (the scheme's BrightBlue), `attention` (the scheme's red),
@@ -145,7 +145,7 @@ Interactive slots report back over the bus under one event name,
 `surface`, `slot`, `element_id`, `kind`. The dialog surface, the
 chips band's [progress chip](plugins.md#progress), the panel views, and a chip
 inside a tab row ([filling a tab](bands.md#filling-a-tab-droptermtab_rows))
-produce them today. The shape is pinned by test on
+produce them. The shape is pinned by test on
 both sides. On the tab surface `slot` is a number, the tab's id; on
 every other it is a string. A dialog's answer can carry two more keys, `request_id`
 and `value`, and only when it has them - [the input and pick

@@ -31,7 +31,7 @@ The answer paints
 as the view's titled section. One seat per view id: a replacement
 takes it, logged. An interpreter reload clears the seats; the rail
 keeps its last painted content across the gap (the stale-degrade
-story, now for panels).
+story, for panels too).
 
 ```lua
 dropterm.panel_view('tasks', {

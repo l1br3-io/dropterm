@@ -133,7 +133,7 @@ until the script calls `finish`, because wrap-up work is still work.
 element_id = <the item's id>, kind = 'cancel' }` - exactly the four
 keys. The chip stays where it is: the script decides what stopping
 means, and calls `finish` once the work has stopped. A chip that is not
-cancellable copies its text on click, like every other segment.
+cancellable copies its text on click, the way a `copy` chip does.
 
 The chip never outlives its interpreter. A hot reload or a hard-cap
 teardown clears it, at the cost of one `dropterm:` line naming the

@@ -36,4 +36,4 @@ run falls back to "Command finished in 2:41". Rules:
 | One notification per tab per hide period | the per-tab latch - the bell's exact shape - clears the next time the terminal is shown, so the next hidden long command notifies again. |
 | Toggle with `command_finish_notification_enabled` (default `true`, the Dropdown page of the [Settings](settings.md)) | both keys apply at the next finish. |
 
-The keys' rows are [configuration](configuration.md#behavior-toggles)' and the switches live on the Dropdown page of [Settings](settings.md); the command chip's frozen pair is [bands](bands.md)' and the tray's About card is [the FAQ](faq.md)'s.
+Where to read more: the keys' rows in [configuration](configuration.md#behavior-toggles), the switches on the Dropdown page of [Settings](settings.md), the command chip's frozen pair on [bands](bands.md), and the tray's About card in [the FAQ](faq.md).

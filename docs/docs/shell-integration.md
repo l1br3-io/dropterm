@@ -47,7 +47,7 @@ A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its 
 
 - **Other shells and programs** - `sh` (the default fallback), `nu`, `dash`, `bash.exe` (Git Bash's own file name matches no shell), `cmd.exe`, and any `--cmd` program: spawned byte-identical. cmd and Git Bash start without the extras - PowerShell and WSL carry them. A `--cmd` line carries its own arguments and never inherits.
 - **Your own file choices** - a configured `args` carrying `--rcfile`, fish's init flag, PowerShell's `-NoProfile`, `-Command`, or `-c` (exact, or joined to its value with a colon), or a profile env's `ZDOTDIR` suppresses injection for that spawn (one warn in the log).
-- **The fallback** - no integration means today's behavior: the grid-read decides the prompt (an unsure prompt hides the overlays); exit codes and cwd arrive only if your own shell config emits them. The fallback stands beside integration, never under it.
+- **The fallback** - no integration means the fallback: the grid-read decides the prompt (an unsure prompt hides the overlays); exit codes and cwd arrive only if your own shell config emits them. The fallback stands beside integration, never under it.
 - **ssh remotes** - the integration is local to the spawned shell; a remote shell over ssh runs whatever the remote has, degrades to the fallback cleanly, and the local prompt re-arms on exit.
 - **Foreign integrations** - a shell-integration script you already run (ble.sh, a terminal's own, a hand-rolled one) is consumed as-is: the parsed marks read optional truth, nothing keys on who sent them.
 
