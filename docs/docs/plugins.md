@@ -9,13 +9,13 @@ redirect_from:
 # Plugins
 
 A DropTerm plugin is a directory under the config dir's `plugins/`,
-carrying one Lua script and one optional manifest. On an installed
-build, that dir is `~/.config/io.github.l1br3_io.dropterm/plugins/`.
-On Windows, it is `%APPDATA%\io.github.l1br3_io.dropterm\plugins\`.
-A `dev-identity` build uses its own dir and shares no files with the
-installed app: `~/.config/io.github.l1br3_io.dropterm.Dev/plugins/`
-on Linux, or `%APPDATA%\io.github.l1br3_io.dropterm.Dev\plugins\` on
-Windows. Both use the same layout:
+carrying one Lua script and one optional manifest. An installed
+build's dir is `~/.config/io.github.l1br3_io.dropterm/plugins/` on
+Linux and `%APPDATA%\io.github.l1br3_io.dropterm\plugins\` on Windows.
+A `dev-identity` build shares no files with it:
+`~/.config/io.github.l1br3_io.dropterm.Dev/plugins/` on Linux, or
+`%APPDATA%\io.github.l1br3_io.dropterm.Dev\plugins\` on Windows. Both
+share one layout:
 
 ```
 plugins/
@@ -24,7 +24,7 @@ plugins/
     plugin.json       # the manifest - what the host advertises without running anything
 ```
 
-The setup wizard's plugins page names this folder once, as a heads-up ([settings](settings.md)).
+The setup wizard's plugins page names it ([settings](settings.md)).
 
 The directory's name is the plugin's id: a lowercase slug - letters,
 digits, hyphens, up to 64 characters. It is the persistent key
@@ -32,16 +32,16 @@ everywhere the plugin is named: log lines, settings grouping, and the
 id a command binds under. A manifest `"name"` changes the display
 name only, never the id.
 
-The layout is the format. A loose `.lua` file dropped directly in
-`plugins/` is skipped with one log line - plugins are directories.
-A non-slug directory (say `Uptime` or `my_plugin`) is skipped the same
+The layout is the format: a loose `.lua` file dropped directly in
+`plugins/` is skipped with one log line - plugins are directories - and
+a non-slug directory (say `Uptime` or `my_plugin`) is skipped the same
 way. Deeper nesting is ignored. A directory with a script but no
-manifest still loads as scripts always did - it
+manifest still loads as scripts always did: it
 advertises nothing, and the log names the manifest it could have
 declared.
 
 :::info
-You don't have to write the two files yourself. Describe the plugin you
+You don't have to write the two files yourself: describe the plugin you
 want to an AI assistant, and use the kit as described in
 [Authoring with the kit](plugin-authoring.md).
 :::
@@ -78,14 +78,14 @@ flowchart TD
 ## What a plugin can do
 
 The table is the contract's whole surface, one row each: what you get,
-the example to copy from the
+an example to copy from the
 [gallery](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
-and the reference section that pins it. An example is a working
-plugin. Copy its folder into `plugins/` and it runs, or let
-[`plugin install`](cli.md#plugin-install) do the copying. It checks
-the plugin first and says what it is about to run. Rows marked
-*manifest-only* need no script at all. The drawn portraits of the
-first examples live in the [gallery](plugin-gallery.md) on this site.
+and the reference that pins it. Each example is a working plugin:
+copy its folder into `plugins/` and it runs, or let
+[`plugin install`](cli.md#plugin-install) do the copying, checking the
+plugin first and saying what it will run. Rows marked
+*manifest-only* need no script; drawn portraits of the first examples
+live in the [gallery](plugin-gallery.md) on this site.
 
 | Capability | What you get | Copy this example | Reference |
 |---|---|---|---|
@@ -116,16 +116,14 @@ first examples live in the [gallery](plugin-gallery.md) on this site.
 
 Two facts cut across every row: edits under `plugins/` hot-reload in
 place ([timeouts and reloads](plugin-runtime.md#timeouts-and-reloads)), and none of
-this is a sandbox - [the trust model](#the-trust-model-stated-plainly)
-holds for every row.
+this is a sandbox ([the trust model](#the-trust-model-stated-plainly)).
 
-One surface is absent from the table on purpose: suggestions. The
-ghost text and the completions menu are not a plugin's to extend -
-they stay built in, and completions for your own commands go in
-`completions.toml` beside the config
+One surface is absent on purpose: suggestions. The ghost text and the
+completions menu stay built in, and completions for your own commands
+go in `completions.toml` beside the config
 ([the completions data file](configuration.md#the-completions-data-file)).
 
-A profile scopes the per-tab rows. Its `plugins` list names the
+A profile scopes the per-tab rows: its `plugins` list names the
 plugins whose tab-facing output reaches that profile's tabs: tab titles
 and chips, terminal events, script commands, context-menu rows, and
 tab-menu rows
@@ -134,31 +132,29 @@ profile runs every plugin. The list is read at every dispatch, so an edit holds 
 next one, with no respawn. Whatever the list says, the app-wide
 surfaces stay shared: panels, rail sections, bands, styles, dialogs,
 output channels, and plugin settings. The keybind editor lists every
-command. A chord bound to a command the active tab's profile leaves
+command; a chord bound to a command the active tab's profile leaves
 out does nothing.
 
 ## Authoring a plugin with the kit
 
-Writing one from scratch - or handing the writing to an agent - starts at the plugin kit: the loop, the offline verbs, and the validator's bar are on [Authoring with the kit](plugin-authoring.md).
+Writing one from scratch - or handing it to an agent - starts at the plugin kit: the loop, the offline verbs, and the validator's bar are on [Authoring with the kit](plugin-authoring.md).
 
 ### Authoring with a chat model
 
-A chat-only model writes the same two files with you as its hands. The
-prompt that carries the whole contract is on
+A chat-only model writes the same two files with you as its hands; the prompt carrying the whole contract is on
 [Authoring with a chat model](plugin-authoring.md#authoring-with-a-chat-model).
 
 ## The trust model, stated plainly
 
 A plugin is your own config executing as you, with the complete Lua
 5.4 standard library - `io`, `os`, everything. There is no sandbox and
-none is claimed: a plugin can read and write your files, spawn
-processes, and block. Treat a plugin the way you treat a shell rc
-file. The timeout machinery below is an escape hatch for runaway
-scripts, not a security boundary.
+none is claimed: it can read and write your files, spawn processes,
+and block. Treat a plugin like a shell rc file. The timeout machinery
+is an escape hatch for runaway scripts, not a security boundary.
 
 The same plainness applies to manifests and dialogs: a plugin can
-advertise commands and dialogs that look exactly like DropTerm's own.
-Read what asks before you answer.
+advertise commands and dialogs that look exactly like DropTerm's own -
+read what asks before you answer.
 
 ## The manifest
 
@@ -195,11 +191,11 @@ The Panel a plugin groups its sections into, one palette row each: [Panels](plug
 
 ## Settings in ctx
 
-Every dispatch carries the dispatching plugin's current settings as a Lua table on the ctx: [Settings in ctx](plugin-runtime.md#settings-in-ctx).
+Every dispatch carries the plugin's current settings as a Lua table on the ctx: [Settings in ctx](plugin-runtime.md#settings-in-ctx).
 
 ## The runtime
 
-Inside a script, `require('dropterm')` yields the bus port - `on`, `emit`, and the log namespace: [The runtime](plugin-runtime.md#the-runtime).
+Inside a script, `require('dropterm')` yields the bus port: `on`, `emit`, and the log namespace: [The runtime](plugin-runtime.md#the-runtime).
 
 ### Terminal events
 
@@ -207,7 +203,7 @@ The terminal's own life reaches the bus in seven events, bell to focus: [Termina
 
 ### Typed answers
 
-Every slot's answer is one plain string. The typed-answers contract
+Every slot's answer is one plain string; the typed-answers contract
 adds styled spans, additive-only:
 [Typed answers](plugin-runtime.md#typed-answers).
 
