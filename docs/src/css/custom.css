@@ -323,6 +323,23 @@ table td {
   vertical-align: top;
 }
 
+/* Mermaid diagrams render at their natural size (flowchart.useMaxWidth:
+   false in docusaurus.config.js), so the configured font stays at its
+   configured size; a diagram wider than the column scrolls here instead
+   of shrinking to an unreadable scale. With the inline max-width gone,
+   the theme module's .container_xxx > svg { max-width: 100% } would
+   clamp the width back to the column while the height attribute keeps
+   the natural value, meeting the viewBox into a half-scale drawing
+   centered in a tall box - the clamp has to go, and at equal
+   specificity the module rule loads later, so this one is two classes
+   deep to out-rank it. */
+.docusaurus-mermaid-container {
+  overflow-x: auto;
+}
+.markdown .docusaurus-mermaid-container svg {
+  max-width: none;
+}
+
 /* Plugin gallery figures: each card has two markdown images, the dark and the
    light SVG. Docusaurus inlines small SVGs as data URIs, so the file name is
    gone from src; the pair's SHAPE is the hook instead — the light variant is

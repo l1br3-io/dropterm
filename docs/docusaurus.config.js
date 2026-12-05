@@ -285,22 +285,22 @@ const config = {
       disableSwitch: false,
       respectPrefersColorScheme: false,
     },
-    // The fences (autosuggestions.md, development.md, architecture.md,
-    // the portability-plan record) keep mermaid's default palette
-    // otherwise: yellow diamonds, pink and blue boxes - colors this
-    // muted site never uses, at a scale where the only thing they say
-    // is "a theme was left on". The theme NAME sits under theme.dark/
-    // theme.light (the client spreads it over options.theme): "base"
-    // for dark, wearing this site's dark tokens below; "neutral" for
-    // light, because themeVariables are shared by both modes and
-    // cannot vary per mode, and mermaid's greyest stock theme is
-    // nearer the light tokens than these dark literals could be.
-    // Mermaid computes tints from variable values, so they must be
-    // literals - var() tokens throw "Unsupported color format". A
-    // fence can pin its own colors with classDef, whose !important
-    // rules beat every variable; autosuggestions.md's did, in yellow
-    // and pink, and that block was removed with this change. Quiet by
-    // design: panels, hairline borders, mono text.
+    // The fences (autosuggestions.md, plugins.md, development.md,
+    // architecture.md, the portability-plan record) keep mermaid's
+    // default palette otherwise: yellow diamonds, pink and blue boxes
+    // - colors this muted site never uses, at a scale where the only
+    // thing they say is "a theme was left on". The theme NAME sits
+    // under theme.dark/theme.light (the client spreads it over
+    // options.theme): "base" for dark, wearing this site's dark
+    // tokens below; "neutral" for light, because themeVariables are
+    // shared by both modes and cannot vary per mode, and mermaid's
+    // greyest stock theme is nearer the light tokens than these dark
+    // literals could be. Mermaid computes tints from variable values,
+    // so they must be literals - var() tokens throw "Unsupported
+    // color format". A fence can pin its own colors with classDef,
+    // whose !important rules beat every variable; autosuggestions.md's
+    // did, in yellow and pink, and that block was removed with this
+    // change. Quiet by design: panels, hairline borders, mono text.
     mermaid: {
       theme: { dark: "base", light: "neutral" },
       options: {
@@ -316,25 +316,41 @@ const config = {
           primaryTextColor: "#fafafa",
           primaryBorderColor: "#27272a",
           lineColor: "#27272a",
-          secondaryColor: "#18181b",
+          // The surface-shared greys are translucent rather than
+          // literals, the same trick edgeLabelBackground rides: a
+          // 12%-of-#7f7f7f wash over the dark bg lands on ~#181818,
+          // the panel grey these literals used to pin, and over
+          // white it lands on ~#ededed, neutral's own node grey -
+          // so the cluster slabs sit quietly on both surfaces
+          // (opaque #18181b rendered as black boxes on the light
+          // record). Opaque literals would need themeVariables to
+          // vary per mode, and the shared config cannot.
+          secondaryColor: "rgba(127, 127, 127, 0.12)",
           secondaryTextColor: "#a1a1aa",
           secondaryBorderColor: "#27272a",
-          tertiaryColor: "#18181b",
+          tertiaryColor: "rgba(127, 127, 127, 0.12)",
           tertiaryTextColor: "#a1a1aa",
           tertiaryBorderColor: "#27272a",
-          // Shared by both modes, so it is translucent rather than a
-          // literal: the labels read as a quiet pill over either
-          // surface (an opaque #18181b rendered as black boxes on
-          // white).
           edgeLabelBackground: "rgba(127, 127, 127, 0.25)",
-          clusterBkg: "#18181b",
+          clusterBkg: "rgba(127, 127, 127, 0.12)",
           clusterBorder: "#27272a",
+          // Faint on the light cluster wash (~2.2:1); the accepted
+          // cost of one shared variable set (owner ruling,
+          // 2026-12-05).
           titleColor: "#a1a1aa",
         },
-        // The keystroke flowchart downscales to a third of its natural
-        // size in the article column; tighter ranks buy back a little
-        // rendered text size.
-        flowchart: { nodeSpacing: 30, rankSpacing: 35, padding: 8 },
+        // mermaid's default useMaxWidth squeezes a diagram into the
+        // article column: the keystroke flowchart's natural 1740px
+        // rendered at 47%, its configured 16px text at ~8px. At the
+        // natural size the text keeps its configured size, and the
+        // column scrolls a wide diagram horizontally
+        // (.docusaurus-mermaid-container in custom.css).
+        flowchart: {
+          useMaxWidth: false,
+          nodeSpacing: 30,
+          rankSpacing: 35,
+          padding: 8,
+        },
       },
     },
     // DD-6: the code colours are site.css's five code tokens — the
