@@ -30,7 +30,11 @@ d.on('link-open', function(link)
     d.run(name_of(url))
     return { handled = true }
   end
-  if ns then return end
+  -- Any other dropterm:// address, another namespace or a malformed
+  -- one, passes: its owner answers, and where no owner does the
+  -- host's own floor refuses it. The scheme never leaves for the
+  -- desktop from here.
+  if url:match('^dropterm://') then return end
   if foreign_file(url) then
     return { warn = 'That file is on another machine' }
   end

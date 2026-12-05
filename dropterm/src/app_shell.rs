@@ -5673,7 +5673,7 @@ impl Shell {
                 "dropterm: link run: no palette row named '{name}' at +{}ms",
                 self.boot.elapsed().as_millis()
             );
-            self.show_link_verdict(&format!("There is no action named {name}"));
+            self.show_link_verdict(&dropterm::core::links::no_action_named(name));
             cx.notify();
             return;
         };

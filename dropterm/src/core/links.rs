@@ -142,6 +142,71 @@ pub fn tooltip(hit: &LinkHit) -> String {
     hit.url.clone()
 }
 
+/// What the core rules do with a link (clickable-text spec, link-open):
+/// the Rust floor under the plugin chain, the same four branches the
+/// embedded `core-links` plugin answers with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultAction {
+    /// The images panel's open path — the system's opener, detached —
+    /// and the hide once it lands.
+    Open(String),
+    /// A palette row by id: the name the address carries, and the
+    /// arguments (none until dropterm-scheme parses them).
+    RunRow {
+        name: String,
+        args: Vec<(String, String)>,
+    },
+    /// One short line in the chips band.
+    Verdict(String),
+}
+
+/// The verdict for a `dropterm://` address no branch knows: another
+/// namespace whose owner never answers, or a malformed one.
+pub const NO_PLUGIN_HANDLES_THIS_LINK: &str = "No plugin handles this link";
+
+/// The verdict for a `file://` address naming another machine.
+pub const THAT_FILE_IS_ON_ANOTHER_MACHINE: &str = "That file is on another machine";
+
+/// The verdict when the system's opener refuses an address.
+pub const NOTHING_OPENS_THIS_KIND: &str = "Nothing on this system opens this kind of link";
+
+/// The host's own namespace: the address prefix that names a palette row.
+const OWN_ACTION: &str = "dropterm://dropterm.";
+
+/// The core rules, pure, a function of the address alone (whatever the
+/// hit's kind): an action of the host's own namespace runs its palette
+/// row, the name cut at `?`; any other `dropterm://` address — another
+/// namespace, a malformed one — is refused, so the scheme never reaches
+/// the system's opener from here; a `file://` address whose host is
+/// neither empty nor `localhost` names another machine and is refused;
+/// anything else opens as it stands.
+pub fn default_rule(hit: &LinkHit) -> DefaultAction {
+    let url = &hit.url;
+    if let Some(rest) = url.strip_prefix(OWN_ACTION) {
+        let name = rest.split('?').next().unwrap_or_default();
+        return DefaultAction::RunRow {
+            name: name.to_owned(),
+            args: Vec::new(),
+        };
+    }
+    if url.starts_with("dropterm://") {
+        return DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned());
+    }
+    if let Some(after_scheme) = url.strip_prefix("file://") {
+        let host = after_scheme.split('/').next().unwrap_or_default();
+        if !host.is_empty() && host != "localhost" {
+            return DefaultAction::Verdict(THAT_FILE_IS_ON_ANOTHER_MACHINE.to_owned());
+        }
+    }
+    DefaultAction::Open(url.clone())
+}
+
+/// The verdict for a palette row id no row carries — `run`'s and the
+/// core rules' `RunRow` end at the same seat.
+pub fn no_action_named(name: &str) -> String {
+    format!("There is no action named {name}")
+}
+
 /// One spotted link the engine's scan found: the on-screen range it
 /// covers and the address the link opens. Today the address is the
 /// range's own text (the built-in URL scan's rule); link-rules fills
@@ -323,5 +388,146 @@ mod tests {
         assert_eq!(LinkVia::Menu.wire_name(), "menu");
         assert_eq!(LinkVia::Picker.wire_name(), "picker");
         assert_eq!(LinkVia::Outside.wire_name(), "outside");
+    }
+}
+
+/// The core rules' pins (link-open Task 3), one module: the chunk's
+/// `just test default_rule` reaches these and the parity pin in
+/// `lua_host`, whose name carries the filter the same way.
+#[cfg(test)]
+mod default_rule {
+    use super::*;
+
+    fn hit(kind: LinkKind, url: &str) -> LinkHit {
+        LinkHit {
+            kind,
+            url: url.to_string(),
+            text: url.to_string(),
+            path: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    #[test]
+    fn a_dropterm_action_runs_its_palette_row() {
+        // The name is the text after the host's own namespace, cut at
+        // the arguments; none ride at this commit.
+        for (url, name) in [
+            ("dropterm://dropterm.quit", "quit"),
+            ("dropterm://dropterm.tabs.move?index=2", "tabs.move"),
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Tagged, url)),
+                DefaultAction::RunRow {
+                    name: name.to_owned(),
+                    args: Vec::new(),
+                },
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_foreign_dropterm_namespace_is_refused_with_the_verdict() {
+        for url in ["dropterm://other.greet", "dropterm://other.greet?x=1"] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Spotted, url)),
+                DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_dropterm_address_is_refused_with_the_verdict() {
+        // No namespace, no dot after it, the own namespace with no
+        // action: the scheme alone never reaches the system's opener.
+        for url in ["dropterm://", "dropterm://quit", "dropterm://dropterm"] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Tagged, url)),
+                DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_address_on_another_machine_is_refused_with_the_verdict() {
+        for url in [
+            "file://bigbox/share/report.pdf",
+            "file://otherhost/etc/passwd",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Spotted, url)),
+                DefaultAction::Verdict(THAT_FILE_IS_ON_ANOTHER_MACHINE.to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_local_file_address_opens() {
+        // An empty host and `localhost` are this machine.
+        for url in [
+            "file:///home/me/notes.txt",
+            "file://localhost/tmp/report.pdf",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Spotted, url)),
+                DefaultAction::Open(url.to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_web_address_opens() {
+        for url in [
+            "https://example.org/page",
+            "http://example.org",
+            "mailto:me@example.org",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Tagged, url)),
+                DefaultAction::Open(url.to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_opens_with_the_system_opener() {
+        // Whatever the hit's kind and its other fields: a path's
+        // address opens as it stands.
+        let mut path = hit(LinkKind::Path, "/home/me/notes.txt");
+        path.text = "notes.txt".to_owned();
+        path.path = Some(std::path::PathBuf::from("/home/me/notes.txt"));
+        path.line = Some(12);
+        path.col = Some(4);
+        assert_eq!(
+            default_rule(&path),
+            DefaultAction::Open("/home/me/notes.txt".to_owned())
+        );
+    }
+
+    #[test]
+    fn each_verdict_is_the_one_constant() {
+        // The three texts the docs quote, each spelled once.
+        assert_eq!(NO_PLUGIN_HANDLES_THIS_LINK, "No plugin handles this link");
+        assert_eq!(
+            THAT_FILE_IS_ON_ANOTHER_MACHINE,
+            "That file is on another machine"
+        );
+        assert_eq!(
+            NOTHING_OPENS_THIS_KIND,
+            "Nothing on this system opens this kind of link"
+        );
+        // And the unknown row's verdict is a function of its name.
+        assert_eq!(
+            no_action_named("no-such-row"),
+            "There is no action named no-such-row"
+        );
+        assert_eq!(no_action_named(""), "There is no action named ");
     }
 }
