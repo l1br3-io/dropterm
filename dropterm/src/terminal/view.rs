@@ -35,7 +35,7 @@ use gpui_component::ActiveTheme as _;
 use tokio::sync::mpsc;
 
 use dropterm::core::context_menu::{MenuSite, word_at};
-use dropterm::core::links::LinkHit;
+use dropterm::core::links::{LinkHit, tooltip as link_tooltip};
 use dropterm::core::tabs::TabId;
 use dropterm::core::terminal::Terminal;
 use dropterm::core::terminal::TerminalOptions;
@@ -206,12 +206,8 @@ struct GridGeometry {
 /// the pane; the shell hears the hit alone.
 struct Hover {
     hit: LinkHit,
-    /// Read by the pane's tooltip request (the hand-pointer task's
-    /// consumer); the hover state is born carrying it.
-    #[expect(
-        dead_code,
-        reason = "the tooltip request reads it from the hand-pointer task on"
-    )]
+    /// The pointer's x and the hovered row's bottom edge — the
+    /// tooltip request's anchor.
     anchor: gpui::Point<gpui::Pixels>,
 }
 
@@ -2139,6 +2135,18 @@ impl TerminalPane {
         self.clear_hover(cx);
     }
 
+    /// The hover's tooltip ask: the address text and the window
+    /// point it anchors to (the pointer's x, the hovered row's
+    /// bottom edge) while a link stands hovered, `None` otherwise.
+    /// Pure on purpose — the canvas's prepaint closure forwards it
+    /// to the window each frame, so the decision is unit-testable
+    /// where the window's own tooltip is not (link-hover spec).
+    pub(crate) fn tooltip_request(&self) -> Option<(String, gpui::Point<gpui::Pixels>)> {
+        self.hovered
+            .as_ref()
+            .map(|hover| (link_tooltip(&hover.hit), hover.anchor))
+    }
+
     /// Clear the hover exactly once: a link leave, a pane leave, and
     /// a hide all land here, and only a standing hover sends the
     /// leave signal — and takes the underline hooks with it. The
@@ -2643,9 +2651,40 @@ impl gpui::Render for TerminalPane {
         // The thumb's width for this frame (terminal-scrollbar spec):
         // hovered or dragged expands it, the rest draws the pill.
         let scrollbar_expanded = self.scrollbar_drag.is_some() || self.scrollbar_hovered;
+        // The hover's look, this frame's decision captured at render
+        // (every hover change already asked for the frame): the
+        // tooltip ask goes to the window in the prepaint closure
+        // (set_tooltip is prepaint-phase only), the cursor style in
+        // the paint closure (paint-phase only). Outside the pane
+        // neither is asked, so no other element's cursor is
+        // overridden. No timer stands: the ask is at once, and it
+        // keeps the entry anchor until the hit changes.
+        let pane_cursor = if !self.pointer_inside {
+            None
+        } else if self.hovered.is_some() {
+            Some(gpui::CursorStyle::PointingHand)
+        } else {
+            Some(gpui::CursorStyle::IBeam)
+        };
         let grid = canvas(
-            move |bounds, _, _| bounds,
+            {
+                let tooltip_request = self.tooltip_request();
+                move |bounds, window, cx| {
+                    if let Some((text, anchor)) = tooltip_request {
+                        let view = gpui_component::tooltip::Tooltip::new(text).build(window, cx);
+                        window.set_tooltip(gpui::AnyTooltip {
+                            view,
+                            mouse_position: anchor,
+                            check_visible_and_update: std::rc::Rc::new(|_, _, _| true),
+                        });
+                    }
+                    bounds
+                }
+            },
             move |bounds, _, window, cx| {
+                if let Some(style) = pane_cursor {
+                    window.set_window_cursor_style(style);
+                }
                 paint_pane(
                     &terminal,
                     &skin,

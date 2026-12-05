@@ -5469,3 +5469,97 @@ fn a_selection_drag_does_not_track_the_hover(cx: &mut gpui::TestAppContext) {
     assert_eq!(link.expect("a hit").url, "https://one.example");
     std::mem::forget(terminal);
 }
+
+// --- the hovered link's tooltip ask (link-hover spec, criteria 5-6) ---
+//
+// The window's own tooltip and cursor are the headless harness's
+// blind spot (no read exists); what the pins own is the decision the
+// pane hands the canvas: the text, the anchor, the none.
+
+#[gpui::test]
+fn a_hovered_link_yields_its_tooltip_text_and_an_anchor_under_its_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut cx, terminal, pane, _signals) = staged_pane_with_signals(cx);
+    feed_pane(&terminal, b"https://one.example\r\n");
+    paint_frame(&mut cx);
+    let on = cx.read(|cx| over_cell(pane.read(cx), 0., 5., 0.5));
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let (text, anchor) = cx
+        .read(|cx| pane.read(cx).tooltip_request())
+        .expect("a hovered link asks for a tooltip");
+    assert_eq!(text, "https://one.example");
+    // The anchor rides the pointer's x and the hovered row's bottom
+    // edge, in window coordinates — the tooltip opens under the
+    // link's own row.
+    let (origin, cell_height) = cx.read(|cx| {
+        let pane = pane.read(cx);
+        (
+            *pane.viewport_origin.lock().expect("pane origin"),
+            pane.terminal
+                .lock()
+                .expect("engine lock")
+                .size()
+                .cell_height,
+        )
+    });
+    assert_eq!(anchor.x, on.x);
+    assert_eq!(anchor.y, origin.y + gpui::px(cell_height));
+    std::mem::forget(terminal);
+}
+
+#[gpui::test]
+fn no_hovered_link_yields_no_tooltip_request(cx: &mut gpui::TestAppContext) {
+    let (mut cx, terminal, pane, _signals) = staged_pane_with_signals(cx);
+    feed_pane(&terminal, b"plain words only\r\n");
+    paint_frame(&mut cx);
+    let on = cx.read(|cx| over_cell(pane.read(cx), 0., 5., 0.5));
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.read(|cx| pane.read(cx).tooltip_request()).is_none(),
+        "plain text asks for no tooltip"
+    );
+    // A hovered link that the pointer then leaves stops asking.
+    // The second feed lands under the first line, so the link sits
+    // on row 1 and row 0 stays plain.
+    feed_pane(&terminal, b"https://one.example\r\n\r\n");
+    paint_frame(&mut cx);
+    let link = cx.read(|cx| over_cell(pane.read(cx), 1., 5., 0.5));
+    cx.simulate_mouse_move(link, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.read(|cx| pane.read(cx).tooltip_request()).is_some(),
+        "the stage's own fact: the link hovers"
+    );
+    let plain = cx.read(|cx| over_cell(pane.read(cx), 0., 5., 0.5));
+    cx.simulate_mouse_move(plain, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.read(|cx| pane.read(cx).tooltip_request()).is_none(),
+        "the leave stops the ask"
+    );
+    std::mem::forget(terminal);
+}
+
+#[gpui::test]
+fn a_hovered_tagged_link_yields_the_tagged_address(cx: &mut gpui::TestAppContext) {
+    let (mut cx, terminal, pane, _signals) = staged_pane_with_signals(cx);
+    feed_pane(
+        &terminal,
+        b"\x1b]8;;https://example.org\x1b\\click me\x1b]8;;\x1b\\\r\n",
+    );
+    paint_frame(&mut cx);
+    let on = cx.read(|cx| over_cell(pane.read(cx), 0., 2., 0.5));
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let (text, _anchor) = cx
+        .read(|cx| pane.read(cx).tooltip_request())
+        .expect("a hovered tagged link asks for a tooltip");
+    assert_eq!(
+        text, "https://example.org",
+        "the tooltip shows the tagged address, never the label"
+    );
+    std::mem::forget(terminal);
+}
