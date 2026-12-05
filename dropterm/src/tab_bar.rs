@@ -61,13 +61,6 @@ pub(crate) struct TabDrag(pub(crate) TabId);
 
 /// A tab row's drag as the strip previews it: the lifted tab, its own
 /// index, the landing slot, the pointer, and the grip.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strip and the shell read the model from the drag preview's next tasks on"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DragPreview {
     /// The lifted tab.
@@ -90,13 +83,6 @@ pub(crate) struct DragPreview {
 impl DragPreview {
     /// The preview as a row lifts: the landing slot is the row's own
     /// index until the pointer crosses a neighbor's midpoint.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the strip and the shell read the model from the drag preview's next tasks on"
-        )
-    )]
     pub(crate) fn lift(dragged: TabId, from: usize, pointer_x: f32, grab_x: f32) -> Self {
         Self {
             dragged,
@@ -177,13 +163,6 @@ pub(crate) fn slot_px(lifted_width: f32) -> f32 {
 /// a row swaps with the slot once per crossing of its midpoint, in
 /// either direction, and never again while the pointer rests in the
 /// slot the swap opened.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strip and the shell read the model from the drag preview's next tasks on"
-    )
-)]
 pub(crate) fn landing_index(spans: &[(f32, f32)], pointer_x: f32) -> usize {
     spans
         .iter()
@@ -1454,9 +1433,15 @@ type CloseFn = std::rc::Rc<dyn Fn(TabId, &mut gpui::Window, &mut gpui::App)>;
 type CornerFn = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 /// The strip's rename trigger: one tab id (a double-click on the row).
 type RenameFn = std::rc::Rc<dyn Fn(TabId, &mut gpui::Window, &mut gpui::App)>;
-/// The strip's completed-drag callback: the dragged tab id and the
-/// drop target's row index.
-type MoveFn = std::rc::Rc<dyn Fn(TabId, usize, &mut gpui::Window, &mut gpui::App)>;
+/// The strip's drag-start callback (tab-drag-preview): the lifted tab
+/// and where in its row the pointer holds it.
+type DragStartFn = std::rc::Rc<dyn Fn(TabId, f32, &mut gpui::Window, &mut gpui::App)>;
+/// The strip's drag-hover callback (tab-drag-preview): the lifted tab,
+/// the landing slot the pointer stands over, and the pointer's x.
+type DragHoverFn = std::rc::Rc<dyn Fn(TabId, usize, f32, &mut gpui::Window, &mut gpui::App)>;
+/// The strip's completed-drag callback (reorder): the dragged tab id,
+/// which lands at the slot its preview showed.
+type MoveFn = std::rc::Rc<dyn Fn(TabId, &mut gpui::Window, &mut gpui::App)>;
 /// The strip's per-tab menu pick: the right-pressed tab id and the
 /// picked row.
 type MenuPickFn = std::rc::Rc<dyn Fn(TabId, TabMenuPick, &mut gpui::Window, &mut gpui::App)>;
@@ -1616,8 +1601,8 @@ struct Revealed {
 }
 
 /// The strip's scroll state, the shell's across frames and across the
-/// band's hides: the row area's handle, and the rows it last revealed
-/// — the memory that keeps a reveal to a change of those rows, never a
+/// band's hides: the row area's handle and the rows it last revealed —
+/// the memory that keeps a reveal to a change of those rows, never a
 /// per-frame snap that would fight the user's own scrolling.
 #[derive(Debug, Default)]
 pub(crate) struct StripScroll {
@@ -1626,6 +1611,25 @@ pub(crate) struct StripScroll {
 }
 
 impl StripScroll {
+    /// The landing slot for a pointer at `pointer_x` while `lifted` is
+    /// dragged, read against the rows as the scroller last laid them
+    /// (its tracked handle's own child bounds): [`landing_index`] over
+    /// every other row's painted span. `None` before the scroller's
+    /// first prepaint.
+    fn landing_for(&self, rows: &[TabId], lifted: TabId, pointer_x: gpui::Pixels) -> Option<usize> {
+        let mut spans = Vec::with_capacity(rows.len().saturating_sub(1));
+        for (index, id) in rows.iter().enumerate() {
+            if *id == lifted {
+                continue;
+            }
+            let bounds = self.handle.bounds_for_item(index)?;
+            spans.push((
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.x + bounds.size.width),
+            ));
+        }
+        Some(landing_index(&spans, f32::from(pointer_x)))
+    }
     /// Whether the scroller has painted once: GPUI answers a
     /// `scroll_to_item` in prepaint from a flag the scroller's own
     /// paint raises, so a reveal asked before that first paint is
@@ -1697,6 +1701,10 @@ pub(crate) struct TabBarView {
     on_select: SelectFn,
     on_close: CloseFn,
     on_rename: RenameFn,
+    /// The strip's drag-start, drag-hover, and drop callbacks
+    /// (tab-drag-preview): the shell owns the drag, the strip reports.
+    on_drag_start: DragStartFn,
+    on_drag_hover: DragHoverFn,
     on_move: MoveFn,
     on_menu_pick: MenuPickFn,
     on_cancel_rename: CancelRenameFn,
@@ -1778,7 +1786,9 @@ impl TabBarView {
             on_select: std::rc::Rc::new(|_, _, _| {}),
             on_close: std::rc::Rc::new(|_, _, _| {}),
             on_rename: std::rc::Rc::new(|_, _, _| {}),
-            on_move: std::rc::Rc::new(|_, _, _, _| {}),
+            on_drag_start: std::rc::Rc::new(|_, _, _, _| {}),
+            on_drag_hover: std::rc::Rc::new(|_, _, _, _, _| {}),
+            on_move: std::rc::Rc::new(|_, _, _| {}),
             on_menu_pick: std::rc::Rc::new(|_, _, _, _| {}),
             on_cancel_rename: std::rc::Rc::new(|_, _| {}),
             on_new_tab: std::rc::Rc::new(|_, _| {}),
@@ -1908,11 +1918,32 @@ impl TabBarView {
         self
     }
 
+    /// The strip's drag-start callback (tab-drag-preview): the lifted
+    /// tab and where in its row the pointer holds it.
+    pub(crate) fn on_drag_start(
+        mut self,
+        on_drag_start: impl Fn(TabId, f32, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_drag_start = std::rc::Rc::new(on_drag_start);
+        self
+    }
+
+    /// The strip's drag-hover callback (tab-drag-preview): each move of
+    /// a lifted row over the strip reports the landing slot under the
+    /// pointer.
+    pub(crate) fn on_drag_hover(
+        mut self,
+        on_drag_hover: impl Fn(TabId, usize, f32, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_drag_hover = std::rc::Rc::new(on_drag_hover);
+        self
+    }
+
     /// The strip's completed-drag callback (reorder): the dragged tab
-    /// id and the row index it was dropped on.
+    /// id, which lands at the slot its preview showed.
     pub(crate) fn on_move(
         mut self,
-        on_move: impl Fn(TabId, usize, &mut gpui::Window, &mut gpui::App) + 'static,
+        on_move: impl Fn(TabId, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> Self {
         self.on_move = std::rc::Rc::new(on_move);
         self
@@ -2012,7 +2043,7 @@ impl TabBarView {
                 std::rc::Rc::clone(&self.on_select),
                 std::rc::Rc::clone(&self.on_close),
                 std::rc::Rc::clone(&self.on_rename),
-                std::rc::Rc::clone(&self.on_move),
+                std::rc::Rc::clone(&self.on_drag_start),
                 &self.on_menu_pick,
                 self.rename
                     .as_ref()
@@ -2109,17 +2140,17 @@ impl TabBarView {
     /// runs), and the close glyph — whose press rides the shell's
     /// gated front door, never selecting the row beneath it; a
     /// middle-click on the row closes the same way, a double-click on
-    /// the body starts the rename, a drag lands on the row it is
-    /// dropped on (pinned rows never arm one — they stay put), and a
-    /// right-press opens the per-tab menu through the Kit's popover
-    /// path.
+    /// the body starts the rename, a drag of the row lifts it (the
+    /// strip's own root hears the drop — pinned rows never arm one,
+    /// they stay put), and a right-press opens the per-tab menu
+    /// through the Kit's popover path.
     #[expect(
         clippy::too_many_arguments,
         reason = "the row's whole gesture surface beside its view model: one element, one wiring block, uniform per row"
     )]
     #[expect(
         clippy::too_many_lines,
-        reason = "one row, one wiring block — the pill, the close glyph, the press/double-press/middle press trio, the drag/drop pair, and the menu"
+        reason = "one row, one wiring block — the pill, the close glyph, the press/double-press/middle press trio, the drag lift, and the menu"
     )]
     fn row_element(
         row: &RowVm,
@@ -2132,7 +2163,7 @@ impl TabBarView {
         on_select: SelectFn,
         on_close: CloseFn,
         on_rename: RenameFn,
-        on_move: MoveFn,
+        on_drag_start: DragStartFn,
         on_menu_pick: &MenuPickFn,
         rename: Option<&gpui::Entity<gpui_component::input::InputState>>,
         chips: &ChipPaint,
@@ -2346,29 +2377,25 @@ impl TabBarView {
                     on_close_middle(id, window, cx);
                 },
             )
-            // The drag: unpinned rows arm one whose floating chip
-            // follows the cursor; every row is a drop target, so the
-            // drop lands on the row it is released over (a drop on
-            // the dragged row's own slot is a no-op at the model).
+            // The drag: unpinned rows arm one, and the lift reports to
+            // the shell with the grip — the pointer's x minus the
+            // row's left edge — so the floating row keeps its hold on
+            // the pointer. The chip is today's floating label; the
+            // drop is the strip root's own (tab-drag-preview).
             .when(!row.is_pinned, |button| {
-                button
-                    .on_drag(
-                        TabDrag(id),
-                        move |_drag: &TabDrag,
-                              _offset: gpui::Point<gpui::Pixels>,
-                              _window: &mut gpui::Window,
-                              cx: &mut gpui::App| {
-                            cx.new(|_| TabDragChip {
-                                label: row_label.clone(),
-                                fg,
-                            })
-                        },
-                    )
-                    .on_drop(
-                        move |dragged: &TabDrag, window: &mut gpui::Window, cx: &mut gpui::App| {
-                            on_move(dragged.0, index, window, cx);
-                        },
-                    )
+                button.on_drag(
+                    TabDrag(id),
+                    move |_drag: &TabDrag,
+                          offset: gpui::Point<gpui::Pixels>,
+                          window: &mut gpui::Window,
+                          cx: &mut gpui::App| {
+                        on_drag_start(id, f32::from(offset.x), window, cx);
+                        cx.new(|_| TabDragChip {
+                            label: row_label.clone(),
+                            fg,
+                        })
+                    },
+                )
             })
             // The decoration's hover tip is the Kit Tooltip, through
             // gpui's own (panel-bands decision 13).
@@ -2613,6 +2640,10 @@ impl gpui::RenderOnce for TabBarView {
         let on_settings = std::rc::Rc::clone(&self.on_settings);
         let count = self.rows.len();
         let on_cancel_rename = std::rc::Rc::clone(&self.on_cancel_rename);
+        let on_drag_hover = std::rc::Rc::clone(&self.on_drag_hover);
+        let on_drop = std::rc::Rc::clone(&self.on_move);
+        let drag_scroll = std::rc::Rc::clone(&self.scroll);
+        let drag_rows: Vec<TabId> = self.rows.iter().map(|row| row.id).collect();
         // The strip's rules resolve once per frame (style-engine
         // SE3): `tabstrip` background, per-tab `tab`/`tab.active`
         // color and weight. Unset values leave the section's own look.
@@ -2675,7 +2706,32 @@ impl gpui::RenderOnce for TabBarView {
             .pb(gpui::px(pad_bottom))
             .bg(strip)
             .text_size(gpui::px(TITLE_FONT_SIZE))
-            .overflow_hidden();
+            .overflow_hidden()
+            // The drag's two reports (tab-drag-preview): every move of a
+            // lifted row over the strip names the landing slot under the
+            // pointer, read against the rows as the scroller last laid
+            // them; a release anywhere over the strip lands the preview.
+            .on_drag_move(
+                move |event: &gpui::DragMoveEvent<TabDrag>,
+                      window: &mut gpui::Window,
+                      cx: &mut gpui::App| {
+                    if !event.bounds.contains(&event.event.position) {
+                        return;
+                    }
+                    let lifted = event.drag(cx).0;
+                    let Some(to) =
+                        drag_scroll.landing_for(&drag_rows, lifted, event.event.position.x)
+                    else {
+                        return;
+                    };
+                    on_drag_hover(lifted, to, f32::from(event.event.position.x), window, cx);
+                },
+            )
+            .on_drop(
+                move |dragged: &TabDrag, window: &mut gpui::Window, cx: &mut gpui::App| {
+                    on_drop(dragged.0, window, cx);
+                },
+            );
         // The row area's scroller: the tab rows, then the docked views'
         // chips (panel-bands decision 14: one slot, after the last tab
         // row). A row never shrinks, whatever stands beside it (another

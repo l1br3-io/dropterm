@@ -753,6 +753,14 @@ pub(crate) struct Shell {
     /// rule): the scroller's handle and the row it last revealed, the
     /// shell's across frames like the rails' handles.
     strip_scroll: std::rc::Rc<tab_bar::StripScroll>,
+    /// The tab drag in flight (tab-drag-preview), the shell's while
+    /// the gesture lives: the lifted tab, its landing slot, and the
+    /// pointer. `None` whenever no row is lifted.
+    tab_drag: Option<tab_bar::DragPreview>,
+    /// Where a row's last press landed (the tab and the pointer's x):
+    /// the grip a lift takes, since GPUI's drag hands the constructor
+    /// the pointer's place within the row at the lift, not at the press.
+    tab_press: Option<(TabId, f32)>,
     /// The declared, memberless Panels whose summon waits on the views
     /// report that follows their wake (panel-float decision 7), each
     /// with the kind of summon it waits to perform; a report performs
@@ -1674,6 +1682,8 @@ impl Shell {
             left_reveal_scroll: gpui::ScrollHandle::new(),
             reveal_scroll: gpui::ScrollHandle::new(),
             strip_scroll: std::rc::Rc::default(),
+            tab_drag: None,
+            tab_press: None,
             pending_summons: std::collections::BTreeMap::new(),
             images_thumbs: HashMap::new(),
             tab_count,
@@ -5789,6 +5799,90 @@ impl Shell {
         }
     }
 
+    /// A row was pressed (tab-drag-preview): the pointer's x is the
+    /// grip a lift of this tab takes, when the press becomes a drag.
+    fn note_tab_press(&mut self, id: TabId, pointer_x: f32) {
+        self.tab_press = Some((id, pointer_x));
+    }
+
+    /// A row lifted (tab-drag-preview): the shell holds the drag from
+    /// the lift — the tab, its own index, the pointer, and the grip
+    /// inside the row. The grip is the press's place in the row: the
+    /// lift's own offset less the pointer's travel since the press, so
+    /// the floating row keeps the hold the press gave it (GPUI's
+    /// constructor reports the pointer's place at the lift, not the
+    /// press). A tab the list no longer holds lifts nothing.
+    fn tab_drag_started(
+        &mut self,
+        dragged: TabId,
+        offset_x: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self.tabs.records().iter().position(|tab| tab.id == dragged) else {
+            return;
+        };
+        let pointer_x = f32::from(window.mouse_position().x);
+        let grip_x = self
+            .tab_press
+            .take()
+            .filter(|(pressed, _)| *pressed == dragged)
+            .map_or(offset_x, |(_, pressed_x)| {
+                offset_x - (pointer_x - pressed_x)
+            });
+        self.tab_drag = Some(tab_bar::DragPreview::lift(dragged, from, pointer_x, grip_x));
+        cx.notify();
+    }
+
+    /// A lifted row's pointer moved over the strip (tab-drag-preview):
+    /// the landing slot and the pointer follow it, and the strip paints
+    /// the rows it displaces from the next frame on.
+    fn tab_drag_hover(
+        &mut self,
+        dragged: TabId,
+        to: usize,
+        pointer_x: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(preview) = self
+            .tab_drag
+            .as_mut()
+            .filter(|preview| preview.dragged == dragged)
+        else {
+            return;
+        };
+        preview.to = to;
+        preview.pointer_x = pointer_x;
+        cx.notify();
+    }
+
+    /// A release over the strip (tab-drag-preview): the dragged tab
+    /// lands at the slot its preview showed, through the same move a
+    /// drop always made, and the preview retires with it.
+    fn tab_drag_dropped(&mut self, dragged: TabId, cx: &mut Context<Self>) {
+        let Some(preview) = self
+            .tab_drag
+            .take()
+            .filter(|preview| preview.dragged == dragged)
+        else {
+            return;
+        };
+        self.tab_moved(dragged, preview.to, cx);
+    }
+
+    /// A preview whose drag GPUI no longer holds is a release off the
+    /// strip: dropped here, at the render that paints the rows back —
+    /// the surface may have lost the gesture without its window (a hide
+    /// mid-drag), so the render is the one place every ending passes.
+    /// Returns whether one dropped.
+    fn settle_tab_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.tab_drag.is_some() && !cx.has_active_drag() {
+            self.tab_drag = None;
+            return true;
+        }
+        false
+    }
+
     /// One per-tab menu pick — every row's verb routed to its shell
     /// call, scoped to the clicked tab (the click away from an open
     /// rename commits first).
@@ -9518,6 +9612,10 @@ impl Shell {
         clippy::let_and_return,
         reason = "the one binding names the built element between the long builder chain and the return"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one builder chain wires the strip's whole gesture surface: rows, corner, rename, the drag's three reports"
+    )]
     fn tab_strip(
         &self,
         cx: &mut Context<Self>,
@@ -9545,8 +9643,12 @@ impl Shell {
             .chip_press(self.band_font.clone(), copied, on_press)
             .on_select({
                 let shell = shell.clone();
-                move |id, _window, cx: &mut App| {
-                    shell.update(cx, |shell, cx| shell.select_tab(id, cx));
+                move |id, window, cx: &mut App| {
+                    let pointer_x = f32::from(window.mouse_position().x);
+                    shell.update(cx, |shell, cx| {
+                        shell.note_tab_press(id, pointer_x);
+                        shell.select_tab(id, cx);
+                    });
                 }
             })
             .on_close({
@@ -9561,10 +9663,29 @@ impl Shell {
                     shell.update(cx, |shell, cx| shell.start_rename(id, window, cx));
                 }
             })
+            // The drag's reports (tab-drag-preview): the lift, each
+            // move over the strip, and the drop, all into the shell
+            // that owns the drag.
+            .on_drag_start({
+                let shell = shell.clone();
+                move |dragged, grab_x, window, cx: &mut App| {
+                    shell.update(cx, |shell, cx| {
+                        shell.tab_drag_started(dragged, grab_x, window, cx);
+                    });
+                }
+            })
+            .on_drag_hover({
+                let shell = shell.clone();
+                move |dragged, to, pointer_x, _window, cx: &mut App| {
+                    shell.update(cx, |shell, cx| {
+                        shell.tab_drag_hover(dragged, to, pointer_x, cx);
+                    });
+                }
+            })
             .on_move({
                 let shell = shell.clone();
-                move |dragged, to, _window, cx: &mut App| {
-                    shell.update(cx, |shell, cx| shell.tab_moved(dragged, to, cx));
+                move |dragged, _window, cx: &mut App| {
+                    shell.update(cx, |shell, cx| shell.tab_drag_dropped(dragged, cx));
                 }
             })
             .on_menu_pick({
@@ -10659,6 +10780,11 @@ impl Shell {
 
 impl gpui::Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A preview whose drag ended without a drop — a release off the
+        // strip, a surface that lost the gesture — retires before this
+        // frame's tree is built, so the rows paint back where they
+        // stood (tab-drag-preview).
+        self.settle_tab_drag(cx);
         self.ensure_settings_view(window, cx);
         self.read_the_width_into_settings_nav(window, cx);
         self.mount_pending_dialog(window, cx);
@@ -23176,6 +23302,165 @@ deploy:line('deploy started')";
             crate::panels::BandEdge::Bottom => inner_top >= top + lane && inner_bottom <= bottom,
             crate::panels::BandEdge::Top => inner_top >= top && inner_bottom <= bottom - lane,
         }
+    }
+
+    // --- the live tab drag (tab-drag-preview): the shell owns the drag ---
+
+    /// The selector of row `index`'s pill, as the strip paints it.
+    fn tab_row(index: usize) -> &'static str {
+        match index {
+            0 => "tab-row-0",
+            1 => "tab-row-1",
+            2 => "tab-row-2",
+            _ => "tab-row-3",
+        }
+    }
+
+    /// The tab ids in strip order.
+    fn tab_order(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<TabId> {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .map(|tab| tab.id)
+                .collect()
+        })
+    }
+
+    /// Drags row `from` toward the right half of row `onto`, the gesture
+    /// as a user makes it with a frame per event, and hands back the
+    /// release point. The move that lifts a row cannot also be the one
+    /// the strip hears, so one more move lands inside the same row.
+    fn drag_row_to(
+        visual: &mut gpui::VisualTestContext,
+        from: usize,
+        onto: usize,
+    ) -> gpui::Point<gpui::Pixels> {
+        let start = bounds_of(visual, tab_row(from)).center();
+        visual.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(visual);
+        let target = bounds_of(visual, tab_row(onto));
+        let release = gpui::Point {
+            x: target.origin.x + target.size.width * 0.75,
+            y: target.center().y,
+        };
+        visual.simulate_mouse_move(
+            release,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::default(),
+        );
+        draw_a_frame(visual);
+        let release = gpui::Point {
+            x: release.x + px(1.),
+            y: release.y,
+        };
+        visual.simulate_mouse_move(
+            release,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::default(),
+        );
+        draw_a_frame(visual);
+        release
+    }
+
+    /// A drag of an unpinned row lifts it: the shell holds the preview,
+    /// the lifted tab at its own index, and the landing slot follows the
+    /// pointer across the rows it crossed.
+    #[gpui::test]
+    fn a_tab_drag_arms_on_an_unpinned_row_and_the_slot_follows_the_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "tab-drag-arms", 3);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let first = bounds_of(&mut visual, tab_row(0));
+        let release = drag_row_to(&mut visual, 0, 2);
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).tab_drag,
+                Some(tab_bar::DragPreview {
+                    dragged: TabId(0),
+                    from: 0,
+                    to: 2,
+                    pointer_x: f32::from(release.x),
+                    grab_x: f32::from(first.size.width / 2.),
+                }),
+                "row 0 lifted, its slot at the pointer"
+            );
+        });
+        assert_eq!(
+            tab_order(&shell, cx),
+            vec![TabId(0), TabId(1), TabId(2)],
+            "a drag in flight reorders nothing"
+        );
+        close_probe(visual);
+    }
+
+    /// A release over the strip lands the order the preview showed:
+    /// the dragged tab takes the landing slot, through the same move a
+    /// drop always made.
+    #[gpui::test]
+    fn a_tab_drag_released_over_the_strip_lands_the_previewed_order(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "tab-drag-drops", 3);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let release = drag_row_to(&mut visual, 0, 2);
+        visual.simulate_mouse_up(release, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            tab_order(&shell, cx),
+            vec![TabId(1), TabId(2), TabId(0)],
+            "the dragged tab lands last, as the preview showed"
+        );
+        cx.update(|cx| assert_eq!(shell.read(cx).tab_drag, None, "the drop clears the preview"));
+        close_probe(visual);
+    }
+
+    /// A release off the strip lands nothing: the order stands, and the
+    /// shell drops the preview at its next render.
+    #[gpui::test]
+    fn a_tab_drag_released_off_the_strip_puts_the_rows_back(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "tab-drag-cancels", 3);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let release = drag_row_to(&mut visual, 0, 2);
+        let row = bounds_of(&mut visual, tab_row(0));
+        let away = gpui::Point {
+            x: release.x,
+            y: row.origin.y + row.size.height + px(30.),
+        };
+        visual.simulate_mouse_up(away, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        assert_eq!(
+            tab_order(&shell, cx),
+            vec![TabId(0), TabId(1), TabId(2)],
+            "nothing landed"
+        );
+        cx.update(|cx| {
+            assert!(
+                shell.read(cx).tab_drag.is_some(),
+                "the preview waits for the render"
+            );
+            shell.update(cx, |shell, cx| assert!(shell.settle_tab_drag(cx)));
+            assert_eq!(shell.read(cx).tab_drag, None, "the render cleared it");
+        });
+        close_probe(visual);
+    }
+
+    /// A pinned row never lifts: the press selects it, and no drag arms.
+    #[gpui::test]
+    fn a_tab_drag_never_arms_on_a_pinned_row(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "tab-drag-pinned", 3);
+        cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.toggle_pin(TabId(0))));
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let _release = drag_row_to(&mut visual, 0, 2);
+        cx.update(|cx| assert_eq!(shell.read(cx).tab_drag, None));
+        visual.update(|_, cx| assert!(!cx.has_active_drag()));
+        assert_eq!(tab_order(&shell, cx), vec![TabId(0), TabId(1), TabId(2)]);
+        close_probe(visual);
     }
 
     /// The strip band's handle is the band's own (panel-bands decision
