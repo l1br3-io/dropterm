@@ -231,7 +231,15 @@ const config = {
       {
         docsRouteBasePath: "docs",
         language: ["en"],
-        hashed: true,
+        // "filename", not true: docusaurus serve 3.10.2 treats a URL as
+        // an asset only when its last characters look like a short file
+        // extension, and appends a trailing slash to everything else,
+        // so the `?_=<hash>` form 302s to `search-index.json/?_=<hash>`,
+        // a 404, and the bar spins on the failed load under just
+        // docs-preview. A hashed filename is also the form a cache can
+        // key on: the URL changes when the index does, and no host has
+        // to honor a query string.
+        hashed: "filename",
         highlightSearchTermsOnTargetPage: true,
       },
     ],

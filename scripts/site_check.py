@@ -2223,6 +2223,48 @@ def check_llms_txt(site: Site):
     return problems
 
 
+SEARCH_INDEX_URL = re.compile(r"""["']search-index\{dir\}[^"'\s]*["']""")
+
+
+@check("search-index")
+def check_search_index(site: Site):
+    """The bar loads its index from the URL the built worker names, and
+    that URL has to stay a plain file path: `docusaurus serve` 3.10.2
+    (just docs-preview) treats any URL that does not end in a 1-4
+    character extension as a page, appends a trailing slash, and
+    redirects. The `?_=<hash>` form the plugin defaults to therefore
+    302s to `search-index.json/?_=<hash>`, a 404, and the bar spins on
+    the failed load. The filename hash form needs no query string, so
+    every server serves it as the file it is. The build must hold the
+    file the URL names; the plugin writes it in its postBuild hook."""
+    for path in sorted((site.build / "assets" / "js").glob("*.js")):
+        match = SEARCH_INDEX_URL.search(
+            path.read_text(encoding="utf-8", errors="replace")
+        )
+        if match is None:
+            continue
+        url = match.group(0)[1:-1]
+        rel = path.relative_to(site.build).as_posix()
+        problems = []
+        if "?" in url or "#" in url:
+            problems.append(
+                f"{rel}: the search index URL {url!r} carries a query string, "
+                "which docusaurus serve redirects to a 404; "
+                'set the search plugin\'s hashed to "filename"'
+            )
+        path_part = url.split("?", 1)[0].split("#", 1)[0]
+        target = site.build / path_part.replace("{dir}", "")
+        if not target.is_file():
+            problems.append(
+                f"{rel}: the search index URL {url!r} names no file in the build"
+            )
+        return problems
+    return [
+        "assets/js: no built worker names a search-index{dir} URL; "
+        "the search plugin's URL shape changed, and this check must follow it"
+    ]
+
+
 @check("docs-toc-container")
 def check_docs_toc_container(site: Site):
     """Every docs page except the home carries classic's contents
@@ -3373,6 +3415,14 @@ def write_fixture(root: Path):
     )
     (build / "assets").mkdir(parents=True)
     (build / "assets/pic.png").write_bytes(b"png")
+    # The search plugin's output: the worker bundles the index URL, and
+    # the build carries the file that URL names.
+    (build / "assets/js").mkdir(parents=True)
+    (build / "assets/js/search-worker.js").write_text(
+        'const searchIndexUrl = "search-index{dir}-1a2b3c4d.json";\n',
+        encoding="utf-8",
+    )
+    (build / "search-index-1a2b3c4d.json").write_text("[]\n", encoding="utf-8")
     # The generated llms.txt (site-structure DS3): one Docs line per
     # navigation page in the navigation's order — the artifact the
     # llms-txt check reads against the same FIXTURE_NAV, at the same
@@ -4069,6 +4119,14 @@ MUTATIONS = {
             if not l.startswith("- [Page](")
         )
         + "\n",
+        encoding="utf-8",
+    ),
+    "search-index": lambda source, build: (
+        build / "assets/js/search-worker.js"
+    ).write_text(
+        # The `?_=<hash>` form the plugin defaults to: the query string
+        # docusaurus serve redirects into a trailing-slash 404.
+        'const searchIndexUrl = "search-index{dir}.json?_=1a2b3c4d";\n',
         encoding="utf-8",
     ),
     "research-pages": lambda source, build: (
