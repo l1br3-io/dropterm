@@ -39,7 +39,7 @@ Your own schemes live in the `themes/` folder inside DropTerm's config directory
 
 The format matches the built-ins' fields. Only `foreground` and `background` are required; anything left out is derived - dims by Alacritty's rule, unset ANSI slots by the terminal's fallbacks. Colors are `#RRGGBB` strings:
 
-```
+```ron
 (
     foreground: "#e6edf3",
     background: "#1a1b26",

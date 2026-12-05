@@ -118,6 +118,60 @@ before, at no line. A `menu` that is not an array, or an entry that is
 not an object, fails the manifest's parse: the plugin is skipped with
 one line, as any structural fault of a key does.
 
+### Tab menu rows
+
+`tab-menu[]` puts a plugin's declared commands on a tab's own
+right-click menu - the menu the tab strip opens on a tab. Each row
+names one of the plugin's own commands, and no row carries a
+condition: every row shows on every tab.
+
+```json
+{
+  "name": "Tab helpers",
+  "commands": [
+    { "id": "pin-this", "description": "Pin or unpin the tab the menu opened on" }
+  ],
+  "tab-menu": [
+    { "label": "Pin or unpin", "command": "pin-this" }
+  ]
+}
+```
+
+The key is the terminal menu's `menu` in shape, with one difference: a
+`tab-menu` row has no `when`. The two keys are two menus, and one
+command may stand on a row of each.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `label` | yes | the text the row shows; blank is refused |
+| `command` | yes | the `id` of a command this manifest's `commands` declares; two `tab-menu` rows may not share one |
+
+**The scan checks shape.** A wrong-shaped row costs one log line and
+the row - never a sibling row, never the plugin - in the
+`dropterm: plugins:` namespace, after `<plugin-id>: `. Each of these is
+a whole `tab-menu` array, each scanned against a manifest that declares
+the command `pin-this`, and each costs exactly the line beside it:
+
+| A row like this | The log line says | The row |
+|---|---|---|
+| `[{ "command": "pin-this" }]` | `a tab-menu row is missing its 'label'; skipping the row` | is skipped |
+| `[{ "label": 5, "command": "pin-this" }]` | `a tab-menu row has a 'label' that is not a string; skipping the row` | is skipped |
+| `[{ "label": "  ", "command": "pin-this" }]` | `a tab-menu row has a blank 'label'; skipping the row` | is skipped |
+| `[{ "label": "Pin" }]` | `tab-menu row 'Pin' is missing its 'command'; skipping the row` | is skipped |
+| `[{ "label": "Pin", "command": 7 }]` | `tab-menu row 'Pin' has a 'command' that is not a string; skipping the row` | is skipped |
+| `[{ "label": "Pin", "command": "nope" }]` | `tab-menu row 'Pin' names command 'nope' the manifest does not declare; skipping the row` | is skipped |
+| `[{ "label": "Pin", "command": "pin-this" }, { "label": "Again", "command": "pin-this" }]` | `tab-menu row 'Again' repeats command 'pin-this'; skipping the row` | the first stands |
+| `[{ "label": "Pin", "command": "pin-this", "when": "selection" }]` | `tab-menu row 'Pin' has a 'when'; tab-menu rows always show; skipping the row` | is skipped |
+| `[{ "label": "Pin", "command": "pin-this", "icon": "x" }]` | `ignoring unknown tab-menu-row key 'icon'` | stands |
+
+A row carrying several faults costs the first line only, in the order
+of the table. A plugin with no `tab-menu` key is untouched: it scans as
+before, at no line. A `tab-menu` that is not an array, or an entry that
+is not an object, fails the manifest's parse: the plugin is skipped with
+one line, as any structural fault of a key does.
+
+**What a pick does.** The rows stand on every tab's menu under one `Plugins` entry, a submenu in scan order. A tab's profile filters them ([profiles](configuration.md#profiles)): a tab whose profile leaves every declaring plugin out shows no `Plugins` entry. A pick runs its command on the tab the menu opened on - the clicked tab, active or not - and nothing activates the tab. The run is a chord's, not the terminal menu's: the handler receives `{ tab, settings }`, `tab` the clicked tab's id, so `dropterm.send_text` writes to that tab. The host's scope gate stands behind the row filter: a command whose plugin the tab's profile leaves out is dropped with one log line. A command a lazy plugin declares loads that plugin first.
+
 ### Settings rows
 
 Each entry in `settings[]` declares one row: `key` (unique per plugin

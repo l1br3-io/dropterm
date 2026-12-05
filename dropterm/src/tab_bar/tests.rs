@@ -1,4 +1,5 @@
 use super::*;
+use dropterm::core::plugins_manifest::DeclaredTabMenuRow;
 use std::path::Path;
 
 #[test]
@@ -467,11 +468,39 @@ fn confirm_needs_both_the_toggle_and_a_running_child() {
     assert!(confirm_needed(true, true));
 }
 
+/// Every entry of a composed menu as a host row: a menu composed with
+/// no plugin row is host rows whole, and a `Plugins` entry in one is
+/// the composition gone wrong, not a row to step over.
+fn host_rows(entries: &[TabMenuEntry]) -> Vec<&TabMenuRow> {
+    entries
+        .iter()
+        .map(|entry| match entry {
+            TabMenuEntry::Row(row) => row,
+            TabMenuEntry::Plugins(_) => {
+                panic!("a Plugins entry in a menu composed without plugin rows")
+            }
+        })
+        .collect()
+}
+
+/// Every entry's label as the menu lays it, the `Plugins` entry under
+/// its own name.
+fn menu_labels(entries: &[TabMenuEntry]) -> Vec<&str> {
+    entries
+        .iter()
+        .map(|entry| match entry {
+            TabMenuEntry::Row(row) => row.label.as_str(),
+            TabMenuEntry::Plugins(_) => "Plugins",
+        })
+        .collect()
+}
+
 #[test]
 fn menu_rows_compose_the_per_tab_surface() {
     // A middle loose tab of five: every row present, both moves
     // live, the close cluster complete.
-    let rows = tab_menu_rows(&[], 5, 2, false);
+    let middle = tab_menu_rows(&[], 5, 2, false, &[]);
+    let rows = host_rows(&middle);
     let labels = rows
         .iter()
         .map(|row| row.label.as_str())
@@ -495,7 +524,7 @@ fn menu_rows_compose_the_per_tab_surface() {
     // ahead of the rename cluster, the moves, and the close cluster.
     assert!(rows.iter().all(|row| row.enabled));
     assert_eq!(
-        rows.iter().map(|row| row.pick).collect::<Vec<_>>(),
+        rows.iter().map(|row| row.pick.clone()).collect::<Vec<_>>(),
         vec![
             TabMenuPick::NewTab,
             TabMenuPick::Rename,
@@ -515,7 +544,8 @@ fn menu_rows_compose_the_per_tab_surface() {
 
     // A pinned tab: the pin row's label flips, both moves and the
     // close row mute (they would refuse), the sweeps stay live.
-    let pinned = tab_menu_rows(&[], 4, 1, true);
+    let pinned_entries = tab_menu_rows(&[], 4, 1, true, &[]);
+    let pinned = host_rows(&pinned_entries);
     assert_eq!(pinned[3].label, "Unpin Tab");
     assert!(pinned[3].enabled);
     assert!(!pinned[4].enabled, "Move Tab Left mutes for a pinned tab");
@@ -526,16 +556,107 @@ fn menu_rows_compose_the_per_tab_surface() {
     // Edge clamps: the leftmost tab's Move Left mutes; the
     // rightmost tab's Move Right mutes and its Close-Right row is
     // absent entirely (it would always no-op).
-    let leftmost = tab_menu_rows(&[], 3, 0, false);
+    let leftmost_entries = tab_menu_rows(&[], 3, 0, false, &[]);
+    let leftmost = host_rows(&leftmost_entries);
     assert!(!leftmost[4].enabled);
     assert!(leftmost[5].enabled);
-    let rightmost = tab_menu_rows(&[], 3, 2, false);
+    let rightmost_entries = tab_menu_rows(&[], 3, 2, false, &[]);
+    let rightmost = host_rows(&rightmost_entries);
     assert!(rightmost[4].enabled);
     assert!(!rightmost[5].enabled);
     assert_eq!(rightmost.len(), 8, "Close Tabs to the Right is hidden");
     assert_eq!(
         rightmost.last().map(|row| row.label.as_str()),
         Some("Close Other Tabs")
+    );
+}
+
+/// The `Plugins` entry (plugin-tab-menu spec): with plugin rows one
+/// entry stands between the moves and Close Tab, behind its own
+/// divider, holding every row in order with a `Command` pick carrying
+/// the command's name alone; with none the entry is absent and the
+/// menu is the host rows whole.
+#[test]
+fn plugin_rows_stand_under_one_plugins_entry_between_the_moves_and_close() {
+    let plugin_rows = [
+        PluginTabMenuRow {
+            plugin: "ops".to_owned(),
+            row: DeclaredTabMenuRow {
+                label: "Pin or unpin".to_owned(),
+                command: "pin-this".to_owned(),
+            },
+        },
+        PluginTabMenuRow {
+            plugin: "notes".to_owned(),
+            row: DeclaredTabMenuRow {
+                label: "Copy the title".to_owned(),
+                command: "copy-title".to_owned(),
+            },
+        },
+    ];
+    let entries = tab_menu_rows(&[], 5, 2, false, &plugin_rows);
+    assert_eq!(
+        menu_labels(&entries),
+        [
+            "New Tab",
+            "Rename Tab",
+            "Duplicate Tab",
+            "Pin Tab",
+            "Move Tab Left",
+            "Move Tab Right",
+            "Plugins",
+            "Close Tab",
+            "Close Other Tabs",
+            "Close Tabs to the Right",
+        ]
+    );
+    let TabMenuEntry::Plugins(submenu) = &entries[6] else {
+        panic!("the seventh entry is the Plugins entry: {entries:?}");
+    };
+    assert!(
+        entries[6].separated(),
+        "the entry stands behind its own divider"
+    );
+    // The submenu is flat and every row live: each row in its scan
+    // order, and its pick the command's name and nothing more.
+    assert_eq!(
+        submenu
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Pin or unpin", "Copy the title"]
+    );
+    assert_eq!(
+        submenu
+            .iter()
+            .map(|row| row.pick.clone())
+            .collect::<Vec<_>>(),
+        [
+            TabMenuPick::Command("pin-this".to_owned()),
+            TabMenuPick::Command("copy-title".to_owned()),
+        ]
+    );
+    assert!(
+        submenu.iter().all(|row| row.enabled && !row.separated),
+        "{submenu:?}"
+    );
+
+    // With no plugin row the entry is absent: the menu is exactly the
+    // one a tab with no plugin in reach shows.
+    let bare = tab_menu_rows(&[], 5, 2, false, &[]);
+    assert_eq!(
+        menu_labels(&bare),
+        [
+            "New Tab",
+            "Rename Tab",
+            "Duplicate Tab",
+            "Pin Tab",
+            "Move Tab Left",
+            "Move Tab Right",
+            "Close Tab",
+            "Close Other Tabs",
+            "Close Tabs to the Right",
+        ]
     );
 }
 
@@ -712,7 +833,8 @@ fn tab_menu_rows_gain_the_switch_profile_section_only_with_profiles() {
     // "Switch Profile" header plus one enabled row per profile in
     // config order, surfacing exactly while ≥1 profile exists — zero
     // profiles keep the flat menu byte-identical.
-    let flat = tab_menu_rows(&[], 5, 2, false);
+    let flat_entries = tab_menu_rows(&[], 5, 2, false, &[]);
+    let flat = host_rows(&flat_entries);
     assert!(
         !flat
             .iter()
@@ -720,7 +842,8 @@ fn tab_menu_rows_gain_the_switch_profile_section_only_with_profiles() {
         "zero profiles keep the flat menu"
     );
     let profile_names = names(&["ssh-web", "top"]);
-    let rows = tab_menu_rows(&profile_names, 5, 2, false);
+    let entries = tab_menu_rows(&profile_names, 5, 2, false, &[]);
+    let rows = host_rows(&entries);
     let labels = rows
         .iter()
         .map(|row| row.label.as_str())

@@ -151,9 +151,13 @@ PAGE_CLASSES = {
 # clear, and summon-key walks, the scripting and directory recipes -
 # floor at ~1,534 words with every fact kept (Feature class), the
 # keybind-clear chunk's "Clear one" bullet tipping the page over its
-# bar at the owner's ruling of 2026-12-05. All are measured and
-# classed, and exempt from failing their bars. DR32 does not touch
-# this set.
+# bar at the owner's ruling of 2026-12-05; plugin-manifest.md's
+# Tab menu rows section - the tab-menu key's example, key table, and
+# fault table, on a page that stood 44 words under its bar - floors
+# at ~1,659 words with every fact kept (Reference class), at the
+# owner's ruling of 2026-12-05 (plugin-tab-menu PTM-1). All are
+# measured and classed, and exempt from failing their bars. DR32 does
+# not touch this set.
 OVER_BAR_ALLOWED = frozenset(
     {
         "settings.md",
@@ -163,6 +167,7 @@ OVER_BAR_ALLOWED = frozenset(
         "images.md",
         "faq.md",
         "howto.md",
+        "plugin-manifest.md",
     }
 )
 

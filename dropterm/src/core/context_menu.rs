@@ -16,8 +16,11 @@
 //! child process. Plugin-declared rows (context-menu-rows) join the
 //! list at each open through [`compose_menu`], above that tail behind a
 //! divider of their own; which of them stand is the user's list.
+//! A tab's own right-click menu takes plugin rows the same way, through
+//! [`compose_tab_menu`] (plugin-tab-menu): the scan's order and the
+//! tab's plugin scope, with no list and no condition.
 
-use crate::core::plugins_manifest::{DeclaredMenuRow, MenuWhen, ScannedPlugin};
+use crate::core::plugins_manifest::{DeclaredMenuRow, DeclaredTabMenuRow, MenuWhen, ScannedPlugin};
 use crate::core::profile::{PluginScope, Profile};
 
 /// One rendered row of the context menu: an actionable item, the
@@ -280,6 +283,35 @@ impl PluginMenuRow {
     }
 }
 
+/// One row of a tab's right-click menu as the shell composes it
+/// (plugin-tab-menu spec): a plugin's declared `tab-menu` row carrying
+/// the id of the plugin that declared it, which the scope filter reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginTabMenuRow {
+    /// The plugin that declares the row: its directory name.
+    pub plugin: String,
+    pub row: DeclaredTabMenuRow,
+}
+
+/// Every declared row of one list over the scan, in the scan's order
+/// and then each plugin's declaration order, each beside the plugin
+/// that declares it: the one flatten [`compose_menu`] and
+/// [`compose_tab_menu`] both pass through.
+fn declared_rows<'a, D: 'a>(
+    manifests: &'a [ScannedPlugin],
+    rows: impl Fn(&'a ScannedPlugin) -> &'a [D] + 'a,
+) -> impl Iterator<Item = (&'a ScannedPlugin, &'a D)> + 'a {
+    manifests
+        .iter()
+        .flat_map(move |plugin| rows(plugin).iter().map(move |row| (plugin, row)))
+}
+
+/// Whether `scope` admits a row of the plugin `plugin`: the one scope
+/// filter [`compose_menu`] and [`compose_tab_menu`] both pass through.
+fn in_scope(scope: Option<&PluginScope>, plugin: &str) -> bool {
+    scope.is_none_or(|scope| scope.allows(Some(plugin)))
+}
+
 /// One row of the composed menu: a host row, or a plugin's declared
 /// row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,13 +337,10 @@ pub fn compose_menu(
     // Every declared row, in the scan's order. A listed row is looked
     // up among all of them, so one whose `when` does not hold is
     // absent and is never taken for an address nothing declares.
-    let declared: Vec<PluginMenuRow> = manifests
-        .iter()
-        .flat_map(|plugin| {
-            plugin.menu.iter().map(move |row| PluginMenuRow {
-                plugin: plugin.id.clone(),
-                row: row.clone(),
-            })
+    let declared: Vec<PluginMenuRow> = declared_rows(manifests, |plugin| &plugin.menu)
+        .map(|(plugin, row)| PluginMenuRow {
+            plugin: plugin.id.clone(),
+            row: row.clone(),
         })
         .collect();
     let mut plugin_rows: Vec<PluginMenuRow> = Vec::new();
@@ -339,7 +368,7 @@ pub fn compose_menu(
     }
     let plugin_rows: Vec<PluginMenuRow> = plugin_rows
         .into_iter()
-        .filter(|row| scope.is_none_or(|scope| scope.allows(Some(&row.plugin))))
+        .filter(|row| in_scope(scope, &row.plugin))
         .collect();
     let host: Vec<MenuEntry> = rows(profiles).into_iter().map(MenuEntry::Host).collect();
     if plugin_rows.is_empty() {
@@ -358,6 +387,24 @@ pub fn compose_menu(
     menu.extend(plugin_rows.into_iter().map(MenuEntry::Plugin));
     menu.extend(tail);
     (menu, undeclared)
+}
+
+/// The plugin rows a tab's right-click menu shows (plugin-tab-menu
+/// spec): every declared `tab-menu` row in the scan's order, less the
+/// rows of a plugin `scope` refuses. Every row always shows, so no
+/// condition is judged here, and no ordering list stands between the
+/// scan and this answer.
+pub fn compose_tab_menu(
+    manifests: &[ScannedPlugin],
+    scope: Option<&PluginScope>,
+) -> Vec<PluginTabMenuRow> {
+    declared_rows(manifests, |plugin| &plugin.tab_menu)
+        .map(|(plugin, row)| PluginTabMenuRow {
+            plugin: plugin.id.clone(),
+            row: row.clone(),
+        })
+        .filter(|row| in_scope(scope, &row.plugin))
+        .collect()
 }
 
 #[cfg(test)]
@@ -626,6 +673,7 @@ mod tests {
                     condition: *condition,
                 })
                 .collect(),
+            tab_menu: Vec::new(),
             permissions: Vec::new(),
             embedded: false,
         }
@@ -1023,6 +1071,112 @@ mod tests {
                 MenuEntry::Host(Row::Item(Item::Settings)),
                 MenuEntry::Host(Row::Item(Item::Quit)),
             ]
+        );
+    }
+
+    // --- the tab menu's plugin rows (plugin-tab-menu, PTM-2) ---
+
+    /// A scanned plugin `id` whose tab menu declares `(label, command)`
+    /// rows and nothing else; `embedded` marks the binary's own.
+    fn tab_menu_plugin(id: &str, embedded: bool, rows: &[(&str, &str)]) -> ScannedPlugin {
+        ScannedPlugin {
+            tab_menu: rows
+                .iter()
+                .map(|(label, command)| DeclaredTabMenuRow {
+                    label: (*label).to_owned(),
+                    command: (*command).to_owned(),
+                })
+                .collect(),
+            embedded,
+            ..menu_plugin(id, &[])
+        }
+    }
+
+    /// The `(plugin, command)` of every row a composed tab menu holds.
+    fn tab_menu_addresses(rows: &[PluginTabMenuRow]) -> Vec<(String, String)> {
+        rows.iter()
+            .map(|row| (row.plugin.clone(), row.row.command.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn compose_tab_menu_with_no_row_anywhere_is_empty() {
+        // No plugin at all, and a plugin that declares no tab-menu row:
+        // nothing composes, whatever the scope.
+        let bare = menu_plugin("bare", &[]);
+        for manifests in [vec![], vec![bare]] {
+            for scope in [None, Some(PluginScope::Every)] {
+                assert!(
+                    compose_tab_menu(&manifests, scope.as_ref()).is_empty(),
+                    "for {} manifests under {scope:?}",
+                    manifests.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compose_tab_menu_carries_each_row_whole_with_its_plugin() {
+        // A row stands as it was declared, under the id of the plugin
+        // that declared it.
+        let manifests = [tab_menu_plugin("ops", false, &[("Build", "build")])];
+        assert_eq!(
+            compose_tab_menu(&manifests, None),
+            vec![PluginTabMenuRow {
+                plugin: "ops".to_owned(),
+                row: DeclaredTabMenuRow {
+                    label: "Build".to_owned(),
+                    command: "build".to_owned(),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn compose_tab_menu_follows_the_scan_order_with_the_embedded_plugin_first() {
+        // The scan puts an embedded plugin before every dir plugin, and
+        // the composition keeps the scan's order and each plugin's
+        // declaration order, whatever the ids and the labels sort by.
+        let manifests = [
+            tab_menu_plugin("core-pins", true, &[("Pin or unpin", "pin-this")]),
+            tab_menu_plugin("zzz", false, &[("Search", "search")]),
+            tab_menu_plugin("aaa", false, &[("Zed", "zed"), ("Abc", "abc")]),
+        ];
+        assert_eq!(
+            tab_menu_addresses(&compose_tab_menu(&manifests, None)),
+            [
+                ("core-pins".to_owned(), "pin-this".to_owned()),
+                ("zzz".to_owned(), "search".to_owned()),
+                ("aaa".to_owned(), "zed".to_owned()),
+                ("aaa".to_owned(), "abc".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn compose_tab_menu_under_a_scope_drops_the_refused_plugins_rows() {
+        // `Only` refuses an unlisted plugin's rows; `Every` and an
+        // absent scope admit all.
+        let manifests = [
+            tab_menu_plugin("ops", false, &[("Build", "build")]),
+            tab_menu_plugin("aaa", false, &[("Three", "three")]),
+        ];
+        let only = PluginScope::Only(["aaa".to_owned()].into_iter().collect());
+        assert_eq!(
+            tab_menu_addresses(&compose_tab_menu(&manifests, Some(&only))),
+            [("aaa".to_owned(), "three".to_owned())]
+        );
+        let every = [
+            ("ops".to_owned(), "build".to_owned()),
+            ("aaa".to_owned(), "three".to_owned()),
+        ];
+        assert_eq!(
+            tab_menu_addresses(&compose_tab_menu(&manifests, Some(&PluginScope::Every))),
+            every
+        );
+        assert_eq!(
+            tab_menu_addresses(&compose_tab_menu(&manifests, None)),
+            every
         );
     }
 }

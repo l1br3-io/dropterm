@@ -780,6 +780,29 @@ pub fn parse_tab_decoration(
     Ok((!decoration.is_empty()).then_some(decoration))
 }
 
+/// Merge one source's entry into a tab's decoration
+/// (tab-chips-compose): every key the source set overwrites what an
+/// earlier source stood there, so a later source wins the keys two
+/// sources both set. The return names those keys, for the round's
+/// clash lines.
+pub fn merge_decoration(into: &mut TabDecoration, from: &TabDecoration) -> Vec<&'static str> {
+    let mut clashes = Vec::new();
+    for key in ["badge", "class", "tip"] {
+        let (slot, value) = match key {
+            "badge" => (&mut into.badge, from.badge.as_deref()),
+            "class" => (&mut into.class, from.class.as_deref()),
+            _ => (&mut into.tip, from.tip.as_deref()),
+        };
+        if let Some(value) = value {
+            if slot.is_some() {
+                clashes.push(key);
+            }
+            *slot = Some(value.to_owned());
+        }
+    }
+    clashes
+}
+
 /// One tab's answer off `dropterm.tab_rows`: the style class, whether
 /// the tab's text wraps, and the rows that replace the app's own title
 /// and badge. `rows: None` is no replacement, so the app's own tab

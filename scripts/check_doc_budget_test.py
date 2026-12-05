@@ -294,6 +294,36 @@ class DocBudgetTests(unittest.TestCase):
             (check_doc_budget.FEATURE_BAR, False, False),
         )
 
+    def test_plugin_manifest_exemption_is_a_standing_ruling(self):
+        # Owner ruling 2026-12-05 (plugin-tab-menu PTM-1): the manifest
+        # page's Tab menu rows section - the tab-menu key's example,
+        # key table, and fault table - floors its prose past the
+        # reference bar with every fact kept - exempt like bands.
+        # Over-bar and exempt passes...
+        self.assertEqual(
+            self.tree({"plugin-manifest.md": " ".join(["word"] * 1659)}), []
+        )
+        # ...and removing the exemption makes it bite.
+        saved = check_doc_budget.OVER_BAR_ALLOWED
+        check_doc_budget.OVER_BAR_ALLOWED = frozenset(
+            {name for name in saved if name != "plugin-manifest.md"}
+        )
+        try:
+            self.assertEqual(
+                len(self.tree({"plugin-manifest.md": " ".join(["word"] * 1659)})),
+                1,
+            )
+        finally:
+            check_doc_budget.OVER_BAR_ALLOWED = saved
+
+    def test_plugin_manifest_class_entry_survives_the_exemption(self):
+        # Exempt from failing, not from having a class: an over-bar
+        # plugin-manifest.md is still the Reference class's to measure.
+        self.assertEqual(
+            check_doc_budget.PAGE_CLASSES["plugin-manifest.md"],
+            (check_doc_budget.REFERENCE_BAR, True, False),
+        )
+
     # --- the class table is total over the on-site tree (DR-2) ---
 
     def test_unclassed_page_fails(self):

@@ -208,9 +208,11 @@ local dropterm = {}
 ---default (docs/tab-titles.md, "The provider contract").
 
 ---@alias dropterm.TabChipsHandler fun(tabs: dropterm.TabInfo[]): table<integer, dropterm.TabDecoration|nil>
----Receives the tab list and answers, per tab id, a decoration — a tab
----the answer leaves out, or whose entry is nil or empty, wears
----nothing (docs/bands.md, "Decorating tabs").
+---Receives the tab list and answers, per tab id, a decoration. Every
+---registered source is asked and the answers merge per tab and per
+---key, the later registration's key standing on a clash; a tab the
+---answers leave out, or give an empty entry, wears nothing
+---(docs/bands.md, "Decorating tabs" and "Several sources").
 
 ---@alias dropterm.TabRowsHandler fun(tabs: dropterm.TabRowsInfo[]): dropterm.TabRowsAnswer
 ---Receives the tab list and answers, per tab id, what the tab shows:

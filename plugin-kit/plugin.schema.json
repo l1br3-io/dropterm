@@ -275,6 +275,20 @@
         }
       }
     },
+    "tab-menu": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "command"],
+        "properties": {
+          "label": { "$ref": "#/$defs/nonBlank" },
+          "command": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "permissions": {
       "type": "array",
       "items": {

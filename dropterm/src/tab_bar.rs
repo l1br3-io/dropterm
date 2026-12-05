@@ -21,18 +21,20 @@
 //! over: the arrow left of the gear, laid under the gear's own rule,
 //! and both corner buttons carry a hover background and a tip.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui_component::{
     Icon, Sizable,
-    menu::{ContextMenuExt as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 
 use crate::panels::strip_shows_chrome;
 use dropterm::core::config::Edge;
+use dropterm::core::context_menu::PluginTabMenuRow;
 use dropterm::core::tabs::{
     Attention, CloseDecision, CloseSweep, MoveDirection, TabDecoration, TabId, close_tab,
     commit_rename, insert_new_tab, move_target, next_default_title, one_line, reorder_tabs,
@@ -914,11 +916,11 @@ impl TabList {
 // -- the per-tab menu (Task 2's interactions) -------------------------
 
 /// One pick the per-tab context menu can publish, carried with the
-/// right-pressed tab's id. Every variant routes to a core call
-/// through the shell (the reference bar's `TabMenuPick` whole, py-5
-/// landing the Switch Profile section its spawn path was waiting
-/// for).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// right-pressed tab's id. The host rows route to a core call through
+/// the shell (the reference bar's `TabMenuPick` whole, py-5 landing the
+/// Switch Profile section its spawn path was waiting for); a plugin's
+/// row rides the shell to the host's `RunCommand`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TabMenuPick {
     /// The default spawn — the `+`'s funnel.
     NewTab,
@@ -945,6 +947,10 @@ pub(crate) enum TabMenuPick {
     /// Close every tab right of the clicked one, through the same
     /// gate.
     CloseRight,
+    /// A plugin's `tab-menu` row (plugin-tab-menu spec): the command's
+    /// name alone, run on the clicked tab. The host dispatches by name,
+    /// one live seat per name, so the pick carries nothing else.
+    Command(String),
 }
 
 /// One rendered row of the per-tab context menu: its label, the pick
@@ -952,6 +958,7 @@ pub(crate) enum TabMenuPick {
 /// and refusals render muted — the GNOME disabled-row rule), and
 /// whether a separator line renders above it. Plain data, composed
 /// headless.
+#[derive(Debug, Clone)]
 pub(crate) struct TabMenuRow {
     pub(crate) label: String,
     pub(crate) pick: TabMenuPick,
@@ -959,29 +966,57 @@ pub(crate) struct TabMenuRow {
     pub(crate) separated: bool,
 }
 
-/// The per-tab context menu's rows for the tab at `tab_index` of
-/// `tab_count`, `pinned` naming that tab's pin state and `profiles`
-/// the config's list — the reference bar's composition whole (py-5
-/// lands the Switch Profile section): New Tab leads, the clicked-tab
-/// cluster follows with Pin/Unpin labeled by the flip in store, the
-/// Switch Profile section renders exactly while ≥1 profile exists
-/// (the muted header plus one row per profile in config order), moves
-/// mute at the edges they clamp at and — a pinned tab staying put —
-/// for a pinned target, whose own Close Tab row mutes with them (the
-/// close front door's refusal, rendered), and Close Tabs to the Right
-/// is omitted at the rightmost tab (the row would always no-op
-/// there).
+/// One entry of the per-tab context menu (plugin-tab-menu spec): one
+/// row, or the `Plugins` parent entry, whose flat submenu lays the
+/// plugin rows. Plain data, composed headless.
+#[derive(Debug, Clone)]
+pub(crate) enum TabMenuEntry {
+    Row(TabMenuRow),
+    Plugins(Vec<TabMenuRow>),
+}
+
+impl TabMenuEntry {
+    /// Whether a divider renders above this entry: a row's own flag,
+    /// and always so for the `Plugins` parent, which stands between the
+    /// moves and the Close group.
+    fn separated(&self) -> bool {
+        match self {
+            TabMenuEntry::Row(row) => row.separated,
+            TabMenuEntry::Plugins(_) => true,
+        }
+    }
+}
+
+/// The per-tab context menu's entries for the tab at `tab_index` of
+/// `tab_count`, `pinned` naming that tab's pin state, `profiles`
+/// the config's list and `plugin_rows` the plugin rows the shell
+/// composed for this tab's own scope (plugin-tab-menu spec): the
+/// reference bar's composition whole (py-5 lands the Switch Profile
+/// section): New Tab leads, the clicked-tab cluster follows with
+/// Pin/Unpin labeled by the flip in store, the Switch Profile section
+/// renders exactly while ≥1 profile exists (the muted header plus one
+/// row per profile in config order), moves mute at the edges they
+/// clamp at and — a pinned tab staying put — for a pinned target, whose
+/// own Close Tab row mutes with them (the close front door's refusal,
+/// rendered), and Close Tabs to the Right is omitted at the rightmost
+/// tab (the row would always no-op there). One `Plugins` entry stands
+/// between the moves and the Close group, behind its own divider, only
+/// while a plugin row stands for the tab, so an empty submenu never
+/// renders.
 pub(crate) fn tab_menu_rows(
     profile_names: &[String],
     tab_count: usize,
     tab_index: usize,
     pinned: bool,
-) -> Vec<TabMenuRow> {
-    let row = |label: &str, pick: TabMenuPick, enabled: bool, separated: bool| TabMenuRow {
-        label: label.to_string(),
-        pick,
-        enabled,
-        separated,
+    plugin_rows: &[PluginTabMenuRow],
+) -> Vec<TabMenuEntry> {
+    let row = |label: &str, pick: TabMenuPick, enabled: bool, separated: bool| {
+        TabMenuEntry::Row(TabMenuRow {
+            label: label.to_string(),
+            pick,
+            enabled,
+            separated,
+        })
     };
     let mut rows = vec![
         row("New Tab", TabMenuPick::NewTab, true, false),
@@ -1023,6 +1058,21 @@ pub(crate) fn tab_menu_rows(
         !pinned && tab_index + 1 < tab_count,
         false,
     ));
+    // The `Plugins` entry's submenu: the tab's plugin rows as they
+    // were composed, every one live and none divided from the next.
+    if !plugin_rows.is_empty() {
+        rows.push(TabMenuEntry::Plugins(
+            plugin_rows
+                .iter()
+                .map(|row| TabMenuRow {
+                    label: row.row.label.clone(),
+                    pick: TabMenuPick::Command(row.row.command.clone()),
+                    enabled: true,
+                    separated: false,
+                })
+                .collect(),
+        ));
+    }
     rows.push(row("Close Tab", TabMenuPick::Close, !pinned, true));
     rows.push(row(
         "Close Other Tabs",
@@ -1041,6 +1091,61 @@ pub(crate) fn tab_menu_rows(
         ));
     }
     rows
+}
+
+/// The per-tab menu's items from its composed entries: each behind its
+/// divider, a press on a row publishing its pick for the tab, and the
+/// `Plugins` entry opening a flat submenu on the Kit's path, the way
+/// the terminal menu builds its folders.
+fn tab_menu_items(
+    menu: PopupMenu,
+    entries: Vec<TabMenuEntry>,
+    tab: TabId,
+    on_menu_pick: &MenuPickFn,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<PopupMenu>,
+) -> PopupMenu {
+    let mut menu = menu;
+    for entry in entries {
+        if entry.separated() {
+            menu = menu.separator();
+        }
+        menu = match entry {
+            TabMenuEntry::Row(row) => tab_menu_item(menu, row, tab, on_menu_pick),
+            TabMenuEntry::Plugins(rows) => {
+                let on_menu_pick = std::rc::Rc::clone(on_menu_pick);
+                let folder = PopupMenu::build(window, cx, |menu, _window, _cx| {
+                    rows.into_iter().fold(menu, |menu, row| {
+                        tab_menu_item(menu, row, tab, &on_menu_pick)
+                    })
+                });
+                menu.item(PopupMenuItem::submenu("Plugins", folder))
+            }
+        };
+    }
+    menu
+}
+
+/// One row of the per-tab menu as the Kit lays it: muted where a press
+/// would refuse, and a press publishing the row's pick for the tab.
+fn tab_menu_item(
+    menu: PopupMenu,
+    row: TabMenuRow,
+    tab: TabId,
+    on_menu_pick: &MenuPickFn,
+) -> PopupMenu {
+    let TabMenuRow {
+        label,
+        pick,
+        enabled,
+        ..
+    } = row;
+    let on_menu_pick = std::rc::Rc::clone(on_menu_pick);
+    menu.item(
+        PopupMenuItem::new(label)
+            .disabled(!enabled)
+            .on_click(move |_event, window, cx| on_menu_pick(tab, pick.clone(), window, cx)),
+    )
 }
 
 /// One row of the `+` affordance's right-press dropdown: the launch a
@@ -1390,6 +1495,11 @@ pub(crate) struct TabBarView {
     /// input (the per-tab Switch Profile section and the `+`
     /// dropdown's rows — empty keeps both absent, the flat shape).
     profile_names: Vec<String>,
+    /// Each tab's plugin rows for its right-click menu (plugin-tab-menu
+    /// spec), composed by the shell under that tab's own scope: the
+    /// `Plugins` entry's submenu. A tab the map leaves out has none, and
+    /// its menu stays the host rows whole.
+    plugin_menu_rows: HashMap<TabId, Vec<PluginTabMenuRow>>,
     /// The open inline rename, if any: the renamed tab and the Kit
     /// input state it edits through (hosted in the row's label slot).
     rename: Option<(TabId, gpui::Entity<gpui_component::input::InputState>)>,
@@ -1458,6 +1568,7 @@ impl TabBarView {
             settings_tip: None,
             on_plus_menu: std::rc::Rc::new(|_, _, _| {}),
             profile_names: Vec::new(),
+            plugin_menu_rows: HashMap::new(),
             rename: None,
             engine: std::rc::Rc::new(std::cell::RefCell::default()),
             palette: crate::band::ScriptPalette::resolve(
@@ -1532,6 +1643,14 @@ impl TabBarView {
     /// both menus in their flat shape.
     pub(crate) fn profile_names(mut self, names: Vec<String>) -> Self {
         self.profile_names = names;
+        self
+    }
+
+    /// Each tab's plugin rows for its right-click menu (plugin-tab-menu
+    /// spec): the composition input of the `Plugins` entry, which only
+    /// a tab the map lists shows.
+    pub(crate) fn plugin_menu_rows(mut self, rows: HashMap<TabId, Vec<PluginTabMenuRow>>) -> Self {
+        self.plugin_menu_rows = rows;
         self
     }
 
@@ -1667,6 +1786,9 @@ impl TabBarView {
                 fg,
                 tab_styles[index],
                 &self.profile_names,
+                self.plugin_menu_rows
+                    .get(&row.id)
+                    .map_or(&[], Vec::as_slice),
                 std::rc::Rc::clone(&self.on_select),
                 std::rc::Rc::clone(&self.on_close),
                 std::rc::Rc::clone(&self.on_rename),
@@ -1786,6 +1908,7 @@ impl TabBarView {
         fg: gpui::Hsla,
         style: TabStyle,
         profile_names: &[String],
+        plugin_rows: &[PluginTabMenuRow],
         on_select: SelectFn,
         on_close: CloseFn,
         on_rename: RenameFn,
@@ -1901,6 +2024,7 @@ impl TabBarView {
         let menu_count = count;
         let menu_pinned = row.is_pinned;
         let menu_profiles = profile_names.to_vec();
+        let menu_plugin_rows = plugin_rows.to_vec();
         let menu_pick = std::rc::Rc::clone(on_menu_pick);
         gpui::div()
             .id(gpui::ElementId::Name(format!("tab-{}", id.0).into()))
@@ -2031,23 +2155,21 @@ impl TabBarView {
             // composed at open time from the clicked row's own state
             // (the muted rows a pick would refuse render disabled —
             // the GNOME rule).
-            .context_menu(move |menu, _window, _cx| {
-                let mut menu = menu;
-                for entry in tab_menu_rows(&menu_profiles, menu_count, menu_index, menu_pinned) {
-                    if entry.separated {
-                        menu = menu.separator();
-                    }
-                    let pick = entry.pick;
-                    let menu_pick = std::rc::Rc::clone(&menu_pick);
-                    menu = menu.item(
-                        PopupMenuItem::new(entry.label)
-                            .disabled(!entry.enabled)
-                            .on_click(move |_event, window, cx| {
-                                menu_pick(menu_tab, pick, window, cx);
-                            }),
-                    );
-                }
-                menu
+            .context_menu(move |menu, window, cx| {
+                tab_menu_items(
+                    menu,
+                    tab_menu_rows(
+                        &menu_profiles,
+                        menu_count,
+                        menu_index,
+                        menu_pinned,
+                        &menu_plugin_rows,
+                    ),
+                    menu_tab,
+                    &menu_pick,
+                    window,
+                    cx,
+                )
             })
     }
 

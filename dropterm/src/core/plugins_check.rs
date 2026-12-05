@@ -662,6 +662,7 @@ pub fn vocabulary_reference() -> String {
         (VocabGroup::SummonWord, "summon words"),
         (VocabGroup::MenuRowKey, "menu-row keys"),
         (VocabGroup::WhenWord, "when words"),
+        (VocabGroup::TabMenuRowKey, "tab-menu-row keys"),
         (VocabGroup::PermissionSlug, "permission slugs"),
         (VocabGroup::ActivationToken, "activation tokens"),
         (VocabGroup::StyleRuleKey, "style-rule keys"),

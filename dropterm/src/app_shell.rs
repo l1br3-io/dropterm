@@ -1062,6 +1062,12 @@ pub(crate) struct Shell {
     /// `sync_tab_titles` asks through it and the tick's drain lands
     /// replies through it.
     tab_chips: dropterm::core::tabs::TabTitleAsks,
+    /// The decoration seat's sources as its last report named them
+    /// (tab-chips-compose), in registration order: the list the next
+    /// report is read against, so a reload that registers the same
+    /// sources is no arrival and a changed set re-asks the whole list.
+    /// Empty by construction, before any report.
+    tab_chips_sources: Vec<Option<String>>,
     /// The tab rows ask state (tab-rows spec): the two seats' shape
     /// over its own row, which carries the tab's name too, so a rename
     /// re-asks this seat alone. `sync_tab_titles` asks through it and
@@ -1719,6 +1725,7 @@ impl Shell {
             command_timer_logged: (false, None, None),
             tab_titles,
             tab_chips: dropterm::core::tabs::TabTitleAsks::default(),
+            tab_chips_sources: Vec::new(),
             tab_rows: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
             panels_mirror: Vec::new(),
@@ -5810,6 +5817,15 @@ impl Shell {
             TabMenuPick::SwitchProfile(profile_index) => {
                 self.switch_tab_profile(id, profile_index, cx);
             }
+            // A plugin's `tab-menu` row (plugin-tab-menu spec): the
+            // command runs on the clicked tab through the palette's
+            // door, the handler's ctx `{ tab, settings }`, and nothing
+            // activates the tab. The host holds the scope gate and the
+            // lazy load behind the row's dispatch.
+            TabMenuPick::Command(name) => {
+                self.lua_host
+                    .send(dropterm::core::lua_host::HostCommand::RunCommand { name, tab: id.0 });
+            }
         }
     }
 
@@ -8727,6 +8743,27 @@ impl Shell {
         plugin_scope(&self.config.profiles, profile)
     }
 
+    /// Each tab's plugin rows for its own right-click menu
+    /// (plugin-tab-menu spec), composed under that tab's own scope:
+    /// a tab whose profile leaves every declaring plugin out stands
+    /// in no entry, and its menu shows no `Plugins` entry.
+    fn tab_plugin_rows(
+        &self,
+    ) -> HashMap<TabId, Vec<dropterm::core::context_menu::PluginTabMenuRow>> {
+        self.tabs
+            .records()
+            .iter()
+            .filter_map(|tab| {
+                let scope = self.tab_scope(Some(tab.id));
+                let rows = dropterm::core::context_menu::compose_tab_menu(
+                    &self.plugin_manifests,
+                    Some(&scope),
+                );
+                (!rows.is_empty()).then_some((tab.id, rows))
+            })
+            .collect()
+    }
+
     /// The scope map over the live tabs, the shape
     /// [`dropterm::core::lua_host::HostCommand::SetTabScopes`]
     /// carries: a tab stands in it only under [`PluginScope::Only`],
@@ -9027,8 +9064,23 @@ impl Shell {
                     panel,
                     bounds,
                 } => self.apply_panel_verb(call, &panel, bounds, cx),
-                dropterm::core::lua_host::HostEvent::TabChipsProvider { present } => {
-                    self.tab_chips.note_provider(present);
+                dropterm::core::lua_host::HostEvent::TabChipsProvider { sources } => {
+                    // The report's list against the last one
+                    // (tab-chips-compose). An empty list closes the
+                    // gate and clears nothing, one source leaving's
+                    // rule; the same non-empty list again is no
+                    // arrival, so a reload that registers the same
+                    // sources asks nobody; and a different non-empty
+                    // list arms one whole-list re-ask, so a source
+                    // that joined is asked at once and one that left
+                    // withdraws its keys, the round's reply replacing
+                    // every tab's decoration.
+                    let changed = sources != self.tab_chips_sources;
+                    self.tab_chips.note_provider(!sources.is_empty());
+                    if changed && !sources.is_empty() {
+                        self.tab_chips.invalidate();
+                    }
+                    self.tab_chips_sources = sources;
                 }
                 dropterm::core::lua_host::HostEvent::TabRowsProvider { present } => {
                     self.tab_rows.note_provider(present);
@@ -9491,6 +9543,9 @@ impl Shell {
                     .map(|profile| profile.name.clone())
                     .collect(),
             )
+            // Each tab's plugin rows (plugin-tab-menu spec), composed
+            // per tab under that tab's own scope at the render.
+            .plugin_menu_rows(self.tab_plugin_rows())
             // The hide button (close-button R1 to R3): shown while the
             // key is on, its arrow by the edge, its tip naming the
             // chord the keybind table holds for the hide action.
@@ -24718,7 +24773,9 @@ deploy:line('deploy started')";
     /// (panel-bands decision 13), with no title provider standing.
     /// The fixture answers a `remote` decoration for a tab whose
     /// report starts `ssh `, and a malformed `text` entry for one that
-    /// starts `bad`. Three tabs stand when it returns, in order: the
+    /// starts `bad`. Every load writes one line to the `loads` channel
+    /// and every ask one to the `asks`, naming the size of the list it
+    /// received. Three tabs stand when it returns, in order: the
     /// plain one (no report), `ssh web-prod`, and `ssh once`, the two
     /// named ones decorated by the source's first answer.
     fn shell_over_a_tab_chips_source(
@@ -24729,7 +24786,9 @@ deploy:line('deploy started')";
         std::fs::write(
             dir.0.join("plugins").join("chips").join("plugin.lua"),
             "local d = require('dropterm')\n\
+             d.output('loads'):line('loaded')\n\
              d.tab_chips(function(tabs)\n\
+               d.output('asks'):line('chips ' .. #tabs)\n\
                local out = {}\n\
                for _, tab in ipairs(tabs) do\n\
                  if tab.title:match('^ssh ') then\n\
@@ -24811,12 +24870,13 @@ deploy:line('deploy started')";
         );
     }
 
-    /// A later answer rewrites what it covers (panel-bands decision
-    /// 13): a moved report re-asks, a tab the new answer leaves out
-    /// loses its decoration, a refused entry keeps the prior one, and
-    /// no label moves whatever the source returned.
+    /// A later answer rewrites what it covers (panel-bands decision 13;
+    /// tab-chips-compose): a moved report re-asks, a tab the new answer
+    /// leaves out loses its decoration, and a refused entry clears its
+    /// tab too — the source sets nothing on it, and no other source
+    /// stands — while no label moves whatever the source returned.
     #[gpui::test]
-    fn a_later_tab_chips_answer_clears_a_left_out_tab_and_a_refused_entry_keeps_its_prior(
+    fn a_later_tab_chips_answer_clears_a_left_out_tab_and_a_refused_entry(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
@@ -24826,6 +24886,11 @@ deploy:line('deploy started')";
             class: Some("ssh".to_owned()),
             tip: Some("A remote shell".to_owned()),
         };
+        assert_eq!(
+            tab_state(cx, &shell, flips),
+            Some(("Terminal 3".to_owned(), Some(decoration.clone()))),
+            "the tab wears its decoration before its entry turns refused"
+        );
         // The reports move: one tab stops matching, so the answer
         // leaves it out; the other's entry turns malformed, which is
         // refused.
@@ -24857,8 +24922,8 @@ deploy:line('deploy started')";
         );
         assert_eq!(
             tab_state(cx, &shell, flips),
-            Some(("Terminal 3".to_owned(), Some(decoration))),
-            "a refused entry keeps the prior decoration"
+            Some(("Terminal 3".to_owned(), None)),
+            "a refused entry clears its tab: the source set nothing on it"
         );
         for (id, title) in [
             (plain, "Terminal 1"),
@@ -24869,6 +24934,269 @@ deploy:line('deploy started')";
                 tab_state(cx, &shell, id).map(|(title, _)| title),
                 Some(title.to_owned()),
                 "the label is the record's title whatever the source returned"
+            );
+        }
+    }
+
+    // --- the sources list's arrival rules (tab-chips-compose; SC 8) ---
+
+    /// A second `dropterm.tab_chips` source beside the fixture's, the
+    /// plugin `extra`: it sets one key, the badge, on every tab, and
+    /// keeps the fixture's counters. Later in registration order, its
+    /// badge stands over the fixture's on a tab both decorate.
+    const EXTRA_SOURCE: &str = "local d = require('dropterm')\n\
+     d.output('loads'):line('loaded')\n\
+     d.tab_chips(function(tabs)\n\
+       d.output('asks'):line('extra ' .. #tabs)\n\
+       local out = {}\n\
+       for _, tab in ipairs(tabs) do\n\
+         out[tab.id] = { badge = 'extra' }\n\
+       end\n\
+       return out\n\
+     end)";
+
+    /// A script that registers nothing and says it loaded: the shape a
+    /// plugin takes once it left the seat.
+    const NO_SOURCE: &str = "local d = require('dropterm')\nd.output('loads'):line('no source')";
+
+    /// Write one plugin's script under a plugins dir, its directory
+    /// made where it is new.
+    fn write_plugin(plugins: &std::path::Path, plugin: &str, script: &str) {
+        let dir = plugins.join(plugin);
+        std::fs::create_dir_all(&dir).expect("plugin dir");
+        std::fs::write(dir.join("plugin.lua"), script).expect("fixture script");
+    }
+
+    /// Ask the host for a reload: the generation is rebuilt from disk.
+    fn reload_plugins(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::Reload);
+            });
+        });
+    }
+
+    /// One plugin channel's lines as the store holds them, none when no
+    /// such channel stands.
+    fn channel_lines(shell: &Shell, plugin: &str, name: &str) -> Vec<String> {
+        output_lines(shell, plugin, name).unwrap_or_default()
+    }
+
+    /// The chips fixture's decoration: what its source sets on a `ssh `
+    /// tab.
+    fn remote_decoration() -> dropterm::core::tabs::TabDecoration {
+        dropterm::core::tabs::TabDecoration {
+            badge: Some("remote".to_owned()),
+            class: Some("ssh".to_owned()),
+            tip: Some("A remote shell".to_owned()),
+        }
+    }
+
+    /// A few drain-and-sync cycles past a settle: an ask the report
+    /// armed is answered and its `asks` line lands, and a stray ask
+    /// would land too.
+    fn let_asks_land(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) {
+        for _ in 0..10 {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    Shell::sync_tab_titles(shell, cx);
+                });
+            });
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A reload that registers the same source again is no arrival
+    /// (tab-chips-compose): the report names the same list, nobody is
+    /// asked, and the standing decorations stay.
+    #[gpui::test]
+    fn a_reload_into_the_same_tab_chips_sources_is_no_arrival(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, _dir, [_plain, remote, flips]) = shell_over_a_tab_chips_source(cx);
+        let asks = |shell: &Shell| channel_lines(shell, "chips", "asks");
+        let loads = |shell: &Shell| channel_lines(shell, "chips", "loads").len();
+        assert_eq!(
+            cx.update(|cx| asks(shell.read(cx))),
+            ["chips 3"],
+            "the arrival asked the whole list once"
+        );
+        // The same script again: the generation is rebuilt and the
+        // source registered afresh, under the same name.
+        reload_plugins(cx, &shell);
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| loads(shell.read(cx)) >= 2),
+            "the reload loads the script again",
+        );
+        let_asks_land(cx, &shell);
+        assert_eq!(
+            cx.update(|cx| asks(shell.read(cx))),
+            ["chips 3"],
+            "an identical list asks nobody: the arrival is spent"
+        );
+        for (id, label) in [(remote, "Terminal 2"), (flips, "Terminal 3")] {
+            assert_eq!(
+                tab_state(cx, &shell, id),
+                Some((label.to_owned(), Some(remote_decoration()))),
+                "the standing decoration stays across the reload"
+            );
+        }
+    }
+
+    /// A source that joins arms one whole-list re-ask (tab-chips-compose):
+    /// the report names a different list, every source is asked once
+    /// over every tab, and the answers merge. The joiner is later in
+    /// registration order, so its badge stands over the fixture's on a
+    /// tab both decorate, and a tab only it decorates wears its key.
+    #[gpui::test]
+    fn a_joined_tab_chips_source_arms_one_whole_list_re_ask(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, dir, [plain, remote, flips]) = shell_over_a_tab_chips_source(cx);
+        write_plugin(&dir.0.join("plugins"), "extra", EXTRA_SOURCE);
+        reload_plugins(cx, &shell);
+        let extra_loads = |shell: &Shell| channel_lines(shell, "extra", "loads").len();
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| extra_loads(shell.read(cx)) >= 1),
+            "the reload loads the joined source",
+        );
+        let_asks_land(cx, &shell);
+        cx.update(|cx| {
+            let store = shell.read(cx);
+            assert_eq!(
+                channel_lines(store, "chips", "asks"),
+                ["chips 3", "chips 3"],
+                "the standing source is asked once more, over the whole list"
+            );
+            assert_eq!(
+                channel_lines(store, "extra", "asks"),
+                ["extra 3"],
+                "and the joined source once, over the whole list: no second round follows"
+            );
+        });
+        let merged = dropterm::core::tabs::TabDecoration {
+            badge: Some("extra".to_owned()),
+            ..remote_decoration()
+        };
+        for (id, label) in [(remote, "Terminal 2"), (flips, "Terminal 3")] {
+            assert_eq!(
+                tab_state(cx, &shell, id),
+                Some((label.to_owned(), Some(merged.clone()))),
+                "a tab both decorate wears the merged answer, the joiner's badge standing"
+            );
+        }
+        assert_eq!(
+            tab_state(cx, &shell, plain),
+            Some((
+                "Terminal 1".to_owned(),
+                Some(dropterm::core::tabs::TabDecoration {
+                    badge: Some("extra".to_owned()),
+                    class: None,
+                    tip: None,
+                }),
+            )),
+            "a tab only the joiner decorates wears its key alone"
+        );
+    }
+
+    /// A source that left withdraws its keys (tab-chips-compose): the
+    /// report names a different list again, the whole list is asked once
+    /// more, and the round's reply replaces every tab's decoration. On a
+    /// tab both decorated the fixture's keys stand alone again, and a
+    /// tab only the departed source decorated clears.
+    #[gpui::test]
+    fn a_departed_tab_chips_source_withdraws_its_keys(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, dir, [plain, remote, flips]) = shell_over_a_tab_chips_source(cx);
+        let plugins = dir.0.join("plugins");
+        write_plugin(&plugins, "extra", EXTRA_SOURCE);
+        reload_plugins(cx, &shell);
+        let extra_loads = |shell: &Shell| channel_lines(shell, "extra", "loads").len();
+        settle_tab_asks(
+            cx,
+            &shell,
+            || {
+                cx.update(|cx| extra_loads(shell.read(cx)) >= 1)
+                    && tab_state(cx, &shell, plain)
+                        .is_some_and(|(_, decoration)| decoration.is_some())
+            },
+            "the joined source is asked, and its badge lands on the plain tab",
+        );
+        // The edit drops its registration whole.
+        write_plugin(&plugins, "extra", NO_SOURCE);
+        reload_plugins(cx, &shell);
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| extra_loads(shell.read(cx)) >= 2),
+            "the reload loads the edited script",
+        );
+        settle_tab_asks(
+            cx,
+            &shell,
+            || tab_state(cx, &shell, plain).is_some_and(|(_, decoration)| decoration.is_none()),
+            "the round's reply clears the departed source's key",
+        );
+        let_asks_land(cx, &shell);
+        cx.update(|cx| {
+            let store = shell.read(cx);
+            assert_eq!(
+                channel_lines(store, "chips", "asks"),
+                ["chips 3", "chips 3", "chips 3"],
+                "each changed list asked the standing source once more, over the whole list"
+            );
+            assert_eq!(
+                channel_lines(store, "extra", "asks"),
+                ["extra 3"],
+                "and the departed source never again"
+            );
+        });
+        for (id, label) in [(remote, "Terminal 2"), (flips, "Terminal 3")] {
+            assert_eq!(
+                tab_state(cx, &shell, id),
+                Some((label.to_owned(), Some(remote_decoration()))),
+                "a tab both decorated wears the fixture's keys alone again"
+            );
+        }
+        assert_eq!(
+            tab_state(cx, &shell, plain),
+            Some(("Terminal 1".to_owned(), None)),
+            "a tab only the departed source decorated clears"
+        );
+    }
+
+    /// A list that shrinks to empty clears nothing (tab-chips-compose),
+    /// the rule that held for one source leaving: the report closes the
+    /// asking gate, and the standing decorations stay painted.
+    #[gpui::test]
+    fn a_tab_chips_list_shrinking_to_empty_clears_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (shell, dir, [_plain, remote, flips]) = shell_over_a_tab_chips_source(cx);
+        write_plugin(&dir.0.join("plugins"), "chips", NO_SOURCE);
+        reload_plugins(cx, &shell);
+        let loads = |shell: &Shell| channel_lines(shell, "chips", "loads").len();
+        settle_tab_asks(
+            cx,
+            &shell,
+            || cx.update(|cx| loads(shell.read(cx)) >= 2),
+            "the reload loads the edited script",
+        );
+        let_asks_land(cx, &shell);
+        assert_eq!(
+            cx.update(|cx| channel_lines(shell.read(cx), "chips", "asks")),
+            ["chips 3"],
+            "a closed gate asks nobody"
+        );
+        for (id, label) in [(remote, "Terminal 2"), (flips, "Terminal 3")] {
+            assert_eq!(
+                tab_state(cx, &shell, id),
+                Some((label.to_owned(), Some(remote_decoration()))),
+                "the decoration stays painted after its source left"
             );
         }
     }
@@ -29173,6 +29501,163 @@ end)";
                 "a paneless session hands the pick to nobody"
             );
         });
+    }
+
+    // --- plugin rows on a tab's own menu (plugin-tab-menu, PTM-3) ---
+
+    /// A plugins dir with one plugin, `ops`, loaded at startup: it
+    /// declares the command `pin-this`, puts it on a tab's menu, and the
+    /// handler writes the ctx it ran with to a channel: its keys sorted,
+    /// then the tab.
+    fn tab_menu_plugins(tag: &str) -> std::path::PathBuf {
+        let dir = ScratchDir::new(tag);
+        let root = dir.0.join("plugins");
+        let ops = root.join("ops");
+        std::fs::create_dir_all(&ops).expect("the plugin dir");
+        std::fs::write(
+            ops.join("plugin.json"),
+            r#"{ "activation": ["on_startup"], "commands": [
+                { "id": "pin-this", "description": "Pin or unpin" }
+            ], "tab-menu": [
+                { "label": "Pin or unpin", "command": "pin-this" }
+            ] }"#,
+        )
+        .expect("the manifest");
+        std::fs::write(
+            ops.join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.command('pin-this', 'Pin or unpin', function(p)\n\
+             local names = {}\n\
+             for key in pairs(p) do names[#names + 1] = key end\n\
+             table.sort(names)\n\
+             d.output('ctx'):line(table.concat(names, ',') .. '|' .. tostring(p.tab))\n\
+             end)\n\
+             d.output('zz-sentinel')",
+        )
+        .expect("the script");
+        keep_scratch(dir);
+        root
+    }
+
+    /// A pick on a plugin's tab-menu row (plugin-tab-menu spec) runs
+    /// the command on the tab the menu opened on, the inactive one, and
+    /// activates nothing: the handler's ctx is `settings` and `tab`, the
+    /// clicked tab's id, and the active tab stands.
+    #[gpui::test]
+    fn a_tab_menu_pick_runs_its_command_on_the_clicked_tab_and_activates_it_not(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let root = tab_menu_plugins("tab-menu-pick");
+        let shell = shell_over_plugins(root, cx);
+        let cx = cx.add_empty_window();
+        // Two tab records: the menu opens on the first, and the second
+        // is the active tab, since a spawn activates the tab it adds.
+        let (clicked, active) = cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                (shell.tabs.spawn(false), shell.tabs.spawn(false))
+            })
+        });
+        cx.update(|_window, cx| wake_host(cx, &shell));
+        assert!(
+            drain_until(cx, &shell, sentinel_stands),
+            "the host is up and the plugin loaded"
+        );
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.tab_menu_pick(
+                    clicked,
+                    tab_bar::TabMenuPick::Command("pin-this".to_owned()),
+                    window,
+                    cx,
+                );
+            });
+        });
+        let landed =
+            |shell: &Shell| output_lines(shell, "ops", "ctx").is_some_and(|lines| lines.len() == 1);
+        assert!(
+            drain_until(cx, &shell, landed),
+            "the pick's run lands one line on the live host"
+        );
+        cx.update(|_window, cx| {
+            let shell = shell.read(cx);
+            assert_eq!(
+                output_lines(shell, "ops", "ctx"),
+                Some(vec![format!("settings,tab|{}", clicked.0)]),
+                "the handler ran on the clicked tab with a chord run's ctx"
+            );
+            assert_eq!(
+                shell.tabs.active_id(),
+                Some(active),
+                "the pick activates nothing"
+            );
+        });
+    }
+
+    /// Each tab's plugin rows are its own: the shell composes them under
+    /// that tab's plugin scope, so a tab whose profile leaves the
+    /// declaring plugin out has none (plugin-tab-menu spec).
+    #[gpui::test]
+    fn each_tab_s_plugin_rows_compose_under_that_tab_s_own_scope(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("tab-menu-rows");
+        let ops = dir.0.join("plugins").join("ops");
+        std::fs::create_dir_all(&ops).expect("the plugin dir");
+        std::fs::write(
+            ops.join("plugin.json"),
+            r#"{ "commands": [
+                { "id": "pin-this", "description": "Pin" }
+            ], "tab-menu": [
+                { "label": "Pin or unpin", "command": "pin-this" }
+            ] }"#,
+        )
+        .expect("the manifest");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        cx.update(|cx| shell.update(cx, Shell::rescan_manifests));
+        // Three tabs: the first under a profile that lets only `ops`
+        // reach its tabs, the second plain, the third under one that
+        // lets only `nvim`.
+        let ids = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![
+                    plugin_profile("ssh", "ssh web-prod", &["ops"]),
+                    plugin_profile("web", "htop", &["nvim"]),
+                ];
+                [Some("ssh"), None, Some("web")].map(|profile| {
+                    let id = shell.tabs.spawn(false);
+                    shell
+                        .tabs
+                        .note_spawn_facts(id, profile.map(str::to_owned), false);
+                    id
+                })
+            })
+        });
+        let rows = cx.update(|cx| shell.read(cx).tab_plugin_rows());
+        let row = || {
+            vec![dropterm::core::context_menu::PluginTabMenuRow {
+                plugin: "ops".to_owned(),
+                row: dropterm::core::plugins_manifest::DeclaredTabMenuRow {
+                    label: "Pin or unpin".to_owned(),
+                    command: "pin-this".to_owned(),
+                },
+            }]
+        };
+        assert_eq!(
+            rows.get(&ids[0]),
+            Some(&row()),
+            "the `ssh` profile lists `ops`"
+        );
+        assert_eq!(
+            rows.get(&ids[1]),
+            Some(&row()),
+            "a plain tab reaches every plugin"
+        );
+        assert_eq!(
+            rows.get(&ids[2]),
+            None,
+            "the `web` profile leaves `ops` out, so its tab shows no row"
+        );
     }
 
     /// The sentinel every channel fixture opens last.

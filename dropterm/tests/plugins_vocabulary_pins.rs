@@ -6,7 +6,7 @@
 //! red gate. Two extractions walk `plugins_manifest.rs` itself —
 //! paths from `CARGO_MANIFEST_DIR`, the lib through `dropterm::core`:
 //!
-//! - the serde fields of the eight `Raw*` shapes (per struct, with
+//! - the serde fields of the nine `Raw*` shapes (per struct, with
 //!   explicit renames and the kebab-case `rename_all` structs
 //!   converted), set-equal to the table's key rows per group;
 //! - the literal match arms of the six word sources
@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use dropterm::core::plugins_manifest::{
-    self, Activation, DeclaredEdge, MenuWhen, Permission, SummonAct,
+    self, Activation, DeclaredEdge, DeclaredTabMenuRow, MenuWhen, Permission, SummonAct,
 };
 use dropterm::core::plugins_vocabulary::{self, VocabGroup};
 
@@ -191,6 +191,9 @@ const FIXTURE_MANIFEST: &str = r##"{
     { "label": "Select", "command": "second-cmd", "when": "selection" },
     { "label": "Always", "command": "third-cmd" }
   ],
+  "tab-menu": [
+    { "label": "Pin", "command": "run-pin" }
+  ],
   "permissions": ["clipboard-watch"],
   "styles": [
     { "selector": "terminal", "declarations": { "background": "#000000" } }
@@ -222,6 +225,7 @@ fn vocabulary_scan_pin() {
         ("RawBand", VocabGroup::BandKey, false),
         ("RawPanel", VocabGroup::PanelKey, false),
         ("RawMenuRow", VocabGroup::MenuRowKey, false),
+        ("RawTabMenuRow", VocabGroup::TabMenuRowKey, false),
         ("RawStyleRule", VocabGroup::StyleRuleKey, true),
     ] {
         let keys = struct_keys(&source, struct_name, kebab);
@@ -375,6 +379,17 @@ fn vocabulary_scan_pin() {
             .collect::<Vec<_>>(),
         vec![MenuWhen::Word, MenuWhen::Selection, MenuWhen::Always],
         "the when-word rows and the absence rule all hold"
+    );
+
+    // Tab menu: the row stands declared, always shown, naming a
+    // command the fixture declares.
+    assert_eq!(
+        plugin.tab_menu,
+        vec![DeclaredTabMenuRow {
+            label: "Pin".to_owned(),
+            command: "run-pin".to_owned(),
+        }],
+        "the tab-menu-row keys are both accepted"
     );
 
     // Permissions: the one slug of the vocabulary.
