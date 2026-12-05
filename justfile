@@ -212,6 +212,89 @@ test *args:
     {{just_executable()}} quietly 'cargo test --workspace --locked {{args}}'
     {{just_executable()}} quietly 'cargo test -p {{name}} --locked --features dev-identity {{args}}'
 
+# The GitHub CI replayed locally, check and validate jobs, in ci.yml's
+# own step order: the two validators, then fmt-check, clippy, the suite
+# (with the workflow's one-retry flake wrapper), docs-check, the
+# extension gate, the release build. The runner fact a recipe CAN fake
+# is faked: a public-repo ubuntu-24.04 runner carries 4 vCPUs, and the
+# suite's flake family is exactly a race, so the harness runs
+# RUST_TEST_THREADS=4 where plain `just test` on this box would spread
+# across every core. The rest is honest by comment: the workflow's
+# rust-toolchain pin is checked against the local rustc and warns on
+# drift (clippy is not monotonic across versions, so a drifted pin
+# lints code CI never sees), the session is not headless (no test is
+# known to branch on it, so nothing is unset), and the macos and
+# windows jobs are other platforms, out of a Linux replay's scope.
+# Each validator skips with a line when its tool is absent (CI
+# apt-installs them; deps does not), so a green run missing
+# appstreamcli names its own gap. Linux only: a mac replay would run
+# the suite the macos job deliberately defers (its runner-side reds,
+# 2026-12-05), and the windows job gates on a build alone, so a
+# non-Linux host gets the one-line refusal ext-deps and check-windows
+# use rather than a false copy.
+ci:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    j="{{just_executable()}}"
+
+    # ci.yml's check and validate jobs are the ubuntu runner's; the
+    # macos and windows jobs gate on their own runners and have no
+    # faithful local replay here.
+    if [ "$(uname -s)" != "Linux" ]; then
+        echo "ci: replays ci.yml's Linux jobs - the macos and windows jobs gate on their own runners, so this recipe runs on Linux only" >&2
+        exit 1
+    fi
+
+    # ci.yml's validate job: desktop-file-validate, then the Flathub
+    # bar on the metainfo (--no-net, the workflow's own flags).
+    if command -v desktop-file-validate >/dev/null 2>&1; then
+        "$j" quietly 'desktop-file-validate res/io.github.l1br3_io.dropterm.desktop'
+    else
+        echo "ci: desktop-file-validate absent - the desktop-file step is skipped (sudo apt install desktop-file-utils)" >&2
+    fi
+    if command -v appstreamcli >/dev/null 2>&1; then
+        "$j" quietly 'appstreamcli validate --no-net res/io.github.l1br3_io.dropterm.metainfo.xml'
+    else
+        echo "ci: appstreamcli absent - the metainfo step is skipped (sudo apt install appstream)" >&2
+    fi
+
+    # ci.yml's rust-toolchain pin against the local rustc. A warning,
+    # not a gate: the fix is the workflow's own rule, bump both sides
+    # together.
+    pin="$(sed -n 's/.*rust-toolchain@\([0-9][0-9.]*\).*/\1/p' .github/workflows/ci.yml | head -n1)"
+    have="$(rustc -vV 2>/dev/null | sed -n 's/^release: //p' || true)"
+    if [ -n "$pin" ] && [ -n "$have" ] && [ "$have" != "$pin" ]; then
+        echo "ci: local rustc is $have, CI pins $pin (.github/workflows/ci.yml) - this replay lints a toolchain CI does not" >&2
+    fi
+
+    "$j" fmt-check
+    "$j" clippy
+    "$j" ci-test
+    "$j" docs-check
+    "$j" ext-check
+    "$j" build-release
+
+# ci.yml's Test step: plain `just test`, both invocations, CI's exact
+# command line, under the runner's four threads via the harness env
+# (RUST_TEST_THREADS, not a --test-threads arg, keeps the command
+# byte-identical to CI's while pinning the knob), wrapped in the
+# workflow's one-retry flake wrapper: a first pass that sheds a victim
+# pair (the suggest recipe family) gets exactly one more, and a red
+# that repeats stays red.
+[private]
+ci-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    j="{{just_executable()}}"
+    set +e
+    RUST_TEST_THREADS=4 "$j" test
+    status=$?
+    set -e
+    if [ "$status" -ne 0 ]; then
+        echo "ci: the Linux suite flaked a pass (the suggest recipe family) - one retry" >&2
+        RUST_TEST_THREADS=4 "$j" test
+    fi
+
 # ── The GNOME Shell extension's gate ──
 #
 # `ext-check` is lint, format, and import order through the one pinned
