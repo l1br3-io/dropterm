@@ -216,6 +216,11 @@ pub(crate) struct TerminalPane {
     /// conversion is the precedent), and the pane sits below the
     /// bands; zero until the first frame paints.
     viewport_origin: Arc<Mutex<gpui::Point<Pixels>>>,
+    /// The pane's visible rows as their last shaping left them, kept
+    /// across frames so a standing row is never shaped again (the
+    /// kept rows' own section below); shared into the paint closure
+    /// like the origin.
+    kept_rows: Arc<Mutex<KeptRows>>,
     /// The effective chords (defaults + the config overlay), swapped in
     /// place by [`Self::set_binds`] when the config's key map changes.
     binds: std::collections::HashMap<Chord, TermAction>,
@@ -379,6 +384,20 @@ impl TerminalPane {
         self.attention.take()
     }
 
+    /// The rows the pane has re-shaped since its construction: a frame
+    /// that paints a standing grid adds none, and neither does a switch
+    /// back to the tab (the headless pins' read of the kept rows).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the headless pins read the kept rows through it; no runtime path counts shaping"
+        )
+    )]
+    pub(crate) fn reshaped_rows(&self) -> u64 {
+        self.kept_rows.lock().expect("kept rows lock").reshaped()
+    }
+
     /// The pane's focus handle — the shell's modal hands the keyboard
     /// back through it when its confirmation resolves.
     pub(crate) fn focus_handle(&self) -> gpui::FocusHandle {
@@ -426,6 +445,7 @@ impl TerminalPane {
             walk_log: Arc::new(Mutex::new(WalkLog::default())),
             image_cache: Arc::new(Mutex::new(super::images::ImageCache::default())),
             viewport_origin: Arc::new(Mutex::new(point(px(0.), px(0.)))),
+            kept_rows: Arc::new(Mutex::new(KeptRows::default())),
             binds,
             options,
             focus,
@@ -2295,6 +2315,7 @@ impl gpui::Render for TerminalPane {
         let walk_log = Arc::clone(&self.walk_log);
         let image_cache = Arc::clone(&self.image_cache);
         let viewport_origin = Arc::clone(&self.viewport_origin);
+        let kept_rows = Arc::clone(&self.kept_rows);
         let pane = cx.entity();
         // The focusable frame: keys and the pointer route to the
         // pane, the canvas
@@ -2479,6 +2500,7 @@ impl gpui::Render for TerminalPane {
                     &walk_log,
                     &image_cache,
                     &viewport_origin,
+                    &kept_rows,
                     menu_chrome,
                     scrollbar_expanded,
                     bounds,
@@ -2605,6 +2627,7 @@ fn paint_pane(
     walk_log: &Arc<Mutex<WalkLog>>,
     image_cache: &Arc<Mutex<super::images::ImageCache>>,
     viewport_origin: &Arc<Mutex<gpui::Point<Pixels>>>,
+    kept_rows: &Arc<Mutex<KeptRows>>,
     menu_chrome: suggest::MenuChrome,
     scrollbar_expanded: bool,
     bounds: gpui::Bounds<Pixels>,
@@ -2717,21 +2740,26 @@ fn paint_pane(
     let cursor_row = usize::try_from(cursor.line.0).unwrap_or(0) + display_offset;
     let caret_row = shows_cursor.then_some(cursor_row);
 
-    // The visible rows, grouped from `display_iter` — the same walk
-    // the engine's own projection rides, top row first (hand-rolled
-    // `Line` math into unheld history panics the grid's storage;
-    // the iterator is the supported traversal).
-    let mut display_rows: Vec<Vec<Cell>> = Vec::with_capacity(rows);
-    let mut current_line: Option<Line> = None;
-    for indexed in grid.display_iter() {
-        if current_line != Some(indexed.point.line) {
-            current_line = Some(indexed.point.line);
-            display_rows.push(Vec::with_capacity(cols));
-        }
-        if let Some(row) = display_rows.last_mut() {
-            row.push(indexed.cell.clone());
-        }
-    }
+    // The visible rows, read off `display_iter` — the same walk the
+    // engine's own projection rides, top row first (hand-rolled
+    // `Line` math into unheld history panics the grid's storage; the
+    // iterator is the supported traversal) — into the kept rows: a
+    // row that stands as it was shaped keeps its runs, and only what
+    // moved is projected and shaped again this frame.
+    let mut kept = kept_rows.lock().expect("kept rows lock");
+    kept.sync(
+        grid.display_iter(),
+        rows,
+        caret_row,
+        cursor.column.0,
+        RowKey {
+            font: skin.font.clone(),
+            font_size: f32::from(geometry.font_size).to_bits(),
+            cell_width: f32::from(geometry.cell_width).to_bits(),
+            colors: skin.colors,
+        },
+        |run| shape_run(run, &skin.font, &geometry, window.text_system()),
+    );
 
     // The window background under every row.
     pane_background(skin, bounds, window);
@@ -2761,8 +2789,8 @@ fn paint_pane(
         let mut store = store.lock().expect("image store");
         let mut cache = image_cache.lock().expect("image cache");
         cache.sync_removals(store.take_removed());
-        for (row, cells) in display_rows.iter().enumerate() {
-            for (col, cell) in cells.iter().enumerate() {
+        for (row, kept_row) in kept.rows.iter().enumerate() {
+            for (col, cell) in kept_row.cells.iter().enumerate() {
                 let Some(sub) = cell.image() else {
                     continue;
                 };
@@ -2820,7 +2848,7 @@ fn paint_pane(
         );
     }
 
-    for (row, cells) in display_rows.iter().enumerate() {
+    for (row, kept_row) in kept.rows.iter().enumerate() {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a viewport row index: far below 2^24, exact in f32"
@@ -2838,7 +2866,7 @@ fn paint_pane(
         // depends on it. The run keeps the inverted glyph — the
         // cut-out when the cursor sits on a character.
         if let Some(col) = caret_col
-            && let Some(cell) = cells.get(col)
+            && let Some(cell) = kept_row.cells.get(col)
         {
             let block = grid::hsla(grid::resolve_color(&skin.colors, cell.fg));
             #[expect(
@@ -2857,30 +2885,30 @@ fn paint_pane(
                 block,
             ));
         }
-        let runs = grid::project_row(cells, &skin.colors, caret_col);
         // The walk's row-0 content evidence (the spike's own check-9
         // row): what the paint actually shaped, logged once per
         // change — the compositor's pixels and this row together
         // pin which side a defect lives on.
         if row < 4 {
-            let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+            let text = &kept_row.text;
             let mut log = walk_log.lock().expect("walk log");
-            let changed = log.rows.get(row).is_none_or(|seen| seen != &text);
+            let changed = log.rows.get(row).is_none_or(|seen| seen != text);
             if changed {
                 log.rows.resize(row + 1, String::new());
-                log.rows[row].clone_from(&text);
+                log.rows[row].clone_from(text);
                 println!("dropterm: pane row{row} now {text:?}");
             }
         }
         paint_row(
-            &runs,
-            skin,
+            kept_row,
             &geometry,
             point(bounds.origin.x, row_origin_y),
             window,
             cx,
         );
     }
+    let row_count = kept.len();
+    drop(kept);
 
     // The above-layer pass (kitty z>=0): over the glyphs, under the
     // cursor, the ghost, and the menu that follow.
@@ -2989,7 +3017,7 @@ fn paint_pane(
                 reason = "a selected line's absolute index plus the offset is a display row: bounded by the grid's own sizes"
             )]
             let row = (span.line + display_offset as i32) as usize;
-            if row >= display_rows.len() {
+            if row >= row_count {
                 continue;
             }
             overlay.a = 0.25;
@@ -3545,39 +3573,213 @@ fn shape_run(
     )
 }
 
-/// Paint one projected row: each run shaped alone onto its own cells
-/// and placed at its start column — every glyph sits on its grid
-/// columns whatever the wide chars before it did (the old whole-row
-/// shape stacked the shaper's natural advances, so a fallback-font
-/// emoji that does not advance exactly two cells pushed every glyph
-/// after it left — select-accuracy S2's defect). All run backgrounds
-/// land before any glyphs, so a spacer run's cell rect — the wide
-/// glyph's tail cell, at its own column — never covers the glyph it
-/// overlaps.
+// -- kept rows ---------------------------------------------------------------
+//
+// A frame used to project and shape every visible row again. GPUI's
+// line cache keeps only what the last two frames shaped, so a tab's
+// rows re-shaped whole at every switch back to it, and a frame that
+// moved one row still paid for the rest. The pane now keeps each
+// display row's shaped runs for as long as the row's cells, the caret,
+// and the shaping inputs stand: a frame syncs the kept rows against
+// the grid and shapes only what moved.
+
+/// What a kept row was shaped under: the font, its size, the cell
+/// width its runs are forced to, and the scheme the projection
+/// resolved colors through. A change in any re-shapes every row.
+#[derive(Clone)]
+struct RowKey {
+    font: gpui::Font,
+    font_size: u32,
+    cell_width: u32,
+    colors: Colors,
+}
+
+impl RowKey {
+    /// Whether the two keys shape a row the same way (`Colors` has no
+    /// equality of its own: its entries compare by index).
+    fn matches(&self, other: &Self) -> bool {
+        self.font == other.font
+            && self.font_size == other.font_size
+            && self.cell_width == other.cell_width
+            && (0..alacritty_terminal::term::color::COUNT)
+                .all(|index| self.colors[index] == other.colors[index])
+    }
+}
+
+/// One shaped run of a kept row, ready to paint: the cell it starts
+/// at and the cells it spans, its shaped line (`None` for a spacer
+/// run, which owns its cell and no glyphs), and the background the
+/// paint fills behind it.
+struct KeptRun {
+    start_col: usize,
+    cell_len: usize,
+    shaped: Option<gpui::ShapedLine>,
+    bg: Option<gpui::Hsla>,
+}
+
+/// One display row as its last shaping left it.
+struct KeptRow {
+    /// The row's cells at the shaping: a row that still compares equal
+    /// is still what these runs paint.
+    cells: Vec<Cell>,
+    /// The caret's column in this row when it was shaped (`None`: the
+    /// caret stood elsewhere) — the caret splits and inverts its own
+    /// cell.
+    caret: Option<usize>,
+    runs: Vec<KeptRun>,
+    /// The joined run text — the walk log's evidence row.
+    text: String,
+}
+
+impl KeptRow {
+    fn empty() -> Self {
+        Self {
+            cells: Vec::new(),
+            caret: None,
+            runs: Vec::new(),
+            text: String::new(),
+        }
+    }
+}
+
+/// The pane's visible rows, kept across frames behind the paint's lock.
+#[derive(Default)]
+pub(crate) struct KeptRows {
+    key: Option<RowKey>,
+    rows: Vec<KeptRow>,
+    /// A row's cells on their way to its settling (reused across frames).
+    scratch: Vec<Cell>,
+    /// Rows re-shaped since the pane's construction: the headless pins'
+    /// count of the shaping a frame did.
+    reshaped: u64,
+}
+
+impl KeptRows {
+    /// The rows re-shaped since construction.
+    pub(crate) fn reshaped(&self) -> u64 {
+        self.reshaped
+    }
+
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Brings the kept rows up to the grid's display, `display` walking
+    /// it top row first: a row whose cells and caret compare equal to
+    /// what it was shaped under keeps its runs, and any other row —
+    /// and every row, once the key moves — is projected and shaped
+    /// again through `shape`.
+    fn sync<'a>(
+        &mut self,
+        display: impl Iterator<Item = alacritty_terminal::grid::Indexed<&'a Cell>>,
+        rows: usize,
+        caret_row: Option<usize>,
+        caret_col: usize,
+        key: RowKey,
+        mut shape: impl FnMut(&StyledRun) -> gpui::ShapedLine,
+    ) {
+        if self.key.as_ref().is_none_or(|kept| !kept.matches(&key)) {
+            self.rows.clear();
+        }
+        self.key = Some(key);
+        self.rows.resize_with(rows, KeptRow::empty);
+        let mut line: Option<Line> = None;
+        let mut row = 0usize;
+        self.scratch.clear();
+        for indexed in display {
+            if line != Some(indexed.point.line) {
+                if line.is_some() {
+                    self.settle(row, caret_row, caret_col, &mut shape);
+                    row += 1;
+                }
+                line = Some(indexed.point.line);
+                self.scratch.clear();
+            }
+            self.scratch.push(indexed.cell.clone());
+        }
+        if line.is_some() {
+            self.settle(row, caret_row, caret_col, &mut shape);
+        }
+    }
+
+    /// Settles row `row` against its gathered cells: a standing row keeps
+    /// its runs, a moved one takes them and is shaped again.
+    fn settle(
+        &mut self,
+        row: usize,
+        caret_row: Option<usize>,
+        caret_col: usize,
+        shape: &mut impl FnMut(&StyledRun) -> gpui::ShapedLine,
+    ) {
+        let caret = (caret_row == Some(row)).then_some(caret_col);
+        let Some(colors) = self.key.as_ref().map(|key| &key.colors) else {
+            return;
+        };
+        let Some(kept) = self.rows.get_mut(row) else {
+            return;
+        };
+        if kept.caret == caret && kept.cells.as_slice() == self.scratch.as_slice() {
+            return;
+        }
+        // The row moved: its gathered cells become the kept row's, and
+        // the projection and the shaper run for it once.
+        let cells = std::mem::take(&mut self.scratch);
+        self.scratch = Vec::with_capacity(cells.len());
+        let runs = grid::project_row(&cells, colors, caret);
+        let mut text = String::new();
+        let runs = runs
+            .iter()
+            .map(|run| {
+                let shaped = (!run.text.is_empty()).then(|| shape(run));
+                text.push_str(&run.text);
+                KeptRun {
+                    start_col: run.start_col,
+                    cell_len: run.cell_len,
+                    shaped,
+                    bg: run.bg,
+                }
+            })
+            .collect();
+        *kept = KeptRow {
+            cells,
+            caret,
+            runs,
+            text,
+        };
+        self.reshaped += 1;
+    }
+}
+
+/// Paint one kept row: each run shaped alone onto its own cells and
+/// placed at its start column — every glyph sits on its grid columns
+/// whatever the wide chars before it did (the old whole-row shape
+/// stacked the shaper's natural advances, so a fallback-font emoji that
+/// does not advance exactly two cells pushed every glyph after it left
+/// — select-accuracy S2's defect). All run backgrounds land before any
+/// glyphs, so a spacer run's cell rect — the wide glyph's tail cell, at
+/// its own column — never covers the glyph it overlaps.
 fn paint_row(
-    runs: &[StyledRun],
-    skin: &PaneSkin,
+    row: &KeptRow,
     geometry: &GridGeometry,
     origin: gpui::Point<Pixels>,
     window: &mut gpui::Window,
     cx: &mut App,
 ) {
-    let mut painted: Vec<(gpui::Point<Pixels>, gpui::ShapedLine)> = Vec::with_capacity(runs.len());
-    for run in runs {
+    let run_origin = |run: &KeptRun| {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a grid's column count is far below 2^24: exact in f32"
         )]
-        let run_origin = point(
-            origin.x + geometry.cell_width * run.start_col as f32,
-            origin.y,
-        );
-        // A spacer run owns its cell but no glyphs: its rect paints
-        // straight (the shaper has nothing to place), and the run's
-        // empty text keeps the joined row text — the walk-log's
-        // evidence — byte-identical.
-        if run.text.is_empty() {
-            if let Some(bg) = run.bg {
+        let x = origin.x + geometry.cell_width * run.start_col as f32;
+        point(x, origin.y)
+    };
+    for run in &row.runs {
+        match (&run.shaped, run.bg) {
+            // A spacer run owns its cell but no glyphs: its rect paints
+            // straight (the shaper has nothing to place), and the run's
+            // empty text keeps the joined row text — the walk-log's
+            // evidence — byte-identical.
+            (None, Some(bg)) => {
                 #[expect(
                     clippy::cast_precision_loss,
                     reason = "a run's cell count is far below 2^24: exact in f32"
@@ -3585,27 +3787,38 @@ fn paint_row(
                 let width = geometry.cell_width * run.cell_len as f32;
                 window.paint_quad(fill(
                     gpui::Bounds {
-                        origin: run_origin,
+                        origin: run_origin(run),
                         size: gpui::Size::new(width, geometry.cell_height),
                     },
                     bg,
                 ));
             }
-            continue;
+            // The background pass under this run's own glyphs.
+            // `ShapedLine::paint` draws glyphs, underlines and strikes
+            // only — a run's `background_color` reaches pixels solely
+            // through this pass, without which an INVERSE span (bash's
+            // bracketed-paste preview among them) paints its glyphs in
+            // the swapped foreground over the pane background: text
+            // present, the line reading blank until the program redraws
+            // it plain. Runs without a background skip the pass and pay
+            // nothing.
+            (Some(shaped), Some(_)) => {
+                let _ = shaped.paint_background(
+                    run_origin(run),
+                    geometry.cell_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+            _ => {}
         }
-        let shaped = shape_run(run, &skin.font, geometry, window.text_system());
-        // The background pass under this run's own glyphs.
-        // `ShapedLine::paint` draws glyphs, underlines and strikes
-        // only — a run's `background_color` reaches pixels solely
-        // through this pass, without which an INVERSE span (bash's
-        // bracketed-paste preview among them) paints its glyphs in
-        // the swapped foreground over the pane background: text
-        // present, the line reading blank until the program redraws
-        // it plain. Runs without a background skip the pass and pay
-        // nothing.
-        if run.bg.is_some() {
-            let _ = shaped.paint_background(
-                run_origin,
+    }
+    for run in &row.runs {
+        if let Some(shaped) = &run.shaped {
+            let _ = shaped.paint(
+                run_origin(run),
                 geometry.cell_height,
                 TextAlign::Left,
                 None,
@@ -3613,17 +3826,6 @@ fn paint_row(
                 cx,
             );
         }
-        painted.push((run_origin, shaped));
-    }
-    for (run_origin, shaped) in &painted {
-        let _ = shaped.paint(
-            *run_origin,
-            geometry.cell_height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
     }
 }
 
