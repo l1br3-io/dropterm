@@ -1905,14 +1905,21 @@ mod tests {
             readme.contains("x86_64-windows.zip"),
             "README names the zip asset"
         );
-        // The non-goal names Linux (windows-hotkey's narrowing, kept
-        // here so it cannot revert).
-        let non_goals = readme
-            .find("## Non-goals")
-            .expect("README's Non-goals section");
+        // The shortcut section names the constraint (windows-hotkey's
+        // narrowing, kept here so it cannot revert): no built-in Linux
+        // registration; the bind is the user's, macOS and Windows
+        // register their own.
+        let shortcut = readme
+            .find("## Setting up the shortcut")
+            .expect("README's Setting up the shortcut section");
         assert!(
-            readme[non_goals..].contains("Built-in global hotkey registration on Linux"),
-            "the hotkey non-goal names Linux, Windows's own registration beside it"
+            readme[shortcut..].contains("COSMIC has no global-hotkey portal"),
+            "the shortcut section names the missing portal, the bind yours"
+        );
+        assert!(
+            readme[shortcut..]
+                .contains("on macOS and Windows DropTerm registers its own summon key"),
+            "the shortcut section keeps Windows's own registration beside it"
         );
     }
 

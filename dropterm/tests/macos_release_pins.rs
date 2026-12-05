@@ -585,29 +585,33 @@ fn section<'a>(page: &'a str, from: &str, until: &str) -> &'a str {
 #[test]
 fn macos_release_readme_leads_with_the_one_command() {
     let readme = repo_file("README.md");
-    let macos = folded(section(&readme, "\n### On macOS", "\n## "));
-    let command = macos
-        .find("install.sh | sh")
-        .unwrap_or_else(|| panic!("README's On macOS section lacks the one command:\n{macos}"));
-    let source_build = macos
+    // macOS installs with the same one command, inline in Installing
+    // (the On macOS subsection folded into it), and the
+    // build-from-source block comes later, not instead.
+    let installing = folded(section(&readme, "\n## Installing", "\n## "));
+    assert!(
+        installing.contains("install.sh | sh"),
+        "README's Installing section lacks the one command:\n{installing}"
+    );
+    let source_build = readme
         .find("cargo build --locked")
         .expect("the build-from-source block stays");
     assert!(
-        command < source_build,
-        "the one command must come before the build-from-source block:\n{macos}"
+        readme.find("install.sh | sh").unwrap() < source_build,
+        "the one command must come before the build-from-source block:\n{installing}"
     );
     assert!(
-        macos.contains("-aarch64-macos.tar.gz"),
-        "README's On macOS section does not name the macOS tarball:\n{macos}"
+        installing.contains("-aarch64-macos.tar.gz"),
+        "README's Installing section does not name the macOS tarball:\n{installing}"
     );
     assert!(
-        !macos.contains("that is the supported distribution shape there"),
-        "README's On macOS section still calls build-from-source the distribution shape:\n{macos}"
+        !installing.contains("that is the supported distribution shape there"),
+        "README still calls build-from-source the distribution shape:\n{installing}"
     );
     assert!(
         !readme.contains("The one command is Linux's;"),
-        "README's One command section still calls the one command Linux's, which contradicts \
-         the macOS section that leads with it"
+        "README still calls the one command Linux's, which contradicts \
+         the one command that leads it"
     );
 }
 
