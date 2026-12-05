@@ -261,13 +261,16 @@ local dropterm = {}
 ---`lua_host.rs`): the chord run gives `tab` and `settings`; a menu
 ---run (docs/plugins.md, "Menu rows") adds the three pointer keys
 ---beside them, each present only when the pane has the fact — an
----absent key, a real nil in the handler.
+---absent key, a real nil in the handler. `label` stands when the
+---_ctx tab_ has a label, on every run kind (docs/bands.md,
+---"Acting on tabs").
 ---@class dropterm.CommandCtx
 ---@field tab integer
 ---@field settings table<string, any>
 ---@field selection? string
 ---@field word? string
 ---@field cwd? string
+---@field label? dropterm.TabLabel
 
 ---One tab-title ask (docs/tab-titles.md, "The provider contract";
 ---`query_tab_titles` in `lua_host.rs`): the raw OSC 0/2 report (the

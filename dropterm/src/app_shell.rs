@@ -1077,6 +1077,10 @@ pub(crate) struct Shell {
     /// strip order as they last crossed to the host, the diff the
     /// push reads. The `dropterm.tabs` verbs are judged against it.
     tabs_mirror: Vec<u32>,
+    /// The label mirror (tab-labels): each labelled tab's id and
+    /// label, in strip order, as they last crossed to the host —
+    /// `tabs_mirror`'s shape, the ctx `label`'s carry.
+    tab_labels: Vec<(u32, dropterm::core::tabs::TabLabel)>,
     /// The Panel mirror (panel-verbs spec): the standing Panels' ids
     /// in row order as they last crossed to the host, the diff the
     /// push reads, `tabs_mirror`'s shape.
@@ -1731,6 +1735,7 @@ impl Shell {
             tab_chips_sources: Vec::new(),
             tab_rows: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
+            tab_labels: Vec::new(),
             panels_mirror: Vec::new(),
             tab_scopes_pushed: TabScopes::new(),
             script_commands,
@@ -8755,6 +8760,27 @@ impl Shell {
         }
     }
 
+    /// The labels mirror's push (tab-labels), `push_tabs_mirror`'s
+    /// shape: each labelled tab's id and label cross to the host
+    /// whenever the set changes, so a command run's ctx reads the
+    /// ctx tab's standing label. One passive command; no load rides
+    /// it.
+    fn push_tab_labels(&mut self) {
+        let labels: Vec<(u32, dropterm::core::tabs::TabLabel)> = self
+            .tabs
+            .records()
+            .iter()
+            .filter_map(|tab| tab.label.clone().map(|label| (tab.id.0, label)))
+            .collect();
+        if labels != self.tab_labels {
+            self.tab_labels = labels;
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::TabLabelsSync {
+                    labels: self.tab_labels.clone(),
+                });
+        }
+    }
+
     /// The plugin scope of the tab `id`, resolved from the live config
     /// at the call: the per-tab lookup every shell-side filter reads.
     /// `None` (no active tab) is every plugin. Nothing is baked at
@@ -12407,6 +12433,10 @@ pub(crate) fn boot(
                 // apply point. The fleet's ids cross to the host
                 // whenever they change.
                 shell.update(cx, |shell, _| shell.push_tabs_mirror());
+                // tab-labels: the labels mirror's push, beside it. Each
+                // labelled tab's pair crosses to the host whenever the
+                // set changes, so a command run's ctx carries `label`.
+                shell.update(cx, |shell, _| shell.push_tab_labels());
                 // panel-verbs: the Panel mirror's push, beside it. The
                 // standing Panels cross to the host whenever they change.
                 shell.update(cx, |shell, _| shell.push_panels_mirror());
@@ -26041,7 +26071,7 @@ deploy:line('deploy started')";
         cx.update(gpui_component::init);
         let (verbs, _dir) =
             shell_over_a_tab_verbs_plugin(cx, "tab-label-verb", "d.tabs.label(1, 'prod', 'red')");
-        three_tabs_and_the_mirror(&verbs, cx);
+        let ids = three_tabs_and_the_mirror(&verbs, cx);
         let titles_before = cx.update(|cx| {
             verbs
                 .read(cx)
@@ -26073,6 +26103,12 @@ deploy:line('deploy started')";
                 .collect::<Vec<_>>(),
             titles_before,
             "the label never moves a title"
+        );
+        cx.update(|cx| verbs.update(cx, |shell, _| shell.push_tab_labels()));
+        assert_eq!(
+            cx.update(|cx| verbs.read(cx).tab_labels.clone()),
+            vec![(ids[1].0, label)],
+            "the mirror carries the new pair"
         );
     }
 

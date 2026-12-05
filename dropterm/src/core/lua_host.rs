@@ -86,8 +86,8 @@ use crate::core::status::{
     StatusInputs,
 };
 use crate::core::tabs::{
-    TabChipValue, TabContent, TabDecoration, TabRowValue, TabRowsAsk, TabTitleAsk, TabTitleValue,
-    TabVerb, merge_decoration,
+    TabChipValue, TabContent, TabDecoration, TabLabel, TabRowValue, TabRowsAsk, TabTitleAsk,
+    TabTitleValue, TabVerb, merge_decoration,
 };
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MultiValue, StdLib, Table, Value, VmState,
@@ -216,12 +216,12 @@ pub enum HostCommand {
     },
     /// Run one registered command's handler (script-commands spec) —
     /// fire-and-forget: no reply arm exists to wait on. The handler
-    /// receives `{ tab }` (the pane the chord landed in); the
-    /// soft/hard bounds cover the run. An unknown name (registered
-    /// then reloaded away between binding and press, or never
-    /// registered) dispatches to nobody with one line. A name a lazy
-    /// plugin's manifest declares activates that plugin first: the
-    /// interpreter recreation loads its script, and the press
+    /// receives `{ tab, settings }`, plus `label` when the tab has one
+    /// (tab-labels); the soft/hard bounds cover the run. An unknown
+    /// name (registered then reloaded away between binding and press,
+    /// or never registered) dispatches to nobody with one line. A name
+    /// a lazy plugin's manifest declares activates that plugin first:
+    /// the interpreter recreation loads its script, and the press
     /// re-serves on the fresh generation (the activation machine,
     /// SPEC-plugin-manifest).
     RunCommand {
@@ -297,6 +297,15 @@ pub enum HostCommand {
     SetTabScopes {
         /// Each scoped tab's allowed plugin ids.
         scopes: TabScopes,
+    },
+    /// The shell's label push (tab-labels): every labelled tab's id
+    /// and label, in strip order. Passive as [`HostCommand::TabsSync`]:
+    /// the carry replaces, no load rides it, and every later command
+    /// run resolves its ctx tab's `label` against it. Host-thread
+    /// state, so a `Reload` keeps it.
+    TabLabelsSync {
+        /// Each labelled tab's id and label.
+        labels: Vec<(u32, TabLabel)>,
     },
     /// One rail field's event (panel-controls spec), delivered to the
     /// view's owning plugin alone. A change sends a wake with
@@ -1137,6 +1146,12 @@ type SharedPanels = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 /// lives outside every generation, so a reload keeps it.
 type SharedTabScopes = std::rc::Rc<std::cell::RefCell<TabScopes>>;
 
+/// The labels mirror (tab-labels): each labelled tab's id and label
+/// as the shell last pushed them, in strip order. Host-thread state
+/// like the scopes — the shell's pushes replace it, no load rides it,
+/// and a reload keeps it.
+type SharedTabLabels = std::rc::Rc<std::cell::RefCell<Vec<(u32, TabLabel)>>>;
+
 /// The channels this generation opened (panel-verbs spec): each as
 /// the `(plugin, panel)` its open named, written by the `output` port
 /// beside its event and read by the `panels` port. It dies with the
@@ -1402,6 +1417,10 @@ fn host_thread(
     // empty before the first generation and replaced whole by the
     // shell's pushes, never by a load, so no recreation touches them.
     let tab_scopes: SharedTabScopes = Rc::new(std::cell::RefCell::new(TabScopes::new()));
+    // The labels mirror (tab-labels) is host-thread state too: the
+    // shell pushes each labelled tab's pair, every command run reads
+    // it, and a reload keeps it.
+    let tab_labels: SharedTabLabels = Rc::new(std::cell::RefCell::new(Vec::new()));
     // The resident state (plugin-storage spec): loaded once, before
     // the first generation, its lines sent out here and never again —
     // every generation's port closures share this one cell, so no
@@ -1697,7 +1716,8 @@ fn host_thread(
                         reload_requested = true;
                         break;
                     }
-                    run_command(&generation, &name, tab, None, events, &frame);
+                    let labels = tab_labels.borrow();
+                    run_command(&generation, &name, tab, &labels, None, events, &frame);
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -1749,7 +1769,16 @@ fn host_thread(
                         reload_requested = true;
                         break;
                     }
-                    run_command(&generation, &name, tab, Some(&site), events, &frame);
+                    let labels = tab_labels.borrow();
+                    run_command(
+                        &generation,
+                        &name,
+                        tab,
+                        &labels,
+                        Some(&site),
+                        events,
+                        &frame,
+                    );
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -1763,6 +1792,11 @@ fn host_thread(
                     // Passive data, as the settings push: the carry
                     // replaces, and no load rides it.
                     *tab_mirror.borrow_mut() = tabs;
+                }
+                HostCommand::TabLabelsSync { labels } => {
+                    // Passive data, the tab mirror's push again: the
+                    // carry replaces, and no load rides it.
+                    *tab_labels.borrow_mut() = labels;
                 }
                 HostCommand::PanelsSync { panels } => {
                     // Passive data, the tab mirror's push again.
@@ -2085,6 +2119,7 @@ fn host_thread(
                                 | HostCommand::WakePanel { .. }
                                 | HostCommand::SettingsSync { .. }
                                 | HostCommand::TabsSync { .. }
+                                | HostCommand::TabLabelsSync { .. }
                                 | HostCommand::PanelsSync { .. }
                                 | HostCommand::SetTabScopes { .. }),
                             ) => {
@@ -5344,6 +5379,7 @@ fn run_command(
     generation: &Generation,
     name: &str,
     tab: u32,
+    labels: &[(u32, TabLabel)],
     site: Option<&MenuSite>,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
@@ -5369,10 +5405,24 @@ fn run_command(
             events,
         );
         let ctx = match site {
-            None => serde_json::json!({
-                "tab": tab,
-                "settings": settings,
-            }),
+            None => {
+                let mut ctx = serde_json::json!({
+                    "tab": tab,
+                    "settings": settings,
+                });
+                // The ctx tab's label, when it has one (tab-labels):
+                // an absent key, a real nil in the handler. It rides
+                // every run kind.
+                if let Some((_, label)) = labels.iter().find(|(id, _)| *id == tab)
+                    && let Some(fields) = ctx.as_object_mut()
+                {
+                    fields.insert(
+                        "label".to_owned(),
+                        serde_json::json!({ "text": label.text, "color": label.color }),
+                    );
+                }
+                ctx
+            }
             Some(site) => {
                 let mut fields = serde_json::Map::new();
                 fields.insert("tab".to_owned(), tab.into());
@@ -5388,6 +5438,13 @@ fn run_command(
                     if let Some(value) = value {
                         fields.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
                     }
+                }
+                // The label, the ctx tab's own, on a menu run too.
+                if let Some((_, label)) = labels.iter().find(|(id, _)| *id == tab) {
+                    fields.insert(
+                        "label".to_owned(),
+                        serde_json::json!({ "text": label.text, "color": label.color }),
+                    );
                 }
                 serde_json::Value::Object(fields)
             }
@@ -9751,6 +9808,82 @@ end)"
         assert!(
             lines.iter().any(|line| line.contains("ctx settings,tab")),
             "the three keys are absent, not null: {lines:?}"
+        );
+    }
+
+    /// The label mirror rides no load and every command run's ctx
+    /// carries the ctx tab's label when it has one — a chord/palette
+    /// run and a menu run alike — and no key when it has none.
+    #[test]
+    fn the_label_mirror_carries_a_context_label_on_every_run() {
+        let dir = TempDir::new("label-ctx");
+        script(
+            &dir,
+            "ctx.lua",
+            &format!(
+                "{PORT}\n\
+                 local function show(p)\n\
+                   local names = {{}}\n\
+                   for key in pairs(p) do names[#names + 1] = key end\n\
+                   table.sort(names)\n\
+                   print('ctx ' .. table.concat(names, ','))\n\
+                   print('label ' .. tostring(p.label and p.label.text) .. '|' .. tostring(p.label and p.label.color))\n\
+                 end\n\
+                 d.command('show', 'Show the ctx', show)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        // A run before any label is pushed: two keys, and no label.
+        host.send(HostCommand::RunCommand {
+            name: "show".to_owned(),
+            tab: 8,
+        });
+        let lines = logs_until(&host, |line| line.contains("label nil|nil"), LONG_WAIT);
+        assert!(
+            lines.iter().any(|line| line.contains("ctx settings,tab")),
+            "no label on a tab with none: {lines:?}"
+        );
+        // The push is passive: no load rides it.
+        host.send(HostCommand::TabLabelsSync {
+            labels: vec![(
+                7,
+                TabLabel {
+                    text: "prod".to_owned(),
+                    color: "red".to_owned(),
+                },
+            )],
+        });
+        let passive = events_until_quiet(&host);
+        assert!(
+            !log_lines(&passive)
+                .into_iter()
+                .any(|line| line.contains("loaded ctx")),
+            "the label push rides no load: {passive:?}"
+        );
+        // A palette run on the labelled tab sees the label.
+        host.send(HostCommand::RunCommand {
+            name: "show".to_owned(),
+            tab: 7,
+        });
+        let lines = logs_until(&host, |line| line.contains("label prod|red"), LONG_WAIT);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("ctx label,settings,tab")),
+            "the label is the third key: {lines:?}"
+        );
+        // A menu run sees it beside the site's keys.
+        menu_press(&host, "show", 7, full_site());
+        let lines = logs_until(&host, |line| line.contains("site 7|git status|"), LONG_WAIT);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("ctx cwd,label,selection,settings,tab,word")),
+            "the label rides beside the site's keys: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("label prod|red")),
+            "the label rides a menu run too: {lines:?}"
         );
     }
 

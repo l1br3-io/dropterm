@@ -123,7 +123,7 @@ fn stub_shapes_the_ctx_classes_carry_the_validators_fields() {
     assert_fields(
         &stub,
         "dropterm.CommandCtx",
-        &["tab", "settings", "selection", "word", "cwd"],
+        &["tab", "settings", "selection", "word", "cwd", "label"],
     );
     assert_fields(
         &stub,
