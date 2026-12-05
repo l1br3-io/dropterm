@@ -2537,6 +2537,7 @@ impl Shell {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
+        let slide_before = self.machine.slide.map(|playing| playing.epoch);
         self.tick_mem_watch(cx);
         self.tick_system_mode();
         // The mouse dispatch's queued window actions (the drag edge)
@@ -2693,11 +2694,35 @@ impl Shell {
         if let Ok(mut count) = self.tab_count.lock() {
             *count = u32::try_from(self.tabs.records().len()).unwrap_or(u32::MAX);
         }
+        self.ask_slide_frame(slide_before, cx);
         Pumped {
             actions,
             exited,
             tab_verbs,
             quit,
+        }
+    }
+
+    /// The frame a slide needs to mount its animation element, asked
+    /// for when this pump started or re-targeted one (`slide_before` is
+    /// the live slide's epoch at the pump's entry). The element exists
+    /// only once `render` runs with a live slide, and nothing else asks
+    /// for that frame: an out-slide returns no intent, so no window
+    /// action draws it, and the tick notifies only on the flips its own
+    /// passes decide. Without the ask the slide's clock runs from the
+    /// decision while the drawer stands still, then jumps to a
+    /// mid-slide pose at the next unrelated notify, or never moves
+    /// before the park pass destroys it. A parked slide asks nothing:
+    /// the resting pose is painted already and the element unmounts on
+    /// whatever frame comes next.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn ask_slide_frame(&self, slide_before: Option<u64>, cx: &mut Context<Self>) {
+        if self
+            .machine
+            .slide
+            .is_some_and(|playing| Some(playing.epoch) != slide_before)
+        {
+            cx.notify();
         }
     }
 
@@ -12343,10 +12368,11 @@ pub(crate) fn boot(
                 }
                 // No unconditional notify here: the tick's passes are
                 // change-gated and notify on their own flips (the
-                // clock and the live elapsed's seconds among them),
-                // and the scaffold's keep-frames-flowing notify made
-                // the shown surface repaint ten times a second busy
-                // or idle.
+                // clock and the live elapsed's seconds among them; a
+                // slide the pump decided asks inside it for the frame
+                // that mounts it), and the scaffold's
+                // keep-frames-flowing notify made the shown surface
+                // repaint ten times a second busy or idle.
             });
         }
     })
@@ -14172,6 +14198,178 @@ mod tests {
                 assert!(shell.read(cx).about.is_some(), "the card survives {step}");
             });
         }
+    }
+
+    /// The slide-tick tests' handles: the shell, its verb wire, the
+    /// observer's notify count, and the observer's own subscription
+    /// (dropped, the observer is gone).
+    type SlideWire = (
+        Entity<Shell>,
+        std::sync::mpsc::Sender<cli::Action>,
+        std::rc::Rc<std::cell::Cell<u32>>,
+        gpui::Subscription,
+    );
+
+    /// A shown surface at rest under the slide, observed: the scaffold
+    /// of the tests that count a tick's notifies. The slide-in has
+    /// parked, and the scaffold's plugin host, which reports its
+    /// thread's birth to the first tick that drains it (a notify), is
+    /// replaced by a dormant one, so the count is the slide's alone; the
+    /// tests assert that the ticks sent it no command. The count rides
+    /// an observer of the shell, because the test rig repaints every
+    /// view on every draw: a render count cannot tell a requested frame
+    /// from a forced one.
+    fn shown_at_rest_under_the_slide(
+        cx: &mut gpui::TestAppContext,
+    ) -> (SlideWire, &mut gpui::VisualTestContext) {
+        let config = DropTermConfig {
+            slide_animation_enabled: true,
+            session_persistence_enabled: false,
+            ..DropTermConfig::default()
+        };
+        let ((shell, verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, config, Verdict::LayerShell);
+        // The retained output stands the steady-state show up: one
+        // shaped window, its root the shell, the slide-in armed.
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.pending_startup = None;
+                shell.machine.output_size = Some((1280, 720));
+            });
+        });
+        show_and_apply(&shell, cx);
+        // The slide-in rests: its clock runs out and a tick's park pass
+        // clears it, the way every show leaves the drawer.
+        std::thread::sleep(std::time::Duration::from_millis(SLIDE_DURATION_MS + 20));
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_window, cx| {
+            let machine = &shell.read(cx).machine;
+            assert!(machine.slide.is_none(), "the slide-in parked");
+            assert!(
+                matches!(machine.state, SurfaceState::Shown(_)),
+                "the surface rests shown"
+            );
+        });
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.lua_host = dropterm::core::lua_host::LuaHost::new(std::path::PathBuf::new());
+            });
+        });
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let watch = cx.update(|_window, cx| {
+            let notified = std::rc::Rc::clone(&notified);
+            cx.observe(&shell, move |_, _| notified.set(notified.get() + 1))
+        });
+        ((shell, verbs, notified, watch), cx)
+    }
+
+    /// Whether the shell's plugin host is still dormant: no tick sent
+    /// it a command, so none of its reports can have notified.
+    fn host_dormant(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) -> bool {
+        cx.update(|_window, cx| !shell.read(cx).lua_host.spawned())
+    }
+
+    /// A hide the tick decides asks for the frame that mounts its slide
+    /// (the hotkey's close reading as judder, 2026-12-05): the slide's
+    /// animation element exists only once `Shell::render` runs with a
+    /// live slide, and the tick notifies only on the flips its own
+    /// passes decide. A decided slide nobody asks a frame for runs its
+    /// clock from the decision while the drawer stands still, then
+    /// jumps to a mid-slide pose at the next unrelated notify, or never
+    /// moves before the park pass destroys it. The hide is the case: it
+    /// returns no intent, so no window action draws it, where the show
+    /// opens the window that draws it. A tick at rest is the control:
+    /// it notifies nothing.
+    #[gpui::test]
+    fn a_hide_the_tick_decides_asks_for_the_frame_that_mounts_its_slide(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let ((shell, verbs, notified, _watch), cx) = shown_at_rest_under_the_slide(cx);
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        assert_eq!(notified.get(), 0, "a tick at rest notifies nothing");
+        assert!(
+            host_dormant(&shell, cx),
+            "a tick at rest sends the host nothing"
+        );
+
+        verbs.send(cli::Action::Toggle).expect("the hide queues");
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_window, cx| {
+            let machine = &shell.read(cx).machine;
+            assert!(
+                matches!(machine.state, SurfaceState::Hiding(_)),
+                "the toggle decided the hide"
+            );
+            let Some(playing) = machine.slide else {
+                panic!("the hide armed a slide");
+            };
+            assert_eq!(
+                playing.active.direction,
+                slide::Direction::Out,
+                "the hide's slide runs out"
+            );
+        });
+        assert_eq!(
+            notified.get(),
+            1,
+            "the tick that decided the hide must ask for the frame that mounts its slide"
+        );
+        assert!(
+            host_dormant(&shell, cx),
+            "the hide's tick sends the host nothing"
+        );
+    }
+
+    /// The reversal of an out-slide that already ran its course asks
+    /// for the frame that mounts it too (2026-12-05): its element is
+    /// done and requests no frame, and no tick has parked the slide, so
+    /// the tick that decides the re-target is the one ask its mount
+    /// gets.
+    #[gpui::test]
+    fn a_reversal_the_tick_decides_asks_for_the_frame_that_mounts_its_slide(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let ((shell, verbs, notified, _watch), cx) = shown_at_rest_under_the_slide(cx);
+        verbs.send(cli::Action::Toggle).expect("the hide queues");
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        let hide_epoch = cx.update(|_window, cx| {
+            let Some(playing) = shell.read(cx).machine.slide else {
+                panic!("the hide armed a slide");
+            };
+            playing.epoch
+        });
+        // The out-slide runs its course with no tick to park it.
+        std::thread::sleep(std::time::Duration::from_millis(SLIDE_DURATION_MS + 20));
+        notified.set(0);
+        verbs
+            .send(cli::Action::Toggle)
+            .expect("the reversal queues");
+        cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        cx.update(|_window, cx| {
+            let machine = &shell.read(cx).machine;
+            assert!(
+                matches!(machine.state, SurfaceState::Shown(_)),
+                "the toggle reversed the hide"
+            );
+            let Some(playing) = machine.slide else {
+                panic!("the reversal re-targeted a slide");
+            };
+            assert_eq!(
+                playing.active.direction,
+                slide::Direction::In,
+                "the reversal's slide runs in"
+            );
+            assert!(
+                playing.epoch > hide_epoch,
+                "the reversal is a new slide instance"
+            );
+        });
+        assert_eq!(
+            notified.get(),
+            1,
+            "the tick that decided the reversal must ask for the frame that mounts its slide"
+        );
+        assert!(host_dormant(&shell, cx), "the ticks sent the host nothing");
     }
 
     #[gpui::test]
