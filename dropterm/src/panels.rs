@@ -210,6 +210,197 @@ impl EdgeRail {
     }
 }
 
+// --- the rail width drag (rail-resize spec) ---
+
+use std::time::Instant;
+
+use dropterm::core::geometry::drag_apply_due;
+
+/// The drawer column's guaranteed room: a rail's ceiling sits this
+/// far below the window's width, so whichever rails stand, the
+/// column the terminal paints into keeps at least this much.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the shell's rail drag wiring lands in rail-resize task 3"
+    )
+)]
+pub const MIN_COLUMN_ROOM_PX: f32 = 320.0;
+
+/// The pure anchor a rail width drag recomputes every target from:
+/// the width the rail had when the drag armed, and the pointer's
+/// window x at the arm. Targets recompute absolutely — never by
+/// accumulating deltas — because the rail is layout inside a fixed
+/// window, so travel since the arm is exact; the height drag's
+/// `applied` rebase has no job here, because nothing in the rail's
+/// window moves as it grows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RailDragAnchor {
+    /// The rail width (px) when the drag armed.
+    pub anchored_px: u32,
+    /// The pointer's window-absolute x when the drag armed.
+    pub press_x: f32,
+}
+
+/// A live rail width drag's runtime state: which rail it moves, the
+/// pure anchor, the latest reported pointer x (the settle uses the
+/// latest move, not the last target the cadence landed), and the
+/// last live apply for the change-gated apply cadence. The state
+/// sits in the shell's one armed-drag slot, beside the containers —
+/// `EdgeRail` is a plain value type and this carries an `Instant`,
+/// the height drag's own split (`Drag` on the machine, the height
+/// in the geometry).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RailDrag {
+    /// The rail this drag moves: it names the dragged container and
+    /// the settle's direction.
+    pub edge: RailEdge,
+    pub anchor: RailDragAnchor,
+    pub pointer_x: f32,
+    /// The last live apply, for the cadence gate.
+    pub applied: Option<(Instant, u32)>,
+}
+
+/// Arm-or-track a live rail width drag: arms on the first move —
+/// anchored at the width the rail has right now — then retargets
+/// absolutely per move in pixels: one pixel of pointer travel is one
+/// pixel of rail. The first move always applies — no grab latency —
+/// and later applies pass the grab bar's shared cadence gate
+/// (`drag_apply_due`): every apply reflows the terminal column and
+/// its pty, the same storm the height drag's interval bounds, so a
+/// fast drag cannot storm the pipeline; skipped targets land via the
+/// trailing apply, and the release settle is exact and immediate.
+/// `drag` is the caller's one armed slot (`None` before the first
+/// move), `rail` the dragged rail's container. Returns the width
+/// this move applied, `None` when the gate throttled it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the shell's rail drag wiring lands in rail-resize task 3"
+    )
+)]
+pub fn rail_drag_move(
+    drag: &mut Option<RailDrag>,
+    rail: &mut EdgeRail,
+    edge: RailEdge,
+    pointer_x: f32,
+    now: Instant,
+    window_width: f32,
+) -> Option<u32> {
+    let armed_px = rail.width;
+    let slot = drag.get_or_insert(RailDrag {
+        edge,
+        anchor: RailDragAnchor {
+            anchored_px: armed_px,
+            press_x: pointer_x,
+        },
+        pointer_x,
+        applied: None,
+    });
+    slot.pointer_x = pointer_x;
+    let (anchor, applied) = (slot.anchor, slot.applied);
+    let target = rail_drag_target_px(edge, window_width, anchor, pointer_x);
+    if !drag_apply_due(applied, now, target) {
+        return None;
+    }
+    slot.applied = Some((now, target));
+    rail.width = target;
+    Some(target)
+}
+
+/// The trailing apply of a throttled live drag: recompute from the
+/// latest reported pointer and apply if the gate allows; a fire
+/// after the drag ended (or with nothing armed) does nothing — and
+/// never re-arms itself.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the shell's rail drag wiring lands in rail-resize task 3"
+    )
+)]
+pub fn rail_drag_trailing(
+    drag: &mut Option<RailDrag>,
+    rail: &mut EdgeRail,
+    now: Instant,
+    window_width: f32,
+) -> Option<u32> {
+    let armed = drag.as_ref()?;
+    let (edge, pointer_x) = (armed.edge, armed.pointer_x);
+    rail_drag_move(drag, rail, edge, pointer_x, now, window_width)
+}
+
+/// The drag's release settle: the pointer's latest x decides — the
+/// release is exact and immediate, wherever the cadence landed — the
+/// rail's memory takes the settled width under the same bounds the
+/// target math owns, and the return is the settled px when it
+/// differs from `config_px`, the persisted half's
+/// write-only-if-changed: a drag settling back on the standing width
+/// persists nothing. The slot is taken whole - a settle with nothing
+/// armed changes nothing, and one with a drag leaves the slot empty.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the shell's rail drag wiring lands in rail-resize task 3"
+    )
+)]
+pub fn rail_drag_settle(
+    drag: &mut Option<RailDrag>,
+    rail: &mut EdgeRail,
+    window_width: f32,
+    config_px: u32,
+) -> Option<u32> {
+    let armed = drag.take()?;
+    let settled = rail_drag_target_px(armed.edge, window_width, armed.anchor, armed.pointer_x);
+    rail.width = settled;
+    (settled != config_px).then_some(settled)
+}
+
+/// The pixel width a rail drag currently implies: `pointer_x` is the
+/// pointer's *window-absolute* x this move. The rail's inner edge
+/// follows the pointer — the right rail's inner edge is its left
+/// boundary, so leftward travel widens it; the left rail widens
+/// rightward — and the target recomputes absolutely from the
+/// press-time anchor. Bounds: the model's floor, and a ceiling one
+/// [`MIN_COLUMN_ROOM_PX`] below the window's width; the ceiling
+/// wins the collision (a window narrower than floor plus room), and
+/// the target never lands below zero.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the shell's rail drag wiring lands in rail-resize task 3"
+    )
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "px-band drag math: rail px < 2^24 exact in f32; round+clamp keeps px nonnegative"
+)]
+pub fn rail_drag_target_px(
+    edge: RailEdge,
+    window_width: f32,
+    drag: RailDragAnchor,
+    pointer_x: f32,
+) -> u32 {
+    let travel = match edge {
+        // Inner edge on the left: dragging left grows.
+        RailEdge::Right => drag.press_x - pointer_x,
+        // Inner edge on the right: dragging right grows.
+        RailEdge::Left => pointer_x - drag.press_x,
+    };
+    let ceiling = (window_width - MIN_COLUMN_ROOM_PX).max(0.0);
+    let bounded = (drag.anchored_px as f32 + travel)
+        .round()
+        .clamp(0.0, ceiling);
+    let floor = MIN_RAIL_WIDTH as f32;
+    bounded.max(floor.min(ceiling)) as u32
+}
+
 // --- the bands: the model and the state file (panel-bands spec) ---
 
 use dropterm::core::lua_host::PanelSeat;
@@ -935,6 +1126,306 @@ mod tests {
             RailEdge::of(dropterm::core::lua_host::PanelSeat::LeftRail),
             RailEdge::Left
         );
+    }
+
+    // --- the rail width drag (rail-resize spec) ---
+
+    use std::time::{Duration, Instant};
+
+    /// The arm: the press anchors at the width the rail has right
+    /// now and applies it at once; the first true move past the
+    /// interval applies - no grab latency carried over.
+    #[test]
+    fn a_rail_drag_arms_at_the_standing_width_and_applies_the_first_move() {
+        let mut rail = EdgeRail {
+            edge: RailEdge::Left,
+            width: 280,
+        };
+        let mut drag = None;
+        assert!(drag.is_none(), "nothing armed before a press");
+        let t0 = Instant::now();
+        // The press itself: the anchor lands, the target is the
+        // standing width (no travel yet).
+        let applied = rail_drag_move(&mut drag, &mut rail, RailEdge::Left, 280.0, t0, 1280.0);
+        assert_eq!(applied, Some(280), "the arming apply is the standing width");
+        assert_eq!(rail.width, 280);
+        assert!(drag.is_some());
+        let armed = drag.expect("armed");
+        assert_eq!(
+            armed.anchor.anchored_px, 280,
+            "anchored at the standing width"
+        );
+        assert_eq!(armed.anchor.press_x, 280.0, "anchored at the press");
+        assert_eq!(armed.edge, RailEdge::Left, "the slot names its rail");
+        // The first move past the interval applies at once.
+        let applied = rail_drag_move(
+            &mut drag,
+            &mut rail,
+            RailEdge::Left,
+            330.0,
+            t0 + Duration::from_millis(90),
+            1280.0,
+        );
+        assert_eq!(applied, Some(330), "the first move applies");
+        assert_eq!(rail.width, 330, "the memory took it");
+    }
+
+    /// The two rails' directions: the right rail's inner edge is its
+    /// left boundary, so leftward travel widens it; the left rail's
+    /// is its right boundary, so rightward widens.
+    #[test]
+    fn the_right_rail_widens_leftward_and_the_left_widens_rightward() {
+        let anchor = |press_x| RailDragAnchor {
+            anchored_px: 280,
+            press_x,
+        };
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Right, 1280.0, anchor(1000.0), 940.0),
+            340,
+            "the right rail follows the pointer left"
+        );
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Right, 1280.0, anchor(1000.0), 1030.0),
+            250,
+            "and shrinks rightward"
+        );
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Left, 1280.0, anchor(280.0), 340.0),
+            340,
+            "the left rail follows the pointer right"
+        );
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Left, 1280.0, anchor(280.0), 250.0),
+            250,
+            "and shrinks leftward"
+        );
+    }
+
+    /// Absolute tracking: one pixel of pointer travel is one pixel of
+    /// rail, and travel out and back lands the target exactly where
+    /// it started - no accumulated drift (the height drag's own
+    /// rule, one axis over).
+    #[test]
+    fn rail_targets_track_the_pointer_pixel_by_pixel_without_accumulating() {
+        let anchor = RailDragAnchor {
+            anchored_px: 280,
+            press_x: 1000.0,
+        };
+        // One pixel of pointer travel, one pixel of rail, four steps
+        // out.
+        for (pointer, target) in [(999.0, 281), (998.0, 282), (997.0, 283), (996.0, 284)] {
+            assert_eq!(
+                rail_drag_target_px(RailEdge::Right, 1280.0, anchor, pointer),
+                target,
+                "one px of travel, one px of rail"
+            );
+        }
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Right, 1280.0, anchor, 1000.0),
+            280,
+            "the travel out and back is the anchor again"
+        );
+    }
+
+    /// The bounds: the model's floor, a ceiling one column-room below
+    /// the window's width, the ceiling winning the collision on a
+    /// narrow window, and the target never landing below zero.
+    #[test]
+    fn rail_targets_clamp_to_the_floor_and_the_windows_room() {
+        // Floor: leftward travel on a left rail past the floor clamps
+        // at 160.
+        let floor_anchor = RailDragAnchor {
+            anchored_px: 280,
+            press_x: 640.0,
+        };
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Left, 1280.0, floor_anchor, 0.0),
+            MIN_RAIL_WIDTH,
+            "the floor holds against a shrinking hand"
+        );
+        // Ceiling: an already-wide rail dragged wider stops one
+        // column-room below the window.
+        let wide_anchor = RailDragAnchor {
+            anchored_px: 900,
+            press_x: 640.0,
+        };
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Right, 1280.0, wide_anchor, 0.0),
+            960,
+            "the ceiling is the window less the column's room"
+        );
+        // Collision: on a window under 480 px the ceiling sits under
+        // the floor, and the column's room wins.
+        let collision_anchor = RailDragAnchor {
+            anchored_px: 160,
+            press_x: 300.0,
+        };
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Left, 400.0, collision_anchor, 400.0),
+            80,
+            "the ceiling governs a narrow window"
+        );
+        // Degenerate: a window no wider than the room itself targets
+        // zero, not a negative.
+        assert_eq!(
+            rail_drag_target_px(RailEdge::Left, 300.0, collision_anchor, 400.0),
+            0,
+            "never below zero"
+        );
+    }
+
+    /// The cadence rides the grab bar's shared gate: the arming
+    /// apply lands at once; a small fast move throttles; a
+    /// deadband-sized move once the interval elapses applies once.
+    #[test]
+    fn the_rail_drag_rides_the_shared_cadence_gate() {
+        let mut rail = EdgeRail {
+            edge: RailEdge::Left,
+            width: 280,
+        };
+        let mut drag = None;
+        let t0 = Instant::now();
+        let move_at = |drag: &mut Option<RailDrag>, rail: &mut EdgeRail, x, ms| {
+            rail_drag_move(
+                drag,
+                rail,
+                RailEdge::Left,
+                x,
+                t0 + Duration::from_millis(ms),
+                1280.0,
+            )
+        };
+        assert_eq!(
+            move_at(&mut drag, &mut rail, 280.0, 0),
+            Some(280),
+            "arming applies"
+        );
+        assert_eq!(
+            move_at(&mut drag, &mut rail, 300.0, 10),
+            None,
+            "a deadband-sized move inside the interval throttles"
+        );
+        assert_eq!(rail.width, 280, "the throttled move changed nothing");
+        assert_eq!(
+            move_at(&mut drag, &mut rail, 330.0, 90),
+            Some(330),
+            "past deadband and interval, it applies"
+        );
+    }
+
+    /// The trailing apply lands the throttled target without
+    /// re-arming, and a fire after the release does nothing.
+    #[test]
+    fn the_trailing_apply_lands_the_throttled_target_without_re_arming() {
+        let mut rail = EdgeRail {
+            edge: RailEdge::Left,
+            width: 280,
+        };
+        let mut drag = None;
+        let t0 = Instant::now();
+        // The press arms at 300; the arming apply is the standing
+        // width.
+        assert_eq!(
+            rail_drag_move(&mut drag, &mut rail, RailEdge::Left, 300.0, t0, 1280.0),
+            Some(280)
+        );
+        // A deadband-sized move inside the interval throttles; the
+        // target it implied waits for the trailing fire.
+        assert_eq!(
+            rail_drag_move(
+                &mut drag,
+                &mut rail,
+                RailEdge::Left,
+                340.0,
+                t0 + Duration::from_millis(10),
+                1280.0
+            ),
+            None,
+            "the move inside the interval throttles"
+        );
+        assert_eq!(rail.width, 280);
+        let fired =
+            rail_drag_trailing(&mut drag, &mut rail, t0 + Duration::from_millis(95), 1280.0);
+        assert_eq!(fired, Some(320), "the skipped target lands");
+        assert_eq!(rail.width, 320);
+        rail_drag_settle(&mut drag, &mut rail, 1280.0, 320);
+        assert_eq!(
+            rail_drag_trailing(
+                &mut drag,
+                &mut rail,
+                t0 + Duration::from_millis(200),
+                1280.0
+            ),
+            None,
+            "a fire after the release never re-arms"
+        );
+        assert!(
+            drag.is_none(),
+            "the settle took the slot; trailing left it alone"
+        );
+    }
+
+    /// The settle: the pointer's latest x decides, the memory takes
+    /// the settled width, and the write comes back only when it
+    /// differs from the standing config width.
+    #[test]
+    fn a_release_settles_at_the_pointer_and_writes_only_if_changed() {
+        let mut rail = EdgeRail {
+            edge: RailEdge::Left,
+            width: 280,
+        };
+        let mut drag = None;
+        let t0 = Instant::now();
+        // The press arms at 280; the move to 300 throttles inside the
+        // interval, but the pointer is tracked for the settle.
+        rail_drag_move(&mut drag, &mut rail, RailEdge::Left, 280.0, t0, 1280.0);
+        rail_drag_move(
+            &mut drag,
+            &mut rail,
+            RailEdge::Left,
+            300.0,
+            t0 + Duration::from_millis(10),
+            1280.0,
+        );
+        assert_eq!(rail.width, 280, "the throttled move applied nothing");
+        let write = rail_drag_settle(&mut drag, &mut rail, 1280.0, 280);
+        assert_eq!(
+            write,
+            Some(300),
+            "the pointer's latest x decides, not the last apply"
+        );
+        assert_eq!(rail.width, 300, "the memory took the settled width");
+        assert!(drag.is_none(), "the settle took the slot");
+        // Settling back on the standing width persists nothing: a
+        // fresh drag with no travel settles where the config stands.
+        let mut drag = None;
+        rail_drag_move(
+            &mut drag,
+            &mut rail,
+            RailEdge::Left,
+            300.0,
+            Instant::now(),
+            1280.0,
+        );
+        let write = rail_drag_settle(&mut drag, &mut rail, 1280.0, 300);
+        assert_eq!(
+            write, None,
+            "a drag that settles on the standing width persists nothing"
+        );
+        assert_eq!(rail.width, 300, "the memory still took it");
+    }
+
+    /// A settle with nothing armed changes nothing.
+    #[test]
+    fn a_settle_with_nothing_armed_changes_nothing() {
+        let mut rail = EdgeRail {
+            edge: RailEdge::Right,
+            width: 280,
+        };
+        let mut drag = None;
+        assert_eq!(rail_drag_settle(&mut drag, &mut rail, 1280.0, 280), None);
+        assert_eq!(rail.width, 280, "the memory stood still");
+        assert!(drag.is_none());
     }
 
     // --- the bands: the model and the state file (panel-bands, PB3) ---

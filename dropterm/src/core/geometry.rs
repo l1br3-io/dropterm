@@ -255,7 +255,9 @@ pub fn percent_from_px(output_height: u32, height_px: u32) -> u8 {
 /// runtime thread, so applies are change-gated and spaced at least
 /// this far apart; the release settle is immediate regardless.
 /// Tunable: raise if a drag still starves input, lower (toward one
-/// frame) if drags feel steppy.
+/// frame) if drags feel steppy. The rail width drag rides the same
+/// gate and numbers (`panels::EdgeRail::drag_move`, rail-resize
+/// spec).
 pub const DRAG_APPLY_INTERVAL: Duration = Duration::from_millis(80);
 
 /// Minimum pixel distance between live drag applies: each apply costs
@@ -264,6 +266,8 @@ pub const DRAG_APPLY_INTERVAL: Duration = Duration::from_millis(80);
 /// most this much mid-drag while the applied height stays the true
 /// target, and the release settle is exact regardless. Slow drags
 /// (under one deadband per interval) skip redundant applies entirely.
+/// The rail width drag rides the same gate and numbers (rail-resize
+/// spec).
 pub const DRAG_APPLY_DEADBAND: u32 = 16;
 
 /// Whether a live drag target should be applied now: `last` is the
