@@ -207,7 +207,7 @@ Three refusals that only the shell can know about cost one log line there, and n
 
 ## Decorating tabs: `dropterm.tab_chips`
 
-`dropterm.tab_chips(handler)` registers the tab strip's decoration source. There is one seat, and a replacement is logged. The `tab_chips` handler receives the tab list as an array, each row `{ id, title, cwd, profile }`, where `title` is the tab's raw OSC 0/2 report and `cwd` and `profile` stand only when the tab has them. It returns, per tab id, a table of `{ badge?, class?, tip? }`:
+`dropterm.tab_chips(handler)` registers a tab strip decoration source. Every plugin may register one; a plugin registering again replaces its own source, logged. The `tab_chips` handler receives the tab list as an array, each row `{ id, title, cwd, profile }`, where `title` is the tab's raw OSC 0/2 report and `cwd` and `profile` stand only when the tab has them. It returns, per tab id, a table of `{ badge?, class?, tip? }`:
 
 ```lua
 -- The strip's decoration source: a badge, a class, a tip; never the label
@@ -222,7 +222,7 @@ dropterm.tab_chips(function(tabs)
 end)
 ```
 
-The label is always the tab's own title. A `text` key in an entry - or any other key - costs one log line, and that tab keeps its previous decoration. A tab the answer leaves out, or gives an empty entry, wears nothing. One source decorates the whole strip, and no interaction rides it.
+The label is always the tab's own title. A `text` key in an entry, or any other key, costs one line naming the plugin, and its source sets nothing on that tab. A tab the answer leaves out, or gives an empty entry, wears nothing from that source. No interaction rides the seat.
 
 A tab reads `Terminal N` until a provider names it, and a manual rename always wins on a tab the app draws itself. On a tab that [a `dropterm.tab_rows` source fills](#filling-a-tab-droptermtab_rows), the source is told the new name and is trusted to show it. The provider is `dropterm.tab_title` ([script tab titles](tab-titles.md)). This one recipe reproduces the titles the old `Shell` mode gave:
 
@@ -232,6 +232,10 @@ dropterm.tab_title(function(tab)
   return (tab.title ~= '' and tab.title) or nil
 end)
 ```
+
+### Several sources
+
+Every registered source receives the tab list, over the tabs its plugin may reach, and the answers merge per tab and per key: a tab wears every key a source set on it. Where two sources set the same key on one tab, the later registration's value stands, at one line naming both (`git-badges: the tab chips source's 'badge' for tab 3 stands over ssh-tags's`). A source's fault costs that source alone: a malformed entry, a raise, or an answer that is not a table costs one line naming the plugin, and every other source's answer lands. When a source joins, or leaves while others stand, the whole strip is asked again: a joined source lands at once, and a departed source's keys withdraw. A reload that registers the same sources again asks nobody, and the last source leaving changes nothing: the strip stays as it was painted.
 
 ## Filling a tab: `dropterm.tab_rows`
 

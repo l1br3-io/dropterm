@@ -58,7 +58,7 @@ One caveat, for a tab a `dropterm.tab_rows` source fills ([filling a tab](bands.
 
 ## Decorating tabs
 
-A second seat decorates the strip without touching its labels: `dropterm.tab_chips(handler)` receives the tab list, each row `{ id, title, cwd, profile }`, and answers per tab id a badge, a class, and a tip. [The bands page](bands.md#decorating-tabs-droptermtab_chips) holds the contract. The recipe:
+A second seat decorates the strip without touching its labels: `dropterm.tab_chips(handler)` receives the tab list, each row `{ id, title, cwd, profile }`, and answers per tab id a badge, a class, and a tip. Several plugins may hold it at once, their answers merged per tab and per key ([several sources](bands.md#several-sources)). [The bands page](bands.md#decorating-tabs-droptermtab_chips) holds the contract; the recipe:
 
 ```lua
 local dropterm = require('dropterm')
