@@ -14822,7 +14822,16 @@ end)
         for command in ["put", "drop-nil", "drop-absent", "drop-missing"] {
             run(&host, command);
         }
-        let lines = logs_until_quiet(&host);
+        // Four commands queued at once: wait for the last publish's
+        // line rather than the quiet window, which a host thread
+        // starved by the suite's parallel load can reach between
+        // dispatches (the runaway tests' own wait, above).
+        let mut lines = logs_until(
+            &host,
+            |line| line.contains("after a missing key"),
+            LONG_WAIT,
+        );
+        lines.extend(logs_until_quiet(&host));
         assert_eq!(
             prints(&lines),
             [
@@ -15543,7 +15552,12 @@ end)
         for _ in 0..3 {
             run(&host, "run");
         }
-        let mut lines = logs_until_quiet(&host);
+        // Three presses queued at once: wait for the third publish's
+        // line rather than the quiet window, which a starved host
+        // thread can reach between dispatches (the delete pin above
+        // waits the same way).
+        let mut lines = logs_until(&host, |line| line.contains("runs\t3"), LONG_WAIT);
+        lines.extend(logs_until_quiet(&host));
         // Quit, and relaunch over the same plugins dir. The handle's
         // drop disconnects the channel; the thread notices, exits, and
         // its exit flush lands some time after — a whole-file write of
@@ -15573,6 +15587,13 @@ end)
         let host = LuaHost::new(&plugins);
         run(&host, "run");
         run(&host, "run-too");
+        // The second plugin's first publish is the last line this
+        // launch writes: wait for it, then drain the rest.
+        lines.extend(logs_until(
+            &host,
+            |line| line.contains("runs\t1"),
+            LONG_WAIT,
+        ));
         lines.extend(logs_until_quiet(&host));
         assert_eq!(
             prints(&lines),
