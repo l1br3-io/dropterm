@@ -320,7 +320,7 @@ docs-check:
         # docs/_site/ — gitignored, and not source to lint. carried/
         # beyond its README is the vendored gpui-component tree; its
         # docs mentions are its own. docs/node_modules/ is the docs
-        # toolchain's install (just docs-deps): npm's own READMEs are
+        # toolchain's install (just docs-install): npm's own READMEs are
         # not source to lint either.
         if (
             "/_site/" not in f.as_posix()
@@ -384,8 +384,16 @@ docs-check:
 # Install the docs toolchain from the committed lockfile (DD3 of
 # tasks/docs-docusaurus.md): the same shape as ext-deps — node 22 or
 # later on PATH (it installs no Node), npm ci with scripts off, run
-# through quietly so a green install is silent.
-docs-deps:
+# through quietly so a green install is silent. The skip guard is not
+# the docusaurus binary alone: every dependency declared in
+# docs/package.json must be present under docs/node_modules too. A
+# tree installed before a dependency was added satisfies a
+# binary-only check forever, and the site then dies on the missing
+# plugin (the 2026-12-05 docs-serve failure — the search plugin was
+# in package.json but not in a months-old node_modules). npm ci
+# rebuilds the whole tree from the lockfile, so the one pass it takes
+# on staleness repairs any gap, not just the package that exposed it.
+docs-install:
     #!/usr/bin/env bash
     set -euo pipefail
     version="$(node --version 2>/dev/null || true)"
@@ -396,26 +404,25 @@ docs-deps:
         echo "docs: the docs toolchain needs node 22 or later on PATH (found: $major); it installs no Node" >&2
         exit 1
     fi
-    if [ ! -x docs/node_modules/.bin/docusaurus ]; then
+    stale=""
+    for dep in $(node -p "const m = require('./docs/package.json'); Object.keys({...m.dependencies, ...m.devDependencies}).join(' ')"); do
+        [ -d "docs/node_modules/$dep" ] || stale="$stale $dep"
+    done
+    if [ ! -x docs/node_modules/.bin/docusaurus ] || [ -n "$stale" ]; then
         {{just_executable()}} quietly 'npm ci --prefix docs --ignore-scripts --no-audit --no-fund'
     fi
 
 # Live preview of the docs site: Docusaurus's dev server, live
-# reload, serving under the site's base path. The node gate matches
-# docs-deps's — node 22 or later on PATH, no Node installed. Docusaurus
-# moves to the next free port itself when the chosen one is busy and
-# prints the URL it actually got.
-docs-serve port='4000':
+# reload, serving under the site's base path. Runs docs-install first,
+# so a missing or stale toolchain tree is repaired before the server
+# starts, and the node gate rides along with it. The dev server never
+# carries the search index — the search plugin generates it during a
+# build — so its search bar warns; search works on the built site.
+# Docusaurus moves to the next free port itself when the chosen one is
+# busy and prints the URL it actually got.
+docs-serve port='4000': docs-install
     #!/usr/bin/env bash
     set -euo pipefail
-    version="$(node --version 2>/dev/null || true)"
-    major="${version#v}"
-    major="${major%%.*}"
-    case "$major" in ''|*[!0-9]*) major=none ;; esac
-    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
-        echo "docs: the docs toolchain needs node 22 or later on PATH (found: $major); it installs no Node" >&2
-        exit 1
-    fi
     echo "serving at http://127.0.0.1:{{port}}/dropterm/"
     cd "{{justfile_directory()}}/docs"
     exec ./node_modules/.bin/docusaurus start --port {{port}}
@@ -436,22 +443,16 @@ site-dir := cargo-target-dir / 'site'
 
 # Build one source directory to one output directory — the Docusaurus
 # invocation `docs-build` and the download states (DL3) both call, so
-# it exists once: the build runs from the source directory with the
-# toolchain docs-deps installed (states symlink the one install), and
-# the node gate matches docs-deps's — node 22 or later on PATH, no
-# Node installed. Silent on success; a failure replays the build log.
+# it exists once. Runs docs-install first, so the toolchain tree is
+# present (and node-gated: 22 or later, no Node installed) before any
+# build starts — for site-check's states, which hardlink-copy
+# docs/node_modules into each state's source after docs-build returns,
+# that order is what puts a real tree there to copy. Silent on
+# success; a failure replays the build log.
 [private]
-docs-build-to source out:
+docs-build-to source out: docs-install
     #!/usr/bin/env bash
     set -euo pipefail
-    version="$(node --version 2>/dev/null || true)"
-    major="${version#v}"
-    major="${major%%.*}"
-    case "$major" in ''|*[!0-9]*) major=none ;; esac
-    if [ "$major" = none ] || [ "$major" -lt 22 ]; then
-        echo "docs: the docs build needs node 22 or later on PATH (found: $major); it installs no Node" >&2
-        exit 1
-    fi
     out_log="$(mktemp -d)"
     trap 'rm -rf "$out_log"' EXIT
     set +e
@@ -481,7 +482,7 @@ docs-build-to source out:
 # Build the docs site once into target/site/build (DD-1: under the
 # cargo target dir, where site-dir points, so nothing the build
 # produces lands in the working tree). Docusaurus builds from the
-# committed sources with the toolchain docs-deps installed.
+# committed sources with the toolchain docs-install installed.
 docs-build:
     {{just_executable()}} docs-build-to "{{justfile_directory()}}/docs" "{{site-dir}}/build"
 

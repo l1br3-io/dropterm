@@ -12,7 +12,7 @@ docs/_site/
 # committed — a committed copy would be a written-down version.
 docs/_data/release.json
 # The docs toolchain's install and Docusaurus's incremental state,
-# both rebuilt from the committed lockfile and sources (docs-deps).
+# both rebuilt from the committed lockfile and sources (docs-install).
 docs/node_modules/
 docs/.docusaurus/
 .bundle/
