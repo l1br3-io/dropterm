@@ -521,7 +521,6 @@ fn the_scrollbar_strip_is_the_grids_reservation() {
 // --- the live-font fix: the boot resolution and the tick's
 // per-pane apply ---
 
-#[ignore = "the boot seats the engine's own PTY and its live worker thread cannot satisfy the gpui test scheduler's thread-affinity gate across the suite: every assertion runs and passes, then the engine's worker drops the pane's pump task on a foreign thread (observed as an intermittent suite abort under parallel load) — read the stdout, not the exit code (just test a_pane_boots -- --ignored)"]
 #[gpui::test]
 fn a_pane_boots_in_the_configured_family_and_a_live_edit_lands(cx: &mut gpui::TestAppContext) {
     // The font-name contract, end to end at the pane: an unheld
@@ -553,6 +552,7 @@ fn a_pane_boots_in_the_configured_family_and_a_live_edit_lands(cx: &mut gpui::Te
         font_name: unheld.to_string(),
         ..request_config()
     };
+    let _handoff = PanePumpHandoff::arm();
     let (_terminal, pane) = cx
         .update(|cx| {
             let request = PaneRequest::for_command(
@@ -564,6 +564,7 @@ fn a_pane_boots_in_the_configured_family_and_a_live_edit_lands(cx: &mut gpui::Te
             boot_pane(cx, &config, request, None, TabId(0), None)
         })
         .expect("boot the pane");
+    let _events = take_boot_events();
     let booted = cx.update(|cx| pane.read(cx).skin.font.family.to_string());
     assert_eq!(
         booted, fallback,
@@ -776,6 +777,62 @@ fn paint_until(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !ready(&terminal.lock().expect("engine lock")) {
         paint_frame(cx);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{what}: {:?}",
+            terminal.lock().expect("engine lock").visible_rows()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The armed boot's one trayed receiver (pty-gate-harness): one boot,
+/// one entry, in boot order.
+fn take_boot_events() -> mpsc::UnboundedReceiver<(TabId, TermEvent)> {
+    let mut tray = take_deferred_pane_events();
+    assert_eq!(
+        tray.len(),
+        1,
+        "one armed boot trays exactly one receiver: {} entries",
+        tray.len()
+    );
+    tray.pop().expect("the tray held the boot's receiver")
+}
+
+/// One frame with the pane's pump stand-in ahead of it: the queued
+/// engine events apply through the pane on this thread (the pump's
+/// `Wakeup` → `needs_update` ride included), then the paint clock's
+/// refresh-then-draw. The old `frame` closures parked so the pump
+/// landed between frames; the drained frame is that landing, owned.
+fn frame_drained(
+    cx: &mut gpui::VisualTestContext,
+    pane: &Entity<TerminalPane>,
+    events: &mut mpsc::UnboundedReceiver<(TabId, TermEvent)>,
+) {
+    cx.update(|_, cx| {
+        pane.update(cx, |pane, cx| pane.drain_deferred_events(events, cx));
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// [`paint_until`] over the drained frame: the drained events set the
+/// engine's `needs_update`, so the frame's update pass runs the same
+/// capture-and-commit cycle the pump's wakeups used to drive.
+fn paint_until_drained(
+    cx: &mut gpui::VisualTestContext,
+    terminal: &Arc<Mutex<Terminal>>,
+    pane: &Entity<TerminalPane>,
+    events: &mut mpsc::UnboundedReceiver<(TabId, TermEvent)>,
+    ready: impl Fn(&Terminal) -> bool,
+    what: &str,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ready(&terminal.lock().expect("engine lock")) {
+        frame_drained(cx, pane, events);
         assert!(
             std::time::Instant::now() < deadline,
             "{what}: {:?}",
@@ -2057,7 +2114,13 @@ fn rich_at_density(compact: bool) -> dropterm::core::config::DropTermConfig {
 /// Boot a pane in `config` over `argv` — its program the session
 /// leader's own, so no child ever holds the foreground — in a window
 /// 900 px wide and `height` tall, focused, with the visual context to
-/// drive it.
+/// drive it. The boot rides the pump hand-off (pty-gate-harness): no
+/// pump task exists, and the trayed receiver comes back with the pane
+/// for the waits that drain it.
+#[expect(
+    clippy::type_complexity,
+    reason = "the boot's whole return: the engine, the pane, its trayed event receiver, and the visual context — a param struct would hide the helper's one-shot shape"
+)]
 fn pane_over(
     cx: &mut gpui::TestAppContext,
     argv: &[&str],
@@ -2066,9 +2129,11 @@ fn pane_over(
 ) -> (
     Arc<Mutex<Terminal>>,
     gpui::Entity<TerminalPane>,
+    mpsc::UnboundedReceiver<(TabId, TermEvent)>,
     gpui::VisualTestContext,
 ) {
     cx.update(gpui_component::init);
+    let _handoff = PanePumpHandoff::arm();
     let (terminal, pane) = cx
         .update(|cx| {
             let request = PaneRequest {
@@ -2090,6 +2155,7 @@ fn pane_over(
             boot_pane(cx, config, request, None, TabId(0), None)
         })
         .expect("boot the pane");
+    let events = take_boot_events();
     let handle = cx
         .update(|cx| {
             cx.open_window(
@@ -2111,7 +2177,7 @@ fn pane_over(
         window.draw(cx).clear(cx);
         window.focus(&pane.read(cx).focus_handle(), cx);
     });
-    (terminal, pane, visual)
+    (terminal, pane, events, visual)
 }
 
 /// The menu panel's quad in the scene, its box in logical pixels: a
@@ -2201,7 +2267,8 @@ fn assert_panel_placement(cx: &mut gpui::TestAppContext, compact: bool, cursor_d
     } else {
         (&["/bin/sleep", "60"], 0)
     };
-    let (terminal, _pane, mut visual) = pane_over(cx, argv, &rich_at_density(compact), 600.);
+    let (terminal, _pane, _events, mut visual) =
+        pane_over(cx, argv, &rich_at_density(compact), 600.);
     let cx = &mut visual;
     paint_until(
         cx,
@@ -2275,7 +2342,7 @@ fn the_menu_panel_never_passes_half_the_pane(cx: &mut gpui::TestAppContext) {
     for (height, comfortable, compact) in cases {
         for (density, rows) in [(false, comfortable), (true, compact)] {
             cx.update(|cx| cx.background_executor().allow_parking());
-            let (terminal, _pane, mut visual) =
+            let (terminal, _pane, _events, mut visual) =
                 pane_over(cx, &["/bin/sleep", "60"], &rich_at_density(density), height);
             let cx = &mut visual;
             paint_frame(cx);
@@ -2310,7 +2377,6 @@ fn the_menu_panel_never_passes_half_the_pane(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-#[ignore = "in-suite only, 3 of 5 runs since the suggest-parity fold (also on trees without the generator-wakeup suppression, so not that switch): the stood-aside pane's gates' close never spends the staged menu however many frames paint — a cross-test engine-state interaction of the same family as the two fixed races, root cause unfound; every assertion runs and passes in isolation (just test no_menu_panel -- --exact). Revisit with the next engine race fix"]
 fn no_menu_panel_paints_in_native_or_on_a_stood_aside_pane(cx: &mut gpui::TestAppContext) {
     // The overlays are the live rich pane's alone: a staged menu
     // paints nothing in `native`, and nothing on a rich pane whose
@@ -2322,7 +2388,8 @@ fn no_menu_panel_paints_in_native_or_on_a_stood_aside_pane(cx: &mut gpui::TestAp
         ..request_config()
     };
 
-    let (native, _pane, mut visual) = pane_over(cx, &["/bin/sleep", "60"], &native_config, 600.);
+    let (native, _pane, _events, mut visual) =
+        pane_over(cx, &["/bin/sleep", "60"], &native_config, 600.);
     let cx = &mut visual;
     let size = staged_panel_size(cell_of(&native), 2, false);
     native.lock().expect("engine lock").note_prompt_start();
@@ -2341,10 +2408,21 @@ fn no_menu_panel_paints_in_native_or_on_a_stood_aside_pane(cx: &mut gpui::TestAp
     );
     std::mem::forget(native);
 
-    let (rich, _pane, mut visual) =
+    let (rich, _pane, _events, mut visual) =
         pane_over(cx, &["/bin/sleep", "60"], &rich_at_density(false), 600.);
     let cx = &mut visual;
-    rich.lock().expect("engine lock").stage_menu(staged_rows(2));
+    {
+        // The staged menu rides its wakeup (pty-gate-harness):
+        // production stages a menu only inside an update pass a
+        // Wakeup demanded, so the direct stage stages the wakeup too
+        // — the paint path's `needs_update` gate, without which the
+        // update's close leg never runs. The pre-harness pump
+        // supplied this only by accident (a leftover boot wakeup),
+        // which is exactly the flake this test carried.
+        let mut engine = rich.lock().expect("engine lock");
+        engine.stage_menu(staged_rows(2));
+        engine.needs_update = true;
+    }
     assert!(
         !rich.lock().expect("engine lock").overlays_live(),
         "the pin's own stage: an unfed zone stands the overlays aside"
@@ -2457,7 +2535,6 @@ fn an_ellipsized_run_never_exceeds_its_box_nor_splits_a_character(cx: &mut gpui:
     reason = "one pane's whole overlay lane through its own paint clock — the boot, the run, the ghost, the menu, and the scene read are one piece of evidence"
 )]
 #[gpui::test]
-#[ignore = "a live PTY reader thread cannot satisfy the gpui test scheduler's thread-affinity gate at teardown: every assertion runs and prints its evidence, then the harness may panic at drop — read the stdout, not the exit code (V=1 just test the_overlays_paint_over_the_shells_line -- --ignored --nocapture)"]
 fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
     // The evidence pin, pty-driven: bash in rich mode, `sleep 15`
     // then `sleep 30` run, `sl` dispatched for the ghost, then `slee`
@@ -2472,6 +2549,7 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
     cx.update(bind_pane_keys);
     let mut config = rich_config();
     config.autosuggestions_history_context = false;
+    let _handoff = PanePumpHandoff::arm();
     let (terminal, pane) = cx
         .update(|cx| {
             let request = PaneRequest {
@@ -2496,6 +2574,7 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
             boot_pane(cx, &config, request, None, TabId(0), None)
         })
         .expect("boot the pane");
+    let mut events = take_boot_events();
     let pane_read = pane.clone();
     let handle = cx
         .update(|cx| {
@@ -2541,13 +2620,15 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
         cx.update(|_, cx| pane_read.read(cx).walk_log.lock().expect("walk log").menu)
     };
 
-    paint_until(
+    paint_until_drained(
         cx,
         &terminal,
+        &pane_read,
+        &mut events,
         prompt_painted,
         "the first prompt never painted",
     );
-    paint_frame(cx);
+    frame_drained(cx, &pane_read, &mut events);
 
     // Each command typed, its echo landed, then run and interrupted:
     // the run commits to the tab's ring (the capture refreshes on an
@@ -2557,14 +2638,16 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
     // rows standing (at `slee`, where the PATH name `sleep` shares
     // the letter too; at `sl` the catalog's other names disagree, and
     // a Tab there is the shell's own).
-    let run_and_interrupt = |cx: &mut gpui::VisualTestContext, command: &'static str| {
+    let mut run_and_interrupt = |cx: &mut gpui::VisualTestContext, command: &'static str| {
         terminal
             .lock()
             .expect("engine lock")
             .input_no_scroll(command.as_bytes().to_vec());
-        paint_until(
+        paint_until_drained(
             cx,
             &terminal,
+            &pane_read,
+            &mut events,
             |engine| engine.typed_text() == command,
             "the typed command never echoed",
         );
@@ -2572,9 +2655,11 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
             .lock()
             .expect("engine lock")
             .input_no_scroll(&b"\r"[..]);
-        paint_until(
+        paint_until_drained(
             cx,
             &terminal,
+            &pane_read,
+            &mut events,
             Terminal::foreground_child_running,
             "sleep never took the foreground",
         );
@@ -2582,23 +2667,27 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
         // history commit rides an update that observes it running, and
         // the poll can return before any frame has looked (the engine
         // harness's own lesson).
-        paint_frame(cx);
+        frame_drained(cx, &pane_read, &mut events);
         terminal
             .lock()
             .expect("engine lock")
             .input_no_scroll(&b"\x03"[..]);
-        paint_until(
+        paint_until_drained(
             cx,
             &terminal,
+            &pane_read,
+            &mut events,
             |engine| !engine.foreground_child_running(),
             "SIGINT never returned the prompt",
         );
     };
     run_and_interrupt(cx, "sleep 15");
     run_and_interrupt(cx, "sleep 30");
-    paint_until(
+    paint_until_drained(
         cx,
         &terminal,
+        &pane_read,
+        &mut events,
         |engine| prompt_painted(engine) && engine.typed_text().is_empty(),
         "the bare prompt never stood on the shell's row",
     );
@@ -2609,9 +2698,11 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
 
     cx.simulate_keystrokes("s");
     cx.simulate_keystrokes("l");
-    paint_until(
+    paint_until_drained(
         cx,
         &terminal,
+        &pane_read,
+        &mut events,
         |engine| engine.suggestion() == Some("eep 30"),
         "the ghost never showed the recorded command's remainder",
     );
@@ -2624,17 +2715,21 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
 
     cx.simulate_keystrokes("e");
     cx.simulate_keystrokes("e");
-    paint_until(
+    paint_until_drained(
         cx,
         &terminal,
+        &pane_read,
+        &mut events,
         |engine| engine.typed_text() == "slee",
         "`slee` never echoed",
     );
     cx.simulate_keystrokes("tab");
     // The Tab typed `p` and left the list over the rows left.
-    paint_until(
+    paint_until_drained(
         cx,
         &terminal,
+        &pane_read,
+        &mut events,
         |engine| engine.typed_text() == "sleep",
         "the Tab never typed the shared letter",
     );
@@ -2650,7 +2745,7 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
         rows >= 2,
         "both recorded commands stand in the list ({rows} rows)"
     );
-    paint_frame(cx);
+    frame_drained(cx, &pane_read, &mut events);
     assert_eq!(
         menu_logged(cx),
         Some((rows, selected)),
@@ -2756,7 +2851,6 @@ fn boot_pane_hands_the_options_builder_the_requests_own_profile() {
 // until a backspace redraws the line ---
 
 #[gpui::test]
-#[ignore = "a live PTY reader thread cannot satisfy the gpui test                 scheduler's thread-affinity gate at teardown: every                 assertion runs and prints its evidence, then the harness                 panics at drop — read the stdout, not the exit code                 (just test pasted_paths -- --ignored)"]
 #[expect(
     clippy::too_many_lines,
     reason = "one pane's whole lifecycle through its own paint clock — the boot, the prompt wait, both paste shapes, the backspace redraw, and the shell-exit teardown are one scene"
@@ -2779,6 +2873,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
     // answers `alacritty` or `xterm-256color`).
     cx.update(gpui_component::init);
     let config = request_config();
+    let _handoff = PanePumpHandoff::arm();
     let (terminal, pane) = cx
         .update(|cx| {
             // The PI test's own pty shape, hand-resolved past
@@ -2808,6 +2903,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
             boot_pane(cx, &config, request, None, TabId(0), None)
         })
         .expect("boot the pane");
+    let mut events = take_boot_events();
     let pane_read = pane.clone();
     let handle = cx
         .update(|cx| {
@@ -2825,20 +2921,11 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
         .expect("open the pane's window");
     let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
 
-    // The paint clock: refresh-then-draw (a bare draw may skip
-    // render/paint — the rename-slot pin's precedent), parked so
-    // the pane's event pump lands between frames. The assertion
-    // channel is the WALK LOG — what the paint actually shaped,
-    // not the engine's rows (the PTY reader updates the grid
-    // ahead of any paint, so engine truth can race ahead of
-    // pixels; the walk log cannot).
-    let frame = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-    };
+    // The paint clock (frame_drained, the pane's pump stand-in ahead
+    // of each refresh-then-draw). The assertion channel is the WALK
+    // LOG — what the paint actually shaped, not the engine's rows
+    // (the PTY reader updates the grid ahead of any paint, so engine
+    // truth can race ahead of pixels; the walk log cannot).
     let painted = |cx: &mut gpui::VisualTestContext, needle: &str| {
         cx.update(|_, cx| {
             pane_read
@@ -2869,10 +2956,13 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
             joined.contains(needle)
         })
     };
-    let wait_painted = |cx: &mut gpui::VisualTestContext, needle: &str| -> Vec<String> {
+    let wait_painted = |cx: &mut gpui::VisualTestContext,
+                        needle: &str,
+                        events: &mut mpsc::UnboundedReceiver<(TabId, TermEvent)>|
+     -> Vec<String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            frame(cx);
+            frame_drained(cx, &pane_read, events);
             if painted(cx, needle) {
                 return Vec::new();
             }
@@ -2890,7 +2980,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     };
-    let missed = wait_painted(cx, "P$");
+    let missed = wait_painted(cx, "P$", &mut events);
     assert!(
         missed.is_empty(),
         "the first prompt never painted: {missed:?}"
@@ -2902,7 +2992,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
     // rows), never a scrolled window that hides its head.
     let fits = "/home/jpt/.cache/dropterm/paste/paste-20261119-101010-1.png";
     terminal.lock().expect("engine lock").paste(fits);
-    let missed = wait_painted(cx, fits);
+    let missed = wait_painted(cx, fits, &mut events);
     assert!(
         missed.is_empty(),
         "the fitting pasted path never painted: {missed:?}"
@@ -2912,7 +3002,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
     let engine = terminal.lock().expect("engine lock");
     engine.input_scroll(&b"\x15"[..]);
     drop(engine);
-    let missed = wait_painted(cx, "P$ ");
+    let missed = wait_painted(cx, "P$ ", &mut events);
     assert!(
         missed.is_empty(),
         "the cleared prompt never painted: {missed:?}"
@@ -2921,7 +3011,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
     terminal.lock().expect("engine lock").paste(&long);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        frame(cx);
+        frame_drained(cx, &pane_read, &mut events);
         if painted_wrapped(cx, &long) {
             break;
         }
@@ -2955,7 +3045,7 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
     let shortened = format!("/tmp/paste-20261119-{}.pn", "x".repeat(160));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        frame(cx);
+        frame_drained(cx, &pane_read, &mut events);
         if painted_wrapped(cx, &shortened) {
             break;
         }
@@ -3014,7 +3104,6 @@ fn pasted_paths_read_on_the_painted_prompt_line(cx: &mut gpui::TestAppContext) {
 
 // --- the veil's pixels: a reverse-video span paints its block ---
 
-#[ignore = "boots a real pane (a real PTY and its live reader thread), which cannot satisfy the gpui test scheduler's thread-affinity gate — since the suggest-parity merge the abort is deterministic under the full suite (3/3 runs) and intermittent even in isolation; every assertion runs and passes whenever the scheduler permits — read the stdout, not the exit code (just test reverse_video_rows_paint_their_highlight_band -- --ignored)"]
 #[gpui::test]
 fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) {
     // The hidden-paste veil, pixels side. bash's bracketed-paste
@@ -3033,6 +3122,7 @@ fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) 
     // three.
     cx.update(gpui_component::init);
     let config = request_config();
+    let _handoff = PanePumpHandoff::arm();
     let (terminal, pane) = cx
         .update(|cx| {
             let request = PaneRequest::for_command(
@@ -3044,6 +3134,7 @@ fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) 
             boot_pane(cx, &config, request, None, TabId(0), None)
         })
         .expect("boot the pane");
+    let mut events = take_boot_events();
     let pane_read = pane.clone();
     let handle = cx
         .update(|cx| {
@@ -3061,16 +3152,8 @@ fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) 
         .expect("open the pane's window");
     let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
 
-    // The paint clock: refresh-then-draw (a bare draw may skip
-    // render/paint), parked so the pane's event pump lands
-    // between frames — the ignored walk test's own precedent.
-    let frame = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-    };
+    // The paint clock (frame_drained, the pane's pump stand-in ahead
+    // of each refresh-then-draw).
     // Feed the pane's shell a printf whose output is Q, a
     // three-cell reverse span, E — output, not echoed input: the
     // bytes pass back through the pty into the grid.
@@ -3080,7 +3163,7 @@ fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) 
         .input_scroll("printf 'Q\u{1b}[7mWWW\u{1b}[27mE'\r".as_bytes());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        frame(cx);
+        frame_drained(cx, &pane_read, &mut events);
         let painted = cx.update(|_, cx| {
             pane_read
                 .read(cx)
@@ -3120,7 +3203,7 @@ fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) 
     // pane's pixel truth on Linux. Quads ride scaled pixels; the
     // engine's cell metrics ride logical — one scale factor
     // reconciles them.
-    frame(cx);
+    frame_drained(cx, &pane_read, &mut events);
     let cell_w = terminal.lock().expect("engine lock").size().cell_width;
     let cell_h = terminal.lock().expect("engine lock").size().cell_height;
     let (block, quad_count) = cx.update(|window, _| {
@@ -3145,7 +3228,6 @@ fn reverse_video_rows_paint_their_highlight_band(cx: &mut gpui::TestAppContext) 
 
 // --- select-accuracy S1: the release expands its sides ---
 
-#[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the gpui test scheduler's thread-affinity gate; intermittent across the suite under load (three of three isolated gate runs at 92855d4, one of three at b6da3b1), green alone — read the stdout, not the exit code (just test a_released_drag -- --ignored)"]
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -3165,6 +3247,7 @@ fn a_released_drag_includes_both_boundary_cells(cx: &mut gpui::TestAppContext) {
     // string a Copy takes — the WYSIWYG pair.
     cx.update(gpui_component::init);
     let config = request_config();
+    let _handoff = PanePumpHandoff::arm();
     let (terminal, pane) = cx
         .update(|cx| {
             let request = PaneRequest {
@@ -3192,6 +3275,7 @@ fn a_released_drag_includes_both_boundary_cells(cx: &mut gpui::TestAppContext) {
             boot_pane(cx, &config, request, None, TabId(0), None)
         })
         .expect("boot the pane");
+    let mut events = take_boot_events();
     let pane_read = pane.clone();
     let handle = cx
         .update(|cx| {
@@ -3214,16 +3298,9 @@ fn a_released_drag_includes_both_boundary_cells(cx: &mut gpui::TestAppContext) {
     // grid first — and the walk log names the display row it sits
     // on, the very row a pointer drag would land on.
     let url = "http://0.0.0.0:4000/dropterm/";
-    let frame = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let url_row = loop {
-        frame(cx);
+        frame_drained(cx, &pane_read, &mut events);
         let row = cx.update(|_, cx| {
             pane_read
                 .read(cx)
@@ -4016,9 +4093,17 @@ fn lua_lines_until(
 }
 
 /// Boot a quiet pane (`sleep` — the PTY produces nothing, so the
-/// funnel is driven purely by injected engine events).
-fn boot_quiet_pane(cx: &mut gpui::TestAppContext) -> gpui::Entity<TerminalPane> {
+/// funnel is driven purely by injected engine events). The boot rides
+/// the pump hand-off (pty-gate-harness): no pump task exists, and the
+/// trayed receiver comes back with the pane.
+fn boot_quiet_pane(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<TerminalPane>,
+    mpsc::UnboundedReceiver<(TabId, TermEvent)>,
+) {
     let config = request_config();
+    let _handoff = PanePumpHandoff::arm();
     let (_terminal, pane) = cx
         .update(|cx| {
             let request = PaneRequest {
@@ -4040,7 +4125,8 @@ fn boot_quiet_pane(cx: &mut gpui::TestAppContext) -> gpui::Entity<TerminalPane> 
             boot_pane(cx, &config, request, None, TabId(0), None)
         })
         .expect("boot the quiet pane");
-    pane
+    let events = take_boot_events();
+    (pane, events)
 }
 
 /// The probe script every delivery test shares: one handler per engine
@@ -4063,7 +4149,6 @@ d.on('child-exit', function(p) say('EH child-exit', p, {'tab', 'code'}) end)
 d.on('exit', function(p) say('EH exit', p, {'tab'}) end)
 ";
 
-#[ignore = "boots a real pane (a real PTY and its live reader thread), which cannot satisfy the gpui test scheduler's thread-affinity gate across the suite under parallel load: every assertion runs and passes in isolation — read the stdout, not the exit code (just test the_five_engine_events -- --ignored)"]
 #[gpui::test]
 fn the_five_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppContext) {
     // EH1's headless pin, against the real vendored interpreter
@@ -4072,7 +4157,7 @@ fn the_five_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppCo
     // event-specific field where there is one.
     let dir = PluginsDir::new("five", EH_PROBE);
     let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
-    let pane = boot_quiet_pane(cx);
+    let (pane, _events) = boot_quiet_pane(cx);
     cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
     cx.update(|cx| {
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::Bell, cx));
@@ -4098,7 +4183,6 @@ fn the_five_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppCo
     }
 }
 
-#[ignore = "boots a real pane (a real PTY and its live reader thread), which cannot satisfy the gpui test scheduler's thread-affinity gate across the suite under parallel load: every assertion runs and passes in isolation — read the stdout, not the exit code (just test title_forwards_are_change_gated -- --ignored)"]
 #[gpui::test]
 fn title_forwards_are_change_gated(cx: &mut gpui::TestAppContext) {
     // Title reports fire on every prompt; the tap speaks only when
@@ -4108,7 +4192,7 @@ fn title_forwards_are_change_gated(cx: &mut gpui::TestAppContext) {
     // None), and a re-set after the clear forwards again.
     let dir = PluginsDir::new("gated", EH_PROBE);
     let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
-    let pane = boot_quiet_pane(cx);
+    let (pane, _events) = boot_quiet_pane(cx);
     cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
     cx.update(|cx| {
         for title in ["alpha", "alpha", "beta"] {
@@ -4142,7 +4226,6 @@ fn title_forwards_are_change_gated(cx: &mut gpui::TestAppContext) {
     );
 }
 
-#[ignore = "boots a real pane (a real PTY and its live reader thread), which cannot satisfy the gpui test scheduler's thread-affinity gate across the suite under parallel load (the abort observed at closure 2026-11-22, after a run of green passes): every assertion runs and passes in isolation — read the stdout, not the exit code (just test a_gate_closed_pane -- --ignored)"]
 #[gpui::test]
 fn a_gate_closed_pane_forwards_nothing_into_the_channel(cx: &mut gpui::TestAppContext) {
     // A pane handed no inlet sends nothing: its events never reach
@@ -4153,7 +4236,7 @@ fn a_gate_closed_pane_forwards_nothing_into_the_channel(cx: &mut gpui::TestAppCo
     // in every session); the pane's own rule is what this pins.
     let dir = PluginsDir::new("closed", EH_PROBE);
     let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
-    let pane = boot_quiet_pane(cx);
+    let (pane, _events) = boot_quiet_pane(cx);
     // no set_lua_bus — the gate closed at the shell's handoff
     cx.update(|cx| {
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::Bell, cx));
@@ -4168,7 +4251,6 @@ fn a_gate_closed_pane_forwards_nothing_into_the_channel(cx: &mut gpui::TestAppCo
     );
 }
 
-#[ignore = "boots a real pane (a real PTY and its live reader thread), which cannot satisfy the gpui test scheduler's thread-affinity gate across the suite under parallel load: every assertion runs and passes in isolation — read the stdout, not the exit code (just test unregistered_engine_events -- --ignored)"]
 #[gpui::test]
 fn unregistered_engine_events_dispatch_to_nobody(cx: &mut gpui::TestAppContext) {
     // The bus contract: an event nobody registered for dispatches to
@@ -4181,7 +4263,7 @@ d.on('title', function(p) print('EH title tab=' .. tostring(p.tab) .. ' title=' 
 ";
     let dir = PluginsDir::new("unregistered", script);
     let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
-    let pane = boot_quiet_pane(cx);
+    let (pane, _events) = boot_quiet_pane(cx);
     cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
     cx.update(|cx| {
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::Exit, cx));
@@ -4205,7 +4287,6 @@ d.on('title', function(p) print('EH title tab=' .. tostring(p.tab) .. ' title=' 
     );
 }
 
-#[ignore = "boots a real pane (a real PTY and its live reader thread), which cannot satisfy the gpui test scheduler's thread-affinity gate across the suite under parallel load: every assertion runs and passes in isolation — read the stdout, not the exit code (just test a_raising_handler_costs_one_line -- --ignored)"]
 #[gpui::test]
 fn a_raising_handler_costs_one_line_and_events_still_deliver(cx: &mut gpui::TestAppContext) {
     // The runtime's one-line discipline through the funnel: a raising
@@ -4220,7 +4301,7 @@ d.on('title', function(p) print('EH title tab=' .. tostring(p.tab) .. ' title=af
 ";
     let dir = PluginsDir::new("raising", script);
     let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
-    let pane = boot_quiet_pane(cx);
+    let (pane, _events) = boot_quiet_pane(cx);
     cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
     cx.update(|cx| {
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::Bell, cx));
@@ -4264,7 +4345,7 @@ d.on('title', function(p) print('EH title tab=' .. tostring(p.tab) .. ' title=af
 #[gpui::test]
 fn a_wheel_scrolls_the_scrollback_in_the_delta_direction(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| cx.background_executor().allow_parking());
-    let (terminal, _pane, mut visual) = pane_over(
+    let (terminal, _pane, _events, mut visual) = pane_over(
         cx,
         &["/bin/sh", "-c", "seq 1 80; exec sleep 60"],
         &request_config(),

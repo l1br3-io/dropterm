@@ -468,6 +468,21 @@ impl TerminalPane {
         .detach();
     }
 
+    /// The test thread's pump (pty-gate-harness): drain whatever the
+    /// engine's foreign threads queued and apply each event through
+    /// the same funnel the production pump uses — here, synchronously,
+    /// so the only wakes the test scheduler ever sees are its own.
+    #[cfg(test)]
+    pub(crate) fn drain_deferred_events(
+        &mut self,
+        events: &mut mpsc::UnboundedReceiver<(TabId, TermEvent)>,
+        cx: &mut Context<Self>,
+    ) {
+        while let Ok((_, event)) = events.try_recv() {
+            self.on_event(event, cx);
+        }
+    }
+
     /// One engine event through the pane (the libcosmic app's
     /// `handle_term_event`, pared to the single-pane surface).
     #[expect(
@@ -3629,6 +3644,57 @@ pub(crate) fn boot_colors(
     dropterm::core::theme_glue::effective_colors(config, None, is_dark, user_schemes)
 }
 
+// --- the test-only pane-pump hand-off (pty-gate-harness spec) ---
+//
+// The production pump's `recv().await` registers a tokio waker on the
+// gpui executor, and the engine's senders live on foreign threads (the
+// PTY reader, generator waiters): any send or drop landing inside a
+// poll window schedules the pump from that thread, and the gpui *test*
+// scheduler aborts the test as nondeterministic
+// (docs/docs/research/pty-test-gate.md). Armed tests boot panes whose
+// pump never exists: the boot trays the event receiver instead, the
+// test drains it on the test thread (`drain_deferred_events`), and the
+// foreign wakes have no registered waker to trip the gate with.
+
+#[cfg(test)]
+thread_local! {
+    static PUMP_HANDOFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PUMP_TRAY: std::cell::RefCell<Vec<mpsc::UnboundedReceiver<(TabId, TermEvent)>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Arms the hand-off for the guard's lifetime: every pane boot on this
+/// thread (a test's own `boot_pane` call, or one a shell verb makes
+/// internally) skips the pump and trays its receiver. Drop disarms.
+#[cfg(test)]
+pub(crate) struct PanePumpHandoff;
+
+#[cfg(test)]
+impl PanePumpHandoff {
+    pub(crate) fn arm() -> Self {
+        PUMP_HANDOFF.with(|cell| cell.set(true));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for PanePumpHandoff {
+    fn drop(&mut self) {
+        PUMP_HANDOFF.with(|cell| cell.set(false));
+    }
+}
+
+/// Everything the armed boots trayed, in boot order, and disarmed.
+#[cfg(test)]
+pub(crate) fn take_deferred_pane_events() -> Vec<mpsc::UnboundedReceiver<(TabId, TermEvent)>> {
+    PUMP_TRAY.with(|tray| std::mem::take(&mut *tray.borrow_mut()))
+}
+
+#[cfg(test)]
+fn pane_pump_handoff_armed() -> bool {
+    PUMP_HANDOFF.with(std::cell::Cell::get)
+}
+
 /// The pane factory the walk harness and the shell wiring share:
 /// pane and pump in one entity.
 #[expect(
@@ -3651,6 +3717,14 @@ pub(crate) fn pane_with_pump(
     cx.new(|cx| {
         let mut pane =
             TerminalPane::new(id, terminal, *colors, opacity, font, binds, options, focus);
+        // The armed hand-off (pty-gate-harness): no pump task exists,
+        // so no waker sits on the test executor; the trayed receiver
+        // is the test's to drain on the test thread.
+        #[cfg(test)]
+        if pane_pump_handoff_armed() {
+            PUMP_TRAY.with(|tray| tray.borrow_mut().push(events));
+            return pane;
+        }
         pane.spawn_pump(events, cx);
         pane
     })

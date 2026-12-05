@@ -12968,7 +12968,6 @@ mod tests {
         });
     }
 
-    #[ignore = "the verb's boot seats the engine's own PTY and its live reader thread cannot satisfy the gpui test scheduler's thread-affinity gate across the suite: every assertion runs and passes, then the reader trips the gate at teardown (observed as intermittent suite failures under parallel load) — read the stdout, not the exit code (just test a_repaste_verb -- --ignored)"]
     #[gpui::test]
     fn a_repaste_verb_pastes_with_the_panel_standing_down(cx: &mut gpui::TestAppContext) {
         // The covering report's third report: the panel's own
@@ -12976,6 +12975,11 @@ mod tests {
         // the paste landed under the very panel that issued it. The
         // verb must clear its own panel first, then reach the
         // engine's paste channel.
+        // The pump hand-off (pty-gate-harness): the pane boots
+        // without its pump task, so no foreign reader wake can trip
+        // the test scheduler's gate; the trayed receiver dies here —
+        // the verb sets the engine's `needs_update` itself.
+        let _handoff = view::PanePumpHandoff::arm();
         let (shell, _signals_tx, tab, cx) = shell_with_standing_panel(cx);
         // One real pane behind the standing panel: the verb's paste
         // needs the active seat (the engine's own PTY, the boot
@@ -13024,6 +13028,7 @@ mod tests {
                 "the re-paste must reach the engine's paste funnel"
             );
         });
+        drop(view::take_deferred_pane_events());
     }
 
     /// The respawn pin's `sh` profile — a literal that outgrew the
@@ -13073,13 +13078,17 @@ mod tests {
     }
 
     #[gpui::test]
-    #[ignore = "the respawn's two live PTY reader threads (the swapped-out pane's and the respawned pane's) cannot satisfy the gpui test scheduler's thread-affinity gate across the suite: every assertion runs and passes, then a surviving reader trips the gate in a later test — read the stdout, not the exit code (just test a_profile_respawn -- --ignored)"]
     fn a_profile_respawn_seeds_the_departed_pane_repair(cx: &mut gpui::TestAppContext) {
         // The respawn's keyboard hand-off (the switch-profile focus
         // loss): the swap drops its pane in place, so the departed
         // handle belongs to no live pane — the render's repair needs
         // the slot, seeded with the departed handle, never the
         // respawned pane's.
+        // The pump hand-off (pty-gate-harness): neither the direct
+        // boot nor the verb's internal respawn boot spawns a pump
+        // task, so no foreign reader wake can trip the test
+        // scheduler's gate; both trayed receivers die at the close.
+        let _handoff = view::PanePumpHandoff::arm();
         cx.update(gpui_component::init);
         let cx = cx.add_empty_window();
         let config = sh_profile_config();
@@ -13179,6 +13188,7 @@ mod tests {
                 "the repair slot must never carry the respawned pane's own handle"
             );
         });
+        drop(view::take_deferred_pane_events());
     }
 
     #[gpui::test]
@@ -19116,13 +19126,9 @@ deploy:line('deploy started')";
     // the same backdrop, a changed image opacity hands a different
     // bake, a cleared path hands `None`, two panes under different
     // effective opacities hold different bakes) need a real pane —
-    // and every test in this tree that boots one is `#[ignore]`d
-    // under the pty-test gate, which this task may never add. So,
-    // per the chunk's own fallback: the pair-keyed `backdrop_for`
-    // pin (backdrop.rs: the same pair answers the same `Arc`, a
-    // different pair a different one, a failed path stays flat
-    // until the path changes) is the resolution half's proof, and
-    // this pin holds the boot/tick arms as wiring.
+    // this pin keeps the shell-side arms headless, and the pane-side
+    // halves live with the pane pins that boot one under the
+    // pump hand-off (pty-gate-harness).
     #[gpui::test]
     fn a_backdrop_reconcile_rides_the_tick_s_apply_point(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -21863,17 +21869,17 @@ deploy:line('deploy started')";
     }
 
     /// New Tab is the strip's `+` door: the pick spawns a tab, which
-    /// boots a real pane. Ignored, as every pin that boots a pane is:
-    /// the class `docs/docs/research/pty-test-gate.md` diagnoses, a live
-    /// PTY reader's wake landing inside a poll window, which trips the
-    /// test scheduler's thread-affinity gate under load. For this pin
-    /// that red was not seen: green in isolation and in one parallel
-    /// suite run before it was ignored. The gate is a timing flake, so
-    /// one run is no proof. Read the stdout, not the exit code
-    /// (`just test a_menu_pick_new_tab -- --ignored`).
-    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records. Green in isolation and in one parallel suite run before it was ignored, and never seen red: the gate is a timing flake, and one run is no proof — read the stdout, not the exit code (just test a_menu_pick_new_tab -- --ignored)"]
+    /// boots a real pane under the pump hand-off (pty-gate-harness):
+    /// no pump task, so the reader's wakes never reach the test
+    /// scheduler's thread-affinity gate.
     #[gpui::test]
     fn a_menu_pick_new_tab_spawns_a_tab_through_the_strip_s_door(cx: &mut gpui::TestAppContext) {
+        // The strip menu's New Tab row is the tab spawn's third door
+        // (the verb, the palette's, this one), and the spawn boots a
+        // real pane — the pump hand-off (pty-gate-harness) stands the
+        // boot's pump down, so no foreign reader wake can trip the
+        // test scheduler's gate; the trayed receiver dies at the close.
+        let _handoff = view::PanePumpHandoff::arm();
         cx.update(gpui_component::init);
         let (_dir, state) = band_state_scratch("band-pick-new-tab");
         let shell = shell_over_a_chipped_band_at(cx, THREE_CHIPS, &state);
@@ -21885,6 +21891,7 @@ deploy:line('deploy started')";
             "New Tab is the strip's own door"
         );
         assert!(!state.exists(), "a strip door writes no band state");
+        drop(view::take_deferred_pane_events());
     }
 
     #[gpui::test]
@@ -26119,13 +26126,12 @@ deploy:line('deploy started')";
     }
 
     /// `new` is the `+`'s door: the verb spawns a tab, which boots a
-    /// real pane. Ignored, as every pin that boots a pane is: the
-    /// class docs/docs/research/pty-test-gate.md diagnoses, a live PTY
-    /// reader tripping the test scheduler's thread-affinity gate under
-    /// load. Read the stdout, not the exit code.
-    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_new -- --ignored)"]
+    /// real pane under the pump hand-off (pty-gate-harness): no pump
+    /// task, so the reader's wakes never reach the test scheduler's
+    /// thread-affinity gate.
     #[gpui::test]
     fn a_tab_verb_new_spawns_a_tab_through_the_plus_s_door(cx: &mut gpui::TestAppContext) {
+        let _handoff = view::PanePumpHandoff::arm();
         cx.update(gpui_component::init);
         let (shell, _dir) = shell_over_a_tab_verbs_plugin(cx, "tab-new", "d.tabs.new()");
         run_go(&shell, cx);
@@ -26133,13 +26139,15 @@ deploy:line('deploy started')";
             drain_until(cx, &shell, |shell| !shell.tabs.records().is_empty()),
             "the verb spawns a tab"
         );
+        drop(view::take_deferred_pane_events());
     }
 
     /// `duplicate` is the menu row's door: the verb spawns a copy of
-    /// its tab after the active one. Ignored as the pin above is.
-    #[ignore = "boots a real pane: the class docs/docs/research/pty-test-gate.md diagnoses, a live PTY reader tripping the test scheduler's thread-affinity gate under load, as every pane-booting pin records — read the stdout, not the exit code (just test a_tab_verb_duplicate -- --ignored)"]
+    /// its tab after the active one, under the pump hand-off the pin
+    /// above rides.
     #[gpui::test]
     fn a_tab_verb_duplicate_spawns_a_copy_after_the_active_tab(cx: &mut gpui::TestAppContext) {
+        let _handoff = view::PanePumpHandoff::arm();
         cx.update(gpui_component::init);
         let (shell, _dir) = shell_over_a_tab_verbs_plugin(
             cx,
@@ -26157,6 +26165,7 @@ deploy:line('deploy started')";
             vec![TabId(0), TabId(3), TabId(1), TabId(2)],
             "the copy lands after the active tab"
         );
+        drop(view::take_deferred_pane_events());
     }
 
     #[gpui::test]
