@@ -87,7 +87,7 @@ use crate::core::status::{
 };
 use crate::core::tabs::{
     TabChipValue, TabContent, TabDecoration, TabRowValue, TabRowsAsk, TabTitleAsk, TabTitleValue,
-    TabVerb,
+    TabVerb, merge_decoration,
 };
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MultiValue, StdLib, Table, Value, VmState,
@@ -172,17 +172,18 @@ pub enum HostCommand {
         /// from.
         tabs: Vec<TabTitleAsk>,
     },
-    /// Ask the strip's decoration source over every tab, one
-    /// interpreter trip (panel-bands decision 13). The reply lands as
-    /// [`HostEvent::TabChips`] matched by token; a tab whose entry the
-    /// source malformed omits from the reply (that tab keeps its prior
-    /// decoration), and a trip past the soft bound replies stale,
-    /// dropped whole at the drain.
+    /// Ask every strip decoration source, once each (panel-bands
+    /// decision 13, tab-chips-compose). The reply lands as
+    /// [`HostEvent::TabChips`] matched by token: a tab some source was
+    /// asked about gets the merged decoration or `None` (that tab
+    /// clears), a tab no source may reach is omitted (it keeps its
+    /// prior decoration), and any trip past the soft bound replies
+    /// stale, dropped whole at the drain.
     QueryTabChips {
         /// The drain-side match key; the reply carries it back.
         token: u64,
-        /// Every tab's row, in strip order: the tab list's state the
-        /// source reads.
+        /// Every tab's row, in strip order: the tab list's state each
+        /// source reads the part of its owner's scope admits.
         tabs: Vec<TabTitleAsk>,
     },
     /// Ask the tab rows source over every tab, one interpreter trip
@@ -507,13 +508,16 @@ pub enum HostEvent {
     /// stands, `false` after a reload into none (the asking side
     /// keeps its prior titles across the gap and stops asking).
     TabTitleProvider { present: bool },
-    /// Every tab's decoration off one [`HostCommand::QueryTabChips`],
-    /// matched by token (panel-bands decision 13): `None` is no
-    /// decoration (the entry was absent, nil, or empty), `Some` the
-    /// source's three keys. A tab whose entry the source malformed is
-    /// absent (its prior decoration keeps), a raising trip costs one
-    /// line and lands nothing, and `stale` marks a trip that outlived
-    /// the soft bound: the drain drops the whole reply.
+    /// Every asked tab's decoration off one [`HostCommand::QueryTabChips`],
+    /// matched by token (panel-bands decision 13, tab-chips-compose):
+    /// `Some` is the decoration the sources' answers merged, the later
+    /// registration's key standing on a clash, and `None` is none (no
+    /// source set a key: the entry was absent, nil, empty, malformed,
+    /// or its source raised), which clears. A tab no source was asked
+    /// about, its scope admitting none of them, is absent and keeps
+    /// its prior. A raising source costs one line and lands nothing of
+    /// its own, and `stale` marks a trip that outlived the soft bound:
+    /// the drain drops the whole reply.
     TabChips {
         token: u64,
         stale: bool,
@@ -2518,26 +2522,46 @@ fn install_port(
         Ok(())
     })?;
 
-    // The strip's decoration seat (panel-bands decision 13): the
-    // title seat's shape, one handler and the last registration wins,
-    // each observable step spending its line.
+    // The strip's decoration seat (panel-bands decision 13,
+    // tab-chips-compose): one entry `{ handler, owner }` per plugin, in
+    // registration order, since every registered source is asked and
+    // the answers merge. A plugin registering again replaces its own
+    // entry where it stands — the same slot, so its precedence against
+    // the others never moves — and each observable step spends its
+    // line, the plugin's id leading.
     let tab_chips_seat = lua.create_table()?;
     let chips_for_register = tab_chips_seat.clone();
     let chips_events = events.clone();
     let chips_owner = Rc::clone(current_plugin);
     let tab_chips = lua.create_function(move |lua, handler: Function| {
-        let replaced = chips_for_register.get::<Option<Table>>(1)?.is_some();
+        let owner = chips_owner.borrow().clone();
+        // The plugin's own entry, where it stands; a first registration
+        // takes the next slot.
+        let mut slot = chips_for_register.raw_len() + 1;
+        let mut replaced = false;
+        for stood in 1..=chips_for_register.raw_len() {
+            let entry: Table = chips_for_register.get(stood)?;
+            if entry.get::<Option<String>>("owner")? == owner {
+                slot = stood;
+                replaced = true;
+                break;
+            }
+        }
         let entry = lua.create_table()?;
         entry.set("handler", handler)?;
-        entry.set("owner", chips_owner.borrow().clone())?;
-        chips_for_register.set(1, entry)?;
+        entry.set("owner", owner)?;
+        chips_for_register.set(slot, entry)?;
         log(
             &chips_events,
-            if replaced {
-                "the tab chips source was replaced"
-            } else {
-                "a tab chips source registered"
-            },
+            format!(
+                "{}: {}",
+                source_name(chips_owner.borrow().as_deref()),
+                if replaced {
+                    "the tab chips source was replaced"
+                } else {
+                    "a tab chips source registered"
+                }
+            ),
         );
         Ok(())
     })?;
@@ -4566,10 +4590,10 @@ fn sync_panel_views(views: &Table, events: &Sender<HostEvent>) {
     let _ = events.send(HostEvent::PanelViewsSync { views: rows });
 }
 
-/// Read a provider seat's handler (the title provider's or the
-/// decoration source's): `None` when no registration stands, or
-/// when the seat will not read, which costs one line naming
-/// `seat_name` and reads the same (nobody to call).
+/// Read a provider seat's handler (the title provider's or the tab
+/// rows source's): `None` when no registration stands, or when the
+/// seat will not read, which costs one line naming `seat_name` and
+/// reads the same (nobody to call).
 fn read_provider(seat: &Table, seat_name: &str, events: &Sender<HostEvent>) -> Option<Function> {
     let entry: Option<Table> = match seat.get(1) {
         Ok(entry) => entry,
@@ -4597,10 +4621,10 @@ fn sync_tab_title_provider(seat: &Table, events: &Sender<HostEvent>) {
 }
 
 /// Report the decoration seat's truth at every load/reload (panel-
-/// bands decision 13): present when a `dropterm.tab_chips` handler
+/// bands decision 13): present when any `dropterm.tab_chips` source
 /// stands, absent after a reload into none: the asking side's gate.
 fn sync_tab_chips_provider(seat: &Table, events: &Sender<HostEvent>) {
-    let present = read_provider(seat, "the tab chips seat", events).is_some();
+    let present = !tab_chips_sources(seat, events).is_empty();
     let _ = events.send(HostEvent::TabChipsProvider { present });
 }
 
@@ -4729,20 +4753,94 @@ fn query_tab_titles(
     });
 }
 
-/// Call the strip's decoration source once over the whole tab list,
-/// one interpreter trip (panel-bands decision 13), the soft/hard
-/// bounds over the trip whole. The source receives the tab list's
-/// state and answers, per tab id, a table of `badge`, `class`, and
-/// `tip`; a tab the answer leaves out, or whose entry is nil or
-/// empty, has no decoration. A malformed entry (any other key, a
-/// value that is not a string, an entry that is not a table) costs
-/// one line and omits its tab from the reply, so that tab keeps
-/// its prior decoration, and a label never rides the reply. A
-/// raising trip costs one line and answers nothing. No source
-/// registered sends no reply at all. Past the soft bound the reply
-/// is flagged stale, and a hard-cap abort sends no reply. A tab whose
-/// scope leaves the seat's owner out is left out of the list and of
-/// the reply (plugin-audience), so it keeps its prior decoration.
+/// The decoration's keys, in the order `merge_decoration` walks them;
+/// a round's bookkeeping keeps this order beside the merged keys.
+const DECORATION_KEYS: [&str; 3] = ["badge", "class", "tip"];
+
+/// One asked tab's standing in a tab-chips round: whether any source's
+/// list carried it (only then does the reply give the tab a value),
+/// the keys merged so far, and, per key, the source that stood it last
+/// — the earlier source a clash line names.
+#[derive(Clone)]
+struct TabChipsStanding {
+    asked: bool,
+    /// `None` until a source sets a key on the tab.
+    decoration: Option<TabDecoration>,
+    /// By [`DECORATION_KEYS`]' order: the walk's source that stood the
+    /// key last.
+    stood_by: [Option<usize>; DECORATION_KEYS.len()],
+}
+
+impl TabChipsStanding {
+    fn new() -> Self {
+        Self {
+            asked: false,
+            decoration: None,
+            stood_by: [None; DECORATION_KEYS.len()],
+        }
+    }
+}
+
+/// One `dropterm.tab_chips` source as the seat stores it: the handler
+/// and the plugin that registered it.
+struct TabChipsSource {
+    handler: Function,
+    owner: Option<String>,
+}
+
+/// How a line names a `dropterm.tab_chips` source: the plugin that
+/// registered it, or `script` when no loader stamped the entry.
+fn source_name(owner: Option<&str>) -> &str {
+    owner.unwrap_or("script")
+}
+
+/// The `dropterm.tab_chips` sources standing on the seat, in
+/// registration order. An entry that will not read costs one line and
+/// stands out of the walk: there is nobody there to call.
+fn tab_chips_sources(seat: &Table, events: &Sender<HostEvent>) -> Vec<TabChipsSource> {
+    let mut sources = Vec::new();
+    for slot in 1..=seat.raw_len() {
+        match seat.get::<Table>(slot).and_then(|entry| {
+            Ok(TabChipsSource {
+                handler: entry.get("handler")?,
+                owner: entry.get("owner")?,
+            })
+        }) {
+            Ok(source) => sources.push(source),
+            Err(err) => log(
+                events,
+                format!("the tab chips seat's entry {slot} would not read: {err}"),
+            ),
+        }
+    }
+    sources
+}
+
+/// Ask every strip decoration source, once each, and merge their
+/// answers into one reply (panel-bands decision 13, tab-chips-compose).
+/// The sources walk in registration order, and each gets a trip of its
+/// own over the tabs its owner's scope admits: the source receives
+/// that list's state and answers, per tab id, a table of `badge`,
+/// `class`, and `tip`. Every key a source sets overwrites what an
+/// earlier source stood there, a clash costing one line naming both.
+///
+/// The reply gives a value to every tab some source was asked about —
+/// the merged decoration, or `None` when no source set a key on it, so
+/// it clears — and none to a tab no source may reach (it keeps its
+/// prior decoration). No source registered sends no reply at all.
+///
+/// Fail to default, per source: a malformed entry costs one line and
+/// that entry alone, and a raise or an answer that is not a table
+/// costs one line and the source's whole contribution — never a
+/// sibling's. Every line names the source, its plugin id leading, and
+/// no script's answer raises past the host.
+///
+/// The bounds are each trip's own, and two carry a trap: `begin`
+/// restarts the frame's clock per unit, so the reply's `stale` (any
+/// trip past the soft bound, dropped whole at the drain) is carried
+/// across the trips; and a hard-cap abort returns with no reply and
+/// without beginning another unit, so the flag the host loop reads
+/// stands.
 fn query_tab_chips(
     generation: &Generation,
     token: u64,
@@ -4751,92 +4849,150 @@ fn query_tab_chips(
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
 ) {
-    let Some(source) = read_provider(&generation.tab_chips, "the tab chips seat", events) else {
+    let sources = tab_chips_sources(&generation.tab_chips, events);
+    if sources.is_empty() {
         return;
-    };
-    let owner = seat_owner(&generation.tab_chips);
-    // The scope gate (plugin-audience), ahead of the interpreter trip:
-    // the list the source reads is the tabs it may decorate, so a tab
-    // whose scope leaves the seat's owner out lands in no reply and
-    // keeps its prior decoration.
-    let asked: Vec<&TabTitleAsk> = tabs
+    }
+    let names: Vec<&str> = sources
         .iter()
-        .filter(|ask| scope_admits(scopes, ask.tab, owner.as_deref()))
+        .map(|source| source_name(source.owner.as_deref()))
         .collect();
-    let list: Vec<serde_json::Value> = asked
-        .iter()
-        .map(|ask| {
-            let mut row = serde_json::json!({ "id": ask.tab, "title": ask.title });
-            if let Some(object) = row.as_object_mut() {
-                put_tab_facts(object, *ask);
-            }
-            row
-        })
-        .collect();
-    let reply = |values: Vec<TabChipValue>| {
-        let stale = frame.started.get().elapsed() >= SOFT_BOUND;
-        let _ = events.send(HostEvent::TabChips {
-            token,
-            stale,
-            values,
-        });
-    };
-    frame.begin(true, format_args!("the tab chips query"));
-    let _stamp = frame.stamp_plugin(owner);
-    let Ok(ctx) = generation.lua.to_value(&list) else {
-        // Unreachable for a JSON payload; honest if it ever fires: no
-        // reply, every decoration keeps.
-        return;
-    };
-    let answer = match source.call::<mlua::Value>(ctx) {
-        Ok(answer) => answer,
-        Err(err) => {
-            if frame.hard_tripped.get() {
-                // The hook logged the reload line; the abort unwinds:
-                // no reply, every decoration keeps.
-                return;
-            }
-            log(events, format!("the tab chips source raised: {err}"));
-            reply(Vec::new());
-            return;
+    let mut standing = vec![TabChipsStanding::new(); tabs.len()];
+    let mut stale = false;
+    for (index, source) in sources.iter().enumerate() {
+        // The scope gate (plugin-audience), ahead of the interpreter
+        // trip: the list the source reads is the tabs its owner may
+        // decorate.
+        let admitted: Vec<usize> = (0..tabs.len())
+            .filter(|&position| scope_admits(scopes, tabs[position].tab, source.owner.as_deref()))
+            .collect();
+        for &position in &admitted {
+            standing[position].asked = true;
         }
-    };
-    let answer = match answer {
-        // A nil answer is the empty one: no tab is decorated.
-        mlua::Value::Nil => None,
-        mlua::Value::Table(answer) => Some(answer),
-        _ => {
-            log(
-                events,
-                "the tab chips source answered without a table: nothing lands",
-            );
-            reply(Vec::new());
+        let list: Vec<serde_json::Value> = admitted
+            .iter()
+            .map(|&position| {
+                let ask = &tabs[position];
+                let mut row = serde_json::json!({ "id": ask.tab, "title": ask.title });
+                if let Some(object) = row.as_object_mut() {
+                    put_tab_facts(object, ask);
+                }
+                row
+            })
+            .collect();
+        frame.begin(true, format_args!("the tab chips query ({})", names[index]));
+        let _stamp = frame.stamp_plugin(source.owner.clone());
+        let Ok(ctx) = generation.lua.to_value(&list) else {
+            // Unreachable for a JSON payload; honest if it ever fires:
+            // no reply, every decoration keeps.
             return;
-        }
-    };
-    let mut values = Vec::new();
-    for ask in asked {
-        match tab_entry(&generation.lua, answer.as_ref(), ask.tab) {
-            Ok(decoration) => values.push(TabChipValue {
-                tab: ask.tab,
-                decoration,
-            }),
-            Err(verdict) => {
+        };
+        let answer = match source.handler.call::<mlua::Value>(ctx) {
+            Ok(mlua::Value::Table(answer)) => Some(answer),
+            // A nil answer is the empty one: the source sets nothing.
+            Ok(mlua::Value::Nil) => None,
+            Ok(_) => {
                 log(
                     events,
-                    format!("the tab chips source's entry for tab {} {verdict}", ask.tab),
+                    format!(
+                        "{}: the tab chips source answered without a table: nothing lands",
+                        names[index]
+                    ),
                 );
+                None
+            }
+            Err(err) => {
+                if frame.hard_tripped.get() {
+                    // The hook logged the reload line; the abort unwinds
+                    // here: no reply and no further unit begun, so the
+                    // flag the host loop reads stands and every
+                    // decoration keeps.
+                    return;
+                }
+                log(
+                    events,
+                    format!("{}: the tab chips source raised: {err}", names[index]),
+                );
+                None
+            }
+        };
+        for &position in &admitted {
+            let ask = &tabs[position];
+            match tab_entry(&generation.lua, answer.as_ref(), ask.tab) {
+                Ok(Some(from)) => {
+                    let tab = &mut standing[position];
+                    let set = [
+                        from.badge.is_some(),
+                        from.class.is_some(),
+                        from.tip.is_some(),
+                    ];
+                    let (clashes, merged) = match tab.decoration.take() {
+                        Some(mut into) => {
+                            let clashes = merge_decoration(&mut into, &from);
+                            (clashes, into)
+                        }
+                        None => (Vec::new(), from),
+                    };
+                    tab.decoration = Some(merged);
+                    for key in &clashes {
+                        // The merge names keys it walked, and a clash is
+                        // a key a source stood.
+                        let slot = DECORATION_KEYS
+                            .iter()
+                            .position(|known| known == key)
+                            .expect("the merge names a decoration key");
+                        let earlier = tab.stood_by[slot].expect("a clash is a key a source stood");
+                        log(
+                            events,
+                            format!(
+                                "{}: the tab chips source's '{key}' for tab {} stands over {}'s",
+                                names[index], ask.tab, names[earlier]
+                            ),
+                        );
+                    }
+                    for (slot, set) in set.into_iter().enumerate() {
+                        if set {
+                            tab.stood_by[slot] = Some(index);
+                        }
+                    }
+                }
+                // The source left the tab out, or gave an empty entry:
+                // it sets nothing there.
+                Ok(None) => {}
+                Err(verdict) => log(
+                    events,
+                    format!(
+                        "{}: the tab chips source's entry for tab {} {verdict}",
+                        names[index], ask.tab
+                    ),
+                ),
             }
         }
+        // Read before the next source's `begin` restarts the clock: a
+        // stale read once after the walk would be the last trip's alone.
+        stale |= frame.started.get().elapsed() >= SOFT_BOUND;
     }
-    reply(values);
+    let values: Vec<TabChipValue> = tabs
+        .iter()
+        .zip(standing)
+        .filter(|(_, standing)| standing.asked)
+        .map(|(ask, standing)| TabChipValue {
+            tab: ask.tab,
+            decoration: standing.decoration,
+        })
+        .collect();
+    let _ = events.send(HostEvent::TabChips {
+        token,
+        stale,
+        values,
+    });
 }
 
-/// One asked tab's entry off the decoration source's answer
-/// (panel-bands decision 13): `Ok(None)` is no decoration (the entry
-/// was absent, nil, or empty), `Ok(Some)` the three keys, and `Err`
-/// the verdict that completes the refusal's line, since the tab omits
-/// from the reply and keeps its prior decoration.
+/// One asked tab's entry off a decoration source's answer (panel-bands
+/// decision 13): `Ok(None)` is no decoration (the entry was absent,
+/// nil, or empty), `Ok(Some)` the three keys, and `Err` the verdict
+/// that completes the refusal's line, since the source sets nothing on
+/// that tab.
 fn tab_entry(lua: &Lua, answer: Option<&Table>, tab: u32) -> Result<Option<TabDecoration>, String> {
     let Some(answer) = answer else {
         return Ok(None);
@@ -9319,9 +9475,28 @@ end)"
                 .expect("the reply lands")
         };
         let dir = TempDir::new("scope-asks");
-        // Both seats belong to `b`, and each prints the tabs it is
-        // shown: the title provider one ctx per call, the chips source
-        // the whole list in one call.
+        // The title seat belongs to `b` alone. The chips seat holds a
+        // source from each plugin (tab-chips-compose: a scope per
+        // source), and each prints the tabs it is shown: the title
+        // provider one ctx per call, a chips source the whole list in
+        // one call. `a`'s source decorates every tab it is shown.
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function(tabs)\n\
+                 local seen = {{}}\n\
+                 local out = {{}}\n\
+                 for _, tab in ipairs(tabs) do\n\
+                 seen[#seen + 1] = tostring(tab.id)\n\
+                 out[tab.id] = {{ badge = 'a' .. tostring(tab.id) }}\n\
+                 end\n\
+                 print('achips', table.concat(seen, ','))\n\
+                 return out\n\
+                 end)"
+            ),
+        );
         script(
             &dir,
             "b.lua",
@@ -9340,8 +9515,16 @@ end)"
             ),
         );
         let host = LuaHost::new(&dir.0);
-        scope(&host, 7, &["a"]);
-        ask_titles(&host, 1, &[(7, "seven"), (8, "eight")]);
+        // Tab 7 admits `a` alone, so `b`'s seats are left out of it;
+        // tab 9 admits `c` alone, a plugin with no seat, so nobody is
+        // admitted to it.
+        host.send(HostCommand::SetTabScopes {
+            scopes: TabScopes::from([
+                (7, ["a"].into_iter().map(str::to_owned).collect()),
+                (9, ["c"].into_iter().map(str::to_owned).collect()),
+            ]),
+        });
+        ask_titles(&host, 1, &[(7, "seven"), (8, "eight"), (9, "nine")]);
         let events = events_until(
             &host,
             |event| matches!(event, HostEvent::TabTitles { token: 1, .. }),
@@ -9358,9 +9541,17 @@ end)"
                 tab: 8,
                 title: Some("t8".to_owned()),
             }],
-            "the reply omits the scoped tab: {events:?}"
+            "the reply omits the scoped tabs: {events:?}"
         );
-        ask_chips(&host, 2, &[chips_row(7, "seven"), chips_row(8, "eight")]);
+        ask_chips(
+            &host,
+            2,
+            &[
+                chips_row(7, "seven"),
+                chips_row(8, "eight"),
+                chips_row(9, "nine"),
+            ],
+        );
         let events = events_until(
             &host,
             |event| matches!(event, HostEvent::TabChips { token: 2, .. }),
@@ -9369,15 +9560,48 @@ end)"
         assert_eq!(
             shown(&events, "chips\t"),
             ["8".to_owned()],
-            "the chips source's list is tab 8 alone: {events:?}"
+            "`b`'s source is shown tab 8 alone, its owner's list: {events:?}"
         );
-        let asked: Vec<u32> = chips_of(&events, 2).iter().map(|value| value.tab).collect();
-        assert_eq!(asked, [8], "the reply omits the scoped tab: {events:?}");
-        // The control: with the tab unscoped both asks show every tab.
+        assert_eq!(
+            shown(&events, "achips\t"),
+            ["7,8".to_owned()],
+            "`a`'s source is shown tab 7 beside it, its own owner's list: {events:?}"
+        );
+        let values = chips_of(&events, 2);
+        let asked: Vec<u32> = values.iter().map(|value| value.tab).collect();
+        assert_eq!(
+            asked,
+            [7, 8],
+            "the reply covers every tab some source was asked about, and omits the tab no source may reach: {events:?}"
+        );
+        assert_eq!(
+            values,
+            vec![
+                TabChipValue {
+                    tab: 7,
+                    decoration: Some(TabDecoration {
+                        badge: Some("a7".to_owned()),
+                        class: None,
+                        tip: None,
+                    }),
+                },
+                TabChipValue {
+                    tab: 8,
+                    decoration: Some(TabDecoration {
+                        badge: Some("a8".to_owned()),
+                        class: None,
+                        tip: None,
+                    }),
+                },
+            ],
+            "a tab `b` is left out of wears `a`'s answer alone: {events:?}"
+        );
+        // The control: with every tab unscoped, each source is shown
+        // the whole list.
         host.send(HostCommand::SetTabScopes {
             scopes: TabScopes::new(),
         });
-        ask_titles(&host, 3, &[(7, "seven"), (8, "eight")]);
+        ask_titles(&host, 3, &[(7, "seven"), (8, "eight"), (9, "nine")]);
         let events = events_until(
             &host,
             |event| matches!(event, HostEvent::TabTitles { token: 3, .. }),
@@ -9385,10 +9609,18 @@ end)"
         );
         assert_eq!(
             shown(&events, "title\t"),
-            ["7".to_owned(), "8".to_owned()],
+            ["7".to_owned(), "8".to_owned(), "9".to_owned()],
             "an unscoped tab's entry is asked as before: {events:?}"
         );
-        ask_chips(&host, 4, &[chips_row(7, "seven"), chips_row(8, "eight")]);
+        ask_chips(
+            &host,
+            4,
+            &[
+                chips_row(7, "seven"),
+                chips_row(8, "eight"),
+                chips_row(9, "nine"),
+            ],
+        );
         let events = events_until(
             &host,
             |event| matches!(event, HostEvent::TabChips { token: 4, .. }),
@@ -9396,8 +9628,13 @@ end)"
         );
         assert_eq!(
             shown(&events, "chips\t"),
-            ["7,8".to_owned()],
+            ["7,8,9".to_owned()],
             "the chips list carries every tab again: {events:?}"
+        );
+        assert_eq!(
+            shown(&events, "achips\t"),
+            ["7,8,9".to_owned()],
+            "and so does the other source's: {events:?}"
         );
     }
 
@@ -10480,14 +10717,15 @@ end)"
         }
     }
 
-    /// The decoration source takes one seat, each registration
-    /// spending its line, and answers per tab (panel-bands decision
-    /// 13): the tab list crosses as the source reads it (`id`,
-    /// `title`, the folder, and the profile name, nil when a tab has
-    /// neither), the three keys cross whole, and a tab the answer
-    /// leaves out, or gives an empty entry, has no decoration.
+    /// A plugin registering the decoration seat again replaces its own
+    /// entry in place (tab-chips-compose), each registration spending
+    /// its line with the plugin's id leading, and the source answers per
+    /// tab (panel-bands decision 13): the tab list crosses as the source
+    /// reads it (`id`, `title`, the folder, and the profile name, nil
+    /// when a tab has neither), the three keys cross whole, and a tab
+    /// the answer leaves out, or gives an empty entry, has no decoration.
     #[test]
-    fn a_tab_chips_source_takes_one_seat_and_answers_per_tab() {
+    fn a_plugin_registering_tab_chips_again_replaces_its_entry_in_place() {
         let dir = TempDir::new("tabchips");
         script(
             &dir,
@@ -10539,13 +10777,13 @@ end)"
         assert!(
             lines
                 .iter()
-                .any(|line| bare(line) == "a tab chips source registered"),
+                .any(|line| bare(line) == "chips: a tab chips source registered"),
             "the first registration spends its line: {lines:?}"
         );
         assert!(
             lines
                 .iter()
-                .any(|line| bare(line) == "the tab chips source was replaced"),
+                .any(|line| bare(line) == "chips: the tab chips source was replaced"),
             "the replacement spends its: {lines:?}"
         );
         assert!(
@@ -10603,12 +10841,13 @@ end)"
         );
     }
 
-    /// A malformed entry costs one line and omits its tab from the
-    /// reply, so that tab keeps its prior decoration; its siblings
-    /// land. A `text` key is refused as any other key is: a tab's
-    /// label is never the source's.
+    /// A malformed entry costs one line, the source's plugin id
+    /// leading, and that source sets nothing on the tab (tab-chips-
+    /// compose): with no other source setting a key there, the tab's
+    /// value is `None`, so it clears. Its siblings land. A `text` key is
+    /// refused as any other key is: a tab's label is never the source's.
     #[test]
-    fn a_malformed_tab_chips_entry_costs_one_line_and_omits_its_tab() {
+    fn a_malformed_tab_chips_entry_costs_one_line_and_clears_its_tab() {
         let dir = TempDir::new("tabchips-refusal");
         script(
             &dir,
@@ -10657,33 +10896,49 @@ end)"
         assert_eq!(
             refusals,
             vec![
-                "the tab chips source's entry for tab 0 was refused: unknown key 'text'; the keys are 'badge', 'class', and 'tip'".to_owned(),
-                "the tab chips source's entry for tab 1 was refused: the 'badge' key is not a string".to_owned(),
-                "the tab chips source's entry for tab 2 was refused: the entry is not a table".to_owned(),
+                "chips: the tab chips source's entry for tab 0 was refused: unknown key 'text'; the keys are 'badge', 'class', and 'tip'".to_owned(),
+                "chips: the tab chips source's entry for tab 1 was refused: the 'badge' key is not a string".to_owned(),
+                "chips: the tab chips source's entry for tab 2 was refused: the entry is not a table".to_owned(),
             ],
-            "one line per malformed entry, naming its tab: {lines:?}"
+            "one line per malformed entry, naming the source and its tab: {lines:?}"
         );
         let Some(HostEvent::TabChips { values, .. }) = events.last() else {
             panic!("the reply lands: {events:?}")
         };
         assert_eq!(
             values,
-            &vec![TabChipValue {
-                tab: 3,
-                decoration: Some(TabDecoration {
-                    badge: Some("ok".to_owned()),
-                    class: None,
-                    tip: None,
-                }),
-            }],
-            "the malformed tabs are left out and their sibling lands: {events:?}"
+            &vec![
+                TabChipValue {
+                    tab: 0,
+                    decoration: None,
+                },
+                TabChipValue {
+                    tab: 1,
+                    decoration: None,
+                },
+                TabChipValue {
+                    tab: 2,
+                    decoration: None,
+                },
+                TabChipValue {
+                    tab: 3,
+                    decoration: Some(TabDecoration {
+                        badge: Some("ok".to_owned()),
+                        class: None,
+                        tip: None,
+                    }),
+                },
+            ],
+            "the malformed tabs clear, having no other source, and their sibling lands: {events:?}"
         );
     }
 
-    /// A raising source costs one line and answers nothing, so every
-    /// tab keeps its prior decoration.
+    /// A raising source costs one line, the source's plugin id leading,
+    /// and contributes nothing to the round (tab-chips-compose): with
+    /// no other source setting a key, the asked tabs clear, until the
+    /// source answers again.
     #[test]
-    fn a_raising_tab_chips_source_costs_one_line_and_lands_nothing() {
+    fn a_raising_tab_chips_source_costs_one_line_and_contributes_nothing() {
         let dir = TempDir::new("tabchips-raise");
         script(
             &dir,
@@ -10705,8 +10960,13 @@ end)"
         let raises = log_lines(&events)
             .iter()
             .filter(|line| line.contains("the tab chips source raised"))
-            .count();
-        assert_eq!(raises, 1, "one line names the raise: {events:?}");
+            .map(|line| bare(line).to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(raises.len(), 1, "one line names the raise: {events:?}");
+        assert!(
+            raises[0].starts_with("chips: the tab chips source raised: "),
+            "the source's plugin id leads the line: {raises:?}"
+        );
         let Some(HostEvent::TabChips {
             token: 1,
             stale,
@@ -10716,24 +10976,38 @@ end)"
             panic!("the reply lands: {events:?}")
         };
         assert!(!*stale, "a raise is not a slow trip: {events:?}");
-        assert!(
-            values.is_empty(),
-            "no tab is answered, so every decoration keeps: {events:?}"
+        assert_eq!(
+            values,
+            &vec![
+                TabChipValue {
+                    tab: 0,
+                    decoration: None,
+                },
+                TabChipValue {
+                    tab: 1,
+                    decoration: None,
+                },
+            ],
+            "the source sets nothing, so the asked tabs clear: {events:?}"
         );
     }
 
     /// A decoration trip past the soft bound replies stale, matched by
     /// token, still carries its values (the drain side decides to drop
-    /// them), and costs exactly one line.
+    /// them), and costs exactly one line. The slow source registers
+    /// first and a swift one after it (tab-chips-compose): the swift
+    /// trip restarts the frame's clock, so a stale read once after the
+    /// walk would call the round fresh — the slow trip's stale is
+    /// carried across the trips instead.
     #[test]
-    fn a_tab_chips_trip_past_the_soft_bound_replies_stale() {
+    fn a_slow_tab_chips_trip_replies_stale_beside_a_swift_source() {
         let dir = TempDir::new("tabchips-stale");
         // The slow source sleeps wall-clock time (os.clock would spin
         // the CPU the parallel suite shares), then spins a few
         // instructions so the debug hook gets its look past the bound.
         script(
             &dir,
-            "chips.lua",
+            "a.lua",
             &format!(
                 "{PORT}\n\
                  d.tab_chips(function()\n\
@@ -10744,6 +11018,16 @@ end)"
                  end)"
             ),
         );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function()\n\
+                   return {{ [0] = {{ badge = 'swift' }} }}\n\
+                 end)"
+            ),
+        );
         let host = LuaHost::new(&dir.0);
         ask_chips(&host, 1, &[chips_row(0, "ssh")]);
         let events = events_until(
@@ -10751,10 +11035,16 @@ end)"
             |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
             LONG_WAIT,
         );
-        let soft_bound_lines = log_lines(&events)
+        let soft_bound_lines: Vec<&str> = log_lines(&events)
             .iter()
             .filter(|line| line.contains("ran past the soft bound"))
-            .count();
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            soft_bound_lines,
+            ["the tab chips query (a) ran past the soft bound (100ms), going stale"],
+            "the slow trip alone costs the stale line: {events:?}"
+        );
         let Some(HostEvent::TabChips {
             token: 1,
             stale,
@@ -10765,17 +11055,574 @@ end)"
         };
         assert!(
             *stale,
-            "a trip past the soft bound replies stale: {events:?}"
+            "a trip past the soft bound replies stale, the swift trip after it notwithstanding: {events:?}"
         );
         assert_eq!(
             values,
             &vec![TabChipValue {
                 tab: 0,
-                decoration: None,
+                decoration: Some(TabDecoration {
+                    badge: Some("swift".to_owned()),
+                    class: None,
+                    tip: None,
+                }),
             }],
-            "the stale reply carries its values: {events:?}"
+            "the stale reply carries the merged values: {events:?}"
         );
-        assert_eq!(soft_bound_lines, 1, "the stale trip costs exactly one line");
+    }
+
+    /// Two plugins register the decoration seat, and one round's reply
+    /// carries both answers (tab-chips-compose, SC 1): the keys each set
+    /// land where it set them, a tab only one decorated wears that one's,
+    /// and a tab neither set a key on takes `None`.
+    #[test]
+    fn two_tab_chips_sources_both_land_in_one_reply() {
+        let dir = TempDir::new("tabchips-two");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function(tabs)\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     if tab.title == 'ssh' then\n\
+                       out[tab.id] = {{ badge = 'remote', tip = 'A remote shell' }}\n\
+                     elseif tab.title == 'part' then\n\
+                       out[tab.id] = {{ tip = 'only a tip' }}\n\
+                     end\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function(tabs)\n\
+                   local out = {{}}\n\
+                   for _, tab in ipairs(tabs) do\n\
+                     if tab.title == 'ssh' then\n\
+                       out[tab.id] = {{ class = 'ssh' }}\n\
+                     elseif tab.title == 'vim' then\n\
+                       out[tab.id] = {{ badge = 'edit' }}\n\
+                     end\n\
+                   end\n\
+                   return out\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_chips(
+            &host,
+            1,
+            &[
+                chips_row(0, "ssh"),
+                chips_row(1, "vim"),
+                chips_row(2, "part"),
+                chips_row(3, "plain"),
+            ],
+        );
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let lines = log_lines(&events);
+        let registered: Vec<&str> = lines
+            .iter()
+            .filter(|line| bare(line).ends_with("a tab chips source registered"))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            registered,
+            [
+                "a: a tab chips source registered",
+                "b: a tab chips source registered"
+            ],
+            "each registration spends its line, the plugin's id leading, in registration order: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("stands over")),
+            "no key is set twice, so no clash line: {lines:?}"
+        );
+        let Some(HostEvent::TabChips {
+            token: 1,
+            stale,
+            values,
+        }) = events.last()
+        else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert!(!*stale, "two swift trips reply fresh: {events:?}");
+        assert_eq!(
+            values,
+            &vec![
+                TabChipValue {
+                    tab: 0,
+                    decoration: Some(TabDecoration {
+                        badge: Some("remote".to_owned()),
+                        class: Some("ssh".to_owned()),
+                        tip: Some("A remote shell".to_owned()),
+                    }),
+                },
+                TabChipValue {
+                    tab: 1,
+                    decoration: Some(TabDecoration {
+                        badge: Some("edit".to_owned()),
+                        class: None,
+                        tip: None,
+                    }),
+                },
+                TabChipValue {
+                    tab: 2,
+                    decoration: Some(TabDecoration {
+                        badge: None,
+                        class: None,
+                        tip: Some("only a tip".to_owned()),
+                    }),
+                },
+                TabChipValue {
+                    tab: 3,
+                    decoration: None,
+                },
+            ],
+            "both sources land, merged per tab, in the ask's order: {events:?}"
+        );
+    }
+
+    /// On a key two sources both set, the later registration's value
+    /// stands and exactly one line names both sources (tab-chips-compose,
+    /// SC 2); a key the later source leaves alone keeps the earlier's.
+    #[test]
+    fn a_later_tab_chips_source_wins_a_clashed_key_at_one_line() {
+        let dir = TempDir::new("tabchips-clash");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function()\n\
+                   return {{ [0] = {{ badge = 'one', class = 'first', tip = 'a tip' }} }}\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function()\n\
+                   return {{ [0] = {{ badge = 'two', tip = 'b tip' }} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_chips(&host, 1, &[chips_row(0, "ssh")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let clashes: Vec<&str> = log_lines(&events)
+            .iter()
+            .filter(|line| line.contains("stands over"))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            clashes,
+            [
+                "b: the tab chips source's 'badge' for tab 0 stands over a's",
+                "b: the tab chips source's 'tip' for tab 0 stands over a's",
+            ],
+            "one line per clashed key, naming both sources, and none for the key b left alone: {events:?}"
+        );
+        let Some(HostEvent::TabChips { values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![TabChipValue {
+                tab: 0,
+                decoration: Some(TabDecoration {
+                    badge: Some("two".to_owned()),
+                    class: Some("first".to_owned()),
+                    tip: Some("b tip".to_owned()),
+                }),
+            }],
+            "the later source's values stand on the clashed keys: {events:?}"
+        );
+    }
+
+    /// A plugin registering again keeps its precedence (tab-chips-compose,
+    /// SC 4): its entry is replaced where it stands, between the plugin
+    /// before it and the one after, so the later one still stands over
+    /// its key and it still stands over the earlier one's.
+    #[test]
+    fn a_plugin_registering_tab_chips_again_keeps_its_precedence() {
+        let dir = TempDir::new("tabchips-in-place");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function() return {{ [0] = {{ badge = 'a' }} }} end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function() return {{ [0] = {{ badge = 'b-old' }} }} end)\n\
+                 d.tab_chips(function() return {{ [0] = {{ badge = 'b' }} }} end)"
+            ),
+        );
+        script(
+            &dir,
+            "c.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function() return {{ [0] = {{ badge = 'c' }} }} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_chips(&host, 1, &[chips_row(0, "ssh")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let lines = log_lines(&events);
+        let replaced: Vec<&str> = lines
+            .iter()
+            .filter(|line| bare(line).contains("was replaced"))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            replaced,
+            ["b: the tab chips source was replaced"],
+            "the second registration spends its line, once: {lines:?}"
+        );
+        let clashes: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains("stands over"))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            clashes,
+            [
+                "b: the tab chips source's 'badge' for tab 0 stands over a's",
+                "c: the tab chips source's 'badge' for tab 0 stands over b's",
+            ],
+            "b stands where it registered, after a and before c: {lines:?}"
+        );
+        let Some(HostEvent::TabChips { values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![TabChipValue {
+                tab: 0,
+                decoration: Some(TabDecoration {
+                    badge: Some("c".to_owned()),
+                    class: None,
+                    tip: None,
+                }),
+            }],
+            "the last registration's value stands: {events:?}"
+        );
+    }
+
+    /// A malformed entry from one source costs one line naming the
+    /// source and drops that entry alone (tab-chips-compose, SC 5): the
+    /// other sources' entries for that tab land, and the source's own
+    /// good entries on other tabs land with them.
+    #[test]
+    fn a_malformed_entry_from_one_tab_chips_source_costs_that_entry_alone() {
+        let dir = TempDir::new("tabchips-refusal-two");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function()\n\
+                   return {{ [0] = {{ badge = 'a' }}, [1] = {{ badge = 'a' }} }}\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function()\n\
+                   return {{ [0] = {{ text = 'HACKED' }}, [1] = {{ tip = 'b' }} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_chips(&host, 1, &[chips_row(0, "ssh"), chips_row(1, "vim")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let lines = log_lines(&events);
+        let refusals: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains("was refused"))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            refusals,
+            [
+                "b: the tab chips source's entry for tab 0 was refused: unknown key 'text'; the keys are 'badge', 'class', and 'tip'"
+            ],
+            "one line names the source and the entry it refused: {lines:?}"
+        );
+        let Some(HostEvent::TabChips { values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![
+                TabChipValue {
+                    tab: 0,
+                    decoration: Some(TabDecoration {
+                        badge: Some("a".to_owned()),
+                        class: None,
+                        tip: None,
+                    }),
+                },
+                TabChipValue {
+                    tab: 1,
+                    decoration: Some(TabDecoration {
+                        badge: Some("a".to_owned()),
+                        class: None,
+                        tip: Some("b".to_owned()),
+                    }),
+                },
+            ],
+            "the refused entry alone is dropped; its sibling entry and the other source's land: {events:?}"
+        );
+    }
+
+    /// A raising source costs one line and contributes nothing while
+    /// the other source lands (tab-chips-compose, SC 6): one plugin's
+    /// raise never costs a sibling its paint.
+    #[test]
+    fn a_raising_tab_chips_source_costs_one_line_beside_a_landing_one() {
+        let dir = TempDir::new("tabchips-raise-two");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function() error('the source broke') end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function() return {{ [0] = {{ badge = 'b' }} }} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_chips(&host, 1, &[chips_row(0, "ssh"), chips_row(1, "vim")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let raises: Vec<&str> = log_lines(&events)
+            .iter()
+            .filter(|line| line.contains("the tab chips source raised"))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(raises.len(), 1, "one line names the raise: {events:?}");
+        assert!(
+            raises[0].starts_with("a: the tab chips source raised: "),
+            "the raising source's plugin id leads the line: {raises:?}"
+        );
+        let Some(HostEvent::TabChips { stale, values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert!(
+            !*stale,
+            "a raise beside a swift trip is not stale: {events:?}"
+        );
+        assert_eq!(
+            values,
+            &vec![
+                TabChipValue {
+                    tab: 0,
+                    decoration: Some(TabDecoration {
+                        badge: Some("b".to_owned()),
+                        class: None,
+                        tip: None,
+                    }),
+                },
+                TabChipValue {
+                    tab: 1,
+                    decoration: None,
+                },
+            ],
+            "the raising source sets nothing and its sibling lands: {events:?}"
+        );
+    }
+
+    /// A source answering without a table costs one line naming the
+    /// source and sets nothing (tab-chips-compose): the other source
+    /// lands, as it does beside a raise.
+    #[test]
+    fn a_tab_chips_source_answering_without_a_table_costs_one_line_and_sets_nothing() {
+        let dir = TempDir::new("tabchips-no-table");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function() return 'remote' end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function() return {{ [0] = {{ badge = 'b' }} }} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_chips(&host, 1, &[chips_row(0, "ssh")]);
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 1, .. }),
+            LONG_WAIT,
+        );
+        let refusals: Vec<&str> = log_lines(&events)
+            .iter()
+            .filter(|line| line.contains("answered without a table"))
+            .map(|line| bare(line))
+            .collect();
+        assert_eq!(
+            refusals,
+            ["a: the tab chips source answered without a table: nothing lands"],
+            "one line names the source: {events:?}"
+        );
+        let Some(HostEvent::TabChips { values, .. }) = events.last() else {
+            panic!("the reply lands: {events:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![TabChipValue {
+                tab: 0,
+                decoration: Some(TabDecoration {
+                    badge: Some("b".to_owned()),
+                    class: None,
+                    tip: None,
+                }),
+            }],
+            "the source sets nothing and its sibling lands: {events:?}"
+        );
+    }
+
+    /// A hard-cap abort on any trip sends no reply and begins no
+    /// further unit (tab-chips-compose, SC 7): the sources behind the
+    /// runaway one are never asked, the flag the host loop reads stands
+    /// (the interpreter is recreated), and once the source answers
+    /// again the round lands.
+    #[test]
+    fn a_hard_cap_abort_on_a_tab_chips_trip_sends_no_reply_and_asks_no_further_source() {
+        let dir = TempDir::new("tabchips-hard-cap");
+        let marker = marker(&dir);
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 local recovered = io.open('{}', 'r')\n\
+                 d.tab_chips(function()\n\
+                   if not recovered then while true do end end\n\
+                   return {{ [0] = {{ badge = 'a' }} }}\n\
+                 end)",
+                marker.display(),
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.tab_chips(function()\n\
+                   print('b', 'asked')\n\
+                   return {{ [0] = {{ tip = 'b' }} }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_chips(&host, 1, &[chips_row(0, "ssh")]);
+        // The phase's last line ends the wait: the quiet-window drain
+        // cannot bridge the silence between the two bounds.
+        let first = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("ran past the hard cap")),
+            LONG_WAIT,
+        );
+        let mut events = first;
+        events.extend(events_until_quiet(&host));
+        assert!(
+            events.iter().any(|event| matches!(event, HostEvent::Log(line)
+                if bare(line) == "the tab chips query (a) ran past the hard cap (1s), reloading the interpreter")),
+            "the runaway trip is named by its source: {events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, HostEvent::TabChips { token: 1, .. })),
+            "a hard-cap abort sends no reply: {events:?}"
+        );
+        assert!(
+            !log_lines(&events)
+                .iter()
+                .any(|line| bare(line).starts_with("b\t")),
+            "the source behind the runaway one is never asked: {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, HostEvent::StylesReset)),
+            "the host loop read the flag and recreated the interpreter: {events:?}"
+        );
+        // The escape hatch: with the runaway paid for, the next ask
+        // loads the scripts again, and the recovered source answers.
+        fs::write(&marker, "").expect("write recovery marker");
+        ask_chips(&host, 2, &[chips_row(0, "ssh")]);
+        let after = events_until(
+            &host,
+            |event| matches!(event, HostEvent::TabChips { token: 2, .. }),
+            LONG_WAIT,
+        );
+        let Some(HostEvent::TabChips { values, .. }) = after.last() else {
+            panic!("the recovered round's reply lands: {after:?}")
+        };
+        assert_eq!(
+            values,
+            &vec![TabChipValue {
+                tab: 0,
+                decoration: Some(TabDecoration {
+                    badge: Some("a".to_owned()),
+                    class: None,
+                    tip: Some("b".to_owned()),
+                }),
+            }],
+            "both sources answer on the rebuilt interpreter: {after:?}"
+        );
     }
 
     /// The decoration seat reports at every load/reload (the title

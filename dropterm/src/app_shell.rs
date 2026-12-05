@@ -24613,12 +24613,13 @@ deploy:line('deploy started')";
         );
     }
 
-    /// A later answer rewrites what it covers (panel-bands decision
-    /// 13): a moved report re-asks, a tab the new answer leaves out
-    /// loses its decoration, a refused entry keeps the prior one, and
-    /// no label moves whatever the source returned.
+    /// A later answer rewrites what it covers (panel-bands decision 13;
+    /// tab-chips-compose): a moved report re-asks, a tab the new answer
+    /// leaves out loses its decoration, and a refused entry clears its
+    /// tab too — the source sets nothing on it, and no other source
+    /// stands — while no label moves whatever the source returned.
     #[gpui::test]
-    fn a_later_tab_chips_answer_clears_a_left_out_tab_and_a_refused_entry_keeps_its_prior(
+    fn a_later_tab_chips_answer_clears_a_left_out_tab_and_a_refused_entry(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
@@ -24628,6 +24629,11 @@ deploy:line('deploy started')";
             class: Some("ssh".to_owned()),
             tip: Some("A remote shell".to_owned()),
         };
+        assert_eq!(
+            tab_state(cx, &shell, flips),
+            Some(("Terminal 3".to_owned(), Some(decoration.clone()))),
+            "the tab wears its decoration before its entry turns refused"
+        );
         // The reports move: one tab stops matching, so the answer
         // leaves it out; the other's entry turns malformed, which is
         // refused.
@@ -24659,8 +24665,8 @@ deploy:line('deploy started')";
         );
         assert_eq!(
             tab_state(cx, &shell, flips),
-            Some(("Terminal 3".to_owned(), Some(decoration))),
-            "a refused entry keeps the prior decoration"
+            Some(("Terminal 3".to_owned(), None)),
+            "a refused entry clears its tab: the source set nothing on it"
         );
         for (id, title) in [
             (plain, "Terminal 1"),
