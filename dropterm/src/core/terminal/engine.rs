@@ -831,6 +831,16 @@ impl PromptLatch {
     }
 }
 
+/// What hovers over one point: the hit the payload carries, and the
+/// writer's answer to the two underline draw hooks (a tagged link's
+/// id, or a spotted link's range — the other always `None`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkUnderPointer {
+    pub hit: LinkHit,
+    pub tagged_id: Option<String>,
+    pub range: Option<Match>,
+}
+
 /// One terminal: the `alacritty_terminal` grid behind a `FairMutex`,
 /// its cosmic-text buffer, the PTY notifier, and the state that
 /// renders one grid into the other.
@@ -2228,6 +2238,14 @@ impl Terminal {
     /// and the first entry whose range holds the point wins, so
     /// link-rules settles overlaps by the order it stores.
     pub fn link_at(&self, point: Point) -> Option<LinkHit> {
+        self.link_under_point(point).map(|link| link.hit)
+    }
+
+    /// What [`Self::link_at`] answers, plus what the underline
+    /// draws: the tagged link's id or the spotted match's range.
+    /// The two draw hooks stay the single place the underline is
+    /// decided — [`Self::set_hovered_link`] is only their writer.
+    pub fn link_under_point(&self, point: Point) -> Option<LinkUnderPointer> {
         let term = self.term.lock();
         let grid = term.grid();
 
@@ -2245,29 +2263,49 @@ impl Terminal {
             hyperlink = grid[Point::new(point.line, Column(point.column.0 - 1))].hyperlink();
         }
         if let Some(link) = hyperlink {
-            return Some(LinkHit {
+            let hit = LinkHit {
                 kind: LinkKind::Tagged,
                 url: link.uri().to_string(),
                 text: tagged_link_text(&term, point, link.id()),
                 path: None,
                 line: None,
                 col: None,
+            };
+            return Some(LinkUnderPointer {
+                hit,
+                tagged_id: Some(link.id().to_string()),
+                range: None,
             });
         }
 
         for entry in &self.regex_matches {
             if entry.range.contains(&point) {
-                return Some(LinkHit {
+                let hit = LinkHit {
                     kind: LinkKind::Spotted,
                     url: entry.address.clone(),
                     text: grid_range_text(&term, &entry.range),
                     path: None,
                     line: None,
                     col: None,
+                };
+                return Some(LinkUnderPointer {
+                    hit,
+                    tagged_id: None,
+                    range: Some(entry.range.clone()),
                 });
             }
         }
         None
+    }
+
+    /// The hover's write into the two draw hooks — the underline's
+    /// only writer beside the constructor. A tagged link feeds the
+    /// hyperlink hook, a spotted one the range hook, and each clears
+    /// the other; `None` clears both. The draw side reads both hooks
+    /// and underlines whatever stands.
+    pub fn set_hovered_link(&mut self, link: Option<&LinkUnderPointer>) {
+        self.active_hyperlink_id = link.and_then(|link| link.tagged_id.clone());
+        self.active_regex_match = link.and_then(|link| link.range.clone());
     }
 
     /// The grid recorded at the tab's spawn — the resting grid the

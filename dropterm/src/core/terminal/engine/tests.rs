@@ -7660,3 +7660,120 @@ fn a_point_with_no_link_answers_none() {
     };
     assert!(terminal.link_at(point).is_none());
 }
+
+// --- the hovered link's underline writers (link-hover spec,
+// criterion 4) ---
+
+#[test]
+fn hovering_a_tagged_link_feeds_the_hyperlink_hook_and_clears_the_range_hook() {
+    let mut terminal = autosuggest_terminal();
+    feed_term(
+        &mut terminal,
+        b"\x1b]8;;https://example.org\x1b\\click me\x1b]8;;\x1b\\\r\n",
+    );
+    let point = find_hyperlink_point(&terminal);
+    let under = terminal
+        .link_under_point(point)
+        .expect("a link under the point");
+    let id = under
+        .tagged_id
+        .clone()
+        .expect("a tagged link carries its id");
+    assert!(under.range.is_none(), "a tagged link draws no range hook");
+    terminal.set_hovered_link(Some(&under));
+    assert_eq!(terminal.active_hyperlink_id, Some(id));
+    assert!(
+        terminal.active_regex_match.is_none(),
+        "the range hook stands clear under a tagged link"
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn hovering_a_spotted_link_feeds_the_range_hook_and_clears_the_hyperlink_hook() {
+    let mut terminal = autosuggest_terminal();
+    feed_term(&mut terminal, b"https://example.com/a?b=1\r\n");
+    let entry = terminal
+        .regex_matches
+        .first()
+        .expect("the stage's own fact: the scan spotted the url")
+        .clone();
+    let under = terminal
+        .link_under_point(*entry.range.start())
+        .expect("a link under the match's first cell");
+    assert_eq!(
+        under.range.as_ref(),
+        Some(&entry.range),
+        "a spotted link carries its own range"
+    );
+    assert!(
+        under.tagged_id.is_none(),
+        "a spotted link carries no tagged id"
+    );
+    terminal.set_hovered_link(Some(&under));
+    assert_eq!(terminal.active_regex_match, Some(entry.range));
+    assert!(
+        terminal.active_hyperlink_id.is_none(),
+        "the hyperlink hook stands clear under a spotted link"
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn leaving_the_link_clears_both_hooks() {
+    let mut terminal = autosuggest_terminal();
+    feed_term(&mut terminal, b"https://example.com/a?b=1\r\n");
+    let entry = terminal
+        .regex_matches
+        .first()
+        .expect("the stage's own fact: the scan spotted the url")
+        .clone();
+    let under = terminal
+        .link_under_point(*entry.range.start())
+        .expect("a link under the match's first cell");
+    terminal.set_hovered_link(Some(&under));
+    terminal.set_hovered_link(None);
+    assert!(terminal.active_hyperlink_id.is_none());
+    assert!(terminal.active_regex_match.is_none());
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}
+
+#[test]
+fn link_under_point_and_link_at_answer_the_same_hit() {
+    let mut terminal = autosuggest_terminal();
+    // A tagged link and a plain url, one row apart.
+    feed_term(
+        &mut terminal,
+        b"\x1b]8;;https://example.org\x1b\\click me\x1b]8;;\x1b\\\r\nhttps://example.com/a?b=1\r\n",
+    );
+    let tagged_point = find_hyperlink_point(&terminal);
+    let tagged_under = terminal
+        .link_under_point(tagged_point)
+        .expect("a tagged link under the point");
+    assert_eq!(
+        terminal.link_at(tagged_point),
+        Some(tagged_under.hit.clone()),
+        "the two answers share one hit on the tagged link"
+    );
+    let entry = terminal
+        .regex_matches
+        .first()
+        .expect("the stage's own fact: the scan spotted the url")
+        .clone();
+    let spotted_point = *entry.range.start();
+    let spotted_under = terminal
+        .link_under_point(spotted_point)
+        .expect("a spotted link under the point");
+    assert_eq!(
+        terminal.link_at(spotted_point),
+        Some(spotted_under.hit.clone()),
+        "the two answers share one hit on the spotted link"
+    );
+    assert!(
+        terminal
+            .link_under_point(Point::new(Line(5), Column(2)))
+            .is_none(),
+        "no link, no under"
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}

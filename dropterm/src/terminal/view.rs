@@ -2071,13 +2071,15 @@ impl TerminalPane {
 
     /// The lookup behind the pointer, one motion at a time: the
     /// window→pane→grid path the drag uses, then the engine's hit
-    /// test. A hit change stores the hover, repaints, and hands the
-    /// shell one signal (the pointer left the last link when the new
-    /// answer is `None`); an unchanged hit costs the lookup alone.
+    /// test. A hit change stores the hover, feeds the underline
+    /// hooks (under the same engine lock the lookup took), repaints,
+    /// and hands the shell one signal (the pointer left the last
+    /// link when the new answer is `None`); an unchanged hit costs
+    /// the lookup alone.
     fn track_hover(&mut self, window: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         self.pointer_inside = true;
         let hover = {
-            let terminal = self.terminal.lock().expect("engine lock");
+            let mut terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
             let local = self.pane_local(window);
             let (col, row) = selection::cell_at(
@@ -2088,8 +2090,16 @@ impl TerminalPane {
             );
             let point =
                 terminal.viewport_to_point(alacritty_terminal::index::Point::new(row, Column(col)));
-            let hit = terminal.link_at(point);
-            hit.map(|hit| {
+            let under = terminal.link_under_point(point);
+            let changed =
+                under.as_ref().map(|link| &link.hit) != self.hovered.as_ref().map(|h| &h.hit);
+            if changed {
+                // The underline rides this same lock: the hooks hold
+                // this hover now, so the frame that repaints for the
+                // signal draws it.
+                terminal.set_hovered_link(under.as_ref());
+            }
+            under.map(|link| {
                 let origin = *self.viewport_origin.lock().expect("pane origin");
                 #[expect(
                     clippy::cast_precision_loss,
@@ -2097,7 +2107,10 @@ impl TerminalPane {
                 )]
                 let row_bottom = ((row + 1) as f32) * size.cell_height;
                 let anchor = gpui::point(window.x, gpui::px(row_bottom) + origin.y);
-                Hover { hit, anchor }
+                Hover {
+                    hit: link.hit,
+                    anchor,
+                }
             })
         };
         if self.hovered.as_ref().map(|hover| &hover.hit) != hover.as_ref().map(|hover| &hover.hit) {
@@ -2128,9 +2141,14 @@ impl TerminalPane {
 
     /// Clear the hover exactly once: a link leave, a pane leave, and
     /// a hide all land here, and only a standing hover sends the
-    /// leave signal. The shell's hide path calls it for every pane.
+    /// leave signal — and takes the underline hooks with it. The
+    /// shell's hide path calls it for every pane.
     pub(crate) fn clear_hover(&mut self, cx: &mut Context<Self>) {
         if self.hovered.take().is_some() {
+            self.terminal
+                .lock()
+                .expect("engine lock")
+                .set_hovered_link(None);
             match &self.shell_signals {
                 Some(signals) => {
                     let _ = signals.send(PaneSignal::LinkHover(self.id, None));
