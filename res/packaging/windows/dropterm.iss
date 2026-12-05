@@ -12,9 +12,13 @@
 #endif
 
 ; The repo root, relative to this script's folder: the files the
-; installer carries come from the tree the workflow cloned.
-#ifndef SourcePath
-#define SourcePath "..\..\.."
+; installer carries come from the tree the workflow cloned. Deliberately
+; NOT SourcePath: ISPP predefines that as the script's own directory,
+; so `#ifndef SourcePath` never fires and the default is dead — the
+; 2026-12-05 dry run resolved res\packaging\windows\target\... instead
+; of the repo's target (Inno's predefined-variables reference).
+#ifndef DropTermRoot
+#define DropTermRoot "..\..\.."
 #endif
 
 [Setup]
@@ -24,6 +28,9 @@ AppId=io.github.l1br3_io.dropterm
 AppName=DropTerm
 AppVersion={#DropTermVersion}
 AppPublisher=l1br3
+; Beside the script, where the release workflow's upload glob looks
+; (Inno's default is an Output/ subfolder under it).
+OutputDir=.
 OutputBaseFilename=DropTerm-Setup-{#DropTermVersion}
 DisableProgramGroupPage=yes
 
@@ -40,8 +47,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Files]
 ; The program, built by the release workflow's cargo step.
-Source: "{#SourcePath}\target\release\dropterm.exe"; DestDir: "{app}"
+Source: "{#DropTermRoot}\target\release\dropterm.exe"; DestDir: "{app}"
 ; The optional extended completions, written beside themselves under
 ; %LOCALAPPDATA% in the folder the binary reads
 ; (core/terminal/suggest.rs, EXTENDED_FILE under data_local_dir()).
-Source: "{#SourcePath}\data\completions-extended.toml"; DestDir: "{localappdata}\io.github.l1br3_io.dropterm"
+Source: "{#DropTermRoot}\data\completions-extended.toml"; DestDir: "{localappdata}\io.github.l1br3_io.dropterm"
