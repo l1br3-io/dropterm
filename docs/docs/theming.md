@@ -9,39 +9,41 @@ redirect_from:
 
 # Theming
 
-How DropTerm picks its theme mode and color scheme - the Application theme dropdown and the two per-mode scheme picks.
+How DropTerm picks its theme mode and color scheme - the Application theme dropdown and the two per-mode scheme pickers.
 
 ## Application theme
 
-The active theme mode - and with it which of the two color schemes wears, the window background derivation, and all chrome - comes from the "Application theme" dropdown in the Appearance page of the [Settings](settings.md), so you don't need COSMIC Appearance to flip the terminal's mode:
+You pick the theme mode under "Application theme" on the Appearance page of the [Settings](settings.md). The mode decides which color scheme is active, the window background, and the tab bar and grab bar. You never need COSMIC Appearance to flip the terminal's mode.
 
-- `Follow system` (the default): DropTerm reads the OS light/dark preference through the desktop portal's `color-scheme` setting - any compliant desktop, COSMIC included - and follows it live: an OS flip re-themes the terminal's scheme, background, chrome, and Settings itself without a restart. When the preference is unreadable (no portal, no preference set, or a read error), DropTerm resolves dark. On Windows the OS preference comes from the window's own appearance - the system's light/dark setting, no portal - and a flip in Windows' Settings re-themes the running terminal.
-- `Dark` / `Light`: the app pins that mode independently of the system. Everything resolves from the pin - scheme selection, window background, tab/grab-bar chrome, Settings - and the pin survives OS flips.
-- Switching back to `Follow system` re-derives the current system mode on the spot, and system flips resume driving the app.
+- `Follow system` (the default): DropTerm reads your desktop's light/dark preference through the standard desktop portal (`color-scheme`) - any compliant desktop, COSMIC included - and follows it live: flip the OS, and the scheme, background, tab bar, grab bar, and Settings restyle without a restart. If the preference can't be read (no portal, no preference set, or a read error), DropTerm falls back to dark. On Windows the preference comes from the system's light/dark setting, no portal, and flipping it in Windows Settings restyles the running terminal the same way.
+- `Dark` / `Light`: the app pins that mode independently of the system. Your pick decides the active scheme, the window background, the tab bar and grab bar, and Settings; OS flips change nothing.
+- Switching back to `Follow system` picks up the current system mode immediately, and the app follows system flips again.
 
-Picks apply live (config key `theme_preference`: `System`, `Dark`, or `Light` - a missing key loads as `System`): a theme pick restyles the running tabs at once, under the Settings popup - the cells, background, and chrome in the same pass, the popup along with them. The effect shows when Settings closes.
+Theme picks apply live: the running tabs restyle at once - cells, background, tab bar, grab bar, and the Settings popup in the same pass. The full effect shows when Settings closes.
 
 ## Color schemes
 
-The terminal wears a built-in color scheme picked per theme mode: the Appearance page of the [Settings](settings.md) has two scheme pickers - "Dark color scheme" (worn while the app resolves dark mode) and "Light color scheme" (while it resolves light). The palette is the preview: the closed control shows the configured scheme's name over a strip of its actual colors, and opening it lists every scheme as its name plus swatches - the background, the foreground, then the sixteen ANSI colors the terminal renders with. Those eighteen colors are everything a scheme ever shows - no name-as-proxy, no separate preview pane - and the chips resolve through the same conversion the terminal renders with, so a chip can never disagree with the live scheme. A row pick applies live. Escape or a click away closes without picking, and the picked row is marked. The active mode comes from the [Application theme](#application-theme) dropdown - `Follow system` tracks the OS preference through the portal (on Windows, from the window's own appearance), `Dark`/`Light` pin one - and a mode change from either side switches between the two picks. A config edit or a mode change re-applies live.
+The terminal's colors come from a built-in color scheme, one per theme mode. The Appearance page of the [Settings](settings.md) has two scheme pickers: "Dark color scheme" (active in dark mode) and "Light color scheme" (active in light mode).
 
-Twelve built-in schemes ship, all community standards that render the same on any platform: `GitHub Dark` and `GitHub Light` (the defaults, transcribed from GitHub's Primer palettes - the anchors and ANSI table `primer/github-vscode-theme` itself publishes), then the ten third-party schemes - `Catppuccin Latte`, `Catppuccin Mocha`, `Dracula`, `Gruvbox Dark`, `Gruvbox Light`, `Nord`, `Solarized Dark`, `Solarized Light`, `Tokyo Night Day`, and `Tokyo Night Storm` - values transcribed from their canonical upstream palettes, with the source and license recorded per scheme in `dropterm/src/core/theme_source.rs`. The stock COSMIC Dark/Light pair left the registry (2026-11-20): their `None` background deferred to the host system theme. A config still storing `COSMIC Dark`/`COSMIC Light` resolves like any other unknown name (below).
+The palette is the preview. The closed control shows the scheme's name over a strip of its real colors; open it and every scheme appears as its name plus swatches - the background, the foreground, then the sixteen ANSI colors your terminal renders with. Those eighteen colors are everything a scheme contains - there is no separate preview pane - and the swatches use the same color conversion as the terminal, so a swatch can never disagree with what you see. Click a row to apply it; Escape or a click outside closes the list without picking, and the picked row is marked. Which picker is live follows the [Application theme](#application-theme) dropdown: `Follow system` tracks the OS preference through the portal (on Windows, the window's own appearance), `Dark`/`Light` pin one. A mode change from either side switches the active scheme; a config edit re-applies live.
 
-- Every scheme owns its background: picking Dracula renders Dracula's `#282a36` behind the cells. The chrome - tab bar, grab bar - follows the scheme background, so cells and chrome cannot disagree, and nothing tracks the host system's palette. `opacity` multiplies on top of the background.
-- A scheme's name is the config format: a pick persists the display name under `color_scheme_dark`/`color_scheme_light`. A name not in the registry (stale, hand-typed, or renamed upstream) silently falls back to the GitHub pair for that mode - no error, no migration - and the picker marks no row until you pick again (the closed control still shows the stored name).
-- Dim variants are derived, not shipped: each normal color's channels are scaled by 0.66 (Alacritty's dim rule), one uniform rule for every scheme. Bright variants come from the palettes themselves.
+Twelve built-in schemes ship with DropTerm, all community standards that render identically on any platform. The defaults, `GitHub Dark` and `GitHub Light`, are transcribed from GitHub's Primer palettes (the table `primer/github-vscode-theme` publishes). The other ten - `Catppuccin Latte`, `Catppuccin Mocha`, `Dracula`, `Gruvbox Dark`, `Gruvbox Light`, `Nord`, `Solarized Dark`, `Solarized Light`, `Tokyo Night Day`, and `Tokyo Night Storm` - come from their official upstream palettes. The old COSMIC Dark and COSMIC Light schemes are gone: they had no background of their own and took the system theme's instead. A config that still stores either name falls back like any other unknown name (below).
+
+- Every scheme owns its background: pick Dracula and Dracula's `#282a36` renders behind the cells. The tab bar and grab bar follow it, so cells and bars can never disagree, and nothing tracks your system theme's colors. `opacity` multiplies on top of the background.
+- Your pick persists by scheme name. A stored name that matches nothing - a scheme removed or renamed, a name hand-typed - falls back quietly to the GitHub scheme for that mode. No error, and the stored name isn't rewritten: the picker marks no row until you pick again, and the closed control keeps showing the stored name.
+- Dim variants are derived, not shipped: each normal color's channels scale by 0.66 - Alacritty's dim rule, uniform across schemes. Bright variants come from the palettes.
 
 ## User-defined scheme files
 
-Your own schemes load from the config dir's `themes/` subdirectory (`~/.config/io.github.l1br3_io.dropterm/themes/` on an installed build; the dev identity uses its own dir): one RON file per scheme, named by its file stem - `Evening.ron` is the scheme "Evening". Both per-mode pickers and the profile form's scheme select list user schemes behind the twelve built-ins, preview strips and all. A pick persists and applies exactly like a built-in's, per profile too.
+Your own schemes live in the `themes/` folder inside DropTerm's config directory (`~/.config/io.github.l1br3_io.dropterm/themes/` on an installed build): one RON file per scheme, the file name is the scheme name - `Evening.ron` is the scheme "Evening". A development checkout reads its own config directory. Your schemes appear in both scheme pickers and each profile's scheme list, after the twelve built-ins, with the same color previews; a pick persists and applies exactly like a built-in's, profiles included.
 
-The format is the same field set the built-ins carry, every slot optional except the two anchors - `foreground` and `background` are required, everything left out derives (dims by Alacritty's rule, unset ANSI slots by the conversion's own fallbacks). Colors are `#RRGGBB` string literals:
+The format matches the built-ins' fields. Only `foreground` and `background` are required; anything left out is derived - dims by Alacritty's rule, unset ANSI slots by the terminal's fallbacks. Colors are `#RRGGBB` strings:
 
-```ron
+```
 (
     foreground: "#e6edf3",
     background: "#1a1b26",
-    cursor: "#c0caf5",            // optional, like every slot below
+    cursor: "#c0caf5",          // optional, like every slot below
     normal: (
         black: "#15161e",
         red: "#f7768e",
@@ -68,11 +70,11 @@ The format is the same field set the built-ins carry, every slot optional except
 )
 ```
 
-The minimum viable file is `foreground` and `background`. A snippet of the shape above with only the anchors and the `normal` table is already a complete scheme.
+The smallest file is just `foreground` and `background`; the anchors plus a `normal` table, as above, is already a complete scheme.
 
-The rules around the dir:
+The rules around the folder:
 
-- **Merged, never overriding**: user schemes list behind the built-ins. A file naming a built-in ("Nord.ron") is skipped with one log line - the built-in wins. Two files resolving to one name keep the first in file-name sorted order, also one line.
-- **Skip-and-log, never block**: a file that is not valid RON, holds a color that is not `#RRGGBB`, or misses an anchor is skipped with one `dropterm:` line naming the reason. Every valid sibling still loads. A missing or empty `themes/` dir is the silent first run - zero schemes, no output.
-- **Live**: a dropped, edited, or deleted file lands on the config-echo pass (the dir is watched). An edited worn scheme re-themes, a deleted worn scheme falls back to the GitHub pair for the mode while the config keeps storing its name - exactly the unknown-built-in-name rule above. The window's pickers read the list when the window opens, so a change made while it is open appears on reopen.
-- **Yours, untouched**: DropTerm never writes, moves, renames, or quarantines anything under `themes/` - the files are your authored config, not DropTerm's store.
+- **Merged, never overriding**: your schemes list behind the built-ins. A file naming a built-in (`Nord.ron`) is skipped with one log line - the built-in wins. Two files claiming one name: whichever file name sorts first wins, with one log line.
+- **Skip-and-log, never block**: a file that isn't valid RON, holds a non-`#RRGGBB` color, or misses an anchor is skipped with one `dropterm:` log line naming the reason. Every valid file still loads. A missing or empty `themes/` folder is the silent first run - no schemes, no output.
+- **Live**: DropTerm watches the folder: adding, editing, or deleting a file takes effect without a restart. Editing the scheme in use re-themes the terminal; deleting it falls back to the GitHub scheme for that mode while your stored name stays - the unknown-name rule above. Each window reads the scheme list when it opens, so a change made while it's open shows next time.
+- **Yours, untouched**: DropTerm never writes, moves, renames, or quarantines anything under `themes/` - the files are your config, not DropTerm's store.
