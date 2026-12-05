@@ -960,6 +960,12 @@ pub(crate) struct Shell {
     /// first-paint repair's own (sr-1: window work never runs in the
     /// pump; the mount carries none — creation only).
     pending_dialog: Option<dropterm::core::slots::DialogSpec>,
+    /// A link run's parked palette row (clickable-text spec,
+    /// link-hooks task 6): the row `run_palette_row` found for the
+    /// drain's `run`, with the tab it runs on. The drain has no
+    /// window and the landing needs one, so the render applies it
+    /// where the pending dialog mounts.
+    pending_row_run: Option<(TabId, dropterm::core::palette::Command)>,
     /// The standing dialog's dismissal payload, built at open. The
     /// pump emits it when a focus escape closes the dialog (the
     /// entity's latch path, where no sink runs), and every close
@@ -1042,6 +1048,12 @@ pub(crate) struct Shell {
     /// the 3 s window passes, a successful paste clears it early
     /// with its row.
     paste_refusal: Option<(dropterm::core::status::PasteRefusal, Instant)>,
+    /// The link verdict's seat (clickable-text spec, link-hooks task
+    /// 6): the text and its deadline — the tick clears the chip when
+    /// the 3 s window passes, a newer verdict replaces the older. A
+    /// sibling of the paste refusal's: the chip, the look and the
+    /// flash are its; only the stored text stands in its own field.
+    link_verdict: Option<(String, Instant)>,
     /// The script progress seat's last report (progress-slot spec):
     /// the item the host says stands, `None` while none does. The
     /// drain stores it and the band's next refresh lays it; the shell
@@ -1731,6 +1743,7 @@ impl Shell {
             dialog_focus: Vec::new(),
             dialog_focus_repair: Vec::new(),
             pending_dialog: None,
+            pending_row_run: None,
             dialog_dismiss: None,
             palette_focus: None,
             modal_focus,
@@ -1738,6 +1751,7 @@ impl Shell {
             status_elapsed_figure: None,
             band_font,
             paste_refusal: None,
+            link_verdict: None,
             script_progress: None,
             was_hidden: true,
             command_timer_logged: (false, None, None),
@@ -5298,6 +5312,12 @@ impl Shell {
         if let Some(spec) = self.pending_dialog.take() {
             self.mount_dialog(spec, window, cx);
         }
+        // The parked palette-row run (clickable-text spec, link-hooks
+        // task 6): the drain's ask had no window, this point does —
+        // one application with the pending dialog's.
+        if let Some((tab, command)) = self.pending_row_run.take() {
+            self.run_pick_on_tab(command, Some(tab), window, cx);
+        }
         if self
             .dialog
             .as_ref()
@@ -5486,6 +5506,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let active = self.tabs.active_id();
+        self.run_pick_on_tab(command, active, window, cx);
+    }
+
+    /// The landing `run_pick` shares with the palette-row-by-id run
+    /// (clickable-text spec, link-hooks task 6): one route, on the
+    /// tab it is given — `run_pick` is its active-tab case, so the
+    /// two cannot drift. The tab-menu pick is the precedent for a
+    /// landing that is not the active tab's.
+    fn run_pick_on_tab(
+        &mut self,
+        command: dropterm::core::palette::Command,
+        tab: Option<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::palette::Route;
         let Some(route) = crate::palette::route(
             command.verb,
@@ -5506,7 +5542,11 @@ impl Shell {
         );
         match route {
             Route::Pane(action) => {
-                if let Some(pane) = self.active_pane() {
+                let pane = match tab {
+                    Some(id) => self.panes.get(&id).cloned(),
+                    None => self.active_pane(),
+                };
+                if let Some(pane) = pane {
                     pane.update(cx, |pane, cx| pane.perform_term_action(action, cx));
                 }
             }
@@ -5518,15 +5558,15 @@ impl Shell {
                 if matches!(action, crate::terminal::input::TermAction::CommandPalette) {
                     return;
                 }
-                let Some(id) = self.tabs.active_id() else {
+                let Some(id) = tab.or_else(|| self.tabs.active_id()) else {
                     return;
                 };
                 self.shell_verb(&action, id, window, cx);
             }
             Route::CloseSweep(sweep) => {
-                // The tab menu's sweep keyed on the active tab, every
+                // The tab menu's sweep keyed on the landing tab, every
                 // target through the gated front door.
-                let Some(id) = self.tabs.active_id() else {
+                let Some(id) = tab.or_else(|| self.tabs.active_id()) else {
                     return;
                 };
                 for target in self.tabs.close_sweep(id, sweep) {
@@ -5535,7 +5575,7 @@ impl Shell {
             }
             Route::NewProfileTab(index) => self.open_profile_tab(index, cx),
             Route::SwitchProfile(index) => {
-                if let Some(id) = self.tabs.active_id() {
+                if let Some(id) = tab.or_else(|| self.tabs.active_id()) {
                     self.switch_tab_profile(id, index, cx);
                 }
             }
@@ -5566,11 +5606,11 @@ impl Shell {
             }
             Route::ScriptCommand(name) => {
                 // The keybind funnel's own dispatch (script-commands
-                // spec): fire-and-forget `RunCommand`, the active
-                // pane's id the handler's ctx. A paneless session has
+                // spec): fire-and-forget `RunCommand`, the landing
+                // tab's id the handler's ctx. A paneless session has
                 // no tab to hand the handler — one line, the pick
                 // dropped (the stale-pick drop's own culture).
-                let Some(id) = self.tabs.active_id() else {
+                let Some(id) = tab.or_else(|| self.tabs.active_id()) else {
                     println!(
                         "dropterm: palette pick script/{} dropped: no pane at +{}ms",
                         name,
@@ -5582,6 +5622,60 @@ impl Shell {
                     .send(dropterm::core::lua_host::HostCommand::RunCommand { name, tab: id.0 });
             }
         }
+    }
+
+    /// The one place a row runs by id (clickable-text spec,
+    /// link-hooks task 8's safety net runs here too): find the row in
+    /// the live catalog, park its run for the render's window point —
+    /// the drain has no window and the landing needs one, the
+    /// pending-dialog's own split. `run` calls it now; the shell's
+    /// drains call it through [`HostEvent::RunRow`]. No row with that
+    /// id: the verdict names it and nothing is sent. The arguments
+    /// ride unused until dropterm-scheme's rule lands.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the drain's RunRow arm wires the first live caller in link-hooks task 7"
+        )
+    )]
+    pub(crate) fn run_palette_row(
+        &mut self,
+        tab: TabId,
+        name: &str,
+        args: &[(String, String)],
+        cx: &mut Context<Self>,
+    ) {
+        let _ = args;
+        let command = self
+            .palette_catalog()
+            .into_iter()
+            .find(|row| row.id == name);
+        let Some(command) = command else {
+            println!(
+                "dropterm: link run: no palette row named '{name}' at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            self.show_link_verdict(&format!("There is no action named {name}"));
+            cx.notify();
+            return;
+        };
+        self.pending_row_run = Some((tab, command));
+        cx.notify();
+    }
+
+    /// The verdict's one writer (clickable-text spec, link-hooks
+    /// task 6): one short line in the chips band, the paste refusal's
+    /// own seat, look and flash. A newer call replaces the older.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "live with run_palette_row's first production caller, the drain's RunRow arm in link-hooks task 7"
+        )
+    )]
+    pub(crate) fn show_link_verdict(&mut self, text: &str) {
+        self.link_verdict = Some((text.to_owned(), Instant::now() + STATUS_REFUSAL_FLASH));
     }
 
     /// The hide button's door (close-button spec, R1, 2026-11-30): one
@@ -7729,9 +7823,12 @@ impl Shell {
 
     /// Whether the shell holds a chip of its own, so `native_chips`
     /// lays one and the chips band stands on it (panel-bands decision
-    /// 8): a progress item, or a paste's refusal still in its window.
+    /// 8): a progress item, a paste's refusal still in its window, or
+    /// a link verdict standing (link-hooks task 6).
     fn has_native_chips(&self) -> bool {
-        self.script_progress.is_some() || self.paste_refusal.is_some()
+        self.script_progress.is_some()
+            || self.paste_refusal.is_some()
+            || self.link_verdict.is_some()
     }
 
     /// The standing bands' elements (panel-bands), in declaration
@@ -7967,6 +8064,18 @@ impl Shell {
             chips.push(chip(
                 "refusal",
                 status::refusal_display(refusal),
+                attention,
+                None,
+                ChipClick::Inert,
+            ));
+        }
+        // The link verdict (clickable-text spec, link-hooks task 6):
+        // one chip after the refusal's, the refusal's own look — the
+        // seat a refused paste uses, the links' text.
+        if let Some((verdict, _)) = &self.link_verdict {
+            chips.push(chip(
+                "link-verdict",
+                verdict.clone(),
                 attention,
                 None,
                 ChipClick::Inert,
@@ -9428,6 +9537,14 @@ impl Shell {
             && Instant::now() >= until
         {
             self.paste_refusal = None;
+            cx.notify();
+        }
+        // The link verdict's expiry (clickable-text spec, link-hooks
+        // task 6): the refusal's own window, the same tick.
+        if let Some((_, until)) = self.link_verdict
+            && Instant::now() >= until
+        {
+            self.link_verdict = None;
             cx.notify();
         }
         // A band chip's copy flash (panel-bands): the copy's own
@@ -25108,6 +25225,346 @@ deploy:line('deploy started')";
         assert!(
             visual.debug_bounds("band-chip-shell-progress").is_some(),
             "and the progress chip stays"
+        );
+    }
+
+    // --- link-hooks task 6: the palette row by id, and the verdict seat ---
+
+    /// The drain has no window and the run needs one, so
+    /// `run_palette_row` parks and the render's window point applies
+    /// it (link-hooks task 6): the test calls the same
+    /// `mount_pending_dialog` point with a real window. The registry
+    /// row routes through the palette's own landing — the chips band's
+    /// toggle flips, and a second run flips it back, the two calls one
+    /// landing.
+    #[gpui::test]
+    fn run_palette_row_routes_a_registry_row(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "row-registry", 1);
+        let run_and_read = |cx: &mut gpui::TestAppContext| -> bool {
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    let tab = shell.tabs.active_id().expect("a tab stands");
+                    shell.run_palette_row(tab, "toggle_panel_rail", &[], cx);
+                });
+            });
+            let window = cx
+                .update(|cx| {
+                    cx.open_window(
+                        gpui::WindowOptions {
+                            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                                origin: gpui::Point::default(),
+                                size: gpui::size(px(1000.), px(800.)),
+                            })),
+                            ..Default::default()
+                        },
+                        |window, cx| {
+                            shell.update(cx, |shell, cx| shell.mount_pending_dialog(window, cx));
+                            shell.clone()
+                        },
+                    )
+                    .expect("the window opens")
+                })
+                .into();
+            let mut visual = gpui::VisualTestContext::from_window(window, cx);
+            draw_a_frame(&mut visual);
+            close_probe(visual);
+            cx.update(|cx| shell.read(cx).config.panel_rail_enabled)
+        };
+        let first = run_and_read(cx);
+        let second = run_and_read(cx);
+        assert_ne!(
+            first, second,
+            "the registry row ran through the palette's own landing: the toggle flipped"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).pending_row_run.is_none()),
+            "the parked run is spent at the window point"
+        );
+    }
+
+    /// A settings row opens the drawer at the named page: the
+    /// application point runs the palette's own `OpenSettings` route,
+    /// whose defer lands in the same effect cycle.
+    #[gpui::test]
+    fn run_palette_row_routes_a_settings_page(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "row-settings", 1);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let tab = shell.tabs.active_id().expect("a tab stands");
+                shell.run_palette_row(tab, "settings:keybindings", &[], cx);
+            });
+        });
+        let window = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(1000.), px(800.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        shell.update(cx, |shell, cx| shell.mount_pending_dialog(window, cx));
+                        shell.clone()
+                    },
+                )
+                .expect("the window opens")
+            })
+            .into();
+        let mut visual = gpui::VisualTestContext::from_window(window, cx);
+        draw_a_frame(&mut visual);
+        close_probe(visual);
+        let (open, page) = cx.update(|cx| {
+            let shell = shell.read(cx);
+            (shell.settings.open, shell.settings.page)
+        });
+        assert!(open, "the render ran the row: the drawer stands");
+        assert_eq!(
+            page,
+            dropterm::core::settings::SettingsPage::Keybindings,
+            "at the row's own page"
+        );
+    }
+
+    /// A tab row activates the row's tab: `go-to-tab:2` puts the
+    /// second tab forward.
+    #[gpui::test]
+    fn run_palette_row_routes_a_tab_row(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "row-tab", 2);
+        let first = cx.update(|cx| shell.read(cx).tabs.records()[0].id);
+        let second = cx.update(|cx| shell.read(cx).tabs.records()[1].id);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.tabs.select(first);
+                assert_eq!(
+                    shell.tabs.active_id(),
+                    Some(first),
+                    "the first tab stands active"
+                );
+            });
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let tab = shell.tabs.active_id().expect("a tab stands");
+                shell.run_palette_row(tab, "go-to-tab:2", &[], cx);
+            });
+        });
+        let window = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(1000.), px(800.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        shell.update(cx, |shell, cx| shell.mount_pending_dialog(window, cx));
+                        shell.clone()
+                    },
+                )
+                .expect("the window opens")
+            })
+            .into();
+        let mut visual = gpui::VisualTestContext::from_window(window, cx);
+        draw_a_frame(&mut visual);
+        close_probe(visual);
+        let active = cx.update(|cx| shell.read(cx).tabs.active_id());
+        assert_eq!(
+            active,
+            Some(second),
+            "the tab row ran: the second tab is forward"
+        );
+        assert_ne!(active, Some(first), "the first tab stepped back");
+    }
+
+    /// The row runs on the tab it was given, not the active one: the
+    /// tab-menu pick's precedent. `close-others` keyed on the second
+    /// tab sweeps the active first tab away and leaves the named one
+    /// standing — the active tab would have survived the other way.
+    #[gpui::test]
+    fn run_palette_row_routes_on_the_named_tab_not_the_active_one(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "row-named-tab", 2);
+        let (first, second) = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let first = shell.tabs.records()[0].id;
+                let second = shell.tabs.records()[1].id;
+                shell.tabs.select(first);
+                (first, second)
+            })
+        });
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                assert_eq!(
+                    shell.tabs.active_id(),
+                    Some(first),
+                    "the first tab stands active"
+                );
+                shell.run_palette_row(second, "close-others", &[], cx);
+            });
+        });
+        let window = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(1000.), px(800.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        shell.update(cx, |shell, cx| shell.mount_pending_dialog(window, cx));
+                        shell.clone()
+                    },
+                )
+                .expect("the window opens")
+            })
+            .into();
+        let mut visual = gpui::VisualTestContext::from_window(window, cx);
+        draw_a_frame(&mut visual);
+        close_probe(visual);
+        let records = cx.update(|cx| {
+            shell
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            records,
+            vec![second],
+            "close-others ran on the named tab: the active first tab died, the named one stands"
+        );
+        assert_ne!(first, second, "the sweep's target and the survivor differ");
+    }
+
+    /// No row with that id: the verdict names it, one seat, and
+    /// nothing is parked — nothing runs.
+    #[gpui::test]
+    fn run_palette_row_names_an_unknown_id_in_the_verdict(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "row-unknown", 1);
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let tab = shell.tabs.active_id().expect("a tab stands");
+                shell.run_palette_row(tab, "no-such-row", &[], cx);
+            });
+        });
+        let (text, until) = cx
+            .update(|cx| shell.read(cx).link_verdict.clone())
+            .expect("the verdict stands");
+        assert_eq!(
+            text, "There is no action named no-such-row",
+            "the verdict names the row"
+        );
+        assert!(
+            until > Instant::now(),
+            "the verdict carries its full window"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).pending_row_run.is_none()),
+            "nothing is sent: no row, no run"
+        );
+    }
+
+    /// The verdict chip is the shell's own (link-hooks task 6): it
+    /// stands on the chips band behind the refusal chip and before the
+    /// plugin chips, and one refresh past its window retires it.
+    #[gpui::test]
+    fn a_verdict_chip_shows_and_retires_after_the_flash(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_a_chipped_band(cx, THREE_CHIPS);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.paste_refusal = Some((
+                    dropterm::core::status::PasteRefusal::OverCap,
+                    Instant::now() + STATUS_REFUSAL_FLASH,
+                ));
+                shell.show_link_verdict("There is no action named ghost");
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| {
+                standing_bands(shell.read(cx), Edge::Top)
+                    .into_iter()
+                    .map(|(id, _, _)| id)
+                    .collect::<Vec<_>>()
+            }),
+            ["chips"],
+            "the verdict alone would stand the band"
+        );
+        let mut visual = draw_band_probe(&shell, Some(2000.0), cx);
+        let refusal = visual
+            .debug_bounds("band-chip-shell-refusal")
+            .expect("the refusal chip paints");
+        let verdict = visual
+            .debug_bounds("band-chip-shell-link-verdict")
+            .expect("the verdict chip paints");
+        let first = visual
+            .debug_bounds("band-chip-chips-cwd")
+            .expect("the first plugin chip");
+        assert!(
+            refusal.origin.x + refusal.size.width <= verdict.origin.x
+                && verdict.origin.x + verdict.size.width <= first.origin.x,
+            "the refusal leads, the verdict follows it, the plugin chips last:
+             {refusal:?} {verdict:?} {first:?}"
+        );
+        // The window passes: one refresh retires the verdict, and the
+        // refusal chip stays.
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                if let Some((_, until)) = shell.link_verdict.as_mut() {
+                    *until = Instant::now()
+                        .checked_sub(Duration::from_secs(1))
+                        .expect("a second ago stands");
+                }
+            });
+        });
+        cx.update(|cx| shell.update(cx, Shell::refresh_status_band));
+        draw_a_frame(&mut visual);
+        assert!(
+            visual
+                .debug_bounds("band-chip-shell-link-verdict")
+                .is_none(),
+            "past its window the verdict chip is gone"
+        );
+        assert!(
+            visual.debug_bounds("band-chip-shell-refusal").is_some(),
+            "and the refusal chip stays"
+        );
+        close_probe(visual);
+    }
+
+    /// A newer verdict replaces the older: one seat, the newer text,
+    /// its own full window.
+    #[gpui::test]
+    fn a_newer_verdict_replaces_the_older(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "verdict-newer", 1);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.show_link_verdict("first");
+                shell.show_link_verdict("second");
+            });
+        });
+        let verdict = cx.update(|cx| shell.read(cx).link_verdict.clone());
+        assert_eq!(
+            verdict.as_ref().map(|(text, _)| text.as_str()),
+            Some("second"),
+            "the newer verdict replaced the older: {verdict:?}"
+        );
+        assert!(
+            verdict.is_some_and(|(_, until)| until > Instant::now()),
+            "the newer verdict carries its own full window"
         );
     }
 
