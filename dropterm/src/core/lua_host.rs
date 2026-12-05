@@ -3313,7 +3313,7 @@ fn install_progress(
 }
 
 /// Install the `dropterm.tabs` table (panel-bands decision 16): the
-/// seven tab verbs, each argument checked at the port against the tab
+/// eight tab verbs, each argument checked at the port against the tab
 /// mirror the shell pushed. A wrong-shaped argument, an id the mirror
 /// does not hold, or a `move` index outside the row costs one line and
 /// answers `false`, never a raise. A good call answers `true` and
@@ -3405,6 +3405,39 @@ fn install_tabs(lua: &Lua, events: &Sender<HostEvent>, mirror: &SharedTabs) -> m
         Ok(tab_verb(&pin_events, "pin", checked))
     })?;
 
+    let label_events = events.clone();
+    let label_mirror = Rc::clone(mirror);
+    let label = lua.create_function(
+        move |_, (id, text, color): (mlua::Value, mlua::Value, mlua::Value)| {
+            let checked = tab_id(&id, &label_mirror.borrow()).and_then(|tab| {
+                let mlua::Value::String(text) = text else {
+                    return Err("rejected: the text must be a string".to_owned());
+                };
+                let text = text
+                    .to_str()
+                    .map_err(|err| format!("rejected: the text is not UTF-8: {err}"))?;
+                // A nil color is `accent`; every other non-string and
+                // every word outside the palette is the one refusal.
+                let color = match color {
+                    mlua::Value::Nil => None,
+                    mlua::Value::String(word) => Some(
+                        word.to_str()
+                            .map_err(|_| {
+                                "rejected: the color must be a palette word or nil".to_owned()
+                            })?
+                            .to_owned(),
+                    ),
+                    _ => {
+                        return Err("rejected: the color must be a palette word or nil".to_owned());
+                    }
+                };
+                crate::core::tabs::check_label(&text, color.as_deref())
+                    .map(|label| TabVerb::Label { tab, label })
+            });
+            Ok(tab_verb(&label_events, "label", checked))
+        },
+    )?;
+
     let table = lua.create_table()?;
     table.set("new", new)?;
     table.set("select", select)?;
@@ -3413,6 +3446,7 @@ fn install_tabs(lua: &Lua, events: &Sender<HostEvent>, mirror: &SharedTabs) -> m
     table.set("duplicate", duplicate)?;
     table.set("move", move_tab)?;
     table.set("pin", pin)?;
+    table.set("label", label)?;
     Ok(table)
 }
 
@@ -5506,6 +5540,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use crate::core::clipboard::tests::{FakeStep, FakeWatch};
+    use crate::core::tabs::TabLabel;
 
     use super::*;
 
@@ -12468,6 +12503,115 @@ end)"
                 "dropterm.tabs.close rejected: the tab id must be a whole number",
                 "dropterm.tabs.move rejected: the index must be a whole number",
                 "dropterm.tabs.new rejected: the profile must be a name or nil",
+            ],
+            "one line per refusal, naming the verb and the reason: {events:?}"
+        );
+        assert!(
+            tab_verbs_of(&events).is_empty(),
+            "no event rides a refusal: {events:?}"
+        );
+    }
+
+    /// The eighth verb: `tabs.label` answers `true` and rides one
+    /// `TabVerb::Label`, a nil color is `accent`, and an empty text
+    /// clears. The other seven keep their own pins beside it.
+    #[test]
+    fn the_label_verb_answers_true_and_rides_its_event() {
+        let dir = TempDir::new("tabs-label");
+        script(
+            &dir,
+            "label.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                   print('label', d.tabs.label(0, 'prod', 'red'),\n\
+                     d.tabs.label(1, 'solo'), d.tabs.label(2, ''))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::TabsSync {
+            tabs: vec![0, 1, 2],
+        });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "label\t"),
+            Some("label\ttrue\ttrue\ttrue"),
+            "each good call answers true: {events:?}"
+        );
+        assert_eq!(
+            tab_verbs_of(&events),
+            vec![
+                TabVerb::Label {
+                    tab: 0,
+                    label: Some(TabLabel {
+                        text: "prod".to_owned(),
+                        color: "red".to_owned(),
+                    }),
+                },
+                TabVerb::Label {
+                    tab: 1,
+                    label: Some(TabLabel {
+                        text: "solo".to_owned(),
+                        color: "accent".to_owned(),
+                    }),
+                },
+                TabVerb::Label {
+                    tab: 2,
+                    label: None,
+                },
+            ],
+            "each call rides one event, nil as accent and empty as a clear: {events:?}"
+        );
+    }
+
+    /// Every documented `tabs.label` refusal answers `false` at
+    /// exactly one line, after the verb's name, and rides no event.
+    #[test]
+    fn a_bad_label_call_answers_false_with_one_line_and_nothing_raises() {
+        let dir = TempDir::new("tabs-label-bad");
+        script(
+            &dir,
+            "label.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function()\n\
+                   print('bad', d.tabs.label(9, 'x'), d.tabs.label('a', 'x'),\n\
+                     d.tabs.label(0, 5), d.tabs.label(0, string.rep('x', 33)),\n\
+                     d.tabs.label(0, 'a\\nb'), d.tabs.label(0, 'x', 'orange'),\n\
+                     d.tabs.label(0, 'x', 5))\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::TabsSync {
+            tabs: vec![0, 1, 2],
+        });
+        let _ = events_until_quiet(&host);
+        emit(&host, "go");
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            line_with(&events, "bad"),
+            Some("bad\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse"),
+            "each bad call answers false, and the handler runs on: {events:?}"
+        );
+        let refusals: Vec<&str> = log_lines(&events)
+            .into_iter()
+            .map(|line| bare(line))
+            .filter(|line| line.starts_with("dropterm.tabs.label "))
+            .collect();
+        assert_eq!(
+            refusals,
+            vec![
+                "dropterm.tabs.label dropped: no tab has the id 9",
+                "dropterm.tabs.label rejected: the tab id must be a whole number",
+                "dropterm.tabs.label rejected: the text must be a string",
+                "dropterm.tabs.label rejected: the text is longer than 32 characters",
+                "dropterm.tabs.label rejected: the text must be one line",
+                "dropterm.tabs.label rejected: the color must be a palette word or nil",
+                "dropterm.tabs.label rejected: the color must be a palette word or nil",
             ],
             "one line per refusal, naming the verb and the reason: {events:?}"
         );

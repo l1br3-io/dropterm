@@ -136,6 +136,7 @@ fn stub_shapes_the_ctx_classes_carry_the_validators_fields() {
         &["id", "title", "cwd", "profile"],
     );
     assert_fields(&stub, "dropterm.TabDecoration", &["badge", "class", "tip"]);
+    assert_fields(&stub, "dropterm.TabLabel", &["text", "color"]);
 }
 
 /// The panel view's ctx: the settings carry, plus the status mirror

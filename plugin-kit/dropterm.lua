@@ -154,7 +154,7 @@ local dropterm = {}
 ---@field finish fun(id: string): nil
 
 ---@class dropterm.Tabs
----The seven tab verbs (docs/bands.md, "Acting on tabs";
+---The eight tab verbs (docs/bands.md, "Acting on tabs";
 ---`install_tabs` in `lua_host.rs`). Every verb is checked at the call
 ---against the tab list the shell last pushed: a good call answers
 ---`true` and rides one event to the shell, a wrong-shaped argument or
@@ -167,6 +167,15 @@ local dropterm = {}
 ---@field duplicate fun(id: integer): boolean
 ---@field move fun(id: integer, index: integer): boolean
 ---@field pin fun(id: integer): boolean
+---@field label fun(id: integer, text: string, color?: string): boolean
+
+---One tab's label (docs/bands.md, "Acting on tabs"; `core/tabs.rs`):
+---the marker painted beside the title, a short text and the palette
+---word its badge wears. An empty text clears the label, and a nil
+---color is `accent`.
+---@class (exact) dropterm.TabLabel
+---@field text string
+---@field color string
 
 ---@class dropterm.Clipboard
 ---The clipboard's text, read and written (docs/plugins.md,

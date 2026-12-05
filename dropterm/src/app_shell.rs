@@ -9014,6 +9014,17 @@ impl Shell {
                     cx.notify();
                 }
             }
+            TabVerb::Label { tab, label } => {
+                if let Some(id) = self.standing_tab("label", tab)
+                    && self.tabs.set_label(id, label)
+                {
+                    println!(
+                        "dropterm: plugins: tab {id:?} label written at +{}ms",
+                        self.boot.elapsed().as_millis()
+                    );
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -26019,6 +26030,49 @@ deploy:line('deploy started')";
             cx.update(|cx| verbs.read(cx).tabs.active_id()),
             Some(TabId(1)),
             "the select landed"
+        );
+    }
+
+    /// The label verb writes the record on the named tab alone and
+    /// never moves a title (tab-labels): the shell's arm is
+    /// `set_label`, and the mirror's push carries the new pair.
+    #[gpui::test]
+    fn the_label_verb_writes_the_record_and_never_the_title(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (verbs, _dir) =
+            shell_over_a_tab_verbs_plugin(cx, "tab-label-verb", "d.tabs.label(1, 'prod', 'red')");
+        three_tabs_and_the_mirror(&verbs, cx);
+        let titles_before = cx.update(|cx| {
+            verbs
+                .read(cx)
+                .tabs
+                .records()
+                .iter()
+                .map(|tab| tab.title.clone())
+                .collect::<Vec<_>>()
+        });
+        run_go(&verbs, cx);
+        assert!(
+            drain_until(cx, &verbs, |shell| {
+                shell.tabs.records()[1].label.is_some()
+            }),
+            "the label lands"
+        );
+        let label = dropterm::core::tabs::TabLabel {
+            text: "prod".to_owned(),
+            color: "red".to_owned(),
+        };
+        let records = cx.update(|cx| verbs.read(cx).tabs.records().to_vec());
+        assert_eq!(records[1].label.as_ref(), Some(&label));
+        assert_eq!(records[0].label, None, "the neighbor stays plain");
+        assert_eq!(records[2].label, None, "the neighbor stays plain");
+        assert_eq!(
+            records
+                .iter()
+                .map(|tab| tab.title.clone())
+                .collect::<Vec<_>>(),
+            titles_before,
+            "the label never moves a title"
         );
     }
 

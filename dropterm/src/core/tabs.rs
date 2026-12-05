@@ -1004,6 +1004,10 @@ pub enum TabVerb {
     Move { tab: u32, to: usize },
     /// Toggle the tab's pin.
     Pin { tab: u32 },
+    /// Write the tab's label (tab-labels): `Some` replaces what
+    /// stands, `None` clears it. The text and color are the port's
+    /// checked shape; the title never moves.
+    Label { tab: u32, label: Option<TabLabel> },
 }
 
 /// The ask state of one tab provider (tab-titles spec): the shell

@@ -212,6 +212,7 @@ the surfaces its files demonstrate.
 | `tabs.duplicate` | [tab-tools](examples/tab-tools/README.md), [tab-rows](examples/tab-rows/README.md) (`plugin.lua`)
 | `tabs.move` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `tabs.pin` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
+| `tabs.label` | waived: its example lands with the `tab-labels` module, whose ctx `label` the call's example reads |
 | `panels.open` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.dock` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |

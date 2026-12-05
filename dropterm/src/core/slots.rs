@@ -3105,7 +3105,7 @@ end)";
     /// satisfy the check. The words from [`BANDS_PAGE_KEYS_FROM`] on
     /// are the bands page's (panel-bands); the rest are the
     /// typed-answers section's.
-    const DOCUMENTED_KEYS: [&str; 80] = [
+    const DOCUMENTED_KEYS: [&str; 81] = [
         // the answer table's words
         "kind",
         "spans",
@@ -3204,7 +3204,7 @@ end)";
         "bottom",
         "free",
         "tab-strip",
-        // the tabs' words (panel-bands): the verb table, its seven
+        // the tabs' words (panel-bands): the verb table, its eight
         // verbs, and the strip's decoration source
         "tabs",
         "new",
@@ -3214,6 +3214,7 @@ end)";
         "duplicate",
         "move",
         "pin",
+        "label",
         "tab_chips",
         // the tab rows source's wrap choice (tab-rows)
         "wrap",

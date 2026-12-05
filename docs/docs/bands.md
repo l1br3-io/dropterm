@@ -191,7 +191,7 @@ To replace one chip, register a view with its id in the `chips` band. The later 
 
 ## Acting on tabs: `dropterm.tabs`
 
-The `tabs` table (`dropterm.tabs`) holds seven verbs: your plugin can act on the tabs and build its own tab UI anywhere - in the rail, say. Each verb is checked at the call against the tab list the shell last pushed. A wrong-shaped argument, an id the list does not hold, or a `move` index outside the list answers `false`, with one log line naming the verb and the reason (`dropterm.tabs.select dropped: no tab has the id 9`); nothing raises. A good call answers `true`, and the shell applies it the way the tab strip's own controls do. None of the verbs is gated.
+The `tabs` table (`dropterm.tabs`) holds eight verbs: your plugin can act on the tabs and build its own tab UI anywhere - in the rail, say. Each verb is checked at the call against the tab list the shell last pushed. A wrong-shaped argument, an id the list does not hold, or a `move` index outside the list answers `false`, with one log line naming the verb and the reason (`dropterm.tabs.select dropped: no tab has the id 9`); nothing raises. A good call answers `true`, and the shell applies it the way the tab strip's own controls do. None of the verbs is gated.
 
 | Verb | Does |
 |---|---|
@@ -202,6 +202,7 @@ The `tabs` table (`dropterm.tabs`) holds seven verbs: your plugin can act on the
 | `duplicate` | `dropterm.tabs.duplicate(id)` opens a copy: a fresh plain shell in the tab's directory, landed after the active tab |
 | `move` | `dropterm.tabs.move(id, index)` moves the tab to `index`, counted from 1 as Lua counts. A pinned tab refuses |
 | `pin` | `dropterm.tabs.pin(id)` toggles the tab's pin |
+| `label` | `dropterm.tabs.label(id, text, color)` is the tab's label: a short text and a palette word painted beside the title, never part of it. An empty text clears it, and a nil color is `accent` |
 
 Three refusals that only the shell can know about cost one log line there, and nothing happens: a tab closed since the list was pushed (`tabs select dropped: tab 9 is gone`), a pinned tab's move (`tabs move dropped: tab 3 is pinned`), or a profile the config does not carry (`tabs new dropped: no profile named web`).
 
