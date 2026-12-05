@@ -360,7 +360,10 @@ pub enum SettingsPage {
     /// The keybinding editor — no sections, so it never perturbs
     /// the section partition.
     Keybindings,
-    /// The power controls: the Advanced section.
+    /// The General page (settings-general spec): the General
+    /// information block over the power controls — the Advanced
+    /// section. The strip names the page General; the section keeps
+    /// the Advanced heading.
     Advanced,
     /// The plugin-declared rows — no sections, so it never perturbs
     /// the section partition; the rows come from the manifest scan,
@@ -437,7 +440,11 @@ pub const fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::Dropdown => Section::Dropdown.title(),
         SettingsPage::Terminal => Section::Terminal.title(),
         SettingsPage::AutoComplete => Section::AutoComplete.title(),
-        SettingsPage::Advanced => Section::Advanced.title(),
+        // The strip names this page General (settings-general spec);
+        // its section keeps the Advanced heading under the General
+        // block — the one section page whose title is not its
+        // section's.
+        SettingsPage::Advanced => "General",
         SettingsPage::Profiles => "Profiles",
         SettingsPage::Keybindings => "Keybindings",
         SettingsPage::Plugins => "Plugins",

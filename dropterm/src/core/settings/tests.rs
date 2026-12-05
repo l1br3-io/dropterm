@@ -112,15 +112,18 @@ fn page_group_names_the_header_each_page_sits_under() {
 fn page_titles_are_the_strip_labels() {
     // The section pages title themselves after their section (the
     // card's heading is the page's label); the two manager pages
-    // carry their own. Hardcoded English like every label here —
-    // no fluent/i18n in this repo.
+    // carry their own. The one exception is the Advanced page: the
+    // strip names it General (settings-general spec) while its
+    // section keeps the Advanced heading under the General block.
+    // Hardcoded English like every label here — no fluent/i18n in
+    // this repo.
     assert_eq!(page_title(SettingsPage::Appearance), "Appearance");
     assert_eq!(page_title(SettingsPage::Window), "Window");
     assert_eq!(page_title(SettingsPage::Tabs), "Tabs");
     assert_eq!(page_title(SettingsPage::SidePanel), "Side panel");
     assert_eq!(page_title(SettingsPage::Dropdown), "Dropdown");
     assert_eq!(page_title(SettingsPage::Terminal), "Terminal");
-    assert_eq!(page_title(SettingsPage::Advanced), "Advanced");
+    assert_eq!(page_title(SettingsPage::Advanced), "General");
     assert_eq!(page_title(SettingsPage::Profiles), "Profiles");
     assert_eq!(page_title(SettingsPage::Keybindings), "Keybindings");
 }

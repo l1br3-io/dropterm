@@ -365,7 +365,7 @@ fn page_word(page: dropterm::core::settings::SettingsPage) -> &'static str {
         SettingsPage::AutoComplete => "auto-complete",
         SettingsPage::Profiles => "profiles",
         SettingsPage::Keybindings => "keybindings",
-        SettingsPage::Advanced => "advanced",
+        SettingsPage::Advanced => "general",
         SettingsPage::Plugins => "plugins",
         SettingsPage::SidePanel => "side-panel",
     }

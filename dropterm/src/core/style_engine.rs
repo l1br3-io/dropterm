@@ -907,7 +907,7 @@ mod tests {
             "tabs",
             "dropdown",
             "terminal",
-            "advanced",
+            "general",
             "profiles",
             "keybindings",
             "plugins",

@@ -17473,7 +17473,7 @@ mod tests {
         "settings-nav-dropdown",
         "settings-nav-terminal",
         "settings-nav-auto-complete",
-        "settings-nav-advanced",
+        "settings-nav-general",
         "settings-nav-profiles",
         "settings-nav-keybindings",
         "settings-nav-plugins",
