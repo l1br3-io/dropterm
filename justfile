@@ -427,6 +427,22 @@ docs-serve port='4000': docs-install
     cd "{{justfile_directory()}}/docs"
     exec ./node_modules/.bin/docusaurus start --port {{port}}
 
+# Preview the site as built: one docs-build, then serve its static
+# output. The dev server (docs-serve) never carries the search index —
+# the search plugin generates it in a postBuild hook, so its search bar
+# warns under `start` — and checking search, or anything the build
+# itself produces (the client redirects, the porting record's
+# overwritten pages), means serving the built site. docusaurus serve
+# applies the /dropterm/ base path itself, so the URL is docs-serve's.
+# --dir takes site-dir's absolute path because CARGO_TARGET_DIR can
+# move the tree anywhere.
+docs-preview port='4000': docs-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "serving at http://localhost:{{port}}/dropterm/"
+    cd "{{justfile_directory()}}/docs"
+    exec ./node_modules/.bin/docusaurus serve --port {{port}} --dir "{{site-dir}}/build"
+
 # Fetch the latest GitHub release into docs/_data/release.json so a
 # local `docs-serve` or the site-check states render real data. Needs
 # the network; GitHub allows 60 unauthenticated API calls per hour per
