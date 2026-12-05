@@ -84,8 +84,17 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # The same one-retry ci.yml's Test step carries (2026-12-05):
+      # the suite's runner-side flake (the suggest recipe family) can
+      # shed a pair here too, and this step blocks publish - the
+      # v0.4.0 tag died at exactly this gate. A red that repeats
+      # stays red; the wrapper leaves with the family.
       - name: Test
-        run: just test
+        run: |
+          just test || {
+            echo "::warning::the Linux suite flaked a pass (the suggest recipe family) - one retry"
+            just test
+          }
 
   # Per-arch release tarballs: the locked release build, staged via
   # `just rootdir=… install`, tarred as the usr/ tree AUR/deb

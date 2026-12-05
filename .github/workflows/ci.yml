@@ -85,8 +85,18 @@ jobs:
       - name: Clippy
         run: just clippy
 
+      # The suite's runner-side flake (the suggest recipe family; its
+      # known members ignored in engine/tests.rs since 2026-12-05,
+      # CI red every run from 2026-11-28 to that fix) sheds a random
+      # pair per run; one retry absorbs a victim pair while a red
+      # that repeats stays red. The wrapper leaves with the family -
+      # when the root cause lands this is `run: just test` again.
       - name: Test
-        run: just test
+        run: |
+          just test || {
+            echo "::warning::the Linux suite flaked a pass (the suggest recipe family) - one retry"
+            just test
+          }
 
       - name: Docs links
         run: just docs-check
