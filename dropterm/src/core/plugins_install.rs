@@ -2096,6 +2096,8 @@ mod tests {
         drop(target_temp);
     }
 
+    // An unreadable file is a mode bit, a Unix notion (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn a_failed_landing_leaves_the_old_dir_intact() {
         let (temp, root) = fixture_dir(&[("plugin.json", MANIFEST), ("locked.txt", "x")]);
@@ -2490,6 +2492,9 @@ mod tests {
         drop(temp);
     }
 
+    // A symlink is the fixture, and `land_link` is Unix-only
+    // (windows-build, W8).
+    #[cfg(unix)]
     #[test]
     fn list_marks_a_linked_plugin_and_names_an_unknown_origin() {
         let (temp, root) = installed_root();

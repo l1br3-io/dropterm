@@ -4302,9 +4302,10 @@ fn a_wheel_scrolls_the_scrollback_in_the_delta_direction(cx: &mut gpui::TestAppC
 /// A pane matches against the map it was handed last, not the one it
 /// booted on (keybind-clear KC5): `set_binds` swaps the map in place,
 /// so a chord the new map no longer owns falls through to the pane's
-/// own rules with no reboot. `prev_tab` owns `Ctrl+PageUp` by default;
-/// with the action cleared the press is any unbound chord, and its
-/// xterm sequence reaches the shell. The witness's tty goes raw with
+/// own rules with no reboot. `prev_tab` owns Primary+PageUp by default
+/// (Ctrl+PageUp here, Cmd+PageUp on macOS); with the action cleared the
+/// press is any unbound chord, and its xterm sequence reaches the shell.
+/// The witness's tty goes raw with
 /// echo off before the prompt prints, so the painted prompt proves raw
 /// mode and `cat` records exactly what the pane wrote.
 #[gpui::test]
@@ -4353,8 +4354,15 @@ fn a_standing_pane_takes_the_key_map_it_is_handed(cx: &mut gpui::TestAppContext)
     paint_frame(cx);
 
     // Bound by default: the press is the app's, and the witness holds
-    // nothing of it.
-    cx.simulate_keystrokes("ctrl-pageup");
+    // nothing of it. Pressed on the platform's primary, the default's
+    // own spelling: a literal Ctrl+PageUp is no owned chord on macOS,
+    // and reached the shell in both 2026-12-05 CI runs.
+    let primary = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    cx.simulate_keystrokes(&format!("{primary}-pageup"));
     paint_frame(cx);
     std::thread::sleep(std::time::Duration::from_millis(150));
     assert_eq!(

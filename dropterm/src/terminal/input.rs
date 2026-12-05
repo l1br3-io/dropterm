@@ -1116,6 +1116,14 @@ mod tests {
         .modifiers
     }
 
+    /// The primary modifier alone, as the platform spells it (Ctrl
+    /// here, Cmd on macOS). The seats bind on it, and the fold declines
+    /// the other one: a literal Control chord is no seat on macOS
+    /// (both 2026-12-05 CI runs read `None` where the seat was due).
+    fn primary() -> Modifiers {
+        chord(&[dropterm::core::keybinds::PRIMARY_MODIFIER], "").modifiers
+    }
+
     #[test]
     fn the_tab_bar_s_toggle_round_trips_and_fires_its_default_chord() {
         let action =
@@ -1231,7 +1239,10 @@ mod tests {
             // The trace's shape: the primary held, the shift bit
             // cleared.
             assert_eq!(
-                matched_action(&default_key_binds(), &key(ctrl(), &glyph.to_string(), None)),
+                matched_action(
+                    &default_key_binds(),
+                    &key(primary(), &glyph.to_string(), None)
+                ),
                 Some(expected.clone()),
                 "Ctrl+Shift+{glyph} fires tab {slot}"
             );
@@ -1248,7 +1259,7 @@ mod tests {
         // The bare digit stays the shell's: the fold keys on the
         // glyph, never on the digit name itself.
         assert_eq!(
-            matched_action(&default_key_binds(), &key(ctrl(), "2", None)),
+            matched_action(&default_key_binds(), &key(primary(), "2", None)),
             None
         );
         // Typing the glyph without the primary modifier still types.
