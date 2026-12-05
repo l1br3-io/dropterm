@@ -59,6 +59,7 @@ the brief that teaches the surface.
 | clipboard events and writes | [clipboard-history](clipboard-history/README.md) | [clipboard change](../../docs/docs/plugins.md#clipboard-change) |
 | `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
 | offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/docs/plugins.md#profiles) |
+| to refuse one action from a link | [link-guard](link-guard/README.md) | [link events](../../docs/docs/plugin-runtime.md#link-events) |
 
 ## Every example
 
@@ -85,6 +86,7 @@ the brief that teaches the surface.
 | [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
 | [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
+| [link-guard](link-guard/README.md) | one action refused from a link | the `link-open` event, a `warn` answer, `activation` |
 
 Start with paste-uptime - it is the whole loop (declare, register,
 dispatch) at its smallest - then take the surfaces one at a time;
@@ -2074,6 +2076,92 @@ dropterm.on('exit', function(p)
   os.execute(string.format(
     "notify-send 'DropTerm' 'Tab %d: shell exited' 2>/dev/null",
     p.tab))
+end)
+```
+
+
+## link-guard
+
+### README.md
+
+````markdown
+# Link guard
+
+One plugin, one rule: a `dropterm://dropterm.quit` link does not quit
+DropTerm. The `link-open` hook asks the plugins before anything opens,
+and a handler that returns `{ warn = 'text' }` refuses the link and
+puts `text` on screen. Every other link falls through to the core
+rules untouched.
+
+**What you should see:** copy the folder into your plugins dir - the
+manifest carries `on_startup`, so the handler stands from launch.
+Print the link in any pane and Ctrl+click it:
+
+```sh
+printf 'dropterm://dropterm.quit\n'
+```
+
+The verdict **quit is refused from a link** shows in the pane and
+DropTerm stays open. Remove the plugin and the same click runs the
+`quit` action.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. No commands and no views - one event
+listener only. `activation: ["on_startup"]` is what makes it work: an
+event never activates a lazy plugin, so a plugin that only hears events
+must load at host start. Strip the key and the script sleeps and hears
+nothing.
+
+**`plugin.lua`** - the script. `d.on('link-open', …)` receives the link
+- `{ tab, url, text, kind, via }` - and answers for one address only:
+
+```lua
+if link.url == 'dropterm://dropterm.quit' then
+  return { warn = 'quit is refused from a link' }
+end
+```
+
+Any other address gets no answer, which passes the link on to the next
+handler and then the core rules. A handler may also take a link for
+its own with `{ handled = true }`.
+
+## Surfaces this demonstrates
+
+- the `link-open` link event and its `{ tab, url, text, kind, via }` payload
+- a handler's answer - `{ warn = 'text' }` refuses the link, no return passes it on
+- `dropterm.on` - registering the handler
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
+
+## Reading further
+
+- [Link events](../../docs/docs/plugin-runtime.md#link-events) - both events,
+  their payloads, the three answers
+- [Links](../../docs/docs/links.md) - what a link is, and what a plugin can change
+- [Activation](../../docs/docs/plugins.md#activation) - lazy, `on_startup`,
+  `on_startup_finished`
+````
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Link guard",
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+local d = require('dropterm')
+
+-- Refuse one action from links, and let the core rules cover the rest.
+d.on('link-open', function(link)
+  if link.url == 'dropterm://dropterm.quit' then
+    return { warn = 'quit is refused from a link' }
+  end
 end)
 ```
 

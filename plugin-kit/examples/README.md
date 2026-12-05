@@ -47,6 +47,7 @@ the brief that teaches the surface.
 | clipboard events and writes | [clipboard-history](clipboard-history/README.md) | [clipboard change](../../docs/docs/plugins.md#clipboard-change) |
 | `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
 | offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/docs/plugins.md#profiles) |
+| to refuse one action from a link | [link-guard](link-guard/README.md) | [link events](../../docs/docs/plugin-runtime.md#link-events) |
 
 ## Every example
 
@@ -73,6 +74,7 @@ the brief that teaches the surface.
 | [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
 | [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
+| [link-guard](link-guard/README.md) | one action refused from a link | the `link-open` event, a `warn` answer, `activation` |
 
 Start with paste-uptime - it is the whole loop (declare, register,
 dispatch) at its smallest - then take the surfaces one at a time;

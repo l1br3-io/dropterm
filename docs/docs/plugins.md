@@ -109,7 +109,7 @@ first examples live in the [gallery](plugin-gallery.md) on this site.
 | State | memory that survives restarts | [pomodoro](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/pomodoro/README.md) | [state](plugin-state.md#state) |
 | Clipboard | read and write the clipboard and the primary selection | [clipboard-history](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/clipboard-history/README.md) | [clipboard](plugin-state.md#clipboard) |
 | Clipboard change | told on every text copy, by permission | [clipboard-history](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/clipboard-history/README.md) | [clipboard change](plugin-state.md#clipboard-change) |
-| Link hooks | first say on a link opening: claim it, or refuse it with a verdict | none yet | [link events](plugin-runtime.md#link-events) |
+| Link hooks | first say on a link opening: claim it, or refuse it with a verdict | [link-guard](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/link-guard/README.md) | [link events](plugin-runtime.md#link-events) |
 | Watching hovered links | the address under the pointer, by permission | none yet | [link events](plugin-runtime.md#link-events) |
 | Styles | restyle what the host and plugins paint - the manifest alone can | [accent-styles](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/accent-styles/README.md) | [the two sources](styling.md#the-two-sources) |
 | A band of your own | a docked strip at an edge | [bottom-band](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/bottom-band/README.md) | [declaring a band](bands.md#declaring-a-band) |
