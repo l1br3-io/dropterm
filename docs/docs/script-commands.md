@@ -35,19 +35,20 @@ Bind in Settings, the same capture as a built-in row: click the row's binding ch
 
 ## Run a command
 
-Three ways in:
+Four ways in:
 
 - **A bound chord** - press it in the pane.
 - **The palette** - every live command sits in the palette's **Script commands** section, bound or not.
 - **The context menu** - a manifest's [`menu` rows](plugins.md#menu-rows) place declared commands at the pointer. A pick runs the command through the same dispatch, and which rows show is your say through `context_menu_rows` ([configuration](configuration.md#context-menu)).
+- **A tab's own right-click menu** - a manifest's [`tab-menu`](plugin-manifest.md#tab-menu-rows) rows stand on every tab under one `Plugins` entry. A pick runs the command on the clicked tab, active or not, and nothing activates it - through the same dispatch, a lazy plugin loading for it the way a chord press does.
 
-All three dispatch the same: fire-and-forget - the handler runs under the same one-second cap as any plugin call ([plugins](plugins.md)) - and nothing waits on it. A chord run's handler receives `{ tab }`, the id of the pane the chord landed in: the same opaque number the [terminal events](plugins.md#terminal-events) carry. A menu run receives those keys plus three more, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), `cwd` (the pane's working directory). A handler that raises costs one log line, and the terminal and every other command are unaffected. A press on a command that is no longer registered - or never was - dispatches to nobody, with one log line.
+All four dispatch the same: fire-and-forget - the handler runs under the same one-second cap as any plugin call ([plugins](plugins.md)) - and nothing waits on it. A chord run's handler receives `{ tab }`, the id of the pane the chord landed in: the same opaque number the [terminal events](plugins.md#terminal-events) carry. A `tab-menu` run receives the chord-run keys, its `tab` the clicked tab's id. A menu run receives those keys plus three more, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), `cwd` (the pane's working directory). A handler that raises costs one log line, and the terminal and every other command are unaffected. A press on a command that is no longer registered - or never was - dispatches to nobody, with one log line.
 
 ## `send_text` - write into the pane
 
 `dropterm.send_text(text)` sends keystrokes to a pane: raw input on the typed-key path, no bracketed-paste wrapping, no newline handling - include `\n` yourself when you want Enter. Any plugin handler can call it, not only command handlers: an [event](plugins.md#terminal-events) handler or a [chip's band view](bands.md#the-band-views-ctx) too. Where the write lands follows the ctx the handler holds:
 
-- from a command handler, the pane the command ran on;
+- from a command handler, the pane the command ran on - for a `tab-menu` row's pick, the clicked tab, active or not;
 - from a terminal-event handler, the event's own tab;
 - from anywhere with no tab in ctx - a load-time call, a `slot-event` handler - the call drops with one log line, nothing written.
 

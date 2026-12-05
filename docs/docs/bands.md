@@ -205,6 +205,8 @@ The `tabs` table (`dropterm.tabs`) holds seven verbs: your plugin can act on the
 
 Three refusals that only the shell can know about cost one log line there, and nothing happens: a tab closed since the list was pushed (`tabs select dropped: tab 9 is gone`), a pinned tab's move (`tabs move dropped: tab 3 is pinned`), or a profile the config does not carry (`tabs new dropped: no profile named web`).
 
+A plugin reaches a tab from the tab's own menu too: a manifest's [`tab-menu`](plugin-manifest.md#tab-menu-rows) rows stand on every tab's right-click menu under one `Plugins` entry, and a pick runs the command on the clicked tab, active or not.
+
 ## Decorating tabs: `dropterm.tab_chips`
 
 `dropterm.tab_chips(handler)` registers a tab strip decoration source. Every plugin may register one; a plugin registering again replaces its own source, logged. The `tab_chips` handler receives the tab list as an array, each row `{ id, title, cwd, profile }`, where `title` is the tab's raw OSC 0/2 report and `cwd` and `profile` stand only when the tab has them. It returns, per tab id, a table of `{ badge?, class?, tip? }`:

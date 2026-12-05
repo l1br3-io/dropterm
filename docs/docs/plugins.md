@@ -82,6 +82,7 @@ first examples live in the [gallery](plugin-gallery.md) on this site.
 |---|---|---|---|
 | Commands and chords | a verb on the keyboard and in the palette; `send_text` types into the pane | [paste-uptime](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/paste-uptime/README.md) | [commands and send_text](plugin-panels.md#commands-and-send_text) |
 | Context-menu rows | the plugin's commands beside the selection | [selection-tools](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/selection-tools/README.md) | [menu rows](#menu-rows) |
+| Tab menu rows | the plugin's commands on a tab's own menu, under one `Plugins` entry; a pick acts on the clicked tab | none yet | [tab menu rows](#tab-menu-rows) |
 | Button dialogs | a modal the user answers | [pomodoro](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/pomodoro/README.md) | [dialogs](#dialogs) |
 | Input and pick dialogs | a text field or a one-of list | [deploy-where](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/deploy-where/README.md) | [input and pick kinds](#input-and-pick-kinds) |
 | Chips in the chips band | a live chip the user can click | [remote-chip](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/remote-chip/README.md) | [the band view's ctx](bands.md#the-band-views-ctx) |
@@ -115,7 +116,8 @@ they stay built in, and completions for your own commands go in
 
 A profile scopes the per-tab rows. Its `plugins` list names the
 plugins whose tab-facing output reaches that profile's tabs: tab titles
-and chips, terminal events, script commands, and context-menu rows
+and chips, terminal events, script commands, context-menu rows, and
+tab-menu rows
 ([profiles](configuration.md#profiles)). With the list unset, the
 profile runs every plugin. The list is read at every dispatch, so an edit holds from the
 next one, with no respawn. Whatever the list says, the app-wide
@@ -154,6 +156,10 @@ Read what asks before you answer.
 ### Menu rows
 
 The plugin's declared commands on the terminal's context menu, above "Settings…": [Menu rows](plugin-manifest.md#menu-rows).
+
+### Tab menu rows
+
+The plugin's declared commands on a tab's own right-click menu, under one `Plugins` entry: [Tab menu rows](plugin-manifest.md#tab-menu-rows).
 
 ### Settings rows
 
