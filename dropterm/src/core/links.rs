@@ -25,6 +25,17 @@ pub enum LinkKind {
     Path,
 }
 
+impl LinkKind {
+    /// The wire name the payload's `kind` key carries.
+    pub fn wire_name(&self) -> &'static str {
+        match self {
+            Self::Tagged => "tagged",
+            Self::Spotted => "spotted",
+            Self::Path => "path",
+        }
+    }
+}
+
 /// How the link came to be acted on. It rides the open payload only,
 /// so a plugin can treat a click, a menu row, a picker entry, and a
 /// link arriving from outside differently.
@@ -40,6 +51,18 @@ pub enum LinkVia {
     Outside,
 }
 
+impl LinkVia {
+    /// The wire name the payload's `via` key carries.
+    pub fn wire_name(&self) -> &'static str {
+        match self {
+            Self::Click => "click",
+            Self::Menu => "menu",
+            Self::Picker => "picker",
+            Self::Outside => "outside",
+        }
+    }
+}
+
 /// The link under one grid point: the shared contract every module
 /// reads. `url` is the address as it will be opened, `text` the
 /// on-screen text. `path`, `line` and `col` are present for a `Path`
@@ -52,6 +75,63 @@ pub struct LinkHit {
     pub path: Option<std::path::PathBuf>,
     pub line: Option<u32>,
     pub col: Option<u32>,
+}
+
+impl LinkHit {
+    /// What Lua sees for this link: the shared payload shape, the one
+    /// builder both hooks send through. `via` rides the key only when
+    /// given (the open payload; the hover payload leaves it out), and
+    /// an absent `path`, `line` or `col` is an absent key, never a
+    /// JSON null (link-hooks Task 2).
+    pub fn payload(&self, tab: u32, via: Option<LinkVia>) -> serde_json::Value {
+        let mut payload = serde_json::json!({
+            "tab": tab,
+            "url": self.url,
+            "text": self.text,
+            "kind": self.kind.wire_name(),
+        });
+        let object = payload
+            .as_object_mut()
+            .expect("the json! literal above builds an object");
+        if let Some(path) = &self.path {
+            object.insert(
+                "path".to_owned(),
+                serde_json::Value::String(path.display().to_string()),
+            );
+        }
+        if let Some(line) = self.line {
+            object.insert("line".to_owned(), serde_json::json!(line));
+        }
+        if let Some(col) = self.col {
+            object.insert("col".to_owned(), serde_json::json!(col));
+        }
+        if let Some(via) = via {
+            object.insert("via".to_owned(), serde_json::json!(via.wire_name()));
+        }
+        payload
+    }
+}
+
+/// One link asked of the `link-open` chain: the hit and how it came
+/// to be acted on. It is what `HostCommand::LinkOpen` carries
+/// (link-hooks Task 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkAsk {
+    pub hit: LinkHit,
+    pub via: LinkVia,
+}
+
+impl LinkAsk {
+    /// The open payload: the shared shape with the ask's own `via`.
+    pub fn payload(&self, tab: u32) -> serde_json::Value {
+        self.hit.payload(tab, Some(self.via))
+    }
+}
+
+/// The payload for the pointer leaving the last link: the tab alone
+/// (link-hooks Task 2).
+pub fn leave_payload(tab: u32) -> serde_json::Value {
+    serde_json::json!({ "tab": tab })
 }
 
 /// What the hover shows for a link. Every kind answers its address
@@ -141,5 +221,107 @@ mod tests {
         };
         assert_eq!(hit.kind, LinkKind::Path);
         assert_eq!(hit.line, Some(12));
+    }
+
+    // --- the payloads (link-hooks Task 2) ---
+
+    /// The keys a payload object carries, as a sorted set.
+    fn keys_of(payload: &serde_json::Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = payload
+            .as_object()
+            .expect("a payload is a JSON object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    #[test]
+    fn an_open_payload_carries_exactly_the_contract_keys() {
+        // The shared shape, all eight keys, one value each: the ask's
+        // `payload` is what Lua sees, and nothing else rides it.
+        let ask = LinkAsk {
+            hit: LinkHit {
+                kind: LinkKind::Path,
+                url: "/home/n/notes.txt".to_string(),
+                text: "~/notes.txt:12".to_string(),
+                path: Some(std::path::PathBuf::from("/home/n/notes.txt")),
+                line: Some(12),
+                col: Some(4),
+            },
+            via: LinkVia::Click,
+        };
+        let payload = ask.payload(7);
+        assert_eq!(
+            keys_of(&payload),
+            ["col", "kind", "line", "path", "tab", "text", "url", "via"]
+        );
+        assert_eq!(payload["tab"], 7);
+        assert_eq!(payload["url"], "/home/n/notes.txt");
+        assert_eq!(payload["text"], "~/notes.txt:12");
+        assert_eq!(payload["kind"], "path");
+        assert_eq!(payload["path"], "/home/n/notes.txt");
+        assert_eq!(payload["line"], 12);
+        assert_eq!(payload["col"], 4);
+        assert_eq!(payload["via"], "click");
+    }
+
+    #[test]
+    fn a_hover_payload_leaves_out_via() {
+        // Hover has one origin, so its payload carries no via key at
+        // all — the spec's open question 1.
+        let hit = tagged_hit("https://example.org", "click me");
+        let payload = hit.payload(3, None);
+        assert!(payload.get("via").is_none(), "{payload}");
+        assert_eq!(keys_of(&payload), ["kind", "tab", "text", "url"]);
+        assert_eq!(payload["tab"], 3);
+        assert_eq!(payload["kind"], "tagged");
+    }
+
+    #[test]
+    fn an_absent_path_or_position_is_an_absent_key_never_null() {
+        // A tagged hit carries no path fields at all; a path hit whose
+        // text named no position carries the file and neither number.
+        // Absent is absent — Lua never sees a null.
+        let tagged = tagged_hit("https://example.org", "click me");
+        let payload = tagged.payload(1, Some(LinkVia::Menu));
+        assert!(payload.get("path").is_none(), "{payload}");
+        assert!(payload.get("line").is_none(), "{payload}");
+        assert!(payload.get("col").is_none(), "{payload}");
+
+        let bare_path = LinkHit {
+            kind: LinkKind::Path,
+            url: "/tmp/notes.txt".to_string(),
+            text: "/tmp/notes.txt".to_string(),
+            path: Some(std::path::PathBuf::from("/tmp/notes.txt")),
+            line: None,
+            col: None,
+        };
+        let payload = bare_path.payload(1, None);
+        assert_eq!(payload["path"], "/tmp/notes.txt");
+        assert!(payload.get("line").is_none(), "{payload}");
+        assert!(payload.get("col").is_none(), "{payload}");
+    }
+
+    #[test]
+    fn a_leave_payload_is_the_tab_alone() {
+        // The pointer leaving the last link: one key, one value.
+        let payload = leave_payload(9);
+        assert_eq!(keys_of(&payload), ["tab"]);
+        assert_eq!(payload["tab"], 9);
+    }
+
+    #[test]
+    fn the_wire_names_are_the_contracts() {
+        // The wire vocabulary every payload speaks: three kinds, four
+        // vias. Renaming one of these is a contract change.
+        assert_eq!(LinkKind::Tagged.wire_name(), "tagged");
+        assert_eq!(LinkKind::Spotted.wire_name(), "spotted");
+        assert_eq!(LinkKind::Path.wire_name(), "path");
+        assert_eq!(LinkVia::Click.wire_name(), "click");
+        assert_eq!(LinkVia::Menu.wire_name(), "menu");
+        assert_eq!(LinkVia::Picker.wire_name(), "picker");
+        assert_eq!(LinkVia::Outside.wire_name(), "outside");
     }
 }
