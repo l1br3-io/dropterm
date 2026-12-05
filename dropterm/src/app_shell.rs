@@ -14067,10 +14067,13 @@ mod tests {
         // The tray drain beside the verbs (tray Task T3): the
         // backend's activation reaches the pump on its own channel and
         // dispatches as the verb it maps to — a tray Quit takes the
-        // same debounce-bypassing, session-persisting path a forwarded
-        // `dropterm quit` does. (No session-write assert here: T2's
-        // decision tests pin that path; this pins the drain.)
-        let (shell, _verbs, tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+        // same debounce-bypassing path a forwarded `dropterm quit`
+        // does. Persistence stays off here so the quit's write cannot
+        // reach the owner's real session file: this scaffold's tab
+        // holds no pane, and the capture would save an empty session.
+        // T2's redirected test pins the write itself; this pins the
+        // drain.
+        let (shell, _verbs, tray, cx) = shell_with_verb_wire(cx, window_test_config());
         tray.send(crate::tray::TrayAction::Quit)
             .expect("the tray activation queues");
         let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
