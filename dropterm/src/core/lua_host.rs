@@ -752,6 +752,36 @@ pub enum HostEvent {
         /// Whether the trip outlived the soft bound.
         stale: bool,
     },
+    /// One `dropterm.open_url(url, opts)` request (clickable-text spec,
+    /// link-hooks criterion 7): fire-and-forget the other way, the drain
+    /// opening the address through the shell's opener — a refusal is
+    /// said there, at one line. The shape was validated at the port, so
+    /// a bad one never reaches this arm.
+    OpenUrl {
+        /// The address to open, verbatim.
+        url: String,
+        /// Whether the shell hides once the address opened: the
+        /// script's `opts.hide`, `false` when the call gave none.
+        hide: bool,
+    },
+    /// One `dropterm.hide()` request (clickable-text spec, link-hooks
+    /// criterion 7): the drain rides the hide funnel the user's own hide
+    /// takes. The call takes no argument, so nothing is validated.
+    Hide,
+    /// One `dropterm.run(name)` request (clickable-text spec, link-hooks
+    /// criterion 7): the drain runs the palette row of that id on the
+    /// tab through the one place a row runs by id. `tab` is the ctx
+    /// tab — a call with none dropped at the port, with one line — and
+    /// `args` is empty until dropterm-scheme gives the call its
+    /// arguments.
+    RunRow {
+        /// The tab the dispatch ran on: the row's target.
+        tab: u32,
+        /// The palette row's id, verbatim.
+        name: String,
+        /// The row's arguments: empty at this commit.
+        args: Vec<(String, String)>,
+    },
 }
 
 /// The pre-spawn halves of both channels, waiting inside the gate
@@ -2845,6 +2875,50 @@ fn install_port(
         Ok(())
     })?;
 
+    // --- the three calls (link-hooks Task 5): fire-and-forget
+    // requests, one outbound event each, the shell acting at its drain.
+    // Each validates at the port — a bad shape costs one log line and
+    // emits nothing — and `run` reads the frame's ctx tab the way
+    // `send_text` does.
+    let open_url_events = events.clone();
+    let open_url = lua.create_function(move |_lua, (url, opts): (Value, Value)| {
+        match link_call_string("address", &url) {
+            Ok(address) => match open_url_options(opts) {
+                Ok(hide) => {
+                    let _ = open_url_events.send(HostEvent::OpenUrl { url: address, hide });
+                }
+                Err(reason) => log(&open_url_events, format!("open_url {reason}")),
+            },
+            Err(reason) => log(&open_url_events, format!("open_url {reason}")),
+        }
+        Ok(())
+    })?;
+
+    let hide_events = events.clone();
+    let hide = lua.create_function(move |_, ()| {
+        let _ = hide_events.send(HostEvent::Hide);
+        Ok(())
+    })?;
+
+    let run_events = events.clone();
+    let run_frame = frame.clone();
+    let run = lua.create_function(move |_lua, name: Value| {
+        match link_call_string("name", &name) {
+            Ok(name) => match run_frame.ctx_tab.get() {
+                Some(tab) => {
+                    let _ = run_events.send(HostEvent::RunRow {
+                        tab,
+                        name,
+                        args: Vec::new(),
+                    });
+                }
+                None => log(&run_events, "run dropped: no ctx tab on this dispatch"),
+            },
+            Err(reason) => log(&run_events, format!("run {reason}")),
+        }
+        Ok(())
+    })?;
+
     let dialog_events = events.clone();
     let dialog = lua.create_function(move |lua, spec: Value| {
         // Validate at the port (dialog-slot DS1): the whole table
@@ -3352,6 +3426,9 @@ fn install_port(
     module.set("tab_rows", tab_rows)?;
     module.set("command", command)?;
     module.set("send_text", send_text)?;
+    module.set("open_url", open_url)?;
+    module.set("hide", hide)?;
+    module.set("run", run)?;
     module.set("dialog", dialog)?;
     module.set("panel_view", panel_view)?;
     module.set("output", output)?;
@@ -4041,6 +4118,69 @@ fn clipboard_text(text: &Value) -> Result<String, String> {
             other.type_name()
         )),
     }
+}
+
+/// The one string argument of a link call (link-hooks Task 5):
+/// `open_url`'s address, `run`'s row id. A literal string, never
+/// coerced — a number or nil there is a script bug the log names. The
+/// error is the rest of the call's one log line, after `<call> `.
+fn link_call_string(noun: &str, value: &Value) -> Result<String, String> {
+    match value {
+        Value::String(text) => text
+            .to_str()
+            .map(|text| text.to_owned())
+            .map_err(|_| format!("rejected: the {noun} is not UTF-8 text")),
+        other => Err(format!(
+            "rejected: the {noun} is of type {}, not string",
+            other.type_name()
+        )),
+    }
+}
+
+/// `dropterm.open_url`'s options (link-hooks Task 5): an absent
+/// argument, nil, or an exact table whose one known key is a boolean
+/// `hide`, `false` when the call gave none. The error is the rest of
+/// the call's one log line, after `open_url `.
+fn open_url_options(opts: Value) -> Result<bool, String> {
+    if matches!(opts, Value::Nil) {
+        return Ok(false);
+    }
+    let Value::Table(table) = opts else {
+        return Err(format!(
+            "rejected: the options are a {}, not a table",
+            opts.type_name()
+        ));
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .map_err(|err| format!("rejected: the options would not read: {err}"))?;
+    let mut hide = false;
+    for (key, value) in entries {
+        let Value::String(key) = key else {
+            return Err(format!(
+                "rejected: an option key is of type {}, not string",
+                key.type_name()
+            ));
+        };
+        let Ok(key) = key.to_str() else {
+            return Err("rejected: an option key is not UTF-8 text".to_owned());
+        };
+        let key: &str = &key;
+        match key {
+            "hide" => match value {
+                Value::Boolean(set) => hide = set,
+                other => {
+                    return Err(format!(
+                        "rejected: hide is of type {}, not boolean",
+                        other.type_name()
+                    ));
+                }
+            },
+            other => return Err(format!("rejected: unknown option '{other}' (hide)")),
+        }
+    }
+    Ok(hide)
 }
 
 /// The rest of a "not a slug" line, in the manifest's own words: the
@@ -10721,6 +10861,280 @@ end)"
             "the contextless call costs exactly one line: {lines:?}"
         );
     }
+
+    // --- the three calls (clickable-text spec, link-hooks Task 5) ---
+
+    /// Every `HostEvent::OpenUrl` in the events, `(url, hide)` in
+    /// arrival order.
+    fn open_urls(events: &[HostEvent]) -> Vec<(String, bool)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::OpenUrl { url, hide } => Some((url.clone(), *hide)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every `HostEvent::RunRow` in the events, `(tab, name, args)` in
+    /// arrival order.
+    #[expect(clippy::type_complexity)]
+    fn row_runs(events: &[HostEvent]) -> Vec<(u32, String, Vec<(String, String)>)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::RunRow { tab, name, args } => Some((*tab, name.clone(), args.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn open_url_emits_its_host_event() {
+        let dir = TempDir::new("open-url");
+        script(
+            &dir,
+            "cmd.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('open-it', 'Open it', function()\n\
+                   d.open_url('https://example.org/a', {{ hide = true }})\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "open-it".to_owned(),
+            tab: 4,
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::OpenUrl { .. }),
+            LONG_WAIT,
+        );
+        // The address verbatim and the option as written: one request,
+        // fire-and-forget, `send_text`'s shape.
+        assert_eq!(
+            open_urls(&events),
+            [("https://example.org/a".to_owned(), true)],
+            "the outbound request lands once, with the address and the flag: {events:?}"
+        );
+    }
+
+    #[test]
+    fn open_url_without_opts_hides_nothing() {
+        let dir = TempDir::new("open-url-quiet");
+        script(
+            &dir,
+            "cmd.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('open-them', 'Open them', function()\n\
+                   d.open_url('https://example.org/absent')\n\
+                   d.open_url('https://example.org/nil', nil)\n\
+                   d.open_url('https://example.org/empty', {{}})\n\
+                   d.open_url('https://example.org/false', {{ hide = false }})\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "open-them".to_owned(),
+            tab: 1,
+        });
+        let events = events_until_quiet(&host);
+        // The four ways to say nothing about hiding — absent, nil, an
+        // empty table, an explicit false — each land with `hide` false.
+        assert_eq!(
+            open_urls(&events),
+            [
+                ("https://example.org/absent".to_owned(), false),
+                ("https://example.org/nil".to_owned(), false),
+                ("https://example.org/empty".to_owned(), false),
+                ("https://example.org/false".to_owned(), false),
+            ],
+            "hide is false whenever the call did not set it: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_bad_open_url_shape_costs_one_line_and_emits_nothing() {
+        let dir = TempDir::new("open-url-bad");
+        script(
+            &dir,
+            "cmd.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('open-bad', 'Open bad', function()\n\
+                   d.open_url(42)\n\
+                   d.open_url()\n\
+                   d.open_url('https://example.org', 'yes')\n\
+                   d.open_url('https://example.org', {{ other = true }})\n\
+                   d.open_url('https://example.org', {{ hide = 'yes' }})\n\
+                   print('after the bad calls')\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "open-bad".to_owned(),
+            tab: 1,
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("after the bad calls")),
+            LONG_WAIT,
+        );
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        let refused: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains("open_url rejected"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                "dropterm: plugins: open_url rejected: the address is of type integer, not string",
+                "dropterm: plugins: open_url rejected: the address is of type nil, not string",
+                "dropterm: plugins: open_url rejected: the options are a string, not a table",
+                "dropterm: plugins: open_url rejected: unknown option 'other' (hide)",
+                "dropterm: plugins: open_url rejected: hide is of type string, not boolean",
+            ],
+            "each bad shape costs exactly one line, naming it: {lines:?}"
+        );
+        assert!(
+            open_urls(&events).is_empty(),
+            "no bad call reaches the channel: {events:?}"
+        );
+        // The wait ended on the line after the calls, so no raise
+        // reached the handler: it ran on past every bad one.
+    }
+
+    #[test]
+    fn hide_emits_its_host_event() {
+        let dir = TempDir::new("hide");
+        script(
+            &dir,
+            "cmd.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('go-away', 'Go away', function() d.hide() end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "go-away".to_owned(),
+            tab: 1,
+        });
+        let events = events_until_quiet(&host);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, HostEvent::Hide))
+                .count(),
+            1,
+            "one hide request lands: {events:?}"
+        );
+    }
+
+    #[test]
+    fn run_emits_a_row_run_for_the_ctx_tab() {
+        let dir = TempDir::new("run-row");
+        script(
+            &dir,
+            "cmd.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('open-tab', 'Open tab', function() d.run('new-tab') end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "open-tab".to_owned(),
+            tab: 7,
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::RunRow { .. }),
+            LONG_WAIT,
+        );
+        // The row's id verbatim, the handler's ctx tab, and no
+        // arguments until dropterm-scheme gives the call its second one.
+        assert_eq!(
+            row_runs(&events),
+            [(7, "new-tab".to_owned(), Vec::new())],
+            "the outbound request lands once, on the ctx tab: {events:?}"
+        );
+    }
+
+    #[test]
+    fn run_with_no_ctx_tab_drops_with_one_line() {
+        let dir = TempDir::new("run-orphan");
+        // A load-time call — no dispatch, no ctx tab — drops with one
+        // line, `send_text`'s rule, and never reaches the channel.
+        script(&dir, "orphan.lua", &format!("{PORT}\nd.run('orphan')"));
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "x");
+        let events = events_until_quiet(&host);
+        assert!(
+            row_runs(&events).is_empty(),
+            "no ctx tab, no request: {events:?}"
+        );
+        assert_eq!(
+            log_lines(&events)
+                .iter()
+                .filter(|line| line.contains("run dropped: no ctx tab"))
+                .count(),
+            1,
+            "the contextless call costs exactly one line: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_bad_run_shape_costs_one_line_and_emits_nothing() {
+        let dir = TempDir::new("run-bad");
+        script(
+            &dir,
+            "cmd.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('run-bad', 'Run bad', function()\n\
+                   d.run(42)\n\
+                   d.run()\n\
+                   print('after the bad calls')\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        host.send(HostCommand::RunCommand {
+            name: "run-bad".to_owned(),
+            tab: 1,
+        });
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::Log(line) if line.contains("after the bad calls")),
+            LONG_WAIT,
+        );
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        let refused: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains("run rejected"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                "dropterm: plugins: run rejected: the name is of type integer, not string",
+                "dropterm: plugins: run rejected: the name is of type nil, not string",
+            ],
+            "each bad shape costs exactly one line, naming it: {lines:?}"
+        );
+        assert!(
+            row_runs(&events).is_empty(),
+            "no bad call reaches the channel: {events:?}"
+        );
+    }
+
     // --- the activation machine (plugin-manifest PM2) ---
 
     /// Write one fixture manifest: `plugin.json` in the plugin dir the
@@ -17470,7 +17884,7 @@ end)
         assert_eq!(
             prints(&lines),
             [
-                "port\tclipboard command dialog emit on output panel_view panels progress send_text state status_segment styles tab_chips tab_rows tab_title tabs".to_owned(),
+                "port\tclipboard command dialog emit hide on open_url output panel_view panels progress run send_text state status_segment styles tab_chips tab_rows tab_title tabs".to_owned(),
                 "clipboard\tread write".to_owned(),
             ],
             "every shipped entry and `clipboard`, and no other; the table's two verbs: {events:?}"

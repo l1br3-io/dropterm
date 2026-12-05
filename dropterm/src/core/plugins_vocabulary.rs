@@ -7,7 +7,7 @@
 //! summon words, menu-row keys and when words, tab-menu-row keys, the
 //! permission slug,
 //! the activation tokens, the style-rule keys, the seven terminal
-//! event names and the two other bus events, the seventeen runtime
+//! event names and the two other bus events, the twenty runtime
 //! module names and their nested calls, the container words, and the
 //! id grammar. Every artifact of the plugin-authoring initiative pins
 //! to this table — the JSON schema, the validator verbs, the
@@ -863,6 +863,37 @@ static ROWS: &[VocabRow] = &[
         note: None,
     },
     VocabRow {
+        name: "open_url",
+        group: VocabGroup::ModuleName,
+        pin: VocabPin::Pinned {
+            source: "module.set line in lua_host.rs",
+        },
+        grammar: None,
+        note: Some(
+            "a link handler's call: one outbound open request; its opts table carries a boolean hide alone",
+        ),
+    },
+    VocabRow {
+        name: "hide",
+        group: VocabGroup::ModuleName,
+        pin: VocabPin::Pinned {
+            source: "module.set line in lua_host.rs",
+        },
+        grammar: None,
+        note: Some("a link handler's call: one outbound hide request"),
+    },
+    VocabRow {
+        name: "run",
+        group: VocabGroup::ModuleName,
+        pin: VocabPin::Pinned {
+            source: "module.set line in lua_host.rs",
+        },
+        grammar: None,
+        note: Some(
+            "a link handler's call: runs the palette row of that id on the ctx tab; no ctx tab drops with one line",
+        ),
+    },
+    VocabRow {
         name: "dialog",
         group: VocabGroup::ModuleName,
         pin: VocabPin::Pinned {
@@ -1298,7 +1329,7 @@ mod tests {
 
     /// The counts the chunk's inventory states: eleven manifest keys,
     /// six setting kinds, two tab-menu-row keys, nine terminal events,
-    /// seventeen module names. A row added or dropped in these groups
+    /// twenty module names. A row added or dropped in these groups
     /// fails here before any consumer pin can.
     #[test]
     fn vocabulary_counts_pin_the_chunk_inventory() {
@@ -1320,7 +1351,7 @@ mod tests {
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
         assert_eq!(count(VocabGroup::TerminalEvent), 9, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
-        assert_eq!(count(VocabGroup::ModuleName), 17, "module names");
+        assert_eq!(count(VocabGroup::ModuleName), 20, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 20, "nested calls");
         assert_eq!(count(VocabGroup::ContainerWord), 3, "container words");
         assert_eq!(count(VocabGroup::IdGrammar), 2, "id grammar rows");

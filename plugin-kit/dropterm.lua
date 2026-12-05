@@ -24,7 +24,7 @@
 ---@meta
 
 -- ── The module ──────────────────────────────────────────────────────
--- The seventeen names the port installs, in the vocabulary's own
+-- The twenty names the port installs, in the vocabulary's own
 -- declaration order (`module.set`, `dropterm/src/core/lua_host.rs`).
 
 ---@class dropterm
@@ -38,6 +38,9 @@
 ---@field tab_rows fun(handler: dropterm.TabRowsHandler): nil
 ---@field command fun(name: string, description: string, handler: dropterm.CommandHandler): nil
 ---@field send_text fun(text: string): nil
+---@field open_url fun(url: string, opts?: dropterm.OpenUrlOptions): nil
+---@field hide fun(): nil
+---@field run fun(name: string): nil
 ---@field dialog fun(spec: dropterm.DialogSpec): nil
 ---@field panel_view fun(id: string, config: dropterm.PanelViewConfig, handler: dropterm.PanelViewHandler): nil
 ---@field output fun(name: string, options?: dropterm.OutputOptions): dropterm.OutputHandle|nil
@@ -612,5 +615,12 @@ local dropterm = {}
 ---@field y number
 ---@field width number
 ---@field height number
+
+---`dropterm.open_url`'s one-key options (docs/plugin-runtime.md, "Link
+---events"; `open_url_options` in `lua_host.rs`): `true` hides the
+---terminal once the address opened. An absent table, nil, or an empty
+---one hides nothing.
+---@class (exact) dropterm.OpenUrlOptions
+---@field hide? boolean
 
 return dropterm

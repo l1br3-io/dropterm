@@ -9357,6 +9357,14 @@ impl Shell {
                     // drain, like every ask's.
                     let _ = stale;
                 }
+                // The three calls' requests (clickable-text spec,
+                // link-hooks Task 5). Their shell halves land with
+                // link-hooks Task 7 — the opener seam, the hide funnel,
+                // the palette row's run — and until then the arm holds
+                // the match exhaustive and nothing acts.
+                dropterm::core::lua_host::HostEvent::OpenUrl { .. }
+                | dropterm::core::lua_host::HostEvent::Hide
+                | dropterm::core::lua_host::HostEvent::RunRow { .. } => {}
             }
         }
     }
