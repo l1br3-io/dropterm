@@ -208,6 +208,9 @@ pub enum Activation {
 pub enum Permission {
     /// Receive the `clipboard-change` event.
     ClipboardWatch,
+    /// Receive the `link-hover` event (clickable-text spec, link-hooks
+    /// Task 1): watch which link the pointer is over.
+    LinkWatch,
 }
 
 impl Permission {
@@ -215,6 +218,7 @@ impl Permission {
     pub fn slug(&self) -> &'static str {
         match self {
             Self::ClipboardWatch => "clipboard-watch",
+            Self::LinkWatch => "link-watch",
         }
     }
 
@@ -222,6 +226,7 @@ impl Permission {
     pub fn line(&self) -> &'static str {
         match self {
             Self::ClipboardWatch => "Can watch the clipboard",
+            Self::LinkWatch => "Can watch the links you point at",
         }
     }
 }
@@ -231,6 +236,7 @@ impl Permission {
 pub fn permission_of(slug: &str) -> Option<Permission> {
     match slug {
         "clipboard-watch" => Some(Permission::ClipboardWatch),
+        "link-watch" => Some(Permission::LinkWatch),
         _ => None,
     }
 }
@@ -1851,6 +1857,19 @@ pub fn clipboard_watchers(manifests: &[ScannedPlugin]) -> BTreeSet<String> {
     manifests
         .iter()
         .filter(|plugin| plugin.permissions.contains(&Permission::ClipboardWatch))
+        .map(|plugin| plugin.id.clone())
+        .collect()
+}
+
+/// The permitted set (clickable-text spec, link-hooks Task 1): the ids
+/// of the plugins that declare `link-watch`, in dir order. Pure, and
+/// the only place the set is computed: the shell sends a hover only
+/// while the set is not empty, and the host reads its audience off its
+/// own scan.
+pub fn link_watchers(manifests: &[ScannedPlugin]) -> BTreeSet<String> {
+    manifests
+        .iter()
+        .filter(|plugin| plugin.permissions.contains(&Permission::LinkWatch))
         .map(|plugin| plugin.id.clone())
         .collect()
 }
@@ -5616,6 +5635,79 @@ mod tests {
         assert_eq!(
             clipboard_watchers(&scan.plugins),
             BTreeSet::from(["aaa-watch".to_owned(), "ccc-watch".to_owned()])
+        );
+    }
+
+    // --- link-watch (clickable-text, link-hooks Task 1) ---
+
+    #[test]
+    fn link_watch_has_its_slug_and_its_plugins_page_line() {
+        // The closed vocabulary's second arm: the slug a manifest
+        // declares and the line the plugin's card shows. A constant's
+        // pin has no other red.
+        assert_eq!(Permission::LinkWatch.slug(), "link-watch");
+        assert_eq!(
+            Permission::LinkWatch.line(),
+            "Can watch the links you point at"
+        );
+    }
+
+    #[test]
+    fn permission_of_answers_link_watch_for_its_slug() {
+        // The vocabulary's one door answers the new slug, and a
+        // manifest declaring it scans into it at no line.
+        assert_eq!(permission_of("link-watch"), Some(Permission::LinkWatch));
+        let scan = scan_of(
+            "link-watch-declared",
+            r#"{ "permissions": ["link-watch"] }"#,
+        );
+        assert!(scan.logs.is_empty(), "{:?}", scan.logs);
+        assert_eq!(permission_slugs(&scan), ["link-watch"]);
+    }
+
+    #[test]
+    fn an_unknown_permission_slug_still_answers_none() {
+        // A slug outside the closed vocabulary costs what it cost
+        // before the second arm: `None` from the door, one line from
+        // the scan, and nothing granted.
+        assert_eq!(permission_of("read-terminal"), None);
+        assert_eq!(permission_of("watch-links"), None);
+        let scan = scan_of("still-unknown", r#"{ "permissions": ["watch-links"] }"#);
+        assert_eq!(
+            scan.logs,
+            ["p: ignoring unknown permission 'watch-links'"],
+            "{:?}",
+            scan.logs
+        );
+        assert!(scan.plugins[0].permissions.is_empty());
+    }
+
+    #[test]
+    fn link_watchers_are_the_plugins_that_declare_the_permission_in_dir_order() {
+        // Three plugins in one dir, the outer two asking — one for
+        // both permissions — and the plain one out. The set is dir
+        // order, and the clipboard set is untouched by the new arm.
+        let dir = TempDir::new("link-watchers");
+        for (id, manifest) in [
+            ("aaa-watcher", r#"{ "permissions": ["link-watch"] }"#),
+            ("bbb-plain", r#"{ "activation": ["on_startup"] }"#),
+            (
+                "ccc-watcher",
+                r#"{ "permissions": ["clipboard-watch", "link-watch"] }"#,
+            ),
+        ] {
+            let plugin = dir.plugin(id);
+            fs::write(plugin.join(MANIFEST_FILE_NAME), manifest).expect("write manifest");
+        }
+        let scan = scan(&dir.0);
+        assert_eq!(scan.plugins.len(), 3, "{:?}", scan.logs);
+        assert_eq!(
+            link_watchers(&scan.plugins),
+            BTreeSet::from(["aaa-watcher".to_owned(), "ccc-watcher".to_owned()])
+        );
+        assert_eq!(
+            clipboard_watchers(&scan.plugins),
+            BTreeSet::from(["ccc-watcher".to_owned()])
         );
     }
 

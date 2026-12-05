@@ -138,6 +138,7 @@ the surfaces its files demonstrate.
 | Name | Demonstrated by |
 |---|---|
 | `clipboard-watch` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
+| `link-watch` | waived: no example declares it yet; the `link-guard` example ships with the link-hooks module |
 
 ## Activation tokens
 

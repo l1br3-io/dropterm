@@ -293,7 +293,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "enum": ["clipboard-watch"]
+        "enum": ["clipboard-watch", "link-watch"]
       }
     },
     "styles": {

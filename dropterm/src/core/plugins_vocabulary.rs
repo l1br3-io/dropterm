@@ -601,6 +601,15 @@ static ROWS: &[VocabRow] = &[
         grammar: None,
         note: Some("grants the clipboard-change event alone"),
     },
+    VocabRow {
+        name: "link-watch",
+        group: VocabGroup::PermissionSlug,
+        pin: VocabPin::Pinned {
+            source: "arm of plugins_manifest::permission_of",
+        },
+        grammar: None,
+        note: Some("grants the link-hover event alone"),
+    },
     // ── Activation tokens (parse_manifest's activation arms) ──
     VocabRow {
         name: "on_startup",
@@ -1284,7 +1293,7 @@ mod tests {
         assert_eq!(count(VocabGroup::MenuRowKey), 3, "menu-row keys");
         assert_eq!(count(VocabGroup::WhenWord), 2, "when words");
         assert_eq!(count(VocabGroup::TabMenuRowKey), 2, "tab-menu-row keys");
-        assert_eq!(count(VocabGroup::PermissionSlug), 1, "permission slugs");
+        assert_eq!(count(VocabGroup::PermissionSlug), 2, "permission slugs");
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
         assert_eq!(count(VocabGroup::TerminalEvent), 7, "terminal events");

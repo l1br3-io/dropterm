@@ -77,7 +77,8 @@ THE MANIFEST VOCABULARY (the plugin.json keys)
   declared command; when is "selection", "word", or omitted.
 - profiles: an array of { "id", "name", "command" } (plus optional
   "cwd", "env", "color-scheme", "font-size", "scrollback-lines").
-- permissions: an array; the only value is "clipboard-watch".
+- permissions: an array; the values are "clipboard-watch" and
+  "link-watch".
 - panels: an array of { "id", "title", "on_summon" }; on_summon is
   "reveal" (the default) or "float".
 - bands: an array of { "id", "edge" }; edge is "top", "bottom", or
