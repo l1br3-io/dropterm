@@ -37,6 +37,10 @@ manifest still loads as scripts always did - it
 advertises nothing, and the log names the manifest it could have
 declared.
 
+> Tip: you don't have to write the two files yourself. Describe the
+> plugin you want to an AI assistant and point it at
+> [Authoring with the kit](plugin-authoring.md).
+
 ## A plugin's life
 
 From folder to running script:
