@@ -41,3 +41,8 @@ __pycache__/
 
 # The plugin figures verification artifacts, rebuilt from docs/figures
 docs/figures/shots/
+
+# The bytecode cache `docs-check` writes beside the docs scripts when
+# their unittest modules are imported: generated on every run, never
+# committed.
+__pycache__/
