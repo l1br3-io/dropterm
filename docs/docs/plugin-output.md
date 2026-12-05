@@ -8,14 +8,13 @@ description: "Output and progress: the plugin's own visible log channels, and th
 ## Output channels
 
 `dropterm.output(name)` gives a plugin its own visible log: one titled
-section in the right rail, the right rail alone (a channel never
-stands on the left, whatever `left_rail_enabled` says), below the
-panel views unless the
-`panel_rail_sections` config key orders the rail otherwise - `output`
-is the factory verb, the rail's `panel_rail_enabled` container the
-target. A
+section in the right rail, below the panel views unless the
+`panel_rail_sections` config key orders the rail otherwise. The
+section stands in the right rail alone - a channel never stands on the
+left, whatever `left_rail_enabled` says. `output` is the factory verb,
+and the rail's `panel_rail_enabled` container is the target. A
 script's lines in the shared `dropterm:` log interleave with every
-other plugin's; a channel is the plugin's own.
+other plugin's. A channel is the plugin's own.
 
 ```lua
 local build = dropterm.output('build')
@@ -51,15 +50,15 @@ end)
 ```
 
 The caps: a channel keeps its newest 200 lines (the oldest leave
-first), and a line its first 4,096 bytes (a longer line is cut on a
-character boundary, one `dropterm:` line). Lines are plain wrapping
+first), and a line keeps its first 4,096 bytes (a longer line is cut
+on a character boundary, one `dropterm:` line). Lines are plain wrapping
 text, one `output-line` row each inside an `output-channel` section -
 the [style engine's](styling.md#the-addressable-tree) names for them.
 
 The rail's gate stands: `panel_rail_enabled` (default off) decides
-whether the sections show, and a script never flips the key. Channels
-fill host-side either way; the first channel to open while the rail is
-off costs one `dropterm:` line saying so, once a session.
+whether the sections show, and a script never flips the key. The host
+fills the channels either way. The first channel to open while the
+rail is off costs one `dropterm:` line saying so, once a session.
 
 The content lives in the host, never in the interpreter: a hot reload
 or a hard-cap teardown keeps every line. The script itself starts

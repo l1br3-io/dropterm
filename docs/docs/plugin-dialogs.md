@@ -10,8 +10,9 @@ description: "Dialogs: the button dialog, the input and pick kinds, their closed
 A script can open a modal dialog - the command palette's shape: a
 full-surface scrim, a top-centered panel, the keyboard held while it
 stands. One dialog at a time, one live seat: a second open replaces
-the first, logged. An interpreter reload closes the standing dialog
-on the next drain (its script died with its interpreter).
+the first, and the log says so. An interpreter reload closes the
+standing dialog on the next drain (its script died with its
+interpreter).
 
 ```lua
 dropterm.dialog({
@@ -48,7 +49,7 @@ each emit `kind = 'dismiss'` with no element id. The dialog holds the
 keyboard while it stands - Tab cycles the buttons, Enter presses the
 focused one.
 
-The trust model, stated as plainly as the plugins page's first: a
+The trust model, stated as plainly as the plugins page states it: a
 plugin dialog mimics app UI by design - read before binding. A
 script's dialog can look exactly like DropTerm's own prompts, so read
 what asks before you answer, the same way you read a shell rc before
@@ -57,11 +58,11 @@ you paste into it.
 ### Input and pick kinds
 
 A dialog asks with buttons by default. Two more kinds ask for an
-answer: `kind = 'input'` opens one text field, `kind = 'pick'` a
-single-select list. No `kind` is the button dialog above, so every
-script written before parses as it did. Each kind has its own closed
-keyset: a key of another kind is an unknown key there, one
-`dropterm:` line and nothing opens.
+answer: `kind = 'input'` opens one text field, and `kind = 'pick'`
+opens a single-select list. No `kind` is the button dialog above, so
+every script written before parses as it did. Each kind has its own
+closed keyset: a key of another kind is an unknown key there - it
+costs one `dropterm:` line, and nothing opens.
 
 ```lua
 dropterm.dialog({
@@ -104,7 +105,7 @@ all three):
 | `request_id` | all three | optional; a non-empty string of at most 64 characters, echoed in every event the dialog emits; absent from the payload when the script gave none |
 | `placeholder` | input | optional; the field's hint text |
 | `value` | input | optional; the text the field starts with |
-| `items` | pick | one to fifty, in the order they list; zero or fifty-one opens nothing |
+| `items` | pick | one to fifty, in the order you list them; zero or fifty-one opens nothing |
 | `id` | inside each item | the select event's `element_id`, and the row's `#id` for the cascade; unique and non-empty |
 | `label` | inside each item | the row's text |
 | `class` | inside each item | optional; space-separated class names - the highlighted row also carries the `selected` class |
@@ -129,9 +130,9 @@ the button dialog's `press` and `dismiss`:
 
 A pick addresses its choice through `element_id`; among these kinds
 `value` rides `input:submit` only (a panel field's two words carry it
-too - [panel fields](plugins.md#panel-fields)). One live seat stands for the new
-kinds too: a second open replaces the first - one `dropterm:` line,
-and the replaced one emits nothing.
+too - [panel fields](plugins.md#panel-fields)). One live seat stands for the
+input and pick kinds too: a second open replaces the first - one
+`dropterm:` line, and the replaced one emits nothing.
 
 An input dialog can ask for anything, and what is typed there reaches
 the script as plain text. That is the read-before-you-answer rule

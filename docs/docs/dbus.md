@@ -9,24 +9,24 @@ redirect_from:
 
 # The D-Bus contract
 
-The integrator surface for driving or querying DropTerm from another program - a GNOME Shell extension, a KDE widget, a swaybar module - without reading Rust: the address, the two interfaces, the CLI's wire encoding, the stability promise. Every member below is pinned to the served surface by a wire test in the terminal's own suite: a member added to either interface without a row on this page fails `just check`.
+This page is the integrator surface for driving or querying DropTerm from another program - a GNOME Shell extension, a KDE widget, a swaybar module - without reading Rust: the address, the two interfaces, the CLI's wire encoding, the stability promise. Every member below is pinned to the served surface by a wire test in the terminal's own suite: a member added to either interface without a row on this page fails `just check`.
 
 ## The address
 
-On the user's session bus, one object path, owned by the running instance:
+On the user's session bus, the running instance owns one object path:
 
 - **Bus name**: `io.github.l1br3_io.dropterm`
 - **Object path**: `/io/github/l1br3_io/dropterm`
 - **Interfaces**: `io.github.l1br3_io.dropterm.V1` (state) and `org.freedesktop.DbusActivation` (verbs), both served at that path, beside the standard `org.freedesktop.DBus` interfaces every object server adds (`Introspectable`, `Peer`, `Properties`)
 
-- The bus name is owned, not queued for: the first launch owns it for its lifetime; a second launch forwards through it and exits; a name owned by a stale instance that no longer answers refuses the launch rather than spawning a duplicate.
+- The bus name is owned, not queued for. The first launch owns it for its lifetime, a second launch forwards through it and exits, and a name owned by a stale instance that no longer answers refuses the launch rather than spawning a duplicate.
 - Development builds (`just dev`, the `dev-identity` feature - [Development](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#development-launcher)) answer at `io.github.l1br3_io.dropterm.Dev` and `/io/github/l1br3_io/dropterm/Dev` instead: a dev build never collides with an installed one.
 
 That is the Linux binding; on macOS the same contract is served over a local unix domain socket - [The macOS binding](#the-macos-binding).
 
 ## `io.github.l1br3_io.dropterm.V1` - the state interface
 
-Read-only glance state: five properties, no methods. Watch this surface for an icon, a widget, a status line.
+The interface is read-only glance state: five properties, no methods. Watch this surface for an icon, a widget, a status line.
 
 | Member | Signature | Meaning |
 |---|---|---|
@@ -44,7 +44,7 @@ Changes arrive as the standard `org.freedesktop.DBus.Properties.PropertiesChange
 
 ## `org.freedesktop.DbusActivation` - the verb interface
 
-Called to make DropTerm act - a second launch, or your program standing in for one. Three methods, no properties, no reply payload:
+You call the interface to make DropTerm act - a second launch, or your program standing in for one. It has three methods, no properties, and no reply payload:
 
 | Member | Signature | Meaning |
 |---|---|---|
@@ -98,7 +98,7 @@ The contract grows only by addition:
 
 ## The macOS binding
 
-Same contract, one different address: macOS has no session bus, so the running instance serves the two interfaces peer-to-peer over a local unix domain socket - no bus daemon, no new external service, nothing privileged. Members, signatures, object path, and the CLI's wire encoding are byte-identical to the tables above; only the transport differs, so the [stability promise](#the-stability-promise) covers both bindings equally.
+The contract is the same, and only the address differs: macOS has no session bus, so the running instance serves the two interfaces peer-to-peer over a local unix domain socket - no bus daemon, no additional external service, nothing privileged. Members, signatures, object path, and the CLI's wire encoding are byte-identical to the tables above; only the transport differs, so the [stability promise](#the-stability-promise) covers both bindings equally.
 
 - **Socket path**: `$TMPDIR/dropterm.sock` (launchd's per-user scratch directory), falling back to `/tmp/dropterm-<uid>.sock` when `$TMPDIR` is unset. Created user-only (`0600`).
 - **Dev builds** answer at `$TMPDIR/dropterm-dev.sock` (fallback `/tmp/dropterm-dev-<uid>.sock`) - the same release/dev split the bus name carries on Linux: the two identities coexist as two sockets instead of contending for one.

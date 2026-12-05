@@ -76,7 +76,7 @@ History is this tab's own, scraped from the screen as commands finish. At spawn,
 - `~/.local/share/fish/fish_history` (fish)
 - On Windows, PowerShell's PSReadLine history under `%APPDATA%`: `Microsoft\PowerShell\PSReadLine\ConsoleHost_history.txt` for `pwsh`, `Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt` for Windows PowerShell.
 
-The file is only ever read, once, at spawn. DropTerm never writes to it, and nothing leaves your machine. In a WSL tab, the tab seeds from the distribution's own history through the `\\wsl$` path; a distribution too slow to answer seeds nothing, and nothing waits. What you run lands on top as newer, so your tab's own commands outrank the seeded file.
+The file is only ever read, once, at spawn. DropTerm never writes to it, and nothing leaves your machine. In a WSL tab, the tab seeds from the distribution's own history through the `\\wsl$` path. A distribution too slow to answer seeds nothing, and nothing waits. What you run lands on top as newer, so your tab's own commands outrank the seeded file.
 
 A tab spawned with suggestions off (`input_ghost`) never touches the file. Turn it on later and seeding happens at the next respawn.
 
@@ -84,7 +84,7 @@ Toggle with `input_ghost` (default `true`, Settings' Auto complete page). A flip
 
 ## Shell integration
 
-With [shell integration](shell-integration.md) - on by default; `shell_integration` is the kill switch - the supported shells (`bash`, `zsh`, `fish`, and PowerShell on Windows) tell DropTerm where each prompt starts. This is what makes suggestions work on themed, multi-line, or otherwise unusual prompts, and a prompt that changes on its own (a `cd` reflected in the prompt, a sourced venv) is picked up as soon as it redraws, not at the next command.
+With [shell integration](shell-integration.md) - on by default, with `shell_integration` as the kill switch - the supported shells (`bash`, `zsh`, `fish`, and PowerShell on Windows) tell DropTerm where each prompt starts. This is what makes suggestions work on themed, multi-line, or otherwise unusual prompts, and a prompt that changes on its own (a `cd` reflected in the prompt, a sourced venv) is picked up as soon as it redraws, not at the next command.
 
 Without it (another shell, ssh, the kill switch), DropTerm falls back to reading the screen. Plain prompts still work; exotic ones can defeat the read and stay silent. A tab spawned as ssh, for example from a profile, still suggests: its scraped history includes the remote machine's commands, read off the screen.
 
@@ -98,7 +98,7 @@ Settings' Auto complete page takes the number and applies it live.
 
 ## Paths
 
-Beyond history, a path-shaped token completes from the filesystem: `~/sr` ghosts its completion when one is certain, `./do` ghosts `cs/`, `/usr/bi` ghosts `n/`. Same ghost, same keys as history; history still outranks the directory listing.
+Beyond history, a path-shaped token completes from the filesystem: `~/sr` ghosts its completion when one is certain, `./do` ghosts `cs/`, `/usr/bi` ghosts `n/`. Same ghost, same keys as history. History still outranks the directory listing.
 
 - Path-shaped means rooted at `~`, `.`, `..`, or `/`, or containing a `/` anywhere (`sr/x` counts). A bare word like `src` never triggers it; that is history's (and the command table's) territory.
 - A unique match completes fully, directories suffixed `/`. One completion, never a menu.
@@ -111,7 +111,7 @@ Beyond history, a path-shaped token completes from the filesystem: `~/sr` ghosts
 
 ## Command names
 
-A fresh tab, an empty history: `gi` still finishes itself, to `git` or whatever the shortest local match is. The first word on the line completes from the executables on the tab's `$PATH`, snapshotted at spawn and never rescanned. Same ghost, same keys.
+On a fresh tab with an empty history, `gi` still finishes itself, to `git` or whatever the shortest local match is. The first word on the line completes from the executables on the tab's `$PATH`, snapshotted at spawn and never rescanned. Same ghost, same keys.
 
 - Command position only. Once an argument is open (`git che`), the catalog is silent; paths and the completions table take over.
 - The shortest match wins, ties broken alphabetically: `gi` suggests `git`, not `giftopnm`. The match must extend what you typed: with `git` installed, typing `git` suggests nothing.
@@ -125,7 +125,7 @@ A fresh tab, an empty history: `gi` still finishes itself, to `git` or whatever 
 
 After the command word, a built-in table completes subcommands and flags for common commands - git, docker, gh, rustc, apt, sudo, DropTerm's own CLI, among others:
 
-`git che` ghosts `ckout`; `git commit --am` ghosts `end`; `docker compose u` ghosts `p`; `rustc --emit=a` ghosts `sm`; `sudo apt ins` ghosts `tall`; `dropterm new-tab --cw` ghosts `d`. Same ghost, same keys, and history outranks every entry: a command you have run before wins over the table.
+`git che` ghosts `ckout`, `git commit --am` ghosts `end`, `docker compose u` ghosts `p`, `rustc --emit=a` ghosts `sm`, `sudo apt ins` ghosts `tall`, and `dropterm new-tab --cw` ghosts `d`. Same ghost, same keys, and history outranks every entry: a command you have run before wins over the table.
 
 An installed data file, the extended tier, adds more commands beside the built-ins while *Extended completions* is on. It ships with the installer (`sudo just install`) and is on by default. Your own `completions.toml` beside the config [replaces any command it re-declares, from either tier](configuration.md#the-completions-data-file).
 
@@ -156,7 +156,7 @@ Declare aliases in `autosuggestions_aliases` (default empty - no alias re-target
 )
 ```
 
-- **The alias is re-targeted, not rewritten**: `gc --dr` ghosts `y-run` and `gc che` ghosts `ckout`, exactly as `git --dr` and `git che` would. Accepting writes only the suggestion's suffix; your typed `gc` stays `gc`, and DropTerm never sends the expansion unless you accepted ghost text that spelled it.
+- **The alias is re-targeted, not rewritten**: `gc --dr` ghosts `y-run` and `gc che` ghosts `ckout`, exactly as `git --dr` and `git che` would. Accepting writes only the suggestion's suffix. Your typed `gc` stays `gc`, and DropTerm never sends the expansion unless you accepted ghost text that spelled it.
 - History outranks the map: after one real `gc checkout main`, `gc che` ghosts `ckout main` from the tab's own past.
 - Chains resolve: an alias may map to another alias, to a depth of three. A cycle (`a = "b"` with `b = "a"`) ends in silence, never a guess.
 - The map is local-machine knowledge and rides the same ssh / non-shell gate as the other providers.
@@ -209,6 +209,6 @@ The list is scoped to what you typed: `git st` leads with the table's `stash` an
 
 **Tab in both modes:** in `native` mode, Tab is the shell's own key, byte for byte (`\x09` plain, `\x1b[Z` with Shift): bash lists its files and directories, zsh and fish run their own menus, and DropTerm never claims it. In `rich` mode, Tab is DropTerm's exactly while it has letters to type - the shared prefix, on the first press, menu open or closed - and the shell's own key whenever it does not (menu closed). `Shift+Tab` reaches the shell whenever the menu is closed.
 
-**Rows:** the panel is two lines per row, the label over its dim description, the type badge at the right edge; about 560 px wide at the pane's left edge, above the prompt row when it fits there and below it otherwise, at most eight rows and never past about half the pane. Every size follows the font. The selected row is tinted, and each label bolds the part you typed. A row carries an icon, a type badge (`cmd` / `flag` / `folder` / `file` / `hist` / `env` / `sub`), and a description where one exists - each behind its own key (`input_icons`, `input_badges`, `input_descriptions`). The command's argument hint renders as a line above the list (`input_argument_hint`); `input_compact_rows` makes each row one line, the description right-aligned before the badge. The ghost itself never shows a description.
+**Rows:** the panel is two lines per row, the label over its dim description, the type badge at the right edge. It is about 560 px wide at the pane's left edge, above the prompt row when it fits there and below it otherwise, at most eight rows and never past about half the pane. Every size follows the font. The selected row is tinted, and each label bolds the part you typed. A row carries an icon, a type badge (`cmd` / `flag` / `folder` / `file` / `hist` / `env` / `sub`), and a description where one exists - each behind its own key (`input_icons`, `input_badges`, `input_descriptions`). The command's argument hint renders as a line above the list (`input_argument_hint`); `input_compact_rows` makes each row one line, the description right-aligned before the badge. The ghost itself never shows a description.
 
 **Toggles:** `input_menu` (default `true`, Settings' Auto complete page) - a flip applies live, a showing menu closing at once; the ghost is untouched. `input_auto_popup` (default `true`) - `false` leaves the list to Tab and `Ctrl+Space`.

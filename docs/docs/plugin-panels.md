@@ -7,11 +7,11 @@ description: "Panels and panel views: views docked into the rails, the fields th
 
 ## Panel views
 
-`dropterm.panel_view(view_id, config, handler)` docks a view into a
-panel container - `panel_view` is the registration verb and the
-`container` word names the target ([the panel containers'
-page](panel-containers.md) covers the shell side, and [bands](bands.md)
-the bands):
+You dock a view into a panel container with
+`panel_view` (`dropterm.panel_view(view_id, config, handler)`); its
+`container` names the target ([the
+panel containers' page](panel-containers.md) covers the shell side,
+and [bands](bands.md) the bands):
 
 | `container` | The seat |
 |---|---|
@@ -29,9 +29,9 @@ The host asks every registered view in one batched interpreter trip:
 
 The answer paints
 as the view's titled section. One seat per view id: a replacement
-takes it, logged. An interpreter reload clears the seats; the rail
-keeps its last painted content across the gap (the stale-degrade
-story, for panels too).
+takes it, and the log says so. An interpreter reload clears the seats.
+The rail keeps its last painted content across the gap (the
+stale-degrade story, for panels too).
 
 ```lua
 dropterm.panel_view('tasks', {
@@ -56,7 +56,7 @@ The answer's shapes are the typed-answers contract's, additive:
 | a flat answer (styled spans) | one row |
 | the `rows` shape | one row per entry - either the spec example's span keys directly on the row, or a `spans` array for many |
 | a row's optional numeric `id` key | presses carry it as the event's `element_id`, the positional index (`0`, the first row) standing in when it is absent |
-| a wrong shape | the answer costs one `dropterm:` log line and the view keeps its prior content - never a raise into the terminal |
+| a wrong shape | the answer costs one `dropterm:` log line and the view keeps its previous content - never a raise into the terminal |
 | `nil` | hides the view this round |
 | a long view | the rail scrolls its own content; the view scrolls within it (no per-view scroll machinery in v1) |
 
@@ -74,8 +74,8 @@ that rail stands: `left_rail_enabled` stands the left rail, and
 rail over ([configuration](configuration.md#the-left-rail)). One ask
 covers the views of both rails, whichever gate is on, and an output
 channel stays on the right. A left-rail view is the same view, painted
-by the same painter, so its rows press and its fields take the keyboard
-as a right-rail view's do:
+by the same painter, so its rows are press targets and its fields take
+the keyboard as a right-rail view's do:
 
 ```lua
 dropterm.panel_view('notes', {
@@ -126,7 +126,7 @@ end)
 A field row has its own closed keyset. A text row's keys are not a
 field's, and the reverse: a key of the other kind is an unknown key,
 and costs the answer its one `dropterm:` line while the view keeps its
-prior content.
+previous content.
 
 | Key | Meaning |
 |---|---|
@@ -162,9 +162,9 @@ with its view's content - a `nil` answer, or a view that leaves the
 registry, drops the field and its text.
 
 The keyboard: the terminal keeps it while the rail stands, except
-while a field has focus. A click gives a field the keyboard; Enter
-submits and the field keeps it; Escape, or a click on the terminal,
-returns it to the terminal; Tab and Shift-Tab move among one view's
+while a field has focus. A click gives a field the keyboard. Enter
+submits, and the field keeps it. Escape, or a click on the terminal,
+returns it to the terminal. Tab and Shift-Tab move among one view's
 fields and never leave the rail. While a field has the keyboard the
 terminal's own chords wait. A field whose view stops painting - the
 rail switched off, or the section list hiding the view - hands the
@@ -176,7 +176,7 @@ keeps the theme's color).
 
 ### Bands, chips, and tabs
 
-A view seated in a band lays chips, and a plugin can declare its own
+A view seated in a band lays chips, and your plugin can declare its own
 band, act on the tabs with `dropterm.tabs`, decorate them with
 `dropterm.tab_chips`, and fill them with `dropterm.tab_rows` - [the
 bands page](bands.md) covers the manifest key, the chip's keys and its
@@ -189,17 +189,17 @@ contract, the ask gating, and the stale ladder.
 
 ### Commands and send_text
 
-`dropterm.command(name, description, handler)` puts a script's own
+`dropterm.command(name, description, handler)` puts your script's own
 verbs on the keyboard - [their own page](script-commands.md) covers
 the slug rules, fire-and-forget dispatch, and `dropterm.send_text`.
-Declared commands (the manifest section above) advertise without
+Declared commands ([the manifest section](plugins.md#the-manifest)) advertise without
 running; a runtime registration from the loaded script is what
 dispatch runs. A manifest's [`menu` rows](plugin-manifest.md#menu-rows) put a declared
 command on the terminal's context menu too.
 
 ## Panels
 
-A Panel is the unit a user summons: a titled group of a plugin's
+A Panel is the unit the user summons: a titled group of a plugin's
 sections, its panel views and its output channels, declared in the
 manifest's `panels` list or assembled by the sections themselves.
 Summoning shows that Panel alone, never a rail of other plugins'
@@ -252,8 +252,8 @@ Panel alone, and picking it again is the other way round:
 
 Both moves are always the user's, whatever the plugin declared: a
 pop-out icon stands on any of the Panel's rail sections while the
-pointer is over it, and a dock button on the floating window's header.
-A floating Panel's row docks it back.
+pointer is over it, and a dock button stands on the floating
+window's header. A floating Panel's row docks it back.
 
 **The floating window.** A floated Panel is a titled window inside the
 drop-down:
@@ -304,9 +304,9 @@ no `close` call, because closing a Panel is docking it. A declared
 Panel whose plugin is still asleep wakes on `open` and on `float`, as
 its palette row does, and shows once its sections are in.
 
-Every call works from every handler, a `slot-event` handler and a
-panel view's included, where `send_text` has no tab to write to and
-drops. Nothing is gated and nothing is asked: the calls are the
+Every call works from every handler - a `slot-event` handler and a
+panel view's ask included - where `send_text` has no tab to write to
+and drops. Nothing is gated and nothing is asked: the calls are the
 plugin's own, and the user's drag, resize, dock button, and palette
 row keep their say. All three end in the moves the user's own controls
 make, so the Panel lands exactly where they would put it.

@@ -7,7 +7,7 @@ description: "`Ctrl+Shift+P` over every app verb: fuzzy search, every action one
 # Command palette
 
 One search box over every app verb: press `Ctrl+Shift+P`, type a fragment,
-press Enter. Opens over the live terminal as an in-window panel - the
+press Enter. It opens over the live terminal as an in-window panel - the
 terminal stays visible beneath the dim scrim, and typing goes to the palette,
 never to the shell under it.
 
@@ -23,7 +23,7 @@ The catalog composes fresh at every open, matching the session as it stands:
 | **Go to tab: <title>** | one row per open tab, covering positions beyond the nine keybound slots |
 | **Settings: <page>** | each of [Settings](settings.md)' eleven pages, opening it directly at that page |
 | **Toggle the <band> band** | one row per band, shown or hidden alike: the chips band (`Toggle the chips band`, `Ctrl+Shift+B`), the tab strip (**Toggle the tab bar**, `Ctrl+Shift+J` - the way back once the strip's own menu hid it), and every band a plugin declares |
-| **<Panel title>** | one row per standing [Panel](plugins.md#panels), under **Plugin panels**: picking the row summons that Panel alone, revealing its sections in the side panel or floating them as a titled window inside the drop-down, and picking it again is the other way round; unbound until you bind `panel/<id>` |
+| **<Panel title>** | one row per standing [Panel](plugins.md#panels), under **Plugin panels**: picking the row summons that Panel alone, revealing its sections in the side panel or floating them as a titled window inside the drop-down, and picking it again is the other way round. Unbound until you bind `panel/<id>` |
 | **Scheme: <name>** | every scheme in the merged registry (the built-ins plus your own [theme files](theming.md#user-defined-scheme-files)), applied live |
 
 With an empty query the rows show under their section headers in registry
@@ -32,18 +32,18 @@ first.
 
 ## Searching
 
-Fuzzy, multi-word, case-insensitive - the same matcher WezTerm, Zed, and
-Helix converged on: `scroll clear` finds Clear scrollback, `drac` finds
-Dracula, a dropped letter (`scrllback`) still finds its row. Every keystroke
-re-scores the whole catalog: the top match is selected, Down/Up move, Enter
-or a click runs the selected row. Clearing the query returns the sectioned
-catalog with nothing selected, as it opened.
+The matcher is fuzzy, multi-word, and case-insensitive - the same matcher
+WezTerm, Zed, and Helix converged on. `scroll clear` finds Clear scrollback,
+`drac` finds Dracula, and a dropped letter (`scrllback`) still finds its
+row. Every keystroke re-scores the whole catalog: the top match is selected,
+Down/Up move, and Enter or a click runs the selected row. Clearing the query
+returns the sectioned catalog with nothing selected, as it opened.
 
 ## Dismissal and the chord
 
-Four ways out: Escape, a click on the scrim outside the panel, the keyboard leaving the palette (a click on the terminal), or the open chord again - `Ctrl+Shift+P` is a toggle. The palette always closes before a picked action runs; nothing executes under the modal.
+Four ways out: Escape, a click on the scrim outside the panel, the keyboard leaving the palette (a click on the terminal), or the open chord again - `Ctrl+Shift+P` is a toggle. The palette always closes before a picked action runs. Nothing executes under the modal.
 
-While the palette holds the keyboard, other app chords wait - typing filters, never reaching the terminal. The chord is a normal bindable action (`command_palette`): rebind it in the [keybindings editor](keybindings.md#customizing) like any other, and the palette answers the chord your config holds, not the default. The default is the peers' `P`; the images panel rides `Ctrl+Shift+O`, and one chord is one action.
+While the palette holds the keyboard, other app chords wait - typing filters, never reaching the terminal. The chord is a normal bindable action (`command_palette`): rebind it in the [keybindings editor](keybindings.md#customizing) like any other, and the palette answers the chord your config holds, not the default. The default is the peers' `P`. The images panel rides `Ctrl+Shift+O`, and one chord is one action.
 
 ## What is not in it
 

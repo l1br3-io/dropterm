@@ -25,7 +25,7 @@ or by copying that directory into the harness's skills directory. Both verbs the
 
 ### Authoring with a chat model
 
-The loop above assumes an agent harness - file tools, a shell, the validator one command away. A chat-only model (DeepSeek Chat or any assistant that reads what you paste and answers in text) writes the same two files, with you as its hands. The loop is the same; only who runs the commands changes:
+The loop above assumes an agent harness - file tools, a shell, the validator one command away. A chat-only model (DeepSeek Chat or any assistant that reads what you paste and answers in text) writes the same two files, with you as its hands. The loop is the same. Only who runs the commands changes:
 
 1. Paste the prompt below as your first message. It carries the whole contract: the two-file layout, the closed vocabularies, the smallest complete example, and the bar.
 2. Say what you want the plugin to do. For an ask beyond a command that types into the pane, also paste the gallery example the prompt's index names - a chat model cannot fetch it itself.

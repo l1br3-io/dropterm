@@ -18,7 +18,7 @@ found only because a probe happened to be running. Post-fix, a
 **flat curve is the regression signal** - a climbing one is a
 captured incident with timestamps.
 
-The sampler is std-only (no new dependencies - the [tooling
+The sampler is std-only (it adds no dependencies - the [tooling
 record](research/memory-tracking-tooling.md) priced the crates and
 rejected them), rides the UI loop's own 100 ms tick (every 10th
 tick), and is failure-safe by construction: a missing `/proc` field
@@ -31,7 +31,7 @@ panics the app. Only timestamps, counters, and sizes enter the log.
     $XDG_STATE_HOME/io.github.l1br3_io.dropterm/memory.log.1    # the other slot
 
 `XDG_STATE_HOME` defaults to `~/.local/state` on Linux and to
-`~/Library/Application Support` on macOS; only an absolute
+`~/Library/Application Support` on macOS. Only an absolute
 override counts. A dev build (the `dev-identity` feature) carries
 its own id - `…dropterm.Dev/memory.log` - and never shares the
 release's files.
@@ -60,7 +60,7 @@ fixed whitespace-separated columns - one row per second:
 | 3 | `rss_anon_kb` | anonymous resident (`RssAnon`) - the heap-ish share |
 | 4 | `rss_file_kb` | file-backed resident (`RssFile`) - mappings, fonts |
 | 5 | `vm_swap_kb` | swapped-out (`VmSwap`) |
-| 6 | `pss_kb` | proportional set (`smaps_rollup` `Pss`); `-` on 29 of 30 rows |
+| 6 | `pss_kb` | proportional set (`smaps_rollup` `Pss`). `-` on 29 of 30 rows |
 | 7 | `pss_anon_kb` | `Pss_Anon`, same cadence |
 | 8 | `pss_file_kb` | `Pss_File`, same cadence |
 | 9 | `pss_swap_kb` | the rollup's `Swap` (not `SwapPss`), same cadence |
@@ -77,13 +77,13 @@ every row - the same dash an unreadable rollup draws on Linux.
 The four `pss_*` columns ride every 30th sample (~30 s): RSS
 overcounts shared pages, so when `vm_rss_kb` and `pss_kb` disagree,
 PSS is the fairer number. A missing row means the sample was skipped
-(failure-safe); read gaps as "unreadable that second", nothing
+(failure-safe). Read gaps as "unreadable that second", nothing
 more.
 
 ## Reading it — one-liners
 
-Run as-is against a real log; `LOGDIR` first, everything after is
-copy-paste:
+Run them as-is against a real log. `LOGDIR` comes first, and everything after
+is copy-paste:
 
     LOGDIR=~/.local/state/io.github.l1br3_io.dropterm
 
@@ -112,35 +112,35 @@ Children: the app or what it's running? (`children_n` then
 Reading the shape: a one-time climb that plateaus is allocator
 bedding-in (glibc holds freed memory under its trim threshold - the
 [resource audit](research/resource-audit.md) states the app's
-bounds); a steady climb across the window with `children_n` flat is
+bounds). A steady climb across the window with `children_n` flat is
 the app, matching the [known-issues daily-growth
-thread](known-issues.md); a climb with `children_rss_kb` climbing
+thread](known-issues.md). A climb with `children_rss_kb` climbing
 is a child process - the app is innocent.
 
 ## When the curve climbs — the capture ladder
 
-Escalating observation, owner-run (each step needs nothing but the
-tools named; all are process-level, no compositor interaction):
+Escalating observation, owner-run. Each step needs nothing but the
+tools named, and all are process-level - no compositor interaction:
 
 1. **Observe the shape live** - psrecord plots RSS+CPU of the
    process *and* its children while the growth reproduces:
    `psrecord $(pidof dropterm) --interval 2 --include-children --log /tmp/dt-ram.log --plot /tmp/dt-ram.png`
-   (one-time `pip install psrecord[plot]`; the tool's own README
+   (one-time `pip install psrecord[plot]` - the tool's own README
    calls it experimental).
 2. **One point read, split anon/file** - the same rollup the
    sampler reads, now: `grep -E '^(Rss|Pss|Pss_Anon|Pss_File|Swap):' /proc/$(pidof dropterm)/smaps_rollup`
-3. **Capture allocations** - relaunch under the profiler, full run:
-   `heaptrack --follow-children dropterm` (from a terminal); or
+3. **Capture allocations** - relaunch under the profiler for a full
+   run: `heaptrack --follow-children dropterm` (from a terminal). Or
    attach to the live instance: `heaptrack --pid $(pidof dropterm)`
-   (injection goes through GDB - gdb must be installed; a fresh
+   (injection goes through GDB - gdb must be installed. A fresh
    launch has no such requirement). Then `heaptrack_gui
    /tmp/heaptrack.dropterm.*.gz` for the flame graph and
    cost-over-time, or `heaptrack_print` for a text top-10. Install:
-   `apt install heaptrack heaptrack-gui`. The dump is written at
-   exit - an OOM SIGKILL loses it, which is why the sampler's log
-   (which survives everything) runs first.
+   `apt install heaptrack heaptrack-gui`. The profiler writes the
+   dump at exit - an OOM SIGKILL loses it, which is why the sampler's
+   log (which survives everything) runs first.
 4. **If it died by OOM** - the kernel's own account:
-   `journalctl -k --since today`; read the
+   `journalctl -k --since today`. Read the
    `Killed process … anon-rss:…kB` line (the tooling record's
    finding 7 has the full field table).
 5. **Fragmentation specifically** (RSS high, heaptrack shows the
@@ -150,6 +150,6 @@ tools named; all are process-level, no compositor interaction):
 
 The full reasoning - why heaptrack over massif and bytehound, why
 no sampler crate, the glibc trim-threshold ratchet - is the
-[tooling record](research/memory-tracking-tooling.md); the founding
+[tooling record](research/memory-tracking-tooling.md). The founding
 incident is [the ram-leak
 record](research/ram-leak.md).

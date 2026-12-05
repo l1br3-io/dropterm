@@ -8,11 +8,11 @@ redirect_from:
 ---
 # Plugins
 
-A DropTerm plugin is a directory under the config dir's `plugins/`
-(`~/.config/io.github.l1br3_io.dropterm/plugins/` on an installed
-build; on Windows, `%APPDATA%\io.github.l1br3_io.dropterm\plugins\`;
-the dev identity uses its own dir) carrying one Lua script and
-one optional manifest:
+A DropTerm plugin is a directory under the config dir's `plugins/`,
+carrying one Lua script and one optional manifest. On an installed
+build, that dir is `~/.config/io.github.l1br3_io.dropterm/plugins/`.
+On Windows, it is `%APPDATA%\io.github.l1br3_io.dropterm\plugins\`.
+The dev identity uses its own dir:
 
 ```
 plugins/
@@ -78,12 +78,12 @@ flowchart TD
 
 ## What a plugin can do
 
-The contract's whole surface, one row each: what you get, the example
-to copy from the
+The table is the contract's whole surface, one row each: what you get,
+the example to copy from the
 [gallery](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/README.md),
 and the reference section that pins it. An example is a working
-plugin: copy its folder into `plugins/` and it runs - or let
-[`plugin install`](cli.md#plugin-install) do the copying; it checks
+plugin. Copy its folder into `plugins/` and it runs, or let
+[`plugin install`](cli.md#plugin-install) do the copying. It checks
 the plugin first and says what it is about to run. Rows marked
 *manifest-only* need no script at all. The drawn portraits of the
 first examples live in the [gallery](plugin-gallery.md) on this site.
@@ -126,13 +126,13 @@ they stay built in, and completions for your own commands go in
 A profile scopes the per-tab rows. Its `plugins` list names the
 plugins whose tab-facing output reaches that profile's tabs: tab titles
 and chips, terminal events, script commands, and context-menu rows
-([profiles](configuration.md#profiles)). Unset, the profile runs every
-plugin. The list is read at every dispatch, so an edit holds from the
+([profiles](configuration.md#profiles)). With the list unset, the
+profile runs every plugin. The list is read at every dispatch, so an edit holds from the
 next one, with no respawn. Whatever the list says, the app-wide
 surfaces stay shared: panels, rail sections, bands, styles, dialogs,
 output channels, and plugin settings. The keybind editor lists every
-command; a chord bound to one the active tab's profile leaves out does
-nothing.
+command. A chord bound to a command the active tab's profile leaves
+out does nothing.
 
 ## Authoring a plugin with the kit
 
@@ -140,7 +140,9 @@ Writing one from scratch - or handing the writing to an agent - starts at the pl
 
 ### Authoring with a chat model
 
-A chat-only model writes the same two files with you as its hands; the prompt that carries the whole contract: [Authoring with a chat model](plugin-authoring.md#authoring-with-a-chat-model).
+A chat-only model writes the same two files with you as its hands. The
+prompt that carries the whole contract is on
+[Authoring with a chat model](plugin-authoring.md#authoring-with-a-chat-model).
 
 ## The trust model, stated plainly
 
@@ -177,7 +179,8 @@ The events that load the script, from lazy to `on_startup`: [Activation](plugin-
 
 ### Permissions
 
-What a plugin asks to be told - today, the clipboard: [Permissions](plugin-manifest.md#permissions).
+What a plugin asks to be told - the vocabulary holds one entry, the
+clipboard: [Permissions](plugin-manifest.md#permissions).
 
 ### Panels
 
@@ -197,7 +200,9 @@ The terminal's own life reaches the bus in seven events, bell to focus: [Termina
 
 ### Typed answers
 
-Every slot's answer is one plain string; the typed-answers contract adds styled spans, additive-only: [Typed answers](plugin-runtime.md#typed-answers).
+Every slot's answer is one plain string. The typed-answers contract
+adds styled spans, additive-only:
+[Typed answers](plugin-runtime.md#typed-answers).
 
 ### Timeouts and reloads
 

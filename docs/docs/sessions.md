@@ -8,14 +8,15 @@ description: "What is saved, when, and how restore behaves."
 
 DropTerm saves the tab layout and reopens it on every launch.
 
-Restore spawns one fresh shell per saved tab, in its saved working directory,
-with its title; the tab focused when the session was saved is focused again.
-A WSL tab restores the same way, in its saved Linux folder: the folder rides
-the spawn's `--cd`, inside the same distribution the tab names. Toggle with
-`session_persistence_enabled` (default `true`, the Tabs page of the
-[Settings](settings.md)): `false` stops saves *and* skips restore at launch -
-the app starts with a single fresh tab, and the existing `session.ron` is
-left untouched on disk, so re-enabling picks the session back up.
+Restore spawns one fresh shell per saved tab, in its saved working
+directory, with its title. The tab focused when the session was saved is
+focused again. A WSL tab restores the same way, in its saved Linux folder:
+the folder rides the spawn's `--cd`, inside the same distribution the tab
+names. You toggle the feature with `session_persistence_enabled` (default
+`true`, the Tabs page of the [Settings](settings.md)). Setting it to `false`
+stops saves *and* skips restore at launch - the app starts with a single
+fresh tab, and the existing `session.ron` is left untouched on disk, so
+re-enabling picks the session back up.
 
 What is saved - the same scope Guake and Yakuake settle on - is the session's nine schema fields:
 
@@ -37,7 +38,7 @@ place, never a resumed program. Each tab's shell is recorded at spawn, so
 changing the configured `shell` mid-run only affects newly opened tabs.
 
 Profile tabs are the explicit opt-in that makes a command tab persistent
-where a raw `--cmd` tab deliberately is not: the session saves the id beside
+where a raw `--cmd` tab deliberately is not. The session saves the id beside
 the cwd, and restore re-resolves it against the *current* config, so a
 profile edited between save and relaunch launches the edited command. A
 saved id the list no longer carries falls back to a plain shell in the
@@ -52,9 +53,9 @@ and the schema version is unchanged.
 Saving happens on every layout change (open, close, reorder, rename, tab
 switch, or a shell's `cd`), debounced so continuous changes coalesce into
 one write within half a second. Each write is atomic - serialize to a temp
-file next to the target, fsync, rename over the old file - so a crash
-mid-write leaves the previous session intact. Trade-off: a hard kill can
-lose the last ~500 ms of layout changes.
+file next to the target, fsync, rename it over the file that was there - so
+a crash mid-write leaves the previous session intact. Trade-off: a hard kill
+can lose the last ~500 ms of layout changes.
 
 The state lives in its own file, fully separate from the config (the directory is created on first save):
 
@@ -62,7 +63,7 @@ The state lives in its own file, fully separate from the config (the directory i
 ~/.local/state/io.github.l1br3_io.dropterm/session.ron
 ```
 
-(`$XDG_STATE_HOME` is honored when set to an absolute path; on macOS the file lives at `~/Library/Application Support/io.github.l1br3_io.dropterm/session.ron` instead; on Windows at `%LOCALAPPDATA%\io.github.l1br3_io.dropterm\session.ron`, the engine's `history.ron` beside it, an absolute `$XDG_STATE_HOME` still winning.)
+(`$XDG_STATE_HOME` is honored when set to an absolute path. On macOS the file lives at `~/Library/Application Support/io.github.l1br3_io.dropterm/session.ron` instead. On Windows it lives at `%LOCALAPPDATA%\io.github.l1br3_io.dropterm\session.ron`, with the engine's `history.ron` beside it. An absolute `$XDG_STATE_HOME` still wins.)
 
 | On failure | What happens |
 |---|---|
@@ -70,4 +71,4 @@ The state lives in its own file, fully separate from the config (the directory i
 | A corrupt, unreadable, or future-versioned file | moved to `session.ron.bak` (replacing any older backup), logged at `warn`, and the app starts fresh. Rename it back to `session.ron` to give it another chance. |
 | A saved `cwd` that no longer exists | that shell spawns in `$HOME` (a profile tab first tries the profile's current `cwd`, then `$HOME`). |
 
-Where to read more: the `session_persistence_enabled` row in [configuration](configuration.md) and the Tabs page of [Settings](settings.md); the profile fields a session saves in [configuration](configuration.md#profiles).
+Where to read more: the `session_persistence_enabled` row in [configuration](configuration.md) and the Tabs page of [Settings](settings.md). The profile fields a session saves are in [configuration](configuration.md#profiles).

@@ -26,23 +26,23 @@ running its script:
 }
 ```
 
-Keys are kebab-case, the vocabulary closed. A key outside the
-vocabulary costs one log line and is ignored; malformed JSON skips the
+Keys are kebab-case, and the vocabulary is closed. A key outside the
+vocabulary costs one log line and is ignored. Malformed JSON skips the
 plugin with one line. Duplicate command ids or setting keys inside one
-manifest keep the first and log once; a default of the wrong type for
+manifest keep the first and log once. A default of the wrong type for
 its row falls to that type's builtin default (`false`, `""`, `0`, the
 first enum value, `[]`, `{}`) with one line.
 
 ### Commands
 
-`commands[].id` is a command slug (the same rules the runtime port
-enforces - lowercase letters, digits, hyphens, 64 max); `description`
-is required and shown in rows. A declared command's row renders
-bindable (`script/<id>` on the Keybindings page) and palette-searchable
-from launch - with no interpreter alive, if the plugin's activation
-has not fired. Declared and runtime registrations merge one seat per
-slug: the manifest wins the row when both stand, the runtime handler
-is what dispatch runs.
+`commands[].id` is a command slug, under the same rules the runtime
+port enforces: lowercase letters, digits, hyphens, 64 max.
+`description` is required and shown in rows. A declared command's row
+renders bindable (`script/<id>` on the Keybindings page) and
+palette-searchable from launch - with no interpreter alive, if the
+plugin's activation has not fired. Declared and runtime registrations
+merge one seat per slug: the manifest wins the row when both stand,
+and the runtime handler is what dispatch runs.
 
 ### Menu rows
 
@@ -62,17 +62,17 @@ one of the plugin's own commands:
 }
 ```
 
-The rows stand above "Settings…" behind a divider of their own, are
-always enabled, and a pick runs its command as a palette pick does - a
-lazy plugin loads for it the same way. Which of them show, and in what
-order, is the user's say, through `context_menu_rows` on the
-[configuration page](configuration.md#context-menu).
+The rows stand above "Settings…" behind a divider of their own, and
+they are always enabled. A pick runs its command as a palette pick
+does - a lazy plugin loads for it the same way. Which of them show,
+and in what order, is the user's say, through `context_menu_rows` on
+the [configuration page](configuration.md#context-menu).
 
 | Key | Required | Meaning |
 |---|---|---|
 | `label` | yes | the text the row shows; blank is refused |
 | `command` | yes | the `id` of a command this manifest's `commands` declares; two rows may not share one |
-| `when` | no | `selection` shows the row only with a selection, `word` only with a word under the click; absent or `null` is always |
+| `when` | no | `selection` shows the row only with a selection, `word` only with a word under the click. Absent or `null` is always |
 
 `when` is judged each time the menu opens. A menu run's handler
 receives the keys a chord run gives it and three more beside them,
@@ -120,9 +120,9 @@ one line, as any structural fault of a key does.
 
 ### Settings rows
 
-`settings[]` declares one row each: `key` (unique per plugin - the
-field name in the store and in `ctx.settings`), `label`, `type`, and
-`default`. `type` is one of the six:
+Each entry in `settings[]` declares one row: `key` (unique per plugin
+- the field name in the store and in `ctx.settings`), `label`, `type`,
+and `default`. `type` is one of the six:
 
 | Type | Default | Editor on the Plugins page |
 |---|---|---|
@@ -135,10 +135,10 @@ field name in the store and in `ctx.settings`), `label`, `type`, and
 
 Rows render on Settings' Plugins page, grouped by plugin,
 with no interpreter alive. A save writes the store and pushes the
-values to the host; an invalid JSON edit or a wrong-typed value keeps
+values to the host. An invalid JSON edit or a wrong-typed value keeps
 the prior value and shows the row's inline error. An enum default
 outside its value list, or an enum row without the list, is a row
-error - logged once, the row skipped.
+error - logged once, and the row is skipped.
 
 ### Profiles
 
@@ -225,8 +225,8 @@ Each offer's card stands in one of four states:
 into your profiles through the same write the form's Save makes. From
 then on the profile is yours: edit it, make it the default, remove the
 plugin - it stays, and the plugin's later changes do not touch it.
-Nothing records which declaration a profile came from beyond its name,
-so a profile of that name you never added from this plugin reads as
+Nothing records which declaration a profile came from beyond its name.
+So a profile of that name you never added from this plugin reads as
 **Added** or **Update**: the page cannot tell the
 plugin's change from your own edit to the same name. **Update**
 replaces whatever profile carries the name, on the click only - rename
@@ -234,7 +234,7 @@ a profile you want to keep before accepting an update over it. An
 update changes the declared fields alone.
 
 A declared profile is an offer: the host lists it and runs nothing
-until you add it; read the command - it runs as you.
+until you add it. Read the command - it runs as you.
 
 ### Activation
 
@@ -249,17 +249,17 @@ load). Beyond that:
 | `on_startup` | at host start, eagerly |
 | `on_startup_finished` | at the first painted frame plus 50 ms - and if boot took longer than 50 ms to get there, at the first idle moment after (VS Code's measured rule) |
 
-Unknown tokens log once and are ignored; a manifest resolving both
+Unknown tokens log once and are ignored. A manifest resolving both
 tokens takes the stronger (`on_startup`). Once a lazy plugin has
-activated it stays active for the session - teardowns and reloads
+activated, it stays active for the session - teardowns and reloads
 recreate the interpreter with the current active set. A directory
-without a manifest loads eagerly (the activation story predates it);
-the log nudges toward declaring one.
+without a manifest loads eagerly (the activation story predates it),
+and the log nudges toward declaring one.
 
 ### Permissions
 
 `permissions[]` declares what a plugin asks to be told. It is a list of
-slugs from a closed vocabulary; the vocabulary holds one slug:
+slugs from a closed vocabulary. The vocabulary holds one slug:
 
 | Permission | What it grants |
 |---|---|
@@ -320,14 +320,14 @@ row has three keys:
 |---|---|---|
 | `id` | yes | the Panel's id, a slug - lowercase letters, digits, hyphens, up to 64 characters; its palette row binds under `panel/<id>` |
 | `title` | yes | the text the floating window's header and the palette row show; blank is refused |
-| `on_summon` | no | `float` pops the Panel out when its row is picked; `reveal` flashes its sections where they stand (the default; absent or `null` reads `reveal`) |
+| `on_summon` | no | `float` pops the Panel out when its row is picked. `reveal` flashes its sections where they stand (the default; absent or `null` reads `reveal`) |
 
 The id space is flat and shared: two plugins that declare one id
 declare one Panel, and the lowest plugin id's title and `on_summon`
-stand, at no line. A plugin may declare a Panel under its own id; a
-view of its that names no Panel then joins that one. Declaring needs
-no interpreter, so a Panel stands from the moment its plugin is
-installed, and its palette row with it.
+stand, at no line. A plugin may declare a Panel under its own id. A
+view of the plugin's that names no Panel then joins that one.
+Declaring needs no interpreter, so a Panel stands from the moment its
+plugin is installed, and its palette row with it.
 
 **The scan checks shape.** A wrong row costs one log line and the row
 - never the plugin - in the `dropterm: plugins:` namespace, after

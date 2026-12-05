@@ -8,7 +8,7 @@ description: "The 150 ms slide and its reversal rules, on layer-shell desktops, 
 
 When the slide is on, showing and hiding the terminal slides the whole drawer in from, and back out toward, the screen edge it is anchored to, over about 150 milliseconds. It is pure movement - no fade - and the drawer never changes size mid-slide.
 
-Toggle with `slide_animation_enabled` (default `false`, the Dropdown page of the [Settings](settings.md)): `true` opts into the slide, `false` keeps show and hide instant.
+You toggle it with `slide_animation_enabled` (default `false`; the switch is on the Dropdown page of the [Settings](settings.md)): `true` opts into the slide, and `false` keeps show and hide instant.
 
 The rules the slide follows everywhere:
 

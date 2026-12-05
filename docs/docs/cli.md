@@ -9,7 +9,7 @@ redirect_from:
 
 # CLI reference
 
-One binary, one running instance: every action below rides DropTerm's single-instance D-Bus seam ([the D-Bus contract](dbus.md)) - a second launch tells the first instance what to do and exits. The plugin verbs are the exception: no running instance, no bus. `validate`, `list`, and `uninstall` never leave the filesystem; `install` reads its source off disk and, for a git URL, runs `git`.
+One binary, one running instance: every action below rides the D-Bus seam ([the D-Bus contract](dbus.md)) - a second launch tells the first instance what to do and exits. The plugin verbs are the exception: they use no running instance or bus. `validate`, `list`, and `uninstall` never leave the filesystem; `install` reads its source off disk and, for a git URL, runs `git`.
 
 ```sh
 dropterm [toggle]              # default: toggle the overlay
@@ -39,18 +39,18 @@ dropterm new-tab --cmd htop      # a tab running htop
 dropterm new-tab --profile web-prod  # a tab running a configured profile
 ```
 
-- Sent while the app runs: the tab opens in the running instance and the overlay shows. While it is not running: the app starts with that tab.
-- `--cmd` runs the command *instead of* the shell (cosmic-term `-e` semantics): whitespace-split, no quoting support; the tab closes when the command exits; the tab is *not* part of the saved session - the session never resumes a program.
-- `--profile NAME` runs the profile's command line in its `cwd` instead of the shell, identically remote and at first launch. Not combinable with `--cmd`; an explicit `--cwd` wins over the profile's own `cwd`; unlike `--cmd`, the tab is part of the saved session.
-- A profile name the config doesn't carry: logs a `warn`, opens a plain shell tab - the request is fire-and-forget, no error can be reported back.
-- `--cwd` beats inheritance; a nonexistent directory is ignored with a warning and the tab opens in the fallback directory.
-- Placement follows `new_tab_after_current` (default `true`: directly after the active tab; `false`: at the end of the tab list).
+- If the app is running, the tab opens in the running instance and the overlay shows; if not, the app starts with that tab.
+- `--cmd` runs the command *instead of* the shell (cosmic-term `-e` semantics). It is whitespace-split, with no quoting support. The tab closes when the command exits, and it is *not* part of the saved session - the session never resumes a program.
+- `--profile NAME` runs the profile's command line in its `cwd` instead of the shell, identically remote and at first launch. It is not combinable with `--cmd`. An explicit `--cwd` wins over the profile's own `cwd`. Unlike `--cmd`, the tab is part of the saved session.
+- If the config doesn't carry the profile name, the verb logs a `warn` and opens a plain shell tab - the request is fire-and-forget: no error can be reported back.
+- `--cwd` beats inheritance; a nonexistent directory is ignored with a warning and the tab opens in the fallback.
+- Placement follows `new_tab_after_current` (default `true` places it directly after the active tab, `false` at the end).
 
-Profiles themselves - the RON list, `default_profile`, and their launch paths - are documented in [Configuration](configuration.md).
+Profiles themselves - the RON list, `default_profile`, their launch paths - are documented in [Configuration](configuration.md).
 
 ## Tab verbs
 
-Tab management over the same seam. All indices are 1-based (`0` is rejected at the CLI edge; out-of-range targets warn and no-op):
+The tab verbs ride the same seam. All indices are 1-based (`0` is rejected at the CLI edge; out-of-range targets warn and no-op):
 
 ```sh
 dropterm close-tab                       # close the active tab
@@ -63,45 +63,45 @@ dropterm switch-profile-tab --profile web-prod  # respawn the active tab under t
 dropterm select-tab 2                    # activate the second tab, strictly
 ```
 
-- `close-tab` and `rename-tab`: quiet state edits, never show the overlay.
-- `duplicate-tab`, `switch-profile-tab`, `select-tab`: tab-facing - like `new-tab`, they show the overlay, and a request arriving mid-slide-out reverses it instead of finishing the hide.
-- A rename pins a title no shell OSC title change can overwrite; `""` is the documented reset (shell titles resume). A pending inline rename on that tab is discarded when the remote title lands.
-- `duplicate-tab` opens a *fresh shell* in the target tab's cwd - the running command is never copied. Lands after the active tab (always, whatever `new_tab_after_current` says) and becomes active. The target's rename pin carries over (duplicating a tab renamed "work" opens the duplicate already named "work"); an unrenamed tab's title resolves from its own shell; an unresolvable target degrades to the active tab's cwd and pin.
-- The `Ctrl+Shift+D` keybind and the context menu's "Duplicate Tab" row are this verb on the active tab; the per-tab context menu's row (right-click a tab button), on the clicked tab.
-- `switch-profile-tab --profile NAME` respawns the target tab *in place* under the profile: its terminal is replaced by a fresh one running the profile's command in its `cwd` - running command and scrollback are lost, the same cost as closing and reopening the tab. The tab keeps its slot in the row, its activation state, and a pinned rename; from then on it saves to the session as a profile tab, and a restart restores it as that profile.
-- The spawn `cwd` composes like a profile launch's: the profile's own live `cwd`, else the tab's current working directory.
+- `close-tab` and `rename-tab` are quiet state edits: they never show the overlay.
+- `duplicate-tab`, `switch-profile-tab`, and `select-tab` are tab-facing - like `new-tab`, they show the overlay; a request arriving mid-slide-out reverses it instead of finishing the hide.
+- A rename pins a title no shell OSC title change can overwrite; `""` is the documented reset (shell titles resume). DropTerm discards a pending inline rename on that tab when the remote title lands.
+- `duplicate-tab` opens a *fresh shell* in the target tab's cwd - the running command is never copied. It lands after the active tab (always, whatever `new_tab_after_current` says) and becomes active. The target's rename pin carries over (duplicating a tab renamed "work" opens the duplicate already named "work"). An unrenamed tab's title resolves from its own shell; an unresolvable target degrades to the active tab's cwd and pin.
+- The `Ctrl+Shift+D` keybind and the context menu's "Duplicate Tab" row run this verb on the active tab; the per-tab context menu's row (right-click a tab button) runs it on the clicked tab.
+- `switch-profile-tab --profile NAME` respawns the target tab *in place* under the profile: its terminal is replaced by a fresh one running the profile's command in its `cwd` - running command and scrollback are lost, the same cost as closing and reopening the tab. The tab keeps its slot in the row, its activation state, and a pinned rename. From then on it saves to the session as a profile tab, and a restart restores it as that profile.
+- The spawn `cwd` composes like a profile launch's: the profile's own live `cwd`, else the tab's.
 - After the switch, an unrenamed tab's default title renumbers (`Terminal N` follows the fresh terminal); a renamed tab keeps its rename.
-- An unknown `--profile` name or out-of-range `--tab-index` warns and changes nothing - unlike `duplicate-tab`, no sensible fallback, so it never degrades to a spawn.
-- The context menu's Switch Profile folder (present exactly when ≥1 profile is configured) is this verb on the active tab; the per-tab Switch Profile section, on the clicked tab.
+- An unknown `--profile` name or out-of-range `--tab-index` warns and changes nothing - unlike `duplicate-tab`, it has no sensible fallback and never degrades to a spawn.
+- The context menu's Switch Profile folder (present exactly when ≥1 profile is configured) runs this verb on the active tab. The per-tab Switch Profile section runs it on the clicked tab.
 - `select-tab N` is strict: no wrap, no `9 = last`.
-- Sent while the app is not running, all five verbs start the app plain - only `new-tab` carries startup meaning.
+- Sent while the app is not running, all five verbs start it plain - only `new-tab` carries startup meaning.
 
 ## Querying visibility
 
-`dropterm --is-visible` prints `true`/`false` and exits with a matching code (0 visible, 1 hidden or not running) without summoning the terminal. Not combinable with the action subcommands:
+`dropterm --is-visible` prints `true`/`false` and exits with a matching code (0 visible, 1 hidden or not running) without summoning the terminal. It never combines with the action subcommands:
 
 ```sh
 dropterm --is-visible && echo "the terminal is up"
 if dropterm --is-visible; then ...; fi   # exit code branch
 ```
 
-Windows, release build: `dropterm.exe` is a GUI program and cmd.exe does not wait for it - a script there writes `start /wait dropterm.exe --is-visible`; PowerShell waits when it captures the output.
+On Windows, a release `dropterm.exe` is a GUI program and cmd.exe does not wait for it - a script writes `start /wait dropterm.exe --is-visible`; PowerShell waits when it captures the output.
 
-Served by the running instance over D-Bus (a read-only `Visible` property on the bus name it already owns): the query is cheap and works from any process.
+The running instance serves the query over D-Bus (a read-only `Visible` property on its bus name), so it is cheap and works from any process.
 
 ## Plugin verbs
 
-Two verbs author plugins against, and they never touch the display server or the bus: no running instance, no overlay shown, work in any session - including a headless one, where an authoring agent usually lives. [Plugins](plugins.md) is the contract itself; the verbs check work against it.
+You author plugins with two verbs, which never touch the display server or the bus: they need no running instance, show no overlay, and work in any session - including a headless one, where an authoring agent usually lives. [Plugins](plugins.md) is the contract itself; the verbs check work against it.
 
 ### plugin validate
 
 `dropterm plugin validate [DIR]` checks plugin dirs the way the terminal loads them:
 
-- the manifest scan - the same scan the host runs at load, whose log lines print verbatim
-- a byte-compile of every `plugin.lua` with the shipped Lua 5.4 (compile only - nothing a plugin declares is executed by the verb)
-- the vocabulary lint (advisory names are noted, never fail)
+- the manifest scan, the host's load-time scan - its log lines print verbatim
+- a byte-compile of every `plugin.lua` with the shipped Lua 5.4 (compile only - the verb executes nothing a plugin declares)
+- the vocabulary lint (it notes advisory names and never fails)
 
-`DIR` is a plugins root (many plugin dirs - the `examples/` shape) or a single plugin dir (one carrying `plugin.json` or `plugin.lua` itself), detected by content. Without `DIR`: the config dir's `plugins/` - what the running instance loads. A nonexistent dir checks as the empty first run: green, zero plugins.
+`DIR` is a plugins root (many plugin dirs - the `examples/` shape) or a single plugin dir (one carrying `plugin.json` or `plugin.lua`), detected by content. Without `DIR`, it checks the config dir's `plugins/` - what the running instance loads. A nonexistent dir checks as the empty first run: green, zero plugins.
 
 Findings come in three classes:
 
@@ -117,7 +117,7 @@ The script-side warnings read `plugin.lua` itself, once it byte-compiles. Commen
 
 The lints read literal spellings: a name built at run time is invisible, a run-time-built registration name hides the declared side of the cross-check, and a field the plugin adds to the `dropterm` table reads as unknown.
 
-The bar is exit 0 with `0 warning(s)`: every dir scans as a plugin, every script byte-compiles, nothing dropped. Warnings and advisory notes both leave the exit code at 0 - the exit code is the pass/fail line, the warning count says whether anything was lost.
+The bar is exit 0 with `0 warning(s)`: every dir scans as a plugin, every script byte-compiles, and nothing drops. Warnings and advisory notes both leave the exit code at 0 - the exit code is the pass/fail line, the warning count says whether anything was lost.
 
 ```sh
 $ dropterm plugin validate ~/.config/io.github.l1br3_io.dropterm/plugins
@@ -132,7 +132,7 @@ Iterate: edit the manifest or script, run `plugin validate`, read the summary li
 
 ### plugin docs
 
-`dropterm plugin docs` prints the contract's closed vocabulary - every manifest key, setting kind, event name, and runtime call, each marked pinned (mechanically enforced) or advisory (noted, never fails). Rendered from the same table the scan, the lint, and the kit's schema and stub pin to: the names cannot drift between docs and behavior.
+`dropterm plugin docs` prints the contract's closed vocabulary - every manifest key, setting kind, event name, and runtime call, each marked pinned (mechanically enforced) or advisory (noted, never fails). It renders from the same table the scan, the lint, and the kit's schema and stub pin to: the names cannot drift between docs and behavior.
 
 ```sh
 $ dropterm plugin docs
@@ -162,7 +162,7 @@ manifest keys (10):
 | `--yes` | Skip the confirm |
 | `--ref REF` | Git sources: the branch, tag, or commit SHA to install |
 
-The id is the landed dir's name - source dir name, archive stem, or repo basename, lowercased into a slug (`My Plugin!` → `my-plugin`). Installs record their source; [`plugin list`](#plugin-list) reads it back. `DIR` is a plugins root; without it, the config dir's `plugins/`, created when missing.
+The id is the landed dir's name - source dir name, archive stem, or repo basename, lowercased into a slug (`My Plugin!` → `my-plugin`). Installs record their source; [`plugin list`](#plugin-list) reads it back. `DIR` is a plugins root. Without it, the verb uses the config dir's `plugins/`, created when missing.
 
 ```sh
 $ dropterm plugin install ~/src/paste-uptime

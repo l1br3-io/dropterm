@@ -19,19 +19,19 @@ dropterm.command('paste-uptime', 'Paste system uptime into the pane', function(p
 end)
 ```
 
-gives Settings a `paste-uptime` row; bind it, press the chord, and the uptime lands in the focused pane as if you typed it. The [plugins page](plugins.md) covers the runtime - the lazy host, hot reload, the one-second cap - and the trust model: a plugin is your own config executing as you, complete standard library, no sandbox.
+gives Settings a `paste-uptime` row. Bind it, press the chord, and the uptime lands in the focused pane as if you typed it. The [plugins page](plugins.md) covers the runtime - the lazy host, hot reload, the one-second cap - and the trust model: a plugin is your own config executing as you, complete standard library, no sandbox.
 
 ## Register a command
 
 The call is `dropterm.command(name, description, handler)`.
 
-- The name is a slug: lowercase letters, digits, hyphens, at most 64 characters. It is the command's identity for keeps - the keybindings file stores its chord under `script/<name>` ([keybindings](keybindings.md)). Anything else is refused with one `dropterm:` log line; the call does not raise.
+- The name is a slug: lowercase letters, digits, hyphens, at most 64 characters. It is the command's identity for keeps - the keybindings file stores its chord under `script/<name>` ([keybindings](keybindings.md)). Anything else is refused with one `dropterm:` log line. The call does not raise.
 - Registering a name again replaces the earlier command - its description and handler - with one log line.
-- Settings shows one row per live command under **Script commands**. Load or reload the script and the rows follow; a command that stops registering loses its row, and its stored chord stays in the keybinds file, inert - nothing fires it until the command registers again. Deleting the script and reloading is the same.
+- Settings shows one row per live command under **Script commands**. Load or reload the script and the rows follow. A command that stops registering loses its row, and its stored chord stays in the keybinds file, inert - nothing fires it until the command registers again. Deleting the script and reloading is the same.
 
 ## Bind a chord
 
-Bind in Settings, the same capture as a built-in row: click the row's binding chip, press the chord; `Escape` cancels. A chord another row holds is refused, the holder named - your script's rows count like any other. A command starts unbound: only you can give it a chord, and scripts can't claim one themselves. The binding persists under `script/<name>` and re-applies at every launch.
+Bind in Settings, the same capture as a built-in row: click the row's binding chip, press the chord. `Escape` cancels. A chord another row holds is refused, the holder named - your script's rows count like any other. A command starts unbound: only you can give it a chord, and scripts can't claim one themselves. The binding persists under `script/<name>` and re-applies at every launch.
 
 ## Run a command
 
@@ -39,9 +39,9 @@ Three ways in:
 
 - **A bound chord** - press it in the pane.
 - **The palette** - every live command sits in the palette's **Script commands** section, bound or not.
-- **The context menu** - a manifest's [`menu` rows](plugins.md#menu-rows) place declared commands at the pointer; a pick runs the command through the same dispatch, and which rows show is your say through `context_menu_rows` ([configuration](configuration.md#context-menu)).
+- **The context menu** - a manifest's [`menu` rows](plugins.md#menu-rows) place declared commands at the pointer. A pick runs the command through the same dispatch, and which rows show is your say through `context_menu_rows` ([configuration](configuration.md#context-menu)).
 
-All three dispatch the same: fire-and-forget - the handler runs under the same one-second cap as any plugin call ([plugins](plugins.md)) - and nothing waits on it. A chord run's handler receives `{ tab }`, the id of the pane the chord landed in: the same opaque number the [terminal events](plugins.md#terminal-events) carry. A menu run receives those keys plus three more, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), `cwd` (the pane's working directory). A handler that raises costs one log line; the terminal and every other command are unaffected. A press on a command that is no longer registered - or never was - dispatches to nobody, with one log line.
+All three dispatch the same: fire-and-forget - the handler runs under the same one-second cap as any plugin call ([plugins](plugins.md)) - and nothing waits on it. A chord run's handler receives `{ tab }`, the id of the pane the chord landed in: the same opaque number the [terminal events](plugins.md#terminal-events) carry. A menu run receives those keys plus three more, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), `cwd` (the pane's working directory). A handler that raises costs one log line, and the terminal and every other command are unaffected. A press on a command that is no longer registered - or never was - dispatches to nobody, with one log line.
 
 ## `send_text` - write into the pane
 

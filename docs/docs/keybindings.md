@@ -9,7 +9,7 @@ redirect_from:
 
 # Keybindings
 
-Every app-level shortcut with its default chords, grouped the way Settings' Keybindings page groups them. Each row names the action's id - the word the config file knows the action by under `custom_key_binds`.
+Every app-level shortcut appears below with its default chords, grouped the way Settings' Keybindings page groups them. Each row names the action's id - the word the config file knows the action by under `custom_key_binds`.
 
 ## The defaults
 
@@ -46,17 +46,17 @@ Every app-level shortcut with its default chords, grouped the way Settings' Keyb
 | Toggle the left side panel | *None* - ships unbound | `toggle_left_rail` |
 | Quit DropTerm | *None* - ships unbound | `quit` |
 
-Every default binds `Ctrl+Shift+<key>` on Linux and `Cmd+Shift+<key>` on macOS. Three families are the sanctioned exceptions: the zoom cluster (`Ctrl+=`, `Ctrl++`, `Ctrl+-`, `Ctrl+0`, or `Cmd+` on macOS), tab cycling (`Ctrl+Tab`, `Ctrl+PageUp`/`Ctrl+PageDown`, or `Cmd+` on macOS), and `Shift+Insert` for the primary paste. New defaults follow the same standard.
+Every default binds `Ctrl+Shift+<key>` on Linux and `Cmd+Shift+<key>` on macOS. Three families are the sanctioned exceptions: the zoom cluster (`Ctrl+=`, `Ctrl++`, `Ctrl+-`, `Ctrl+0`, or `Cmd+` on macOS), tab cycling (`Ctrl+Tab`, `Ctrl+PageUp`/`Ctrl+PageDown`, or `Cmd+` on macOS), and `Shift+Insert` for the primary paste. Defaults added later follow the same standard.
 
 The shape has a reason: a bare `Ctrl+<letter>` is a byte the shell owns, never an app chord. `Ctrl+Space` is the shell's too - the NUL byte, readline's set-mark. One deliberate exception, and it is a `rich` mode rule, not a binding: at a live prompt, when a completion row needs only letters, plain `Ctrl+Space` shows or hides the completion list ([the menu](autosuggestions.md#the-menu)).
 
-- The numbered activation binds follow cosmic-term's strict rule, widened a digit: digits 1-9 activate that tab, and 0 always takes the last tab. On Linux, Shift+digit reports as the shifted glyph - `Ctrl+Shift+9` arrives as `Ctrl+( ` - and fires the same seat. On layouts where digits themselves sit behind Shift (AZERTY and friends), the numbered seats don't match out of the box; rebind the seat once on the Keybindings page and the captured chord works.
+- The numbered activation binds follow cosmic-term's strict rule, widened a digit: digits 1-9 activate that tab, and 0 always takes the last tab. On Linux, Shift+digit reports as the shifted glyph - `Ctrl+Shift+9` arrives as `Ctrl+( ` - and fires the same seat. On layouts where digits themselves sit behind Shift (AZERTY and friends), the numbered seats don't match out of the box. Rebind the seat once on the Keybindings page and the captured chord works.
 - The cycling pair is browser-style: `Ctrl+Tab` / `Ctrl+Shift+Tab` walk the tab list alongside `Ctrl+PageUp`/`Ctrl+PageDown`.
 - `copy_primary` ships unbound: middle-click already pastes the primary selection; bind it like any other action.
 - `toggle_panel_rail` and `toggle_left_rail` ship unbound too: no chord was ruled for either; both bind the same way.
-- `quit` ships unbound for the same reason: the verb already has two doors - the tray's Quit, the terminal context menu's Quit DropTerm (under **More**); a chord is yours to add.
+- `quit` ships unbound for the same reason: the verb already has two doors - the tray's Quit, the terminal context menu's Quit DropTerm (under **More**). A chord is yours to add.
 
-The tab strip can be hidden from its own right-click menu; `Ctrl+Shift+J` brings it back, and so does **Toggle the tab bar** in the [command palette](command-palette.md). A hand-written binding on the band's own namespace id, `toggle_band_tab-strip`, drives the same action ([the tab strip](tabs.md)).
+The tab strip can be hidden from its own right-click menu. `Ctrl+Shift+J` brings it back, and so does **Toggle the tab bar** in the [command palette](command-palette.md). A hand-written binding on the band's own namespace id, `toggle_band_tab-strip`, drives the same action ([the tab strip](tabs.md)).
 
 The per-profile verbs - New profile tab and Switch profile tab - are deliberately not keybindable: they act on a config-list index, not a stable id, so they live only in the context menus.
 
@@ -68,27 +68,27 @@ The zoom chords come in Shift-optional pairs: matching is exact on modifiers, an
 
 ## Customizing
 
-One binding per action. In the [Settings](settings.md#keybindings-page) editor: click the row's binding chip to arm the capture, press the chord - a chord another action holds is refused, the holder named. `Escape` cancels. By hand, edit `custom_key_binds` in the config file ([configuration](configuration.md#keybindings)).
+One binding per action. In the [Settings](settings.md#keybindings-page) editor, click the row's binding chip to arm the capture, then press the chord - a chord another action holds is refused, with the holder named. `Escape` cancels. By hand, edit `custom_key_binds` in the config file ([configuration](configuration.md#keybindings)).
 
 - A custom binding replaces **all** of that action's default chords; removing the entry reverts to the defaults.
 - **Clear** on a row unbinds the action: no chord fires it, the row reads `None`, and the chord is free for another action. A cleared action keeps its command-palette row and the context-menu rows it had.
 - **Revert** brings the defaults back.
 - By hand, a cleared action is an entry with an empty key: `"hide": (modifiers: [], key: "")`.
-- A committed rebind or clear applies to the next key press, no restart.
+- A committed rebind or clear applies to the next key press, with no restart.
 
-A [script command](script-commands.md) a plugin registered binds through the same editor: its row appears under a **Script commands** section while the command is live, ships unbound, stores its chord under the `script/<name>` key. A stored binding for a command whose script is gone stays in the file, inert; the row returns when the command registers again.
+A [script command](script-commands.md) a plugin registered binds through the same editor: its row appears under a **Script commands** section while the command is live, ships unbound, stores its chord under the `script/<name>` key. A stored binding for a command whose script is gone stays in the file, inert. The row returns when the command registers again.
 
-A [Panel](plugins.md#panels) binds the same way: its row appears under a **Plugin panels** section as soon as the Panel stands, ships unbound, stores its chord under the `panel/<id>` key. A stored binding for a Panel whose plugin is gone stays in the file, inert; the row returns when the Panel stands again. The chord summons the Panel as its palette row does.
+A [Panel](plugins.md#panels) binds the same way: its row appears under a **Plugin panels** section as soon as the Panel stands, ships unbound, stores its chord under the `panel/<id>` key. A stored binding for a Panel whose plugin is gone stays in the file, inert. The row returns when the Panel stands again. The chord summons the Panel as its palette row does.
 
 ## The summon key
 
 The summon - the global key that toggles the drop-down from anywhere while DropTerm is hidden - differs from the table above: it must fire without DropTerm holding the keyboard, so it lives outside `custom_key_binds` on every platform.
 
-**macOS**: DropTerm registers its own global hotkey, `Alt+Space` by default (iTerm2's familiar default), with no Accessibility permission asked, ever. It toggles the drop-down from anywhere - Finder, a fullscreen app, another Space. Change it in the [Settings window](settings.md)'s **Summon hotkey** field (the Drop-down card): submit commits; an invalid spec refuses and snaps back; the field shows the registration state beneath the input (the chord when registered, the refusal's reason when another app holds the key); a save re-registers live, no restart. If another app holds the chord, DropTerm logs the refusal and the field says so; the CLI verbs (`dropterm toggle`) keep working. On quit the key releases; a relaunch re-registers from the config ([`hotkey`](configuration.md)).
+**macOS**: DropTerm registers its own global hotkey, `Alt+Space` by default (iTerm2's familiar default), with no Accessibility permission asked, ever. It toggles the drop-down from anywhere - Finder, a fullscreen app, another Space. Change it in the [Settings window](settings.md)'s **Summon hotkey** field (the Drop-down card). Submit commits, an invalid spec refuses and snaps back, and the field shows the registration state beneath the input (the chord when registered, the refusal's reason when another app holds the key). A save re-registers live, with no restart. If another app holds the chord, DropTerm logs the refusal and the field says so. The CLI verbs (`dropterm toggle`) keep working. On quit the key releases, and a relaunch re-registers from the config ([`hotkey`](configuration.md)).
 
-**Windows**: DropTerm registers its own global hotkey, `` Ctrl+` `` by default - the key the other Windows drop-down terminals use - per user, no admin rights. It toggles the drop-down from anywhere, one true-exclusive-fullscreen window aside ([known issues](known-issues.md)). The **Summon hotkey** field behaves as on macOS: an invalid spec refuses and snaps back, the field shows the registration state, and a save re-registers live. A taken key leaves nothing registered: DropTerm logs the refusal, the field says so, and the CLI verbs (`dropterm.exe toggle`) and the tray icon keep working - type a free chord in the field and it registers. On quit the key releases; a relaunch re-registers from the config ([`hotkey`](configuration.md)). The setup wizard asks once about **Start with Windows**: confirming writes the login entry that runs `dropterm.exe --hidden` at sign-in, so the key works right away after a reboot; the switch lives beside the field and follows it live ([`start_at_login`](configuration.md)).
+**Windows**: DropTerm registers its own global hotkey, `` Ctrl+` `` by default - the key the other Windows drop-down terminals use - per user, with no admin rights. It toggles the drop-down from anywhere, one true-exclusive-fullscreen window aside ([known issues](known-issues.md)). The **Summon hotkey** field behaves as on macOS: an invalid spec refuses and snaps back, the field shows the registration state, and a save re-registers live. A taken key leaves nothing registered: DropTerm logs the refusal, the field says so, and the CLI verbs (`dropterm.exe toggle`) and the tray icon keep working - type a free chord in the field and it registers. On quit the key releases, and a relaunch re-registers from the config ([`hotkey`](configuration.md)). The setup wizard asks once about **Start with Windows**: confirming writes the login entry that runs `dropterm.exe --hidden` at sign-in, so the key works right away after a reboot. The switch lives beside the field and follows it live ([`start_at_login`](configuration.md)).
 
-**Linux**: the summon key is bound outside the app, in the desktop's own shortcut settings - no row in the table above. Every desktop runs the same command, `dropterm` (a bare `dropterm` is `dropterm toggle`); per-desktop recipes: [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut). The `hotkey` config key parses but is inert on Linux: no in-app registration exists, and the writer and the setup wizard's page keep working around it.
+**Linux**: the summon key is bound outside the app, in the desktop's own shortcut settings - no row in the table above. Every desktop runs the same command, `dropterm` (a bare `dropterm` is `dropterm toggle`). For per-desktop recipes, see [README: Setting up the shortcut](https://github.com/l1br3-io/dropterm#setting-up-the-shortcut). The `hotkey` config key parses but is inert on Linux: no in-app registration exists, and the writer and the setup wizard's page keep working around it.
 
 | Desktop | Where the bind is made | What it summons |
 |---|---|---|
@@ -99,6 +99,6 @@ The summon - the global key that toggles the drop-down from anywhere while DropT
 
 GNOME: the bind is made by hand - DropTerm reads a bound shortcut only on COSMIC, so the **Global** group lists none there and the setup wizard's summon page takes **I've set the key** for its answer. GNOME has no layer-shell, so the key summons a normal window instead of a drop-down ([known issues](known-issues.md)). With the tarball's GNOME Shell extension switched on (experimental), the key summons the same window, shaped like a drop-down: the extension changes the window's shape, not the bind. The GNOME recipe has not yet been walked by hand.
 
-Xfce is the same on X11: the bind is made by hand, the **Global** group lists nothing, the wizard's summon page is answered the same way, and the key summons the experimental window mode instead of a drop-down. Type `dropterm toggle` as the command, click OK, press the key. The tab and dialog names are Xfce's own, from [its keyboard documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard); this recipe has not been walked by hand.
+Xfce is the same on X11: the bind is made by hand, the **Global** group lists nothing, the wizard's summon page is answered the same way, and the key summons the experimental window mode instead of a drop-down. Type `dropterm toggle` as the command, click OK, press the key. The tab and dialog names are Xfce's own, from [its keyboard documentation](https://docs.xfce.org/xfce/xfce4-settings/keyboard). This recipe has not been walked by hand.
 
 From a script, the same bind is a GNOME custom keybinding under `org.gnome.settings-daemon.plugins.media-keys`: add a path to `custom-keybindings`, then set `name`, `command`, and `binding` through the relocatable `org.gnome.settings-daemon.plugins.media-keys.custom-keybinding` schema. `custom-keybindings` holds the whole list - keep the entries already there.

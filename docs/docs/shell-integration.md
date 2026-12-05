@@ -9,9 +9,9 @@ redirect_from:
 
 # Shell integration
 
-With integration, every spawned `bash`, `zsh`, and `fish` - and PowerShell on Windows - reports three facts the terminal otherwise has to guess at: when a prompt is showing (and when a command is running), what a finished command's exit code was, and where the shell's working directory is. The [rich input](rich-input.md) overlays then show at every prompt, including the exotic, themed, and multiline ones the grid-read cannot decide; exit codes reach the command chip on every shell with no configuration; the directory chip follows `cd` through the shell's own report.
+With integration, every spawned `bash`, `zsh`, and `fish` - and PowerShell on Windows - reports three facts the terminal otherwise has to guess at: when a prompt is showing (and when a command is running), what a finished command's exit code was, and where the shell's working directory is. The [rich input](rich-input.md) overlays then show at every prompt, including the exotic, themed, and multiline ones the grid-read cannot decide. Exit codes reach the command chip on every shell with no configuration, and the directory chip follows `cd` through the shell's own report.
 
-Nothing is installed into your rc files: the scripts are DropTerm's own, embedded in the binary and materialized under `~/.cache/dropterm/shell-integration/` (rewritten only when their bytes change); the spawn hands them to the shell through argv and environment alone.
+Nothing is installed into your rc files: the scripts are DropTerm's own, embedded in the binary and materialized under `~/.cache/dropterm/shell-integration/` (rewritten only when their bytes change). The spawn hands them to the shell through argv and environment alone.
 
 ## The wire
 
@@ -35,17 +35,17 @@ The decision runs at spawn and consults the program the PTY execs - its basename
 
 ## WSL (Windows)
 
-Every installed WSL distribution is a shell: the dropdown lists them as `WSL: <name>` (read once per open, and once at startup; a machine without WSL lists none and says nothing). Picking one runs that distribution's default shell with the same add-on as its Linux twin - `wsl.exe -d <name> --exec bash --rcfile …`, or the zsh and fish shapes - reading the scripts from the Windows seat through the distribution's own `/mnt` mount. The tab's working folder rides the line's `--cd` (`cd /tmp`, open a new tab: `/tmp` again, inside the same distribution); the PTY gets no Windows directory.
+Every installed WSL distribution is a shell: the dropdown lists them as `WSL: <name>`, read once per open and once at startup. A machine without WSL lists none and says nothing. Picking one runs that distribution's default shell with the same add-on as its Linux twin - `wsl.exe -d <name> --exec bash --rcfile …`, or the zsh and fish shapes - reading the scripts from the Windows seat through the distribution's own `/mnt` mount. The tab's working folder rides the line's `--cd`: `cd /tmp`, open a new tab, and `/tmp` again, inside the same distribution. The PTY gets no Windows directory.
 
 The integration's rules carry over: the kill switch skips the add-on (the folder still works, on the bare line); a distribution whose default shell is none of bash, zsh, or fish runs bare - the shell you installed, no marks.
 
-A distribution whose name carries spaces lists no row: the configured value spells the distribution in words (`wsl.exe -d <name>`), and a spaced name cannot be told apart from extra words. Name distributions without spaces and they list ([known issues](known-issues.md)).
+A distribution whose name carries spaces lists no row: the configured value spells the distribution in words (`wsl.exe -d <name>`), and a spaced name cannot be told apart from extra words. If you name distributions without spaces, they list ([known issues](known-issues.md)).
 
 A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its **interactive tail only**: the wrap's `exec <shell>` line becomes the integrated spawn, so the preamble command runs bare - no marks, no timing, no verdicts.
 
 ## What stays untouched
 
-- **Other shells and programs** - `sh` (the default fallback), `nu`, `dash`, `bash.exe` (Git Bash's own file name matches no shell), `cmd.exe`, and any `--cmd` program: spawned byte-identical. cmd and Git Bash start without the extras - PowerShell and WSL carry them. A `--cmd` line carries its own arguments and never inherits.
+- **Other shells and programs** - `sh` (the default fallback), `nu`, `dash`, `bash.exe` (Git Bash's own file name matches no shell), `cmd.exe`, and any `--cmd` program spawn byte-identical. cmd and Git Bash start without the extras - PowerShell and WSL carry them. A `--cmd` line carries its own arguments and never inherits.
 - **Your own file choices** - a configured `args` carrying `--rcfile`, fish's init flag, PowerShell's `-NoProfile`, `-Command`, or `-c` (exact, or joined to its value with a colon), or a profile env's `ZDOTDIR` suppresses injection for that spawn (one warn in the log).
 - **The fallback** - no integration means the fallback: the grid-read decides the prompt (an unsure prompt hides the overlays); exit codes and cwd arrive only if your own shell config emits them. The fallback stands beside integration, never under it.
 - **ssh remotes** - the integration is local to the spawned shell; a remote shell over ssh runs whatever the remote has, degrades to the fallback cleanly, and the local prompt re-arms on exit.
@@ -55,7 +55,7 @@ A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its 
 
 `shell_integration` (default `true`, the Terminal page of the [Settings](settings.md)) skips the whole path when `false`: no scripts materialized, no argv or environment change, byte-identical spawns. The key is read once per spawn - a flip governs the shells spawned after it; a running shell keeps the integration it was spawned with until it exits.
 
-The emitters are written from the public OSC 133/7 specifications; the design survey and the rejected alternative (the 2026-10-02 no-injection ruling this feature reverses) are [in the research log](research/warp-editor-behavior.md).
+The emitters are written from the public OSC 133/7 specifications. The design survey and the rejected alternative (the 2026-10-02 no-injection ruling this feature reverses) are [in the research log](research/warp-editor-behavior.md).
 
 ## By your own rc files
 
@@ -63,10 +63,10 @@ DropTerm's own integration emits the `D` mark and OSC 7 for the shells it wraps,
 
 ### A command's exit code: the `D` mark
 
-The verdict's one source: the shell reporting `OSC 133 ; D ; <code>` - the "command finished" mark of the semantic prompt zones, the FinalTerm/contour shell-integration standard. DropTerm reads only this `D` mark; the prompt/output boundary marks (`A`/`B`/`C`) other terminals build on are ignored, so any integration that emits `D` works as-is. The command chip shows the verdict: a failed exit wears the attention class, and the chip's click copies the code.
+The verdict has one source: the shell reporting `OSC 133 ; D ; <code>` - the "command finished" mark of the semantic prompt zones, the FinalTerm/contour shell-integration standard. DropTerm reads only this `D` mark and ignores the prompt/output boundary marks (`A`/`B`/`C`) other terminals build on, so any integration that emits `D` works as-is. The command chip shows the verdict: a failed exit wears the attention class, and the chip's click copies the code.
 
 - **fish 4.0 and later** need nothing: fish marks its prompts natively (`A`, `C` and `D` from 4.0.0). `set -Ua fish_features no-mark-prompt` (fish 4.0.6+) turns fish's own marks off - unset it and the chip returns.
-- **zsh** - two hooks in `~/.zshrc`, contour's own integration reduced to the one mark DropTerm reads: `$?` captured before anything can clobber it, the report sent only once a command has actually run (an unconditional report would verdict the shell's startup line):
+- **zsh** - two hooks in `~/.zshrc`, contour's own integration reduced to the one mark DropTerm reads: `$?` is captured before anything can clobber it, and the report is sent only once a command has actually run (an unconditional report would verdict the shell's startup line):
 
   ```zsh
   _dropterm_preexec() { _dropterm_ran=1 }
@@ -99,7 +99,7 @@ The verdict's one source: the shell reporting `OSC 133 ; D ; <code>` - the "comm
 
 ### The working directory: OSC 7
 
-`OSC 7 ; file://host/path` - the shell reporting its own working directory (WezTerm/iTerm2/VTE semantics; Fedora's bash and zsh already emit it by default through the sourced `vte.sh`). A standing report outranks the working directory DropTerm derives itself - what the directory chip otherwise reads - so an SSH tab whose remote shell reports shows the true remote path, rendered `host:path` and never `~`-collapsed (no remote home is known). A report naming this machine renders bare and collapses like a local one, case-insensitively (the DNS rule).
+`OSC 7 ; file://host/path` is the shell reporting its own working directory (WezTerm/iTerm2/VTE semantics; Fedora's bash and zsh already emit it by default through the sourced `vte.sh`). A standing report outranks the working directory DropTerm derives itself - what the directory chip otherwise reads - so an SSH tab whose remote shell reports shows the true remote path, rendered `host:path` and never `~`-collapsed (no remote home is known). A report naming this machine renders bare and collapses like a local one, case-insensitively (the DNS rule).
 
 The report stands until a newer one replaces it; a tab's respawn starts clean - the peer lifetime (WezTerm and kitty take the last report the same way). An integration that reports at every prompt self-corrects the moment it can.
 
@@ -130,9 +130,9 @@ One emitter rule: percent-encode at least `%` in the path (`%` → `%25`, as `vt
 
 ### A command's progress: OSC 9;4
 
-`OSC 9 ; 4 ; <state> [; <percent>]` - the ConEmu-family progress report (Windows Terminal, kitty, and Ghostty 1.2+ read the same sequence; reference: Ghostty's [ConEmu-style progress documentation](https://ghostty.org/docs/runtime-ansi-escapes/conemu-progress)). A standing report is handed to every band view as `ctx.progress`: `state` is `in_progress`, `error`, `indeterminate`, or `paused`; `value` is the percent when the report carries one. No core chip shows it - the old status bar's progress chip is gone - and a plugin's chip can rebuild it from the mirror ([the band view's ctx](bands.md#the-band-views-ctx)). A report omitting its percent keeps the standing one (the protocol's leave-unchanged rule, states 2-4).
+`OSC 9 ; 4 ; <state> [; <percent>]` is the ConEmu-family progress report (Windows Terminal, kitty, and Ghostty 1.2+ read the same sequence; reference: Ghostty's [ConEmu-style progress documentation](https://ghostty.org/docs/runtime-ansi-escapes/conemu-progress)). A standing report is handed to every band view as `ctx.progress`: `state` is `in_progress`, `error`, `indeterminate`, or `paused`; `value` is the percent when the report carries one. No core chip shows it - the old status bar's progress chip is gone - and a plugin's chip can rebuild it from the mirror ([the band view's ctx](bands.md#the-band-views-ctx)). A report omitting its percent keeps the standing one (the protocol's leave-unchanged rule, states 2-4).
 
-Three deaths for a standing number: the protocol's own `state 0` clears it; it dies at the command's finish (the foreground handoff the duration timer already observes); and it expires 15 s after its last refresh (Ghostty's own hardcoding, inherited).
+A standing number meets three deaths: the protocol's own `state 0` clears it, the command's finish ends it (the foreground handoff the duration timer already observes), and it expires 15 s after its last refresh (Ghostty's own hardcoding, inherited).
 
 To see each state from a shell by hand:
 
@@ -147,13 +147,13 @@ printf '\e]9;4;2\e\\'      # error with no standing value
 printf '\e]9;4;0\e\\'      # gone - the protocol's own clear
 ```
 
-A real integration emits from inside the long-running command, not from rc files; anything already speaking ConEmu progress (tooling built for Windows Terminal, kitty, or Ghostty) works as-is.
+A real integration emits from inside the long-running command, not from rc files. Anything already speaking ConEmu progress (tooling built for Windows Terminal, kitty, or Ghostty) works as-is.
 
 ### A program's own status: OSC 7501
 
-`OSC 7501 ; key=value[:key=value...]` - Hashimoto's Program Status Protocol (libghostty and kitty read it; reference: the [specification](https://mitchellh.com/writing/program-status-osc7501)). The report's one required key is `state` - `idle`, `working`, `done`, `blocked`, or `error` - with an optional `progress` 0-100; the protocol's grammar holds exactly: unknown keys ignored, malformed pairs skipped, a repeated key's last value winning, an unrecognized state discarding the whole report. A standing record is handed to every band view as `ctx.program_status`: `state`, and `progress` the percent when the report carries one. No core chip shows it - the old status bar's tinted disc and side-by-side percent are gone - and a plugin's chip can rebuild them from the mirror.
+`OSC 7501 ; key=value[:key=value...]` is Hashimoto's Program Status Protocol (libghostty and kitty read it; reference: the [specification](https://mitchellh.com/writing/program-status-osc7501)). The report's one required key is `state` - `idle`, `working`, `done`, `blocked`, or `error` - with an optional `progress` 0-100. The protocol's grammar holds exactly: unknown keys are ignored, malformed pairs are skipped, a repeated key's last value wins, and an unrecognized state discards the whole report. A standing record is handed to every band view as `ctx.program_status`: `state`, and `progress` the percent when the report carries one. No core chip shows it - the old status bar's tinted disc and side-by-side percent are gone - and a plugin's chip can rebuild them from the mirror.
 
-The lifetime rides DropTerm's own observed edges, stronger than the protocol's prompt-mark proxies: the foreground handoff drops `working`/`blocked` (the program ended); `done`/`error` persist until a newer report replaces them; `state=clear` clears; a full terminal reset clears everything; a tab's respawn starts clean. One record is kept - the root report, the program's own summary. Child records (reports carrying an `id`) and the `app`, `title`, `msg`, and `kind` keys are ignored by design: `title` and `msg` are the protocol's text channels, and DropTerm renders no text channel. DropTerm answers nothing to the feature probe (`OSC 7501 ; ?`): a probing program gets silence and sends unconditionally.
+The lifetime rides DropTerm's own observed edges, stronger than the protocol's prompt-mark proxies. The foreground handoff drops `working`/`blocked` (the program ended), and `done`/`error` persist until a newer report replaces them. `state=clear` clears, a full terminal reset clears everything, and a tab's respawn starts clean. One record is kept - the root report, the program's own summary. Child records (reports carrying an `id`) and the `app`, `title`, `msg`, and `kind` keys are ignored by design: `title` and `msg` are the protocol's text channels, and DropTerm renders no text channel. DropTerm answers nothing to the feature probe (`OSC 7501 ; ?`): a probing program gets silence and sends unconditionally.
 
 To see each state from a shell by hand:
 
@@ -166,8 +166,8 @@ printf '\e]7501;state=idle\e\\'                   # idle
 printf '\e]7501;state=clear\e\\'                  # clear - gone, the protocol's own clear
 ```
 
-A real emitter reports from inside the program; terraform and claude-code already speak it (the protocol's own early adopters), and anything built for libghostty's or kitty's 7501 support works as-is.
+A real emitter reports from inside the program. Terraform and claude-code already speak it (the protocol's own early adopters), and anything built for libghostty's or kitty's 7501 support works as-is.
 
 ### What stands without them
 
-Without a `D` mark no verdict is ever guessed: a bell is not failure, a title is not a status. Without an OSC 7 report the directory chip reads the working directory DropTerm derives itself. Without an OSC 9;4 or an OSC 7501 report nothing stands for a plugin to read.
+Without a `D` mark, DropTerm never guesses a verdict: a bell is not failure, a title is not a status. Without an OSC 7 report the directory chip reads the working directory DropTerm derives itself. Without an OSC 9;4 or an OSC 7501 report nothing stands for a plugin to read.

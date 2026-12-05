@@ -8,7 +8,7 @@ The site is the `docs/` directory built by Docusaurus under
 `https://l1br3-io.github.io/dropterm/`.
 
 ## Docs
-- [Introduction](https://l1br3-io.github.io/dropterm/docs/): DropTerm's documentation: what the terminal is, then the pages readers open first — common tasks, configuration, keybindings, the CLI, plugins, and theming.
+- [Introduction](https://l1br3-io.github.io/dropterm/docs/): DropTerm's documentation: what the terminal is, then the pages you open first - common tasks, configuration, keybindings, the CLI, plugins, and theming.
 - [Getting started](https://l1br3-io.github.io/dropterm/docs/getting-started/): Install DropTerm, press a key, and the terminal drops down from the screen's edge with your shell running; press again and it rises.
 - [Common tasks](https://l1br3-io.github.io/dropterm/docs/howto/): The task-shaped entry point: the exact key or verb for what you want to do, one hop from the detail.
 - [Command palette](https://l1br3-io.github.io/dropterm/docs/command-palette/): `Ctrl+Shift+P` over every app verb: fuzzy search, every action one keystroke away.

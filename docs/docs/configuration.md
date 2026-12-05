@@ -9,7 +9,7 @@ redirect_from:
 
 # Configuration
 
-All settings live in plain RON files under one directory, reloaded live: a change in [Settings](settings.md) or a direct file edit applies without a restart.
+All settings live in plain RON files under one directory, and DropTerm reloads them live: a change in [Settings](settings.md) or a direct file edit applies without a restart.
 
 ```
 ~/.config/io.github.l1br3_io.dropterm/
@@ -19,7 +19,7 @@ All settings live in plain RON files under one directory, reloaded live: a chang
 └── completions.toml  optional: your own completions
 ```
 
-Linux follows `$XDG_CONFIG_HOME` (`~/.config` when unset); macOS uses `~/Library/Application Support/io.github.l1br3_io.dropterm/`; Windows uses `%APPDATA%\io.github.l1br3_io.dropterm\`. An absolute `$XDG_CONFIG_HOME` wins on every platform. Each `.ron` file is one map of keys, and none must exist: a missing file, or a key a file leaves out, uses its default. `config.ron` can hold only the keys you care about:
+Linux follows `$XDG_CONFIG_HOME` (`~/.config` when unset). macOS uses `~/Library/Application Support/io.github.l1br3_io.dropterm/`. Windows uses `%APPDATA%\io.github.l1br3_io.dropterm\`. An absolute `$XDG_CONFIG_HOME` wins on every platform. Each `.ron` file is one map of keys, and none must exist: a missing file, or a key a file leaves out, uses its default. `config.ron` can hold only the keys you care about:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/config.ron
@@ -29,9 +29,9 @@ Linux follows `$XDG_CONFIG_HOME` (`~/.config` when unset); macOS uses `~/Library
 )
 ```
 
-Most keys are editable in [Settings](settings.md); one is reserved for behavior that does not ship yet ([Parked and reserved keys](#parked-and-reserved-keys)).
+Most keys are editable in [Settings](settings.md). One is reserved for behavior that does not ship yet ([Parked and reserved keys](#parked-and-reserved-keys)).
 
-Nothing reads or imports the old layout (`~/.config/cosmic/<app id>/v1/`, one file per key, through cosmic-config). The first start begins from the defaults; copy what you want to keep into the section file that owns it.
+Nothing reads or imports the old layout (`~/.config/cosmic/<app id>/v1/`, one file per key, through cosmic-config). The first start begins from the defaults. Copy what you want to keep into the section file that owns it.
 
 ## How edits apply
 
@@ -47,7 +47,7 @@ Nothing reads or imports the old layout (`~/.config/cosmic/<app id>/v1/`, one fi
 
 ## The default config directory
 
-A fresh install has no files here - each appears on its first save. These are the defaults, with each value as written in `config.ron` (a genuine string quoted; an enum, number, or bool bare). Pinned to the code by a test, so it cannot drift:
+A fresh install has no files here - each appears on its first save. These are the defaults, with each value as written in `config.ron` (a genuine string is quoted; an enum, number, or bool is bare). A test pins the table to the code, so it cannot drift:
 
 | Key | Default |
 |---|---|
@@ -128,7 +128,7 @@ The remaining keys default to unset or empty:
 | `h_align` | `Left`, `Center`, `Right` | `Center` | Horizontal placement of the surface. Only meaningful below `width_percent` 100. |
 | `edge` | `Top`, `Bottom` | `Top` | The screen edge the terminal drops from. On Windows the terminal drops from the configured edge of the work area - `Top` and `Bottom` both apply. |
 
-`h_align` and `edge` apply on layer-shell desktops and on GNOME with the Shell extension on (experimental); elsewhere the desktop places a window-mode window. Geometry applies live: a shown surface is reshaped in place; a hidden one picks the change up at its next show.
+`h_align` and `edge` apply on layer-shell desktops and on GNOME with the Shell extension on (experimental). Elsewhere the desktop places a window-mode window. Geometry applies live: DropTerm reshapes a shown surface in place, and a hidden one picks the change up at its next show.
 
 ## Appearance
 
@@ -144,7 +144,7 @@ The remaining keys default to unset or empty:
 | `background_image_mode` | `Cover`, `Contain`, `Stretch` | `Cover` | How the image fills the pane: `Cover` fills and crops, `Contain` fits whole with the scheme background beside it, `Stretch` fills exactly. |
 | `background_image_opacity` | 0-100 | `100` | How much of the image shows through. |
 
-Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). An unknown name falls back to the GitHub pair and is never rewritten. All nine keys apply live.
+Scheme names come from the built-in registry - the same names the drawer's pickers offer ([Theming](theming.md#color-schemes)). An unknown name falls back to the GitHub pair, and DropTerm never rewrites it. All nine keys apply live.
 
 ### Background image
 
@@ -159,9 +159,9 @@ Scheme names come from the built-in registry - the same names the drawer's picke
 
 ## Bands
 
-The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band; arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, `Ctrl+Shift+J` the tab strip (and brings it back once its own menu hid it), a band's right-click menu moves or hides it, its handle resizes it.
+The bands are the slim strips at the top and bottom edges of the drop-down's column: the chips band, carrying DropTerm's own chips; the tab strip's band; and any band a plugin's manifest declares ([bands](bands.md) is the author's page, [panel containers](panel-containers.md) the model's). No key governs a band. You arrange one by hand: `Ctrl+Shift+B` hides and shows the chips band, and `Ctrl+Shift+J` the tab strip (and brings it back once its own menu hid it). A band's right-click menu moves or hides it, and its handle resizes it.
 
-Band state lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.github.l1br3_io.dropterm/panels.ron`, or `~/.local/state/io.github.l1br3_io.dropterm/panels.ron` when `XDG_STATE_HOME` is unset (honored when absolute). DropTerm reads it once, at startup, and rewrites it whole after a change; it does not watch it.
+Band state lives in `panels.ron` under the state home: `$XDG_STATE_HOME/io.github.l1br3_io.dropterm/panels.ron`, or `~/.local/state/io.github.l1br3_io.dropterm/panels.ron` when `XDG_STATE_HOME` is unset (honored when absolute). DropTerm reads it once, at startup, and rewrites it whole after a change. It does not watch it.
 
 ```ron
 (version: 1, bands: { "chips": (edge: top, hidden: false, height_px: 40) })
@@ -185,7 +185,7 @@ An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden`, and `h
 
 ## Context menu
 
-One manifest key, `menu`, puts a plugin's declared commands in the terminal's context menu ([plugins](plugins.md) is the author's side). The rows stand above "Settings…" behind a divider of their own, are always enabled, and a pick runs the command as a palette pick does.
+One manifest key, `menu`, puts a plugin's declared commands in the terminal's context menu ([plugins](plugins.md) is the author's side). The rows stand above "Settings…" behind a divider of their own and are always enabled. A pick runs the command as a palette pick does.
 
 `context_menu_rows` (default unset) says which of them show, and in what order:
 
@@ -207,7 +207,7 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
 
 ## Panel rail
 
-`panel_rail_enabled` (default `false`) stands the host-owned right edge rail the container plugin views dock into. Off, nothing in the composition changes; on, the rail stands beside the drawer's column at its remembered width (280 px, resized only when a tenant needs it). Two plugin surfaces fill it, one titled section each: [panel views](plugins.md#panel-views) and [output channels](plugins.md#output-channels).
+`panel_rail_enabled` (default `false`) stands the host-owned right edge rail the container plugin views dock into. Off, nothing in the composition changes. On, the rail stands beside the drawer's column at its remembered width (280 px, resized only when a tenant needs it). Two plugin surfaces fill it, one titled section each: [panel views](plugins.md#panel-views) and [output channels](plugins.md#output-channels).
 
 `panel_rail_sections` (default unset) says which of those sections show, and in what order:
 
@@ -257,7 +257,7 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
 
 `close_confirmation_enabled` (default `true`) asks before closing a tab whose terminal runs a foreground process - an in-surface modal, one prompt at a time, including the tab context menu's Close Other Tabs and Close Tabs to the Right sweeps (pinned tabs never close). `false` restores instant, unconfirmed closes.
 
-A shell exiting on its own never confirms. The key is read at request time, so a flip applies to the very next close.
+A shell exiting on its own never confirms. DropTerm reads the key at request time, so a flip applies to the very next close.
 
 ## Shell and directories
 
@@ -268,7 +268,7 @@ A shell exiting on its own never confirms. The key is read at request time, so a
 | `new_tab_cwd` | `Inherit`, `Default` | `Inherit` | Where plain new tabs open. `Inherit` follows the default chain (an explicit `--cwd`, else the active tab's directory, else the pty default); `Default` opens in `default_cwd` instead. |
 | `default_cwd` | directory | unset | The directory `Default` mode opens in. Not existence-checked until the spawn: a dead path logs a warning and the tab opens in the pty default. |
 
-`shell` and `args` apply to the next spawn only - a running tab is never re-launched. `new_tab_cwd` covers the plain spawns (`Ctrl+Shift+T`, the tab bar `+`, the context menus' plain New Tab, a bare remote `new-tab`, the fresh-startup tab); never `Ctrl+Shift+H` (home is that bind's contract), duplicates, profile launches, or session restore. An explicit `--cwd` wins in both modes.
+`shell` and `args` apply to the next spawn only - DropTerm never re-launches a running tab. `new_tab_cwd` covers the plain spawns (`Ctrl+Shift+T`, the tab bar `+`, the context menus' plain New Tab, a bare remote `new-tab`, the fresh-startup tab). It never covers `Ctrl+Shift+H` (home is that bind's contract), duplicates, profile launches, or session restore. An explicit `--cwd` wins in both modes.
 
 ```ron
 // config.ron
@@ -305,7 +305,7 @@ The toggles apply at their next natural trigger - the session toggle at the next
 
 ## Auto complete
 
-The suggestions over the prompt line. `input_mode` picks whether they show: `Native` (the default) is the bare shell - every keystroke forwarded verbatim, nothing suggested; `Rich` keeps the shell's own line and draws the ghost and the completion menu over it at a live prompt ([rich input](rich-input.md)). Three old keys - `autosuggestions_enabled`, `autosuggestions_menu_enabled`, `autosuggestions_menu_auto` - are gone outright, no migration: their roles live under the names below, and a config file still carrying them loads and ignores them.
+Auto complete is the suggestions over the prompt line. `input_mode` picks whether they show. `Native` (the default) is the bare shell - every keystroke is forwarded verbatim, and nothing is suggested. `Rich` keeps the shell's own line and draws the ghost and the completion menu over it at a live prompt ([rich input](rich-input.md)). Three old keys - `autosuggestions_enabled`, `autosuggestions_menu_enabled`, `autosuggestions_menu_auto` - are gone outright, with no migration: their roles live under the names below, and a config file still carrying them loads and ignores them.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -355,7 +355,7 @@ With an autohide panel, the hidden panel still reserves its handle strip, so a r
 
 ## Profiles
 
-Profiles are named presets of what a tab runs, managed on [Settings](settings.md)' Profiles page or hand-edited in `profiles.ron`, in this shape:
+Profiles are named presets of what a tab runs. You manage them on [Settings](settings.md)' Profiles page or hand-edit them in `profiles.ron`, in this shape:
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/profiles.ron
@@ -379,7 +379,7 @@ Profiles are named presets of what a tab runs, managed on [Settings](settings.md
 )
 ```
 
-Every unset field inherits the global value of the same name - fields resolve per field, never per profile; a set field wins.
+Every unset field inherits the global value of the same name: fields resolve per field, never per profile, and a set field wins.
 
 | Field | Default | What it does | Takes effect |
 |---|---|---|---|
@@ -415,7 +415,7 @@ Every unset field inherits the global value of the same name - fields resolve pe
 
 ## Keybindings
 
-Keybindings are customized in Settings' Keybindings page or by hand in `keybinds.ron`. `custom_key_binds` (default empty - all defaults) maps one action id to one binding; the full action-id table lives in [keybindings](keybindings.md):
+You customize keybindings in Settings' Keybindings page or by hand in `keybinds.ron`. `custom_key_binds` (default empty - all defaults) maps one action id to one binding. The full action-id table lives in [keybindings](keybindings.md):
 
 ```ron
 // ~/.config/io.github.l1br3_io.dropterm/keybinds.ron
@@ -451,7 +451,7 @@ One key loads and persists but changes no behavior:
 
 ## The completions data file
 
-One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The embedded core tier is built into the binary (`git`, `cargo`, `docker`, `systemctl`, and `npm` among its commands); this file adds your own commands - a command you declare adds beside the built-ins, a re-declared command replaces its built-in entry whole. A starting tier ships: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) - ninety-three commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT) with DropTerm's own CLI seated beside them; copy it to the config directory and edit from there. The file reaches the screen only in [`rich` mode](rich-input.md#the-two-modes): the ghost and the completions menu need `input_mode` set to `Rich`; under `native`, the default, an entry suggests nothing.
+One more file can live in the config directory beside the three `.ron` files: `completions.toml`, the autosuggestions' subcommand and flag table. The embedded core tier is built into the binary (`git`, `cargo`, `docker`, `systemctl`, and `npm` among its commands). This file adds your own commands: a command you declare adds beside the built-ins, and a re-declared command replaces its built-in entry whole. A starting tier ships: [`data/completions.toml`](https://github.com/l1br3-io/dropterm/blob/main/data/completions.toml) - ninety-three commands with menu descriptions, converted from withfig/autocomplete at a pinned version (MIT) with DropTerm's own CLI seated beside them. Copy it to the config directory and edit from there. The file reaches the screen only in [`rich` mode](rich-input.md#the-two-modes): the ghost and the completions menu need `input_mode` set to `Rich`. Under `native`, the default, an entry suggests nothing.
 
 ```toml
 # ~/.config/io.github.l1br3_io.dropterm/completions.toml
@@ -500,7 +500,7 @@ The shape is recursive: a `[[commands.subcommands]]` entry is itself a command, 
 | `template` | an `args` entry | `"filepaths"` or `"folders"` |
 | `suggestions` | an `args` entry | literal `name` + `description` entries |
 
-Every key at every depth is optional with a default, and one rejection rule holds everywhere: an unknown key at any depth fails the whole file. The top level's `subcommands` and `flags` complete as they always have; the nested tiers ride the table for the completion walker.
+Every key at every depth is optional with a default, and one rejection rule holds everywhere: an unknown key at any depth fails the whole file. The top level's `subcommands` and `flags` complete as they always have. The nested tiers ride the table for the completion walker.
 
 Rules the loader holds:
 

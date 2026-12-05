@@ -9,7 +9,7 @@ redirect_from:
 
 # Panel containers
 
-Panel containers are shell-side chrome that plugin views dock into; they are never a plugin surface themselves. A view picks its container by name, and the shell owns everything about the container it lands in. Four kinds exist:
+Panel containers are shell-side chrome that plugin views dock into. They are never a plugin surface themselves. A view picks its container by name, and the shell owns everything about the container it lands in. Four kinds exist:
 
 - the **edge rails**, where plugin views dock;
 - **bands**, the slim strips at the drawer column's top and bottom edges;
@@ -18,18 +18,18 @@ Panel containers are shell-side chrome that plugin views dock into; they are nev
 
 ## The edge rails
 
-The right and left rails are the containers plugin views dock into. Gate each on separately: `panel_rail_enabled` and `left_rail_enabled`, both default to off. A view names its rail in its `container` word, `right-rail` or `left-rail`; the plugin-facing contract is [panel views](plugins.md#panel-views).
+The right and left rails are the containers plugin views dock into. You gate each rail on separately: `panel_rail_enabled` and `left_rail_enabled`. Both default to off. A view names its rail in its `container` word, `right-rail` or `left-rail`. The plugin-facing contract is [panel views](plugins.md#panel-views).
 
 - The [output channels](plugins.md#output-channels) stand on the right rail alone, one titled section per `dropterm.output` channel.
-- Each rail has its own section list: `panel_rail_sections` and `left_rail_sections` ([configuration](configuration.md#panel-rail)). Unset, the views stand in registration order and, on the right, the channels below them. Set, only the listed sections show, in list order.
-- With a gate off, nothing changes in the composition. On, the rail stands beside the drawer's column at 280 px: the right rail after the column, the left before it. Both may stand at once, the column between them.
+- Each rail has its own section list: `panel_rail_sections` and `left_rail_sections` ([configuration](configuration.md#panel-rail)). With a rail's key unset, the views stand in registration order and, on the right, the channels below them. With the key set, only the listed sections show, in list order.
+- With a gate off, nothing changes in the composition. With it on, the rail stands beside the drawer's column at 280 px: the right rail after the column, the left before it. Both may stand at once, the column between them.
 - A rail is display and click only, except its text fields. The terminal keeps the keyboard, and a field holds it while it has focus ([panel fields](plugins.md#panel-fields)).
 
 ## Bands
 
-Bands are slim strips at the top and bottom edges of the drawer's column, where a plugin's views lay chips. They live behind the same container model as the rails. A band is declared by the shell (the tab strip's own, `tab-strip`, a reserved id) or by a row in a plugin's manifest (`bands`); a view seats in one with `container = '<band id>'`. [Bands](bands.md) is the author's page.
+Bands are slim strips at the top and bottom edges of the drawer's column, where a plugin's views lay chips. They live behind the same container model as the rails. A band is declared by the shell (the tab strip's own, `tab-strip`, a reserved id) or by a row in a plugin's manifest (`bands`). A view seats in one with `container = '<band id>'`. [Bands](bands.md) is the author's page.
 
-A band hides, shows, moves between the edges, and drag-resizes. Your arrangement is remembered in `panels.ron`; no config key governs a band.
+A band hides, shows, moves between the edges, and drag-resizes. Your arrangement is remembered in `panels.ron`. No config key governs a band.
 
 ## Overlay panels
 
@@ -37,8 +37,8 @@ Overlay panels - the images panel is one - are shell chrome behind the same cont
 
 ## Floating panels
 
-A panel you pop out of a rail, or summon while no rail can show it, stands as a titled window inside the drop-down, over the column ([panels](plugins.md#panels) is the author's page). The shell draws the window and owns every move: float, dock, drag, resize, raise. A plugin can ask for three of them through `dropterm.panels`; it can never make them itself.
+A panel you pop out of a rail, or summon while no rail can show it, stands as a titled window inside the drop-down, over the column ([panels](plugins.md#panels) is the author's page). The shell draws the window and owns every move: float, dock, drag, resize, raise. A plugin can ask for three of them through `dropterm.panels`. It can never make them itself.
 
 The sections inside are the rail's own sections, painted by the same painters, so a view looks the same docked and floating. The terminal keeps the keyboard around a floating panel, and a field inside holds it exactly as a rail field does.
 
-The container model's maintainer note: [development.md](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md); walk rows: [testing.md](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/testing.md).
+The container model's maintainer note lives in [development.md](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md). The walk rows live in [testing.md](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/testing.md).
