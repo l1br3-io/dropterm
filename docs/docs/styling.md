@@ -123,6 +123,9 @@ dies with its interpreter on teardown - manifest sheets, if any,
 then stand alone. A plugin with both sources runs both, manifest
 rules ordered before runtime rules.
 
+Every surface painted at once, in one window: [the color-showcase
+example](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/color-showcase/README.md).
+
 ## Trust, stated plainly
 
 A plugin can restyle app chrome - the bands, the tab strip,

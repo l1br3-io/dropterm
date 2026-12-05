@@ -19,7 +19,7 @@ The window in every
 figure is the same DropTerm window - tab strip, pane, chips band and
 rail - with the plugin's own surface as the one lit part, wearing the
 plugin's colors at the app's default scheme. Every visible string
-comes from the plugin's source. All nineteen examples are drawn here,
+comes from the plugin's source. All twenty examples are drawn here,
 and the shipped core chips too.
 
 ## paste-uptime — a chord that types
@@ -351,6 +351,25 @@ Install:
 
 ```
 dropterm plugin install plugin-kit/examples/bottom-band
+```
+
+## color-showcase — every surface at once
+
+![The DropTerm window with the color-showcase plugin painting its candy palette everywhere: swatch chips in the band, classed tabs, the Palette rail view, and the palette card.](../static/docs/assets/figures/color-showcase.svg)
+![The DropTerm window with the color-showcase plugin painting its candy palette everywhere: swatch chips in the band, classed tabs, the Palette rail view, and the palette card.](../static/docs/assets/figures/color-showcase-light.svg)
+
+Every surface a plugin can color, painted at once: swatch chips,
+classed tabs, the Palette rail view (open the right side panel), a
+tinted log. *palette-ocean* or the palette card's own buttons flip the
+whole window between the candy, ocean and sunset sheets; the log takes
+a line per flip.
+
+Example: [`plugin-kit/examples/color-showcase/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/color-showcase) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/color-showcase/README.md)
+
+Install:
+
+```
+dropterm plugin install plugin-kit/examples/color-showcase
 ```
 
 ## core-chips — the shipped chips

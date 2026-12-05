@@ -17,7 +17,9 @@ copy-paste runnable: drop it into your plugins dir and it works. Each
 folder's README says what you should see, file by file, and which part
 of the [plugin API](../../docs/docs/plugins.md) it is demonstrating. Scan
 the index below by what you want; read the set and you have read the
-API once, one surface per plugin.
+API once, surface by surface - and
+[color-showcase](color-showcase/README.md) paints every surface at
+once.
 
 The whole gallery in one shot: [corpus.md](corpus.md) is generated
 from these dirs - every README and every file's text in one document.
@@ -83,7 +85,8 @@ the brief that teaches the surface.
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
 
 Start with paste-uptime - it is the whole loop (declare, register,
-dispatch) at its smallest - and the rest each add one surface.
+dispatch) at its smallest - then take the surfaces one at a time;
+color-showcase shows them all in one window.
 
 ## Installing any example
 
