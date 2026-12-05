@@ -208,9 +208,127 @@ clippy *args:
     {{just_executable()}} quietly 'cargo clippy --all-targets --workspace --locked {{args}} -- -D warnings'
     {{just_executable()}} quietly 'cargo clippy --all-targets -p {{name}} --locked --features dev-identity {{args}} -- -D warnings'
 
+# Run the test suite, or target part of it. With no arguments this is
+# the whole workspace, then the package once more under the
+# dev-identity feature (the two invocations `check` rides).
+#
+# An argument that names a source path is converted to that module's
+# own libtest filter, so a change can run its module instead of the
+# suite while building:
+#
+#   just test dropterm/src/terminal/suggest.rs  -> terminal::suggest
+#   just test src/core/terminal                 -> core::terminal
+#   just test dropterm/tests/plugin_schema_pins.rs -> --test plugin_schema_pins
+#
+# A path may be repo-relative or crate-relative (`dropterm/` and `src/`
+# both optional), and a directory targets everything under it. Any
+# other argument is a libtest substring filter or a cargo flag and
+# passes through untouched (`just test suggest`, or
+# `just test -- --test-threads=1`). Paths and filters cannot share a
+# call: libtest takes one filter per run, so several paths run one
+# filter at a time. A path that does not exist is refused rather than
+# silently matching nothing.
 test *args:
-    {{just_executable()}} quietly 'cargo test --workspace --locked {{args}}'
-    {{just_executable()}} quietly 'cargo test -p {{name}} --locked --features dev-identity {{args}}'
+    #!/usr/bin/env bash
+    set -euo pipefail
+    j="{{just_executable()}}"
+
+    # Script recipes are handed their parameters only as interpolation,
+    # not as positional arguments, so materialise them here. Expansion
+    # is the same raw word-splitting the two cargo lines below always
+    # did.
+    set -- {{args}}
+
+    paths=()
+    words=()
+    for arg in "$@"; do
+        case "$arg" in
+            --) ;;                # just's separator; the path branch needs none
+            -*) words+=("$arg") ;;
+            */* | *.rs) paths+=("$arg") ;;
+            *) words+=("$arg") ;;
+        esac
+    done
+
+    # No paths: cargo's own argument handling, byte-identical to before.
+    if [ "${#paths[@]}" -eq 0 ]; then
+        "$j" quietly 'cargo test --workspace --locked {{args}}'
+        "$j" quietly 'cargo test -p {{name}} --locked --features dev-identity {{args}}'
+        exit 0
+    fi
+
+    if [ "${#words[@]}" -ne 0 ]; then
+        echo "test: give source paths or test filters/flags, not both (libtest takes one filter)" >&2
+        exit 1
+    fi
+
+    filters=()
+    for p in "${paths[@]}"; do
+        # Normalise to the repo-relative path, accepting the crate's own
+        # spelling too: `src/x.rs`, `dropterm/src/x.rs`, and `x.rs`. A
+        # trailing slash on a directory is stripped first.
+        p="${p%/}"
+        if [ -e "$p" ]; then
+            :
+        elif [ -e "dropterm/$p" ]; then
+            p="dropterm/$p"
+        elif [ -e "dropterm/src/$p" ]; then
+            p="dropterm/src/$p"
+        else
+            echo "test: no such path: $p" >&2
+            exit 1
+        fi
+
+        case "$p" in
+            dropterm/src)
+                f=""
+                ;;
+            dropterm/tests)
+                f="--tests"
+                ;;
+            dropterm/tests/*)
+                f="${p##*/}"
+                f="--test ${f%.rs}"
+                ;;
+            dropterm/src/*)
+                f="${p#dropterm/src/}"
+                f="${f%.rs}"
+                case "$f" in
+                    lib | main) f="" ;;
+                    */mod) f="${f%/mod}" ;;
+                    mod) f="" ;;
+                esac
+                f="${f//\//::}"
+                ;;
+            *)
+                echo "test: '$p' is not under dropterm/src or dropterm/tests" >&2
+                exit 1
+                ;;
+        esac
+
+        duplicate=0
+        if [ "${#filters[@]}" -gt 0 ]; then
+            for existing in "${filters[@]}"; do
+                if [ "$existing" = "$f" ]; then
+                    duplicate=1
+                    break
+                fi
+            done
+        fi
+        if [ "$duplicate" -eq 0 ]; then
+            filters+=("$f")
+        fi
+    done
+
+    for f in "${filters[@]}"; do
+        if [ -n "$f" ]; then
+            "$j" quietly "cargo test --workspace --locked $f"
+            "$j" quietly "cargo test -p {{name}} --locked --features dev-identity $f"
+        else
+            "$j" quietly 'cargo test --workspace --locked'
+            "$j" quietly 'cargo test -p {{name}} --locked --features dev-identity'
+        fi
+    done
 
 # The GitHub CI replayed locally, check and validate jobs, in ci.yml's
 # own step order: the two validators, then fmt-check, clippy, the suite
