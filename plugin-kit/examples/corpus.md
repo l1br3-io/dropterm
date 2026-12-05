@@ -963,6 +963,11 @@ strip show in the drop-down; the rail view needs the right side panel,
 which is off by default - Settings → Side Panel → **Show the right
 side panel**.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the color-showcase plugin painting its candy palette everywhere: swatch chips in the band, classed tabs, the Palette rail view, and the palette card.">
+</picture>
+
 **What you should see:**
 
 1. Four swatch chips in the chips band, each labeled with the hex it

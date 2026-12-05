@@ -37,14 +37,17 @@ wearing the plugin's own colors.
   `⌂ ~/dropterm4`, `⎇ main`, `⧗ build 2:41`, `◷ 12:34`. No separators
   (retired), no `↑` chip unless the pane is scrolled, no activity/pasted chips
   (absent at zero/visible).
-- **Rail**: drawn only in the five rail figures (clipboard-history, tasks,
-  deploy-progress, build-log, tab-tools) - the app's rail is gated off by
-  default, which the captions say.
+- **Rail**: drawn only in the six rail figures (clipboard-history, tasks,
+  deploy-progress, build-log, tab-tools, color-showcase) - the app's rail is
+  gated off by default, which the captions say.
 
 ## The figures — surface, accent, caption source
 
-All nineteen examples plus the shipped core chips stand, one card each
+All twenty examples plus the shipped core chips stand, one card each
 on the gallery page in the plugins.md table's order, core-chips last.
+Every figure lights one surface; color-showcase lights more than one
+at once - the band, the strip, the rail and a dialog, all from one
+sheet.
 
 | Figure | Surface drawn | Lit accent |
 |---|---|---|
@@ -66,6 +69,7 @@ on the gallery page in the plugins.md table's order, core-chips last.
 | `bell-notify` | notification card beside the window: **DropTerm**, `Tab 3 rang the bell` | inverted card |
 | `job-exit` | notification card: **DropTerm**, `Tab 3: job finished (exit 0)` | inverted card |
 | `accent-styles` | active tab title accent + bold; scrolled chip `↑12` bright yellow; scrolled session | accent + bright_yellow |
+| `color-showcase` | chips band gains four swatch chips and the palette name chip; classed tabs; rail **Palette** (name, four fill rows, six specimens); the palette card over the pane | the candy fills, their measured inks, and the token inks |
 | `bottom-band` | dock strip below the chips band, chip `❯ dropterm4` | accent blue |
 | `core-chips` | the full chips band (all eight views, incl. `●` attention and `▦ 3 images`) + the band's right-click menu | band |
 
@@ -100,3 +104,10 @@ sources) and each example's README embeds its figure above its walkthrough.
   draws the rail view, which is what the code produces.
 - The right rail is gated (Settings → Side Panel → Show the right side panel);
   the rail figures' captions note it.
+- color-showcase draws the candy palette as its one sheet: the swatch labels
+  are the manifest's hexes, the name chip spells `Candy` in the four ink
+  tokens, the rail rows read `<hex> - <token>`, the six specimens are the
+  script's fixed spans, and the card is `Palette: Candy` with the script's
+  three lines and its three buttons. The fixed fills and inks hold in both
+  themes; the token inks wear the app's default schemes
+  (`theme_source.rs`).
