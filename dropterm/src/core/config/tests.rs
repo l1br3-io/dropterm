@@ -1077,6 +1077,37 @@ fn opacity_is_clamped_to_100() {
     assert_eq!(config.opacity, 100);
 }
 
+#[test]
+fn rail_widths_are_clamped_into_the_floor() {
+    // The rails' width keys (rail-resize spec): a hand-edited or
+    // stale file value may not sit a rail under the model's floor.
+    // Floor only — no config-level ceiling exists, because the
+    // ceiling is the window's room, a render-time fact the drag's
+    // target math owns; a huge stored width rides the file whole.
+    let mut config = DropTermConfig {
+        panel_rail_width_px: 0,
+        ..DropTermConfig::default()
+    };
+    config = config.clamped();
+    assert_eq!(config.panel_rail_width_px, MIN_RAIL_WIDTH);
+
+    let mut config = DropTermConfig {
+        left_rail_width_px: 1,
+        ..DropTermConfig::default()
+    };
+    config = config.clamped();
+    assert_eq!(config.left_rail_width_px, MIN_RAIL_WIDTH);
+
+    let mut config = DropTermConfig {
+        panel_rail_width_px: 9999,
+        left_rail_width_px: u32::MAX,
+        ..DropTermConfig::default()
+    };
+    config = config.clamped();
+    assert_eq!(config.panel_rail_width_px, 9999);
+    assert_eq!(config.left_rail_width_px, u32::MAX);
+}
+
 // The Unix chain's pin (windows-boot, P46): `$SHELL` and `/bin/sh`
 // are Unix answers; Windows's chain has its own table below.
 #[cfg(not(target_os = "windows"))]

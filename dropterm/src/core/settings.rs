@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use crate::core::config::store::{self, SETTINGS_FILE};
 use crate::core::config::{
     BackgroundImageMode, DropTermConfig, Edge, HAlign, InputMode, KeybindsSection, KeyboardMode,
-    Layer, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT, NewTabCwd,
-    ProfilesSection, ThemePreference,
+    Layer, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_RAIL_WIDTH,
+    MIN_WIDTH_PERCENT, NewTabCwd, ProfilesSection, ThemePreference,
 };
 use crate::core::keybinds;
 use crate::core::plugins_manifest::DeclaredProfile;
@@ -327,6 +327,12 @@ pub enum ConfigKey {
     /// panel page's second list's rows write it, one whole list per
     /// press.
     LeftRailSections,
+    /// The side panel's width in pixels (rail-resize spec): a
+    /// settled rail drag writes it; no Settings row hosts it.
+    PanelRailWidthPx,
+    /// The left side panel's width in pixels (rail-resize spec): a
+    /// settled left-rail drag writes it; no Settings row hosts it.
+    LeftRailWidthPx,
 }
 
 /// A settings page: one sidebar entry and the rows its content
@@ -682,8 +688,10 @@ impl ConfigKey {
             ConfigKey::OnboardingPluginsSettled => "onboarding_plugins_settled",
             ConfigKey::PanelRailEnabled => "panel_rail_enabled",
             ConfigKey::PanelRailSections => "panel_rail_sections",
+            ConfigKey::PanelRailWidthPx => "panel_rail_width_px",
             ConfigKey::LeftRailEnabled => "left_rail_enabled",
             ConfigKey::LeftRailSections => "left_rail_sections",
+            ConfigKey::LeftRailWidthPx => "left_rail_width_px",
         }
     }
 }
@@ -803,6 +811,8 @@ pub enum PlannedWrite {
     /// The left side panel's section list write (left-rail spec): the
     /// whole list, the ticked rows in page order.
     LeftRailSections(Vec<String>),
+    PanelRailWidthPx(u32),
+    LeftRailWidthPx(u32),
 }
 
 impl PlannedWrite {
@@ -878,6 +888,8 @@ impl PlannedWrite {
             PlannedWrite::PanelRailSections(_) => ConfigKey::PanelRailSections,
             PlannedWrite::LeftRailEnabled(_) => ConfigKey::LeftRailEnabled,
             PlannedWrite::LeftRailSections(_) => ConfigKey::LeftRailSections,
+            PlannedWrite::PanelRailWidthPx(_) => ConfigKey::PanelRailWidthPx,
+            PlannedWrite::LeftRailWidthPx(_) => ConfigKey::LeftRailWidthPx,
         }
     }
 
@@ -892,6 +904,16 @@ impl PlannedWrite {
             }
             PlannedWrite::WidthPercent(raw) => {
                 PlannedWrite::WidthPercent(clamp_width_percent(*raw))
+            }
+            // The rail widths floor only (rail-resize spec): the
+            // ceiling is the window's room, a render-time fact, so a
+            // huge stored value rides the file whole and the painter
+            // clamps at draw.
+            PlannedWrite::PanelRailWidthPx(raw) => {
+                PlannedWrite::PanelRailWidthPx(clamp_rail_width_px(*raw))
+            }
+            PlannedWrite::LeftRailWidthPx(raw) => {
+                PlannedWrite::LeftRailWidthPx(clamp_rail_width_px(*raw))
             }
             PlannedWrite::Opacity(raw) => PlannedWrite::Opacity(clamp_opacity(*raw)),
             // The image opacity rides the same band as the surface's
@@ -929,6 +951,14 @@ impl PlannedWrite {
             }
             PlannedWrite::LeftRailSections(value) => {
                 config.left_rail_sections = Some(value.clone());
+                true
+            }
+            PlannedWrite::PanelRailWidthPx(value) => {
+                config.panel_rail_width_px = *value;
+                true
+            }
+            PlannedWrite::LeftRailWidthPx(value) => {
+                config.left_rail_width_px = *value;
                 true
             }
             _ => false,
@@ -1056,6 +1086,8 @@ impl PlannedWrite {
             PlannedWrite::LeftRailSections(value) => {
                 section.left_rail_sections = Some(value.clone());
             }
+            PlannedWrite::PanelRailWidthPx(value) => section.panel_rail_width_px = *value,
+            PlannedWrite::LeftRailWidthPx(value) => section.left_rail_width_px = *value,
         }
         store::save_atomic(&path, &section)
     }
@@ -1069,6 +1101,14 @@ pub fn clamp_height_percent(raw: u8) -> u8 {
 /// Clamp a width percent into the config band (30–100).
 pub fn clamp_width_percent(raw: u8) -> u8 {
     raw.clamp(MIN_WIDTH_PERCENT, MAX_WIDTH_PERCENT)
+}
+
+/// Clamp a rail width into the config floor (rail-resize spec):
+/// floor only - the ceiling is the window's room, a render-time fact
+/// the drag's target math owns, so a huge stored value rides the
+/// file whole and the painter clamps at draw.
+pub fn clamp_rail_width_px(raw: u32) -> u32 {
+    raw.max(MIN_RAIL_WIDTH)
 }
 
 /// Clamp an opacity into its range (0–100), mirroring
@@ -1339,8 +1379,10 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // (left-rail spec).
         | ConfigKey::PanelRailEnabled
         | ConfigKey::PanelRailSections
+        | ConfigKey::PanelRailWidthPx
         | ConfigKey::LeftRailEnabled
         | ConfigKey::LeftRailSections
+        | ConfigKey::LeftRailWidthPx
         // The hide button's switch (close-button spec, R3): the
         // button leaves or returns on the strip's next frame.
         | ConfigKey::HideButtonEnabled
@@ -3739,8 +3781,10 @@ impl ConfigKey {
             ConfigKey::BackgroundImageOpacity => "Background image opacity",
             ConfigKey::PanelRailEnabled => "Show the side panel",
             ConfigKey::PanelRailSections => "Side panel sections",
+            ConfigKey::PanelRailWidthPx => "Side panel width",
             ConfigKey::LeftRailEnabled => "Show the left side panel",
             ConfigKey::LeftRailSections => "Left side panel sections",
+            ConfigKey::LeftRailWidthPx => "Left side panel width",
         }
     }
 }

@@ -369,8 +369,10 @@ fn key_names_match_the_config_file_fields() {
         ),
         (ConfigKey::PanelRailEnabled, "panel_rail_enabled"),
         (ConfigKey::PanelRailSections, "panel_rail_sections"),
+        (ConfigKey::PanelRailWidthPx, "panel_rail_width_px"),
         (ConfigKey::LeftRailEnabled, "left_rail_enabled"),
         (ConfigKey::LeftRailSections, "left_rail_sections"),
+        (ConfigKey::LeftRailWidthPx, "left_rail_width_px"),
         (ConfigKey::StartAtLogin, "start_at_login"),
         (
             ConfigKey::OnboardingStartAtLoginSettled,

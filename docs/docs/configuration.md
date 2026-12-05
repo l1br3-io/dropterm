@@ -80,7 +80,9 @@ A fresh install has no files here - each appears on its first save. These are th
 | `theme_preference` | `System` |
 | `new_tab_cwd` | `Inherit` |
 | `panel_rail_enabled` | `false` |
+| `panel_rail_width_px` | `280` |
 | `left_rail_enabled` | `false` |
+| `left_rail_width_px` | `280` |
 | `input_mode` | `Native` |
 | `input_ghost` | `true` |
 | `input_menu` | `true` |

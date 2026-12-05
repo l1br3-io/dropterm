@@ -31,6 +31,18 @@ pub const MIN_WIDTH_PERCENT: u8 = 30;
 /// Inclusive upper bound for `width_percent`.
 pub const MAX_WIDTH_PERCENT: u8 = 100;
 
+/// The rail's width floor - a rail the user cannot shrink into
+/// nothing (rail-resize spec). Lives here because the config clamp
+/// and the rail model's resize both need it and core must not import
+/// shell code; `panels` re-exports it.
+pub const MIN_RAIL_WIDTH: u32 = 160;
+
+/// Each edge rail's declared width - the per-edge size memory's
+/// birth value (panel-containers PC3, left-rail spec): the width
+/// both rails stand at unless a key says otherwise. A settled rail
+/// drag writes the key; a restart builds the rail from it.
+pub const DEFAULT_RAIL_WIDTH: u32 = 280;
+
 /// The default terminal font, per OS (SPEC macos-parity decision
 /// 2): `Menlo` ships with every stock macOS install, `Noto Sans
 /// Mono` with the Linux distributions the plan validates against.
@@ -416,6 +428,19 @@ pub struct DropTermConfig {
     /// running config at once; a hand edit applies on the config echo.
     /// `left_rail_enabled` stands above it.
     pub left_rail_sections: Option<Vec<String>>,
+    /// The right rail's width in pixels (rail-resize spec): the
+    /// per-edge size memory's persisted half. A settled drag on the
+    /// rail's inner strip writes it automatically when the width
+    /// changed; a restart builds the rail from this key. Floor-clamped
+    /// at load - no ceiling lives here, because the ceiling is the
+    /// window's room, a render-time fact the drag's target math owns.
+    /// A write lands on the running config at once (the rail keys'
+    /// echo exception); a hand edit applies on the config echo's next
+    /// view pass.
+    pub panel_rail_width_px: u32,
+    /// The left rail's width in pixels (rail-resize spec), the
+    /// right rail's `panel_rail_width_px` semantics one rail over.
+    pub left_rail_width_px: u32,
     /// The terminal context menu's plugin rows (context-menu-rows
     /// spec): `None` (the default) shows every row a plugin's manifest
     /// declares whose `when` holds at the open, plugin by plugin in
@@ -660,8 +685,10 @@ impl Default for DropTermConfig {
             custom_key_binds: BTreeMap::new(),
             panel_rail_enabled: false,
             panel_rail_sections: None,
+            panel_rail_width_px: DEFAULT_RAIL_WIDTH,
             left_rail_enabled: false,
             left_rail_sections: None,
+            left_rail_width_px: DEFAULT_RAIL_WIDTH,
             context_menu_rows: None,
             input_mode: InputMode::default(),
             input_ghost: true,
@@ -700,6 +727,12 @@ impl DropTermConfig {
         self.width_percent = self
             .width_percent
             .clamp(MIN_WIDTH_PERCENT, MAX_WIDTH_PERCENT);
+        // The rails' widths floor only (rail-resize spec): the
+        // ceiling is the window's room, a render-time fact the drag's
+        // target math owns, so a huge stored value rides the file
+        // whole and the painter clamps at draw.
+        self.panel_rail_width_px = self.panel_rail_width_px.max(MIN_RAIL_WIDTH);
+        self.left_rail_width_px = self.left_rail_width_px.max(MIN_RAIL_WIDTH);
         self.opacity = self.opacity.min(100);
         self
     }

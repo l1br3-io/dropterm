@@ -42,14 +42,11 @@ impl RailEdge {
     }
 }
 
-/// The rail's width floor — a rail the user cannot shrink into
-/// nothing.
-pub const MIN_RAIL_WIDTH: u32 = 160;
-
-/// Each edge rail's declared width — the per-edge size memory's birth
-/// value (panel-containers PC3, left-rail spec): the width both rails
-/// stand at, since no rail resizes.
-pub const DEFAULT_RAIL_WIDTH: u32 = 280;
+/// The rail's width floor and default live in `core::config`
+/// (rail-resize spec): the config clamp and the rail model's resize
+/// both need them and core must not import shell code, so the
+/// constants sit beside the `width_percent` band and re-export here.
+pub use dropterm::core::config::{DEFAULT_RAIL_WIDTH, MIN_RAIL_WIDTH};
 
 /// The open state's focus-return claim: an opaque token the shell
 /// maps to the real handle that held the keyboard at open. The
