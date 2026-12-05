@@ -24,6 +24,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use gpui::AnimationExt as _;
 use gpui::prelude::*;
 use gpui_component::{
     Icon, Sizable,
@@ -94,13 +95,6 @@ impl DragPreview {
     }
 
     /// How far row `index` slides under this drag.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the strip and the shell read the model from the drag preview's next tasks on"
-        )
-    )]
     pub(crate) fn shift(&self, index: usize) -> Shift {
         row_shift(self.from, self.to, index)
     }
@@ -108,13 +102,6 @@ impl DragPreview {
 
 /// Which way a row slides while a drag stands: one slot toward the
 /// lifted row's own slot, or not at all.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strip and the shell read the model from the drag preview's next tasks on"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shift {
     Left,
@@ -126,13 +113,6 @@ pub(crate) enum Shift {
 /// the slot at `to`: the rows between the two move one slot toward the
 /// lifted row's own slot, and every other row — the lifted one included
 /// — moves none. A slot equal to the lifted row's own moves nothing.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strip and the shell read the model from the drag preview's next tasks on"
-    )
-)]
 pub(crate) fn row_shift(from: usize, to: usize, index: usize) -> Shift {
     if from < index && index <= to {
         Shift::Left
@@ -146,13 +126,6 @@ pub(crate) fn row_shift(from: usize, to: usize, index: usize) -> Shift {
 /// The pixels a displaced row travels: the lifted row's painted width
 /// plus the row gap, which leaves the lifted row a gap on each side of
 /// its landing.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strip and the shell read the model from the drag preview's next tasks on"
-    )
-)]
 pub(crate) fn slot_px(lifted_width: f32) -> f32 {
     lifted_width + BUTTON_GAP
 }
@@ -170,27 +143,18 @@ pub(crate) fn landing_index(spans: &[(f32, f32)], pointer_x: f32) -> usize {
         .count()
 }
 
-/// The drag's floating chip: the lifted row's label following the
-/// cursor while it is held.
-struct TabDragChip {
-    label: String,
-    fg: gpui::Hsla,
-}
+/// The drag's floating view: nothing at all. GPUI draws the drag's own
+/// view at the cursor; the strip paints the lifted row itself
+/// (tab-drag-preview), so this seat stays empty.
+struct DragGhost;
 
-impl gpui::Render for TabDragChip {
+impl gpui::Render for DragGhost {
     fn render(
         &mut self,
         _window: &mut gpui::Window,
         _cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         gpui::div()
-            .px(gpui::px(BUTTON_PADDING_X))
-            .py(gpui::px(4.))
-            .rounded_sm()
-            .bg(gpui::Hsla { a: 0.18, ..self.fg })
-            .text_color(self.fg)
-            .text_size(gpui::px(TITLE_FONT_SIZE))
-            .child(self.label.clone())
     }
 }
 
@@ -1630,6 +1594,17 @@ impl StripScroll {
         }
         Some(landing_index(&spans, f32::from(pointer_x)))
     }
+
+    /// Row `index`'s painted bounds as the scroller last laid them, and
+    /// the row area's own bounds: the floating row's seat and its clip.
+    fn row_bounds(&self, index: usize) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.handle.bounds_for_item(index)
+    }
+
+    fn area(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.handle.bounds()
+    }
+
     /// Whether the scroller has painted once: GPUI answers a
     /// `scroll_to_item` in prepaint from a flag the scroller's own
     /// paint raises, so a reveal asked before that first paint is
@@ -1728,6 +1703,11 @@ pub(crate) struct TabBarView {
     /// `Plugins` entry's submenu. A tab the map leaves out has none, and
     /// its menu stays the host rows whole.
     plugin_menu_rows: HashMap<TabId, Vec<PluginTabMenuRow>>,
+    /// The drag in flight (tab-drag-preview), when one is: the lifted
+    /// row's slot paints as a bare spacer, the rows it crossed slide
+    /// one slot toward its own place, and a copy of it floats at the
+    /// pointer. `None` whenever no row is lifted.
+    drag: Option<DragPreview>,
     /// The open inline rename, if any: the renamed tab and the Kit
     /// input state it edits through (hosted in the row's label slot).
     rename: Option<(TabId, gpui::Entity<gpui_component::input::InputState>)>,
@@ -1799,6 +1779,7 @@ impl TabBarView {
             on_plus_menu: std::rc::Rc::new(|_, _, _| {}),
             profile_names: Vec::new(),
             plugin_menu_rows: HashMap::new(),
+            drag: None,
             rename: None,
             engine: std::rc::Rc::new(std::cell::RefCell::default()),
             palette: crate::band::ScriptPalette::resolve(
@@ -1881,6 +1862,14 @@ impl TabBarView {
     /// a tab the map lists shows.
     pub(crate) fn plugin_menu_rows(mut self, rows: HashMap<TabId, Vec<PluginTabMenuRow>>) -> Self {
         self.plugin_menu_rows = rows;
+        self
+    }
+
+    /// The drag in flight (tab-drag-preview): the shell hands its
+    /// preview over each frame while the gesture lives, and `None`
+    /// once it ends.
+    pub(crate) fn drag(mut self, drag: Option<DragPreview>) -> Self {
+        self.drag = drag;
         self
     }
 
@@ -2020,16 +2009,109 @@ impl TabBarView {
         self
     }
 
+    /// The spring a displaced row slides on (tab-drag-preview):
+    /// critically damped, about a quarter second to its target, settled
+    /// within half a pixel — the Kit's `spring_move` feel, and a snap
+    /// under the app's reduced-motion setting.
+    fn row_spring(target: f32) -> gpui::SpringAnimation<gpui::Pixels> {
+        const RESPONSE_SECONDS: f32 = 0.24;
+        let frequency = std::f32::consts::TAU / RESPONSE_SECONDS;
+        gpui::SpringAnimation::new(gpui::SpringConfig::new(
+            frequency * frequency,
+            2. * frequency,
+            1.,
+        ))
+        .with_epsilon(0.5)
+        .to(gpui::px(target))
+    }
+
+    /// A lifted row's copy, floating over the rows (tab-drag-preview):
+    /// the row's look with no handler at all — no id, no press, no
+    /// drag, no menu — wearing the active pill and a shadow so it
+    /// reads as lifted.
+    fn floating_row(row: &RowVm, fg: gpui::Hsla, style: TabStyle) -> gpui::Div {
+        let number = row.id.0;
+        let replaced = row.content.as_ref().is_some_and(RowContent::replaces);
+        let label = if replaced {
+            row.name.clone()
+        } else {
+            row.label.clone()
+        };
+        let text = style.color.unwrap_or(fg);
+        gpui::div()
+            .debug_selector(move || format!("tab-float-{number}"))
+            .flex()
+            .items_center()
+            .gap(gpui::px(6.0))
+            .px(gpui::px(BUTTON_PADDING_X))
+            .rounded_sm()
+            .overflow_hidden()
+            .bg(gpui::Hsla { a: 0.30, ..fg })
+            .text_color(text)
+            .shadow(vec![
+                gpui::BoxShadow::new(
+                    gpui::px(0.),
+                    gpui::px(2.),
+                    gpui::Hsla {
+                        a: 0.35,
+                        ..gpui::black()
+                    },
+                )
+                .blur_radius(gpui::px(8.)),
+            ])
+            .child(
+                gpui::div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .truncate()
+                    .child(label),
+            )
+            .child(
+                gpui::div()
+                    .size(gpui::px(GLYPH_SIZE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(gpui::Hsla { a: 0.7, ..fg })
+                    .text_size(gpui::px(GLYPH_FONT_SIZE))
+                    .child("×"),
+            )
+    }
+
     /// The tab rows, in strip order, each wired to the shell's
-    /// callbacks and wearing its resolved style.
+    /// callbacks and wearing its resolved style; under a drag
+    /// (tab-drag-preview) the lifted row's slot becomes a bare spacer
+    /// and every other row rides a spring toward the slot it yields.
     fn row_elements(
         &self,
         fg: gpui::Hsla,
         tab_styles: Vec<TabStyle>,
         wrap_lines: usize,
-    ) -> impl Iterator<Item = impl gpui::IntoElement> + '_ {
+        drag: Option<DragPreview>,
+        slot: f32,
+    ) -> impl Iterator<Item = gpui::AnyElement> + '_ {
         let count = self.rows.len();
         self.rows.iter().enumerate().map(move |(index, row)| {
+            if drag.is_some_and(|preview| preview.dragged == row.id) {
+                // The lifted row's own slot keeps the flow's place and
+                // paints nothing: the floating copy stands in for it.
+                let width = self
+                    .scroll
+                    .row_bounds(index)
+                    .map_or(gpui::px(MIN_BUTTON_WIDTH), |bounds| bounds.size.width);
+                return gpui::div()
+                    .debug_selector(|| format!("tab-slot-{}", row.id.0))
+                    .flex_none()
+                    .h_full()
+                    .w(width)
+                    .into_any_element();
+            }
+            let target = drag.map_or(0., |preview| match preview.shift(index) {
+                Shift::Left => -slot,
+                Shift::Right => slot,
+                Shift::None => 0.,
+            });
             Self::row_element(
                 row,
                 index,
@@ -2051,7 +2133,9 @@ impl TabBarView {
                     .map(|(_, state)| state),
                 &self.chips,
                 wrap_lines,
+                target,
             )
+            .into_any_element()
         })
     }
 
@@ -2168,6 +2252,7 @@ impl TabBarView {
         rename: Option<&gpui::Entity<gpui_component::input::InputState>>,
         chips: &ChipPaint,
         wrap_lines: usize,
+        slide: f32,
     ) -> impl gpui::IntoElement {
         let active_pill = gpui::Hsla { a: 0.18, ..fg };
         // Today's look stands where the rules leave unset (SE3): the
@@ -2188,11 +2273,6 @@ impl TabBarView {
         let on_close_middle = std::rc::Rc::clone(&on_close);
         // The drag's floating chip shows the tab's name, a replaced
         // tab's without its marks.
-        let row_label = if replaced {
-            row.name.clone()
-        } else {
-            row.label.clone()
-        };
         // The strip's decoration (panel-bands decision 13): the badge
         // after the label, the hover tip on the row. The label is the
         // record's title, never the source's. A replaced tab wears no
@@ -2289,7 +2369,7 @@ impl TabBarView {
         let menu_profiles = profile_names.to_vec();
         let menu_plugin_rows = plugin_rows.to_vec();
         let menu_pick = std::rc::Rc::clone(on_menu_pick);
-        gpui::div()
+        let row_element = gpui::div()
             .id(gpui::ElementId::Name(format!("tab-{}", id.0).into()))
             .debug_selector(move || format!("tab-row-{row_number}"))
             .h_full()
@@ -2380,8 +2460,9 @@ impl TabBarView {
             // The drag: unpinned rows arm one, and the lift reports to
             // the shell with the grip — the pointer's x minus the
             // row's left edge — so the floating row keeps its hold on
-            // the pointer. The chip is today's floating label; the
-            // drop is the strip root's own (tab-drag-preview).
+            // the pointer. The strip paints the lifted row itself
+            // (tab-drag-preview), so GPUI's cursor-riding view is
+            // empty; the drop is the strip root's own.
             .when(!row.is_pinned, |button| {
                 button.on_drag(
                     TabDrag(id),
@@ -2390,10 +2471,7 @@ impl TabBarView {
                           window: &mut gpui::Window,
                           cx: &mut gpui::App| {
                         on_drag_start(id, f32::from(offset.x), window, cx);
-                        cx.new(|_| TabDragChip {
-                            label: row_label.clone(),
-                            fg,
-                        })
+                        cx.new(|_| DragGhost)
                     },
                 )
             })
@@ -2429,7 +2507,16 @@ impl TabBarView {
                     window,
                     cx,
                 )
-            })
+            });
+        // The row rides a spring (tab-drag-preview): while a drag
+        // stands its target is the one slot it yields, and it settles
+        // back at rest otherwise — a stable id per tab keeps the state
+        // (position and velocity) across every retarget.
+        row_element.with_spring(
+            gpui::ElementId::NamedInteger("tab-row-slide".into(), u64::from(id.0)),
+            Self::row_spring(slide),
+            |row, offset| row.relative().left(offset),
+        )
     }
 
     /// A replaced tab's content (tab-rows spec, R9, R13): the marks
@@ -2651,6 +2738,43 @@ impl gpui::RenderOnce for TabBarView {
             resolve_strip_styles(&self.engine.borrow(), &self.palette, &self.rows);
         let strip = strip_background.unwrap_or(self.strip);
         let chrome = strip_shows_chrome(count);
+        // The drag in flight (tab-drag-preview): the lifted row's seat
+        // and the one-slot travel every crossed row takes, read off the
+        // rows as the scroller last laid them. No preview before that
+        // first layout: the rows stand and nothing floats.
+        let drag = self.drag;
+        let lifted = drag.and_then(|preview| {
+            self.scroll
+                .row_bounds(preview.from)
+                .map(|bounds| (preview, bounds))
+        });
+        let slot = lifted.map_or(MIN_BUTTON_WIDTH, |(_, bounds)| {
+            slot_px(f32::from(bounds.size.width))
+        });
+        // The lifted row's copy: at the pointer's grip on its own lane,
+        // clamped to the row area's clip.
+        let float = lifted.and_then(|(preview, bounds)| {
+            let area = self.scroll.area();
+            if area.size.width <= gpui::px(0.) || area.size.height <= gpui::px(0.) {
+                return None;
+            }
+            let width = f32::from(bounds.size.width);
+            let min = f32::from(area.origin.x);
+            let max = (f32::from(area.origin.x + area.size.width) - width).max(min);
+            let left = (preview.pointer_x - preview.grab_x).clamp(min, max);
+            let index = self.rows.iter().position(|row| row.id == preview.dragged)?;
+            Some(
+                Self::floating_row(&self.rows[index], fg, tab_styles[index])
+                    .absolute()
+                    .left(gpui::px(left - min))
+                    .top(gpui::px(
+                        f32::from(bounds.origin.y) - f32::from(area.origin.y),
+                    ))
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .into_any_element(),
+            )
+        });
         // The lines a wrapping tab has room for (TR12): a title line's
         // height as the text element takes it, the row's style over
         // the row's own font size, against the lane's height the shell
@@ -2752,7 +2876,7 @@ impl gpui::RenderOnce for TabBarView {
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll.handle);
         if chrome {
-            scroller = scroller.children(self.row_elements(fg, tab_styles, wrap_lines));
+            scroller = scroller.children(self.row_elements(fg, tab_styles, wrap_lines, drag, slot));
         }
         bar.child(
             gpui::div()
@@ -2772,6 +2896,15 @@ impl gpui::RenderOnce for TabBarView {
                             .items_center()
                             .children(self.docked),
                     ),
+                )
+                // The lifted row's copy over the rows, inside the row
+                // area's clip and under the wheel mask (tab-drag-preview).
+                .child(
+                    gpui::div()
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .when_some(float, gpui::ParentElement::child),
                 )
                 .child(gpui_component::scroll::ScrollableMask::vertical_wheel(
                     &self.scroll.handle,

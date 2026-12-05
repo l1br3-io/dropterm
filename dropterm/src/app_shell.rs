@@ -9727,6 +9727,9 @@ impl Shell {
             // Each tab's plugin rows (plugin-tab-menu spec), composed
             // per tab under that tab's own scope at the render.
             .plugin_menu_rows(self.tab_plugin_rows())
+            // The drag in flight (tab-drag-preview): the shell's
+            // preview, when there is one.
+            .drag(self.tab_drag)
             // The hide button (close-button R1 to R3): shown while the
             // key is on, its arrow by the edge, its tip naming the
             // chord the keybind table holds for the hide action.
@@ -23426,7 +23429,7 @@ deploy:line('deploy started')";
         let shell = shell_with_tabs(cx, "tab-drag-cancels", 3);
         let mut visual = draw_band_probe(&shell, None, cx);
         let release = drag_row_to(&mut visual, 0, 2);
-        let row = bounds_of(&mut visual, tab_row(0));
+        let row = bounds_of(&mut visual, tab_row(1));
         let away = gpui::Point {
             x: release.x,
             y: row.origin.y + row.size.height + px(30.),
@@ -23461,6 +23464,182 @@ deploy:line('deploy started')";
         visual.update(|_, cx| assert!(!cx.has_active_drag()));
         assert_eq!(tab_order(&shell, cx), vec![TabId(0), TabId(1), TabId(2)]);
         close_probe(visual);
+    }
+
+    /// Runs a spring to rest: the clock moves well past its response,
+    /// the frames it asked for are delivered, and one draw lays the
+    /// settled offsets.
+    fn settle_the_spring(visual: &mut gpui::VisualTestContext) {
+        for _ in 0..4 {
+            visual
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(200));
+            visual.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            draw_a_frame(visual);
+        }
+    }
+
+    /// A drag of a row floats a copy of it with the pointer: the strip
+    /// paints `tab-float-N` at the pointer's grip on the row's lane,
+    /// inside the row area's clip, and the drop takes it away.
+    #[gpui::test]
+    fn a_tab_drag_floats_the_lifted_row_with_the_pointer_inside_the_row_area(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "tab-drag-floats", 3);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let area = bounds_of(&mut visual, "strip-rows");
+        let row = bounds_of(&mut visual, tab_row(0));
+        let release = drag_row_to(&mut visual, 0, 2);
+        let floating = bounds_of(&mut visual, "tab-float-0");
+        assert!(
+            area.origin.x <= floating.origin.x
+                && floating.origin.x + floating.size.width <= area.origin.x + area.size.width,
+            "the floating row stays inside the row area: {floating:?} in {area:?}"
+        );
+        let grip = f32::from(row.size.width) / 2.;
+        let held = f32::from(floating.origin.x) - (f32::from(release.x) - grip);
+        assert!(
+            held.abs() <= 1.5,
+            "the floating row holds the press's grip: {floating:?} against {release:?} less {grip}"
+        );
+        assert_eq!(
+            floating.origin.y, row.origin.y,
+            "the floating row rides the rows' lane"
+        );
+        visual.simulate_mouse_up(release, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        assert!(
+            visual.debug_bounds("tab-float-0").is_none(),
+            "the drop takes the floating row with it"
+        );
+        close_probe(visual);
+    }
+
+    /// A row the pointer crosses slides one slot toward the lifted row's
+    /// own place and stays there while the pointer rests; a release off
+    /// the strip springs every row back to its flow place.
+    #[gpui::test]
+    fn a_crossed_tab_row_slides_one_slot_and_returns_on_a_cancel(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_with_tabs(cx, "tab-drag-slides", 3);
+        let mut visual = draw_band_probe(&shell, None, cx);
+        let before: Vec<gpui::Pixels> = (0..3)
+            .map(|index| bounds_of(&mut visual, tab_row(index)).origin.x)
+            .collect();
+        let slot = before[1] - before[0];
+        let release = drag_row_to(&mut visual, 0, 2);
+        settle_the_spring(&mut visual);
+        let moved: Vec<gpui::Pixels> = (0..3)
+            .map(|index| {
+                let selector = if index == 0 {
+                    "tab-slot-0"
+                } else {
+                    tab_row(index)
+                };
+                bounds_of(&mut visual, selector).origin.x
+            })
+            .collect();
+        assert_eq!(moved[0], before[0], "the lifted row's own slot stands");
+        for index in [1, 2] {
+            let slid = f32::from(moved[index]) - (f32::from(before[index]) - f32::from(slot));
+            assert!(
+                slid.abs() <= 1.,
+                "row {index} slid left one slot: {moved:?} against {before:?} (slot {slot:?})"
+            );
+        }
+
+        // A release off the strip springs them back.
+        let row = bounds_of(&mut visual, tab_row(1));
+        let away = gpui::Point {
+            x: release.x,
+            y: row.origin.y + row.size.height + px(30.),
+        };
+        visual.simulate_mouse_up(away, gpui::MouseButton::Left, gpui::Modifiers::default());
+        draw_a_frame(&mut visual);
+        // The probe paints the bands alone: the render that retires a
+        // cancelled preview is the shell's own, run here by hand.
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                assert!(
+                    shell.settle_tab_drag(cx),
+                    "the release off the strip retired the preview"
+                );
+            });
+        });
+        settle_the_spring(&mut visual);
+        let back: Vec<gpui::Pixels> = (0..3)
+            .map(|index| bounds_of(&mut visual, tab_row(index)).origin.x)
+            .collect();
+        assert_eq!(back, before, "every row springs back to its flow place");
+        close_probe(visual);
+    }
+
+    /// A drag frame paints the strip and nothing of the pane: the
+    /// terminal's rows re-shape none through the gesture (the kept rows'
+    /// rule, read here through the pane's counter).
+    #[gpui::test]
+    fn a_tab_drag_frame_reshapes_no_pane_row(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.background_executor().allow_parking());
+        let (shell, pane) = shell_with_a_live_pane(cx);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.tabs.spawn(false);
+                // The spawned tab is active; the pane lives on tab 0,
+                // which the drag's frames must keep painting.
+                shell.tabs.activate_index(0);
+            });
+        });
+        let handle = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(800.), px(600.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |_, _| shell.clone(),
+                )
+            })
+            .expect("open the shell's window");
+        let visual = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
+        let frame = |visual: &mut gpui::VisualTestContext| {
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        };
+        // The pane paints until its grid stands still.
+        let mut standing = None;
+        let mut quiet = 0;
+        for _ in 0..60 {
+            frame(visual);
+            let reshaped = visual.update(|_, cx| pane.read(cx).reshaped_rows());
+            if standing == Some(reshaped) {
+                quiet += 1;
+                if quiet >= 3 {
+                    break;
+                }
+            } else {
+                quiet = 0;
+                standing = Some(reshaped);
+            }
+        }
+        let standing = standing.expect("the pane painted");
+        drag_row_to(visual, 0, 1);
+        for _ in 0..3 {
+            frame(visual);
+        }
+        let after = visual.update(|_, cx| pane.read(cx).reshaped_rows());
+        assert_eq!(after, standing, "the drag paints no terminal row");
+        visual.update(|window, _| window.remove_window());
     }
 
     /// The strip band's handle is the band's own (panel-bands decision
