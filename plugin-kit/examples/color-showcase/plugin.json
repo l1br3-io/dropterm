@@ -13,7 +13,17 @@
     { "selector": ".ink-1", "declarations": { "color": "bright_magenta" } },
     { "selector": ".ink-2", "declarations": { "color": "bright_yellow" } },
     { "selector": ".ink-3", "declarations": { "color": "bright_green" } },
-    { "selector": ".ink-4", "declarations": { "color": "bright_cyan" } }
+    { "selector": ".ink-4", "declarations": { "color": "bright_cyan" } },
+    { "selector": ".candy", "declarations": { "background": "#ff6b9d", "color": "#1b1f24" } },
+    { "selector": ".ocean", "declarations": { "background": "#7cc7ff", "color": "#1b1f24" } },
+    { "selector": ".sunset", "declarations": { "background": "#ffd8a8", "color": "#1b1f24" } },
+    { "selector": "output-channel#palette", "declarations": { "background": "#ff6b9d" } }
+  ],
+  "commands": [
+    { "id": "palette-candy", "description": "Flip the look to the candy palette" },
+    { "id": "palette-ocean", "description": "Flip the look to the ocean palette" },
+    { "id": "palette-sunset", "description": "Flip the look to the sunset palette" },
+    { "id": "palette-card", "description": "Open the palette card" }
   ],
   "activation": ["on_startup"]
 }
