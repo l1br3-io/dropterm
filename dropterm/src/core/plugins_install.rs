@@ -1833,7 +1833,8 @@ mod tests {
 
     #[test]
     fn a_tree_url_keeps_its_scheme_and_strips_the_code_views_query() {
-        let parsed = split_github("http://github.com/o/r/tree/main/dir?plain=1#L1").expect("parses");
+        let parsed =
+            split_github("http://github.com/o/r/tree/main/dir?plain=1#L1").expect("parses");
         assert_eq!(parsed.repo_url, "http://github.com/o/r");
         assert_eq!(parsed.ref_.as_deref(), Some("main"));
         assert_eq!(parsed.subdir.as_deref(), Some("dir"));
@@ -1974,7 +1975,11 @@ mod tests {
         )
         .expect("stages");
         assert_eq!(staged.id, "releases");
-        assert!(staged.dir.ends_with("releases/v1"), "{}", staged.dir.display());
+        assert!(
+            staged.dir.ends_with("releases/v1"),
+            "{}",
+            staged.dir.display()
+        );
         drop(temp);
     }
 
