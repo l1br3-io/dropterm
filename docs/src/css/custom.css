@@ -36,10 +36,14 @@
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
 
-  /* The docs article takes the room: Infima's 1140/1320 container
-     leaves a third of a 1920 screen dead past the TOC. */
+  /* The page bound is React Native's 1400px (the 2026-12-05
+     typography survey's width ruling, revising the same-day 1680px
+     choice): no surveyed peer lets a page exceed 1400px, and on a
+     1920 screen the centered site carries side margins instead of a
+     dead right half. Prose keeps the no-measure-cap ruling's letter —
+     no ch cap; the article fills its column edge to edge. */
   --ifm-container-width: 1400px;
-  --ifm-container-width-xl: 1680px;
+  --ifm-container-width-xl: 1400px;
 
   /* Infima mapped onto the tokens. The dark set is mirrored under
      html[data-theme="dark"] below: Infima's own dark block sits on
@@ -205,30 +209,28 @@ html[data-theme="light"] {
   font-display: swap;
 }
 
-/* The reading measure, the article's base size, and the title scale.
-   The docs article is the page's point, so it takes the room — all of
-   it, by owner ruling (2026-12-05): prose blocks have no measure cap
-   and fill the article column edge to edge, the reading pass's 60ch
-   measure and its 74ch successor both gone (a capped column left the
-   article's right half blank on a 1920 screen, and reference tables
-   and fences already ran the full width around it). The 17px base
-   size rides on .markdown, not :root, because the landing page sets
-   its own sizes. Headings step up with the body, but mono's fixed
-   advance wraps titles early, so the h1 stops at 2.5rem and the h2 at
-   1.75rem. Headings balance their wrapped lines; paragraphs
-   pretty-wrap so a sentence never ends on a one-word line. */
-.markdown {
-  font-size: 17px;
-  line-height: 1.65;
+/* The doc pages' type, per the 2026-12-05 typography survey
+   (docs/docs/research/docusaurus-typography-survey.md) and the owner's
+   rulings on it. The 17px base is the six-site corpus's ceiling, and
+   it goes page-wide on doc pages — React Native's and Redux's
+   mechanism, --ifm-font-size-base on the page root, so sidebar, TOC,
+   and navbar scale with the article — scoped by the docs-doc-id class
+   the pager rule below keys on, which the hero landing does not carry
+   (its sizes stay landing.css's). Line height is Infima's stock 1.65,
+   inherited with the base; prose keeps the no-measure-cap ruling's
+   letter (no ch cap; the article fills its column). Headings: the h1
+   keeps its 2.5rem cap — mono's fixed advance wraps titles early, and
+   React Native caps its article titles at the same value — while h2
+   and h3 drop the 1.75/1.375 overrides for Infima's stock 2/1.5rem,
+   which no peer overrides. Heading sizes are rem against the root, so
+   they ride the 17px base on doc pages. Headings balance their
+   wrapped lines; paragraphs pretty-wrap so a sentence never ends on a
+   one-word line. */
+html[class*="docs-doc-id-"] {
+  --ifm-font-size-base: 17px;
 }
 .markdown h1:first-child {
   --ifm-h1-font-size: 2.5rem;
-}
-.markdown > h2 {
-  --ifm-h2-font-size: 1.75rem;
-}
-.markdown > h3 {
-  --ifm-h3-font-size: 1.375rem;
 }
 
 /* The TOC column holds only its list: Infima's 25% col--3 is ~400px
@@ -236,8 +238,20 @@ html[data-theme="light"] {
    article. At desktop widths the column pins to 15rem and the article
    takes everything between sidebar and TOC; below 1440 the stock
    25%/75% split stays, where the fixed column would squeeze the
-   article under ~700px. */
+   article under ~700px.
+   The row also gets the 1400px width ruling's full bound: the
+   container variables cap only main's inner .container, whose sidebar
+   sits outside it, so the first pass still measured a ~1085px article
+   on a 1920 screen. The wrapper holding sidebar, article, and TOC
+   caps at 1400 and centers instead — React Native's .main-wrapper
+   move — landing the article near 850px between a 300px sidebar and
+   the 15rem TOC. Scoped to doc pages so the hero landing keeps its
+   own layout. */
 @media (min-width: 1440px) {
+  html[class*="docs-doc-id-"] [class*="mainWrapper"] {
+    max-width: 1400px;
+    margin-inline: auto;
+  }
   [class*="docMainContainer"] .row > .col--3 {
     flex: 0 0 15rem;
     max-width: 15rem;
