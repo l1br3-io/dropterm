@@ -62,6 +62,16 @@ pub fn tooltip(hit: &LinkHit) -> String {
     hit.url.clone()
 }
 
+/// One spotted link the engine's scan found: the on-screen range it
+/// covers and the address the link opens. Today the address is the
+/// range's own text (the built-in URL scan's rule); link-rules fills
+/// address templates that make the two differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkMatch {
+    pub range: alacritty_terminal::term::search::Match,
+    pub address: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

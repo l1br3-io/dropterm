@@ -29,7 +29,7 @@ use alacritty_terminal::{
         Config, TermDamage, TermMode,
         cell::Flags,
         color::{self, Colors},
-        search::RegexSearch,
+        search::{Match, RegexSearch},
         viewport_to_point,
     },
     tty::{self, Options},
@@ -61,6 +61,7 @@ pub use alacritty_terminal::grid::Scroll as TerminalScroll;
 
 use super::host::TextHost;
 use crate::core::config::InputMode;
+use crate::core::links::{LinkHit, LinkKind, LinkMatch};
 use crate::core::tabs::TabId;
 use crate::core::terminal::suggest::{self, AcceptKind, Suggest};
 
@@ -842,7 +843,11 @@ pub struct Terminal {
     pub needs_update: bool,
     pub term: Arc<FairMutex<Term<TaggedEventProxy>>>,
     pub url_regex_search: RegexSearch,
-    pub regex_matches: Vec<alacritty_terminal::term::search::Match>,
+    /// The scan's spotted links, rebuilt every `update()` (link-hover
+    /// spec): each entry carries its range and the address it opens,
+    /// today the range's own text. The one list `link_at` reads — no
+    /// regex ever runs on a lookup.
+    pub regex_matches: Vec<LinkMatch>,
     pub active_regex_match: Option<alacritty_terminal::term::search::Match>,
     pub active_hyperlink_id: Option<String>,
     bold_font_weight: Weight,
@@ -2214,6 +2219,55 @@ impl Terminal {
             rows.push(text.trim_end().to_string());
         }
         rows
+    }
+
+    /// The link under one grid point, or `None` when the cell
+    /// carries none. A tagged link outranks a spotted one: the
+    /// program said what the link is, and a rule only guesses. The
+    /// lookup reads the list `update()` built — no regex runs here,
+    /// and the first entry whose range holds the point wins, so
+    /// link-rules settles overlaps by the order it stores.
+    pub fn link_at(&self, point: Point) -> Option<LinkHit> {
+        let term = self.term.lock();
+        let grid = term.grid();
+
+        // Tagged first: the cell's OSC 8 hyperlink — and a wide
+        // glyph's spacer cell belongs to its glyph, the rule the
+        // underline draw already applies.
+        let cell = &grid[point];
+        let mut hyperlink = cell.hyperlink();
+        if hyperlink.is_none()
+            && cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            && point.column.0 > 0
+        {
+            hyperlink = grid[Point::new(point.line, Column(point.column.0 - 1))].hyperlink();
+        }
+        if let Some(link) = hyperlink {
+            return Some(LinkHit {
+                kind: LinkKind::Tagged,
+                url: link.uri().to_string(),
+                text: tagged_link_text(&term, point, link.id()),
+                path: None,
+                line: None,
+                col: None,
+            });
+        }
+
+        for entry in &self.regex_matches {
+            if entry.range.contains(&point) {
+                return Some(LinkHit {
+                    kind: LinkKind::Spotted,
+                    url: entry.address.clone(),
+                    text: grid_range_text(&term, &entry.range),
+                    path: None,
+                    line: None,
+                    col: None,
+                });
+            }
+        }
+        None
     }
 
     /// The grid recorded at the tab's spawn — the resting grid the
@@ -4195,9 +4249,16 @@ impl Terminal {
                 {
                     let mut regex_matches: Vec<_> =
                         visible_regex_match_iter(&term, &mut self.url_regex_search).collect();
-                    self.regex_matches
-                        .extend(regex_matches.drain(..).flat_map(|rm| -> Vec<_> {
+                    let matches: Vec<Match> = regex_matches
+                        .drain(..)
+                        .flat_map(|rm| -> Vec<_> {
                             HintPostProcessor::new(&term, &mut self.url_regex_search, rm).collect()
+                        })
+                        .collect();
+                    self.regex_matches
+                        .extend(matches.into_iter().map(|range| LinkMatch {
+                            address: grid_range_text(&term, &range),
+                            range,
                         }));
                 }
 
@@ -4832,6 +4893,116 @@ pub fn visible_regex_match_iter<'a, T>(
     alacritty_terminal::term::search::RegexIter::new(start, end, Direction::Right, term, regex)
         .skip_while(move |rm| rm.end().line < viewport_start)
         .take_while(move |rm| rm.start().line <= viewport_end)
+}
+
+/// The cells' characters over one grid range: a wide glyph's spacer
+/// cell contributes nothing (its glyph sits in the cell before it),
+/// a tab reads as a space (the same rule the cursor-line scrape
+/// applies), and wrapped rows join with no separator — a soft wrap
+/// is one line of text the terminal folded, so the link's text is
+/// one string.
+fn grid_range_text<T>(term: &Term<T>, range: &Match) -> String {
+    let grid = term.grid();
+    let columns = grid.columns();
+    let start = range.start();
+    let end = range.end();
+    let mut text = String::new();
+    for line in start.line.0..=end.line.0 {
+        let row = &grid[Line(line)];
+        let first = if line == start.line.0 {
+            start.column.0
+        } else {
+            0
+        };
+        let last = if line == end.line.0 {
+            end.column.0
+        } else {
+            columns - 1
+        };
+        for column in first..=last {
+            let cell = &row[Column(column)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            text.push(match cell.c {
+                '\t' => ' ',
+                c => c,
+            });
+        }
+    }
+    text
+}
+
+/// A tagged link's on-screen text: the cells sharing its hyperlink
+/// id on the queried row and across its soft-wrapped continuation
+/// (the row's last cell carries `WRAPLINE` and the next row's first
+/// cell shares the id). A spacer cell belongs to the glyph before
+/// it, so the walk skips it without ending the run.
+fn tagged_link_text<T>(term: &Term<T>, point: Point, id: &str) -> String {
+    let grid = term.grid();
+    let columns = grid.columns();
+    let is_link = |point: Point| grid[point].hyperlink().is_some_and(|link| link.id() == id);
+
+    // Left to the run's first cell.
+    let mut start = point;
+    while start.column.0 > 0 {
+        let prev = Point::new(start.line, Column(start.column.0 - 1));
+        let prev_cell = &grid[prev];
+        if prev_cell.hyperlink().is_some_and(|link| link.id() == id)
+            || prev_cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            start = prev;
+        } else {
+            break;
+        }
+    }
+
+    // Right from there; across each soft wrap the run continues.
+    let mut text = String::new();
+    let mut line = start.line;
+    let mut column = start.column.0;
+    loop {
+        let row = &grid[line];
+        while column < columns {
+            let cell = &row[Column(column)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                column += 1;
+                continue;
+            }
+            if is_link(Point::new(line, Column(column))) {
+                text.push(match cell.c {
+                    '\t' => ' ',
+                    c => c,
+                });
+                column += 1;
+                continue;
+            }
+            break;
+        }
+        if column < columns {
+            break;
+        }
+        // The run consumed its row: continue only when the row
+        // wrapped and the next row's first cell shares the id.
+        let next = Point::new(Line(line.0 + 1), Column(0));
+        if !row[Column(columns - 1)].flags.contains(Flags::WRAPLINE)
+            || next.line > grid.bottommost_line()
+            || !is_link(next)
+        {
+            break;
+        }
+        line = next.line;
+        column = 0;
+    }
+    text
 }
 /** Copy of <https://github.com/alacritty/alacritty/blob/4a7728bf7fac06a35f27f6c4f31e0d9214e5152b/alacritty/src/display/hint.rs#L433C1-L572C1> */
 /// Iterator over all post-processed matches inside an existing hint match.
