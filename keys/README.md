@@ -15,7 +15,13 @@ release reference is [Releasing](../docs/docs/development.md) in
    comment - the comment becomes the signature's principal, and the
    verify command below matches on it:
 
-       ssh-keygen -t ed25519 -C dropterm-release -f dropterm-release-key
+       ssh-keygen -t ed25519 -N "" -C dropterm-release -f dropterm-release-key
+
+   `-N ""` is required: the signing step runs non-interactively and
+   has no passphrase to give, so a protected key fails the release
+   (2026-12-05 dry run: "Enter passphrase: … incorrect passphrase
+   supplied to decrypt private key"). Re-store the secret if the key
+   was generated with one.
 
 2. Commit the public half here as `release.pub`, and the
    allowed-signers file users verify against as `allowed_signers` - one
