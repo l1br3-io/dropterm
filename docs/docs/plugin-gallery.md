@@ -6,10 +6,10 @@ description: "The example plugins drawn as pictures: one figure per plugin, show
 ---
 # Plugin gallery
 
-Each example plugin is drawn the way it looks. The examples live in the repository, under [`plugin-kit/examples/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples). To run one, add it to your `plugins/` dir - copy the folder in yourself, or install it straight from a checkout:
+Each example plugin is drawn the way it looks. The examples live in the repository, under [`plugin-kit/examples/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples). To run one, add it to your `plugins/` dir - copy the folder in yourself, or install it straight from GitHub:
 
 ```
-dropterm plugin install plugin-kit/examples/paste-uptime
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/paste-uptime
 ```
 
 The window in every figure is the same DropTerm window - tab strip, pane, chips band and rail - with the plugin's own surface as the one lit part, wearing the plugin's colors at the app's default scheme. Every visible string comes from the plugin's source. All twenty examples are drawn here, and the shipped core chips too.
@@ -26,7 +26,7 @@ Example: [`plugin-kit/examples/paste-uptime/`](https://github.com/l1br3-io/dropt
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/paste-uptime
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/paste-uptime
 ```
 
 ## selection-tools — menu rows on the selection
@@ -41,7 +41,7 @@ Example: [`plugin-kit/examples/selection-tools/`](https://github.com/l1br3-io/dr
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/selection-tools
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/selection-tools
 ```
 
 ## pomodoro — a focus chip
@@ -56,7 +56,7 @@ Example: [`plugin-kit/examples/pomodoro/`](https://github.com/l1br3-io/dropterm/
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/pomodoro
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/pomodoro
 ```
 
 ## deploy-where — a pick dialog
@@ -71,7 +71,7 @@ Example: [`plugin-kit/examples/deploy-where/`](https://github.com/l1br3-io/dropt
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/deploy-where
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/deploy-where
 ```
 
 ## remote-chip — the ssh chip
@@ -86,7 +86,7 @@ Example: [`plugin-kit/examples/remote-chip/`](https://github.com/l1br3-io/dropte
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/remote-chip
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/remote-chip
 ```
 
 ## clipboard-history — clips in the rail
@@ -101,7 +101,7 @@ Example: [`plugin-kit/examples/clipboard-history/`](https://github.com/l1br3-io/
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/clipboard-history
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/clipboard-history
 ```
 
 ## tasks-panel — a rail of tasks
@@ -116,7 +116,7 @@ Example: [`plugin-kit/examples/tasks-panel/`](https://github.com/l1br3-io/dropte
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/tasks-panel
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tasks-panel
 ```
 
 ## deploy-panel — a floating panel
@@ -131,7 +131,7 @@ Example: [`plugin-kit/examples/deploy-panel/`](https://github.com/l1br3-io/dropt
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/deploy-panel
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/deploy-panel
 ```
 
 ## deploy-progress — a progress chip
@@ -146,7 +146,7 @@ Example: [`plugin-kit/examples/deploy-progress/`](https://github.com/l1br3-io/dr
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/deploy-progress
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/deploy-progress
 ```
 
 ## build-log — a log in the rail
@@ -161,7 +161,7 @@ Example: [`plugin-kit/examples/build-log/`](https://github.com/l1br3-io/dropterm
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/build-log
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/build-log
 ```
 
 ## ssh-profiles — offered profiles
@@ -176,7 +176,7 @@ Example: [`plugin-kit/examples/ssh-profiles/`](https://github.com/l1br3-io/dropt
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/ssh-profiles
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/ssh-profiles
 ```
 
 ## toggle-greet — settings rows that steer a command
@@ -191,7 +191,7 @@ Example: [`plugin-kit/examples/toggle-greet/`](https://github.com/l1br3-io/dropt
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/toggle-greet
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/toggle-greet
 ```
 
 ## tab-titles-by-dir — tabs named by directory
@@ -206,7 +206,7 @@ Example: [`plugin-kit/examples/tab-titles-by-dir/`](https://github.com/l1br3-io/
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/tab-titles-by-dir
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-titles-by-dir
 ```
 
 ## tab-rows — a filled remote tab
@@ -221,7 +221,7 @@ Example: [`plugin-kit/examples/tab-rows/`](https://github.com/l1br3-io/dropterm/
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/tab-rows
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-rows
 ```
 
 ## tab-tools — acting on tabs
@@ -236,7 +236,7 @@ Example: [`plugin-kit/examples/tab-tools/`](https://github.com/l1br3-io/dropterm
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/tab-tools
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-tools
 ```
 
 ## bell-notify — the doorbell pattern
@@ -251,7 +251,7 @@ Example: [`plugin-kit/examples/bell-notify/`](https://github.com/l1br3-io/dropte
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/bell-notify
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/bell-notify
 ```
 
 ## job-exit — exit statuses that reach you
@@ -266,7 +266,7 @@ Example: [`plugin-kit/examples/job-exit/`](https://github.com/l1br3-io/dropterm/
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/job-exit
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/job-exit
 ```
 
 ## accent-styles — two style rules
@@ -281,7 +281,7 @@ Example: [`plugin-kit/examples/accent-styles/`](https://github.com/l1br3-io/drop
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/accent-styles
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/accent-styles
 ```
 
 ## bottom-band — a band of your own
@@ -296,7 +296,7 @@ Example: [`plugin-kit/examples/bottom-band/`](https://github.com/l1br3-io/dropte
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/bottom-band
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/bottom-band
 ```
 
 ## color-showcase — every surface at once
@@ -315,7 +315,7 @@ Example: [`plugin-kit/examples/color-showcase/`](https://github.com/l1br3-io/dro
 Install:
 
 ```
-dropterm plugin install plugin-kit/examples/color-showcase
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/color-showcase
 ```
 
 ## core-chips — the shipped chips
