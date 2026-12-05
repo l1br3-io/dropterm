@@ -1096,6 +1096,15 @@ pub(crate) fn confirm_needed(enabled: bool, foreground_running: bool) -> bool {
 
 /// Horizontal padding inside a tab button, on each side.
 const BUTTON_PADDING_X: f32 = 10.0;
+/// The bar's breathing above and below its rows: the lane's own room
+/// stands only on the edge facing the pane (the hairline and the
+/// handle, `band.rs`), so the bar keeps the pills off both of its own
+/// edges — and mirrors the frame's own room
+/// ([`crate::band::HANDLE_ROOM`]) into the free edge, whose outside
+/// has nothing beyond, so both gaps read the same. The strip band's
+/// height carries it (`STRIP_BAND_HEIGHT`, its floor too), so the
+/// pills never lose the room to it.
+const STRIP_PAD_Y: f32 = 6.0;
 /// Gap between consecutive tab buttons, and around the corner
 /// affordances.
 const BUTTON_GAP: f32 = 4.0;
@@ -1397,6 +1406,10 @@ pub(crate) struct TabBarView {
     /// (tab-rows spec, TR12): a wrapping tab lays the lines that fit.
     /// `None` when the host names none: one line.
     row_height: Option<f32>,
+    /// The column edge the band lays at: the bar's breathing keeps the
+    /// pills equidistant from the lane's own room, which stands only
+    /// on the edge facing the pane.
+    edge: crate::panels::BandEdge,
 }
 
 /// What a tab row's chip paints with (tab-rows spec): the band's font
@@ -1454,6 +1467,7 @@ impl TabBarView {
             ),
             chips: ChipPaint::default(),
             row_height: None,
+            edge: crate::panels::BandEdge::Bottom,
         }
     }
 
@@ -1478,6 +1492,15 @@ impl TabBarView {
     /// it has room for.
     pub(crate) fn row_height(mut self, row_height: f32) -> Self {
         self.row_height = Some(row_height);
+        self
+    }
+
+    /// The column edge the band lays at: the pane-facing one carries
+    /// the frame's own room (the hairline and the handle,
+    /// [`crate::band::HANDLE_ROOM`]), and the bar mirrors it into the
+    /// free edge's breathing, so the pills stand equidistant.
+    pub(crate) fn edge(mut self, edge: crate::panels::BandEdge) -> Self {
+        self.edge = edge;
         self
     }
 
@@ -2224,6 +2247,10 @@ impl TabBarView {
 }
 
 impl gpui::RenderOnce for TabBarView {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the section's whole frame in one composition: the rules, the reveal, the scroller, and the corner"
+    )]
     fn render(self, window: &mut gpui::Window, _cx: &mut gpui::App) -> impl gpui::IntoElement {
         let fg = self.fg;
         let hide_button = self.hide_button.clone();
@@ -2242,14 +2269,17 @@ impl gpui::RenderOnce for TabBarView {
         // The lines a wrapping tab has room for (TR12): a title line's
         // height as the text element takes it, the row's style over
         // the row's own font size, against the lane's height the shell
-        // handed over.
+        // handed over, less the bar's own breathing.
         let line_height = window
             .text_style()
             .line_height
             .to_pixels(gpui::px(TITLE_FONT_SIZE).into(), window.rem_size());
-        let wrap_lines = self
-            .row_height
-            .map_or(1, |height| lines_that_fit(height, f32::from(line_height)));
+        let wrap_lines = self.row_height.map_or(1, |height| {
+            lines_that_fit(
+                height - STRIP_PAD_Y * 2.0 - crate::band::HANDLE_ROOM,
+                f32::from(line_height),
+            )
+        });
         // The reveal, before the rows move into the scroller: the
         // renamed row while a rename stands, else the active one, each
         // on its change (`StripScroll::reveal`). An ask the scroller
@@ -2269,6 +2299,16 @@ impl gpui::RenderOnce for TabBarView {
         // The band's frame owns the height, the hairline, and the side
         // (panel-bands decision 12): the section fills it, one row of
         // the row area, then the corner buttons.
+        // The bar's breathing per side (the free edge mirrors the
+        // lane's own room): the pills stand `STRIP_PAD_Y` off the
+        // pane-facing edge, whose hairline and handle stand beyond
+        // it, and as far off the free edge, whose outside has nothing.
+        let (pad_top, pad_bottom) = match self.edge {
+            crate::panels::BandEdge::Bottom => {
+                (STRIP_PAD_Y, STRIP_PAD_Y + crate::band::HANDLE_ROOM)
+            }
+            crate::panels::BandEdge::Top => (STRIP_PAD_Y + crate::band::HANDLE_ROOM, STRIP_PAD_Y),
+        };
         let bar = gpui::div()
             .debug_selector(|| "strip-section".to_owned())
             .size_full()
@@ -2277,6 +2317,8 @@ impl gpui::RenderOnce for TabBarView {
             .items_center()
             .gap(gpui::px(BUTTON_GAP))
             .px(gpui::px(BUTTON_PADDING_X))
+            .pt(gpui::px(pad_top))
+            .pb(gpui::px(pad_bottom))
             .bg(strip)
             .text_size(gpui::px(TITLE_FONT_SIZE))
             .overflow_hidden();

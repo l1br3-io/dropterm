@@ -7605,6 +7605,7 @@ impl Shell {
                         fg,
                         &engine,
                         &palette,
+                        edge,
                         crate::band::lane_height(height_px),
                         cx,
                     );
@@ -7700,12 +7701,17 @@ impl Shell {
     /// caller's: the section owns its rows alone, and `row_height` is
     /// the lane the frame leaves them (tab-rows spec: a wrapping tab
     /// takes the lines that fit from it).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the section's whole composition beside its inputs: one element, one wiring site"
+    )]
     fn strip_section(
         &self,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
         engine: &dropterm::core::style_engine::StyleSet,
         palette: &crate::band::ScriptPalette,
+        edge: crate::panels::BandEdge,
         row_height: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -7731,7 +7737,7 @@ impl Shell {
                 .into_any_element()
             })
             .collect();
-        self.tab_strip(cx, strip, fg, row_height)
+        self.tab_strip(cx, strip, fg, edge, row_height)
             .docked(docked)
             .into_any_element()
     }
@@ -9380,6 +9386,7 @@ impl Shell {
         cx: &mut Context<Self>,
         strip: gpui::Hsla,
         fg: gpui::Hsla,
+        edge: crate::panels::BandEdge,
         row_height: f32,
     ) -> tab_bar::TabBarView {
         let shell = cx.entity();
@@ -9397,6 +9404,7 @@ impl Shell {
         let bar = tab_bar::TabBarView::new(rows, strip, fg, scroll)
             .styled(std::rc::Rc::clone(&self.style_engine), palette)
             .row_height(row_height)
+            .edge(edge)
             .chip_press(self.band_font.clone(), copied, on_press)
             .on_select({
                 let shell = shell.clone();
@@ -22348,7 +22356,11 @@ deploy:line('deploy started')";
         let shell = shell_with_tabs(cx, "strip-stand", 1);
         assert_eq!(
             cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
-            [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
+            [(
+                "tab-strip".to_owned(),
+                crate::panels::BandEdge::Bottom,
+                crate::panels::STRIP_BAND_HEIGHT
+            )],
             "one tab stands the strip band at the free edge, at its default height"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
@@ -22370,7 +22382,11 @@ deploy:line('deploy started')";
         cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
         assert_eq!(
             cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
-            [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
+            [(
+                "tab-strip".to_owned(),
+                crate::panels::BandEdge::Bottom,
+                crate::panels::STRIP_BAND_HEIGHT
+            )],
             "the second tab adds only a row: the band keeps its height"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
@@ -22425,7 +22441,11 @@ deploy:line('deploy started')";
         cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
         assert_eq!(
             cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
-            [("tab-strip".to_owned(), crate::panels::BandEdge::Bottom, 32)],
+            [(
+                "tab-strip".to_owned(),
+                crate::panels::BandEdge::Bottom,
+                crate::panels::STRIP_BAND_HEIGHT
+            )],
             "a docked view stands the band at one tab"
         );
         let mut visual = draw_band_probe(&shell, None, cx);
@@ -22888,7 +22908,10 @@ deploy:line('deploy started')";
         pump_panels(&shell, cx);
         assert_eq!(
             laid_band(&shell, cx, SHELL_BAND_ID),
-            Some((crate::panels::BandEdge::Top, 32)),
+            Some((
+                crate::panels::BandEdge::Top,
+                crate::panels::STRIP_BAND_HEIGHT
+            )),
             "moved above the pane"
         );
         assert_eq!(
@@ -22896,7 +22919,7 @@ deploy:line('deploy started')";
             Some(crate::panels::BandState {
                 edge: dropterm::core::plugins_manifest::DeclaredEdge::Top,
                 hidden: false,
-                height_px: 32,
+                height_px: crate::panels::STRIP_BAND_HEIGHT,
             }),
             "the move is written"
         );
@@ -22916,7 +22939,10 @@ deploy:line('deploy started')";
         pump_panels(&shell, cx);
         assert_eq!(
             laid_band(&shell, cx, SHELL_BAND_ID),
-            Some((crate::panels::BandEdge::Top, 32)),
+            Some((
+                crate::panels::BandEdge::Top,
+                crate::panels::STRIP_BAND_HEIGHT
+            )),
             "shown again, where it was left"
         );
         assert_eq!(
@@ -22924,7 +22950,7 @@ deploy:line('deploy started')";
             Some(crate::panels::BandState {
                 edge: dropterm::core::plugins_manifest::DeclaredEdge::Top,
                 hidden: false,
-                height_px: 32,
+                height_px: crate::panels::STRIP_BAND_HEIGHT,
             }),
             "the show is written"
         );
@@ -22996,7 +23022,10 @@ deploy:line('deploy started')";
         pump_panels(&shell, cx);
         assert_eq!(
             laid_band(&shell, cx, SHELL_BAND_ID),
-            Some((crate::panels::BandEdge::Bottom, 32)),
+            Some((
+                crate::panels::BandEdge::Bottom,
+                crate::panels::STRIP_BAND_HEIGHT
+            )),
             "shown again by the same chord, where it was left"
         );
         assert_eq!(
@@ -25047,7 +25076,7 @@ deploy:line('deploy started')";
             },
             "the source's wrap choice lands on both tabs",
         );
-        for (band, lines) in [(32., 1.), (60., 2.)] {
+        for (band, lines) in [(48., 1.), (70., 2.)] {
             cx.update(|cx| {
                 shell.update(cx, |shell, cx| shell.band_resized(SHELL_BAND_ID, band, cx));
             });

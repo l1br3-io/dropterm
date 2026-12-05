@@ -477,11 +477,25 @@ impl BandContainer {
         (column_px / 2).max(MIN_BAND_HEIGHT)
     }
 
+    /// The least height the band lays at: a chips band takes the
+    /// shared floor; the strip takes its own default, which carries
+    /// the bar's breathing (`tab_bar::STRIP_PAD_Y`) — a shorter strip
+    /// crushes the pills instead of the padding.
+    fn min_height(&self) -> u32 {
+        if self.id == SHELL_BAND_ID {
+            STRIP_BAND_HEIGHT
+        } else {
+            MIN_BAND_HEIGHT
+        }
+    }
+
     /// Resize the band to `height_px`, clamped (panel-bands spec, the
     /// open question's heights): never under the floor, never over
-    /// [`Self::cap`], so a band never takes the column whole.
+    /// [`Self::cap`], so a band never takes the column whole. A column
+    /// too short for the floor caps it.
     pub fn resize(&mut self, height_px: u32, column_px: u32) {
-        self.height_px = height_px.clamp(MIN_BAND_HEIGHT, Self::cap(column_px));
+        let cap = Self::cap(column_px);
+        self.height_px = height_px.clamp(self.min_height().min(cap), cap);
     }
 
     /// Move the band to the column's `edge`.
@@ -500,11 +514,14 @@ impl BandContainer {
     }
 
     /// Take what the file remembers: the edge, the hidden flag, and
-    /// the height over its floor.
+    /// the height over its floor. A strip height under the strip's own
+    /// floor takes the floor: entries below it were written before the
+    /// bar kept padding at its edges, and that room now lives in the
+    /// band's height.
     fn remember(&mut self, state: BandState) {
         self.edge = state.edge;
         self.hidden = state.hidden;
-        self.height_px = state.height_px.max(MIN_BAND_HEIGHT);
+        self.height_px = state.height_px.max(self.min_height());
     }
 }
 
@@ -736,8 +753,13 @@ impl BandSet {
 
 /// The strip band's height in px when nothing remembers another
 /// (panel-bands decision 20): the height the fixed tab strip had,
-/// carried over as the band's default.
-pub const STRIP_BAND_HEIGHT: u32 = 32;
+/// grown by the bar's breathing and its free edge's mirror of the
+/// frame's own room (`tab_bar::STRIP_PAD_Y` and
+/// `crate::band::HANDLE_ROOM`, both edges of the pills), which the
+/// band's height now carries. It is also the strip's floor: a file's
+/// entry under it was written before the bar kept padding, and takes
+/// it.
+pub const STRIP_BAND_HEIGHT: u32 = 48;
 
 /// The tabs a strip band needs before it shows its own chrome
 /// (panel-bands ruling 23, superseded 2026-12-02 at the owner's
@@ -1756,7 +1778,10 @@ mod tests {
                     ("build".to_owned(), state(DeclaredEdge::Top, false, 28)),
                     ("chips".to_owned(), state(DeclaredEdge::Free, true, 56)),
                     ("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99)),
-                    ("tab-strip".to_owned(), state(DeclaredEdge::Free, false, 32)),
+                    (
+                        "tab-strip".to_owned(),
+                        state(DeclaredEdge::Free, false, STRIP_BAND_HEIGHT)
+                    ),
                 ]),
             },
             "each band as it stands, the strip included, and the entry nothing declares, for the next launch"
@@ -1844,7 +1869,12 @@ mod tests {
         let empty = BandSet::declared(&[]);
         assert_eq!(
             strip_of(&empty),
-            ("tab-strip".to_owned(), DeclaredEdge::Free, false, 32)
+            (
+                "tab-strip".to_owned(),
+                DeclaredEdge::Free,
+                false,
+                STRIP_BAND_HEIGHT
+            )
         );
         let set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
         let ids: Vec<String> = set.ids().map(str::to_owned).collect();
@@ -1853,11 +1883,10 @@ mod tests {
             ["tab-strip", "chips"],
             "the strip leads the scan's bands"
         );
-        assert_eq!(
-            STRIP_BAND_HEIGHT, 32,
-            "the fixed strip's height, carried as the band's default"
-        );
-        // The file's entry shapes it like any band's.
+        // The file's entry shapes it like any band's, but never under
+        // the strip's own floor: heights below it were written before
+        // the bar kept padding at its edges, and that room now lives
+        // in the band's height. A dragged height stays.
         let mut set = BandSet::declared(&[]);
         set.remember(PanelsFile {
             version: PANELS_VERSION,
@@ -1865,6 +1894,41 @@ mod tests {
             panels: BTreeMap::new(),
         });
         assert_eq!(state_of(&set, SHELL_BAND_ID), (DeclaredEdge::Top, true, 48));
+        set.remember(PanelsFile {
+            version: PANELS_VERSION,
+            bands: BTreeMap::from([("tab-strip".to_owned(), state(DeclaredEdge::Top, false, 20))]),
+            panels: BTreeMap::new(),
+        });
+        assert_eq!(
+            state_of(&set, SHELL_BAND_ID),
+            (DeclaredEdge::Top, false, STRIP_BAND_HEIGHT),
+            "a strip memory under the floor takes the floor"
+        );
+    }
+
+    /// The strip never drags under its own floor (the bar's breathing
+    /// lives in the band's height), and a column too short for the
+    /// floor caps it instead of fighting the clamp.
+    #[test]
+    fn the_strip_drags_never_under_its_own_floor() {
+        let mut set = BandSet::declared(&[]);
+        if let Some(band) = set.get_mut(SHELL_BAND_ID) {
+            band.resize(20, 800);
+            assert_eq!(
+                band.height_px, STRIP_BAND_HEIGHT,
+                "a drag under the strip's floor takes the floor"
+            );
+            band.resize(100, 800);
+            assert_eq!(band.height_px, 100, "a drag over it stands");
+            band.resize(10, 60);
+            assert_eq!(
+                band.height_px,
+                BandContainer::cap(60),
+                "a column too short for the floor caps the strip"
+            );
+        } else {
+            panic!("the strip band stands");
+        }
     }
 
     /// A rescan keeps what the session changed (panel-bands ruling 5:

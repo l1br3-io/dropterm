@@ -1300,6 +1300,36 @@ fn the_section_shows_its_rows_and_corner_buttons_from_two_tabs(cx: &mut gpui::Te
     assert!(paints(&mut visual, "strip-gear"), "the gear");
 }
 
+/// The bar keeps its rows off its own edges: a row lays `STRIP_PAD_Y`
+/// inside the pane-facing edge, whose lane room (the hairline and the
+/// handle) stands beyond it, and that room mirrored
+/// (`STRIP_PAD_Y + HANDLE_ROOM`) inside the free edge, so both gaps
+/// read the same.
+#[gpui::test]
+fn the_rows_keep_the_bars_own_edges(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut visual = open_section(cx, 2, 0);
+    let section = visual
+        .debug_bounds("strip-section")
+        .expect("the section lays");
+    let row = visual
+        .debug_bounds("tab-row-1")
+        .expect("the first row lays");
+    let top_gap = row.origin.y - section.origin.y;
+    let bottom_gap = section.origin.y + section.size.height - row.origin.y - row.size.height;
+    assert_eq!(
+        top_gap,
+        gpui::px(STRIP_PAD_Y),
+        "the row starts {top_gap:?} under the section's top, off {STRIP_PAD_Y}"
+    );
+    assert_eq!(
+        bottom_gap,
+        gpui::px(STRIP_PAD_Y + crate::band::HANDLE_ROOM),
+        "the row ends {bottom_gap:?} over the section's bottom, off {STRIP_PAD_Y} + {}",
+        crate::band::HANDLE_ROOM
+    );
+}
+
 /// At one tab the section lays its row and corner buttons (panel-
 /// bands ruling 23 as superseded 2026-12-02 at the owner's call),
 /// and a docked view lays beside them.
