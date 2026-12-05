@@ -277,6 +277,58 @@ const config = {
       disableSwitch: false,
       respectPrefersColorScheme: false,
     },
+    // The fences (autosuggestions.md, development.md, architecture.md,
+    // the portability-plan record) keep mermaid's default palette
+    // otherwise: yellow diamonds, pink and blue boxes - colors this
+    // muted site never uses, at a scale where the only thing they say
+    // is "a theme was left on". The theme NAME sits under theme.dark/
+    // theme.light (the client spreads it over options.theme): "base"
+    // for dark, wearing this site's dark tokens below; "neutral" for
+    // light, because themeVariables are shared by both modes and
+    // cannot vary per mode, and mermaid's greyest stock theme is
+    // nearer the light tokens than these dark literals could be.
+    // Mermaid computes tints from variable values, so they must be
+    // literals - var() tokens throw "Unsupported color format". A
+    // fence can pin its own colors with classDef, whose !important
+    // rules beat every variable; autosuggestions.md's did, in yellow
+    // and pink, and that block was removed with this change. Quiet by
+    // design: panels, hairline borders, mono text.
+    mermaid: {
+      theme: { dark: "base", light: "neutral" },
+      options: {
+        // 11.17's flowchart default look is "neo", whose yellow/pink/blue
+        // palette ignores themeVariables; "classic" is the look the
+        // variables bind to.
+        look: "classic",
+        themeVariables: {
+          fontFamily:
+            '"JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, monospace',
+          fontSize: "16px",
+          primaryColor: "#111113",
+          primaryTextColor: "#fafafa",
+          primaryBorderColor: "#27272a",
+          lineColor: "#27272a",
+          secondaryColor: "#18181b",
+          secondaryTextColor: "#a1a1aa",
+          secondaryBorderColor: "#27272a",
+          tertiaryColor: "#18181b",
+          tertiaryTextColor: "#a1a1aa",
+          tertiaryBorderColor: "#27272a",
+          // Shared by both modes, so it is translucent rather than a
+          // literal: the labels read as a quiet pill over either
+          // surface (an opaque #18181b rendered as black boxes on
+          // white).
+          edgeLabelBackground: "rgba(127, 127, 127, 0.25)",
+          clusterBkg: "#18181b",
+          clusterBorder: "#27272a",
+          titleColor: "#a1a1aa",
+        },
+        // The keystroke flowchart downscales to a third of its natural
+        // size in the article column; tighter ranks buy back a little
+        // rendered text size.
+        flowchart: { nodeSpacing: 30, rankSpacing: 35, padding: 8 },
+      },
+    },
     // DD-6: the code colours are site.css's five code tokens — the
     // same values the checker gates at 4.5:1 on --bg-code in both
     // modes. Docusaurus 3 renders code blocks with prism-react-

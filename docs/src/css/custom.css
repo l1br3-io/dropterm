@@ -183,6 +183,46 @@ html[data-theme="light"] {
   font-display: swap;
 }
 
+/* The reading measure and the title scale. Infima lets prose fill the
+   article column: 703px at the default sidebar/TOC split, about 90
+   characters of 16px Inter per line, past the 45-75 range a reader
+   tracks comfortably. Prose blocks cap at 60ch (Inter's "0" is 9.6px,
+   so ~575px, roughly 74 characters per line); tables, code fences, and
+   diagrams keep the full column — the reference tables were sized
+   against it (the key-column rule below), and their unbreakable chips
+   need the room. The first h1 drops from Infima's 3rem to 2rem, and
+   the h2/h3 desktop enlargement (2rem/1.5rem) drops to the base
+   1.5/1.25: a 48px bold-mono title shouts over a 16px body, mono's
+   fixed advance wraps titles early, and 32px section heads read as
+   another wall alongside a 60ch line. Headings
+   balance their wrapped lines; paragraphs pretty-wrap so a sentence
+   never ends on a one-word line. */
+.markdown > p,
+.markdown > ul,
+.markdown > ol,
+.markdown > blockquote,
+.markdown > dl {
+  max-width: 60ch;
+}
+.markdown h1:first-child {
+  --ifm-h1-font-size: 2rem;
+}
+.markdown > h2 {
+  --ifm-h2-font-size: 1.5rem;
+}
+.markdown > h3 {
+  --ifm-h3-font-size: 1.25rem;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  text-wrap: balance;
+}
+.markdown p {
+  text-wrap: pretty;
+}
+
 /* The research records render no pager (DD-8): classic paginates
    unlisted docs in its flat file order, and the navigation does not
    list them. The record pages carry their doc id on <html>. The docs
@@ -247,6 +287,42 @@ html[class*="docs-doc-id-index"] .pagination-nav {
 .docs-home-group a {
   font-size: 0.9rem;
 }
+/* Reference tables: the Key column's snake_case keys are unbreakable
+   chips, so their min-content equals their max-content and auto table
+   layout hands the prose column ("What it does") the leftovers - a
+   600px-tall row beside an empty third of the table. Soften the keys
+   (wrapping only when the column would otherwise exceed its share) and
+   hold that column near one-line width, but only where the column is
+   actually keys: tables whose first column is prose ("Rule", "#",
+   "Change") have no chips to soften and no need for the hint. */
+article table td:first-child code,
+article table th:first-child code {
+  overflow-wrap: anywhere;
+}
+article table:has(td:first-child code) td:first-child,
+article table:has(td:first-child code) th:first-child,
+article table:has(th:first-child code) td:first-child,
+article table:has(th:first-child code) th:first-child {
+  width: 20%;
+}
+@media (max-width: 768px) {
+  article table:has(td:first-child code) td:first-child,
+  article table:has(td:first-child code) th:first-child,
+  article table:has(th:first-child code) td:first-child,
+  article table:has(th:first-child code) th:first-child {
+    /* the full table fits a phone width only if the keys wrap; give
+       them a little more room than 20% of 358px allows */
+    width: 26%;
+  }
+}
+table th {
+  text-align: left;
+}
+table td {
+  /* tall rows (the long "What it does" cells) read from the top */
+  vertical-align: top;
+}
+
 /* Plugin gallery figures: each card has two markdown images, the dark and the
    light SVG. Docusaurus inlines small SVGs as data URIs, so the file name is
    gone from src; the pair's SHAPE is the hook instead — the light variant is

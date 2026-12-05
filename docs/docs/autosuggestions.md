@@ -47,16 +47,6 @@ flowchart TD
     Git --> Out
     Out -- "one" --> Ghost["Ghost text after your cursor:<br/>Right accepts it, Alt+Right one word, Escape clears it"]
     Out -- "several" --> Menu["The completions menu lists them"]
-
-    classDef decide fill:#FFD700,stroke:#333,stroke-width:2px,color:#000000
-    classDef provider fill:#87CEEB,stroke:#333,stroke-width:2px,color:#0b3a5d
-    classDef outcome fill:#90EE90,stroke:#333,stroke-width:2px,color:#1b4332
-    classDef muted fill:#FFB6C1,stroke:#DC143C,stroke-width:2px,color:#000000
-
-    class B,C,D,H,Seat,Out decide
-    class Bare,Screen,Silent muted
-    class Hist,Path,Cat,Table,Alias,Git provider
-    class Ghost,Menu outcome
 ```
 
 ## Accepting a suggestion
