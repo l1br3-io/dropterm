@@ -1725,28 +1725,168 @@ impl SettingsWindow {
                 content = content.child(self.side_panel_page(&config, window, cx));
             }
             _ => {
+                // The General block (settings-general spec): the
+                // Advanced page opens on it, above the section rows;
+                // under a query the block stands down — its rows are
+                // display verbs, never a config key's answer.
+                if page == SettingsPage::Advanced && !searching {
+                    content = content.child(self.general_card(cx));
+                }
                 if let Some(section) = page_section(page) {
                     content = content
                         .child(self.section_group(section, &config, window, cx, query, rows));
-                }
-                #[cfg(target_os = "linux")]
-                if page == SettingsPage::Advanced && !searching {
-                    content = content.child(self.setup_card(cx));
                 }
             }
         }
         content.into_any_element()
     }
 
-    /// The Advanced page's Setup card (onboarding-wizard spec; the
-    /// review's ruling: under the section rows, the Plugins page's
-    /// group-card shape). Its one row opens the wizard from its first
-    /// askable page (R11) — every askable page, settled or not, with
-    /// Back, Next, and Close; an answer there settles the page like a
-    /// first-run answer.
-    #[cfg(target_os = "linux")]
-    fn setup_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let shell = self.shell.clone();
+    /// The Advanced page's General information card (settings-general
+    /// spec): the page opens on the block — the version, the Open
+    /// config file button, the Run setup again row (Linux, the
+    /// wizard's own gate), the About button, and the project link —
+    /// above the Advanced section. The opens are the About card's
+    /// precedent (about-popup R4, the images panel's Open): the
+    /// system viewer detached, one line on refusal, the render loop
+    /// never waiting.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one card, its five rows — version, config, the wizard's gate, About, the link — one bordered group, one hairline fold"
+    )]
+    fn general_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let config_path = dropterm::core::config::store::store_dir()
+            .join(dropterm::core::config::store::SETTINGS_FILE);
+        let config_label = config_path.display().to_string();
+        let about_shell = self.shell.clone();
+        // The rows in display order; the platform's gate slots its row
+        // in before the fold, so the hairlines recompute over what
+        // actually renders.
+        let mut rows: Vec<gpui::AnyElement> = vec![
+            // The version row, the image's first row: the one line,
+            // no description.
+            gpui::div()
+                .min_w_0()
+                .debug_selector(|| "settings-general-version".to_string())
+                .child(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                .into_any_element(),
+            // The config file's row: the description names the exact
+            // path the press opens — the About card's config line,
+            // this build's own store.
+            row_card(
+                "Open config file",
+                config_label,
+                standalone_button(
+                    "settings-open-config",
+                    small_button("settings-open-config", "Open", move |_, _| {
+                        if let Err(err) = open::that_detached(&config_path) {
+                            println!("dropterm: failed to open {}: {err}", config_path.display());
+                        }
+                    }),
+                )
+                .into_any_element(),
+                cx,
+            )
+            .into_any_element(),
+        ];
+        #[cfg(target_os = "linux")]
+        {
+            // The wizard row, moved up from the retired Setup card
+            // (onboarding-wizard spec; the review's ruling keeps the
+            // row's shape): one press opens the wizard from its first
+            // askable page (R11), an answer settling the page like a
+            // first-run answer.
+            let setup_shell = self.shell.clone();
+            rows.push(
+                row_card(
+                    "First-run setup",
+                    "Opens each setup question again, one page at a time. An answer applies at once."
+                        .to_string(),
+                    standalone_button(
+                        "settings-run-setup-again",
+                        small_button("settings-run-setup-again", "Run setup again", move |_, cx| {
+                            crate::onboarding::open_onboarding(
+                                cx,
+                                &setup_shell,
+                                crate::onboarding::Origin::Replay,
+                            );
+                        }),
+                    )
+                    .into_any_element(),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        rows.push(
+            row_card(
+                "About DropTerm",
+                "The version, the config path, and the license.".to_string(),
+                standalone_button(
+                    "settings-open-about",
+                    small_button("settings-open-about", "Open", move |_, cx| {
+                        about_shell.update(cx, Shell::open_about);
+                    }),
+                )
+                .into_any_element(),
+                cx,
+            )
+            .into_any_element(),
+        );
+        // The project link's row, the image's link line: the label
+        // over the one clickable URL.
+        rows.push(
+            v_flex()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    gpui::div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(gpui::px(13.))
+                        .child("Project"),
+                )
+                .child(
+                    gpui::div()
+                        .id("settings-general-link")
+                        .debug_selector(|| "settings-general-link".to_string())
+                        .min_w_0()
+                        .text_size(gpui::px(12.))
+                        .text_color(cx.theme().primary)
+                        .underline()
+                        .cursor_pointer()
+                        .child(GENERAL_PROJECT_URL)
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, _| {
+                            if let Err(err) = open::that_detached(GENERAL_PROJECT_URL) {
+                                println!("dropterm: failed to open {GENERAL_PROJECT_URL}: {err}");
+                            }
+                        }),
+                )
+                .into_any_element(),
+        );
+        let mut group = v_flex()
+            .min_w_0()
+            .border_1()
+            .rounded_md()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .overflow_hidden();
+        let last = rows.len().saturating_sub(1);
+        for (index, row) in rows.into_iter().enumerate() {
+            // The hairline between rows: every row but the last one
+            // carries a bottom border — the group's own border closes
+            // the tail.
+            let hairline = index < last;
+            group = group.child(
+                gpui::div()
+                    .min_w_0()
+                    .px_4()
+                    .py_3()
+                    .when(hairline, |row| {
+                        row.border_b_1().border_color(cx.theme().border)
+                    })
+                    .child(row),
+            );
+        }
         v_flex()
             .gap_3()
             .min_w_0()
@@ -1755,38 +1895,9 @@ impl SettingsWindow {
                     .text_size(gpui::px(15.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(cx.theme().popover_foreground)
-                    .child("Setup"),
+                    .child("General information"),
             )
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .border_1()
-                    .rounded_md()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().popover)
-                    .overflow_hidden()
-                    .p_3()
-                    .child(row_card(
-                        "First-run setup",
-                        "Opens each setup question again, one page at a time. An answer applies at once."
-                            .to_string(),
-                        gpui::div()
-                            .debug_selector(|| "settings-run-setup-again".to_string())
-                            .child(small_button(
-                                "settings-run-setup-again",
-                                "Run setup again",
-                                move |_, cx| {
-                                    crate::onboarding::open_onboarding(
-                                        cx,
-                                        &shell,
-                                        crate::onboarding::Origin::Replay,
-                                    );
-                                },
-                            ))
-                            .into_any_element(),
-                        cx,
-                    )),
-            )
+            .child(group)
             .into_any_element()
     }
 
@@ -2202,6 +2313,10 @@ fn dropdown_row_of(key: ConfigKey, label: &SharedString) -> usize {
 /// columns allow (inner-popup-padding); the dropdown threshold in
 /// `core/popup.rs` is keyed to it.
 const CONTROL_COLUMN_PX: f32 = 320.;
+
+/// The General block's project link (settings-general spec): the
+/// repo homepage, the one URL the block opens.
+const GENERAL_PROJECT_URL: &str = "https://github.com/l1br3-io/dropterm";
 /// One row of a section card, the settings-item discipline the
 /// libcosmic drawer drew and the Kit's own `setting` module still
 /// draws: the label and its description in a wrapping left column,
@@ -4509,6 +4624,13 @@ mod tests {
     #[test]
     fn the_side_panel_page_s_class_word_is_side_panel() {
         assert_eq!(page_word(SettingsPage::SidePanel), "side-panel");
+    }
+
+    /// The General block's project link (settings-general spec): the
+    /// repo homepage, the one URL the block opens.
+    #[test]
+    fn the_general_block_s_project_url_is_the_repo_homepage() {
+        assert_eq!(GENERAL_PROJECT_URL, "https://github.com/l1br3-io/dropterm");
     }
 
     // --- the offered profile's card lines (profile-contrib PR3) ---

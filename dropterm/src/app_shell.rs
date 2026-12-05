@@ -28452,6 +28452,75 @@ end)";
     }
 
     #[gpui::test]
+    fn the_general_page_carries_the_general_information_block(cx: &mut gpui::TestAppContext) {
+        // settings-general spec: the page the strip names General
+        // opens on the General information card — the version, the
+        // project link, the Open config file button, and the About
+        // button — above the Advanced section; no other page hosts
+        // the block.
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &rig.shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Advanced,
+        );
+        for hook in [
+            "settings-general-version",
+            "settings-general-link",
+            "settings-open-config",
+            "settings-open-about",
+        ] {
+            assert!(
+                settings.debug_bounds(hook).is_some(),
+                "{hook} rendered no row"
+            );
+        }
+        settings.update(|_, cx| {
+            Shell::open_settings(
+                &rig.shell,
+                dropterm::core::settings::SettingsPage::Appearance,
+                cx,
+            );
+        });
+        settings.run_until_parked();
+        for hook in [
+            "settings-general-version",
+            "settings-general-link",
+            "settings-open-config",
+            "settings-open-about",
+        ] {
+            assert!(
+                settings.debug_bounds(hook).is_none(),
+                "{hook} renders on no other page"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn the_general_block_s_about_button_opens_the_about_card(cx: &mut gpui::TestAppContext) {
+        let (rig, _) = wizard_rig(cx, DropTermConfig::default());
+        let mut settings = settings_rig_over(
+            &rig.shell,
+            cx,
+            dropterm::core::settings::SettingsPage::Advanced,
+        );
+        settings.update(|_, cx| {
+            assert!(rig.shell.read(cx).about.is_none(), "the card starts closed");
+        });
+        click_selector(&mut settings, "settings-open-about");
+        settings.update(|_, cx| {
+            assert!(
+                rig.shell.read(cx).about.is_some(),
+                "the press opened the About card"
+            );
+            assert!(
+                rig.shell.read(cx).settings.open,
+                "Settings stays open beneath the card"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn run_setup_again_opens_the_wizard_with_back_next_and_close_over_a_settled_page(
         cx: &mut gpui::TestAppContext,
     ) {
