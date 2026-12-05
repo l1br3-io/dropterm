@@ -292,6 +292,12 @@ fn px_height(height: f32) -> u32 {
 /// their paste failed.
 const STATUS_REFUSAL_FLASH: Duration = Duration::from_secs(3);
 
+/// The shell's one open door (clickable-text spec, link-hooks task
+/// 7): an address in, an open or a refusal (its reason) out. The
+/// field defaults to the images panel's own `open` call; tests set a
+/// recording or a failing double, so nothing headless ever launches.
+type OpenUrlOpener = std::rc::Rc<dyn Fn(&str) -> Result<(), String>>;
+
 /// The drag edge's grab strip height: the reference grab bar's own
 /// `BAR_HEIGHT` — high enough to grab, thin enough to read as a
 /// handle's footprint rather than chrome.
@@ -1054,6 +1060,12 @@ pub(crate) struct Shell {
     /// sibling of the paste refusal's: the chip, the look and the
     /// flash are its; only the stored text stands in its own field.
     link_verdict: Option<(String, Instant)>,
+    /// The one door that opens an address (clickable-text spec,
+    /// link-hooks task 7): the drain's `OpenUrl` runs it, and so will
+    /// link-open's safety-net failure branch. The default wraps the
+    /// images panel's own `open` call; tests set a recording or a
+    /// failing closure, so nothing headless ever launches a program.
+    open_url_opener: OpenUrlOpener,
     /// The script progress seat's last report (progress-slot spec):
     /// the item the host says stands, `None` while none does. The
     /// drain stores it and the band's next refresh lays it; the shell
@@ -1752,6 +1764,9 @@ impl Shell {
             band_font,
             paste_refusal: None,
             link_verdict: None,
+            open_url_opener: std::rc::Rc::new(|address: &str| {
+                open::that_detached(address).map_err(|err| err.to_string())
+            }),
             script_progress: None,
             was_hidden: true,
             command_timer_logged: (false, None, None),
@@ -5632,13 +5647,6 @@ impl Shell {
     /// drains call it through [`HostEvent::RunRow`]. No row with that
     /// id: the verdict names it and nothing is sent. The arguments
     /// ride unused until dropterm-scheme's rule lands.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the drain's RunRow arm wires the first live caller in link-hooks task 7"
-        )
-    )]
     pub(crate) fn run_palette_row(
         &mut self,
         tab: TabId,
@@ -5667,13 +5675,6 @@ impl Shell {
     /// The verdict's one writer (clickable-text spec, link-hooks
     /// task 6): one short line in the chips band, the paste refusal's
     /// own seat, look and flash. A newer call replaces the older.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "live with run_palette_row's first production caller, the drain's RunRow arm in link-hooks task 7"
-        )
-    )]
     pub(crate) fn show_link_verdict(&mut self, text: &str) {
         self.link_verdict = Some((text.to_owned(), Instant::now() + STATUS_REFUSAL_FLASH));
     }
@@ -9466,14 +9467,35 @@ impl Shell {
                     // drain, like every ask's.
                     let _ = stale;
                 }
-                // The three calls' requests (clickable-text spec,
-                // link-hooks Task 5). Their shell halves land with
-                // link-hooks Task 7 — the opener seam, the hide funnel,
-                // the palette row's run — and until then the arm holds
-                // the match exhaustive and nothing acts.
-                dropterm::core::lua_host::HostEvent::OpenUrl { .. }
-                | dropterm::core::lua_host::HostEvent::Hide
-                | dropterm::core::lua_host::HostEvent::RunRow { .. } => {}
+                // The open_url request's landing (clickable-text
+                // spec, link-hooks task 7): the opener seam runs, and
+                // a landed open with hide set rides the images
+                // panel's own funnel — the same
+                // `system_open_landed` the panel's Open verb lands
+                // through. A refusal is one line, the address and
+                // the error named, nothing else moves.
+                dropterm::core::lua_host::HostEvent::OpenUrl { url, hide } => {
+                    match (self.open_url_opener)(&url) {
+                        Ok(()) => {
+                            if hide {
+                                self.system_open_landed(cx);
+                            }
+                        }
+                        Err(err) => {
+                            println!("dropterm: plugins: open_url refused '{url}': {err}");
+                        }
+                    }
+                }
+                // The hide request rides the funnel the user's own
+                // hide takes: one signal on the wire, decided at the
+                // tick's window point (link-hooks task 7).
+                dropterm::core::lua_host::HostEvent::Hide => self.request_hide(),
+                // The run request: the palette row by id, on the
+                // dispatch's own ctx tab, through `run_palette_row`'s
+                // one road (link-hooks task 7).
+                dropterm::core::lua_host::HostEvent::RunRow { tab, name, args } => {
+                    self.run_palette_row(TabId(tab), &name, &args, cx);
+                }
             }
         }
     }
@@ -25565,6 +25587,226 @@ deploy:line('deploy started')";
         assert!(
             verdict.is_some_and(|(_, until)| until > Instant::now()),
             "the newer verdict carries its own full window"
+        );
+    }
+
+    // --- link-hooks task 7: the drain of the three calls ---
+
+    /// The opener's recording double: every address it is handed, in
+    /// order, and every open a success.
+    fn recording_opener() -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let for_closure = std::rc::Rc::clone(&seen);
+        let opener: OpenUrlOpener = std::rc::Rc::new(move |address: &str| {
+            for_closure.borrow_mut().push(address.to_owned());
+            Ok(())
+        });
+        (opener, seen)
+    }
+
+    /// The opener's refusing double: it records the hand too, then
+    /// refuses — the refusal's own trace, the funnel's absence the
+    /// test reads beside it.
+    fn refusing_opener(
+        reason: &'static str,
+    ) -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let for_closure = std::rc::Rc::clone(&seen);
+        let opener: OpenUrlOpener = std::rc::Rc::new(move |address: &str| {
+            for_closure.borrow_mut().push(address.to_owned());
+            Err(reason.to_owned())
+        });
+        (opener, seen)
+    }
+
+    /// One plugin whose commands make the three calls, the fixture
+    /// every drain test dispatches through.
+    fn three_calls_fixture(dir: &ScratchDir) {
+        let plugin = dir.0.join("plugins").join("calls");
+        std::fs::create_dir_all(&plugin).expect("plugin dir");
+        std::fs::write(
+            plugin.join("plugin.lua"),
+            "local d = require('dropterm')\n\
+             d.command('land', 'Land', function() d.open_url('https://example.org/land', { hide = true }) end)\n\
+             d.command('stay', 'Stay', function() d.open_url('https://example.org/stay') end)\n\
+             d.command('away', 'Away', function() d.hide() end)\n\
+             d.command('rerun', 'Rerun', function() d.run('close-others') end)",
+        )
+        .expect("fixture script");
+    }
+
+    /// Dispatch one of the fixture's commands on the tab given and
+    /// drain until `seen` holds, the lua-host tests' wait rule: no
+    /// silence heuristic, the deadline bounds the loop. Whether it
+    /// ever held is the caller's first assert — a timed-out wait is a
+    /// red, never a vacuous pass.
+    fn run_and_drain_until(
+        shell: &Entity<Shell>,
+        name: &str,
+        tab: u32,
+        cx: &mut gpui::TestAppContext,
+        seen: impl Fn(&Shell) -> bool,
+    ) -> bool {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell
+                    .lua_host
+                    .send(dropterm::core::lua_host::HostCommand::RunCommand {
+                        name: name.to_owned(),
+                        tab,
+                    });
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.drain_lua_host(cx);
+                    seen(shell)
+                })
+            });
+            if done || Instant::now() >= deadline {
+                return done;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The `open_url` request's landing (link-hooks task 7): the
+    /// opener seam runs with the address, and a landed open with
+    /// `hide` set rides the images panel's own funnel — the Hide
+    /// signal the tick decides.
+    #[gpui::test]
+    fn an_open_url_event_opens_through_the_opener_and_lands_when_hide_is_set(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("drain-open-land");
+        three_calls_fixture(&dir);
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        let (opener, seen) = recording_opener();
+        cx.update(|cx| shell.update(cx, |shell, _| shell.open_url_opener = opener));
+        run_and_drain_until(&shell, "land", 3, cx, |_shell| !seen.borrow().is_empty());
+        assert_eq!(
+            seen.borrow().as_slice(),
+            ["https://example.org/land"],
+            "the opener ran once, with the address verbatim"
+        );
+        assert!(
+            matches!(
+                cx.update(|cx| shell.read(cx).pane_signals.try_recv()),
+                Ok(view::PaneSignal::Hide)
+            ),
+            "the landed open hides: the funnel's signal stands"
+        );
+    }
+
+    /// Without `hide` the open lands and the terminal stays: the
+    /// opener ran, no hide signal follows.
+    #[gpui::test]
+    fn an_open_url_event_without_hide_opens_and_stays(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("drain-open-stay");
+        three_calls_fixture(&dir);
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        let (opener, seen) = recording_opener();
+        cx.update(|cx| shell.update(cx, |shell, _| shell.open_url_opener = opener));
+        run_and_drain_until(&shell, "stay", 3, cx, |_shell| !seen.borrow().is_empty());
+        assert_eq!(
+            seen.borrow().as_slice(),
+            ["https://example.org/stay"],
+            "the opener ran once"
+        );
+        assert!(
+            cx.update(|cx| shell.read(cx).pane_signals.try_recv())
+                .is_err(),
+            "no hide rides a quiet open"
+        );
+    }
+
+    /// A refused open costs the funnel nothing: the opener was asked,
+    /// refused, and no hide follows — the one `dropterm:` line naming
+    /// the address and the error is the drain's own println, pinned
+    /// at the source below.
+    #[gpui::test]
+    fn a_refused_open_url_costs_one_line(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("drain-open-refused");
+        three_calls_fixture(&dir);
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        let (opener, seen) = refusing_opener("no handler for this kind");
+        cx.update(|cx| shell.update(cx, |shell, _| shell.open_url_opener = opener));
+        run_and_drain_until(&shell, "stay", 3, cx, |_shell| !seen.borrow().is_empty());
+        assert_eq!(seen.borrow().len(), 1, "the opener was asked once");
+        assert!(
+            cx.update(|cx| shell.read(cx).pane_signals.try_recv())
+                .is_err(),
+            "a refused open lands nothing: no hide follows"
+        );
+        // The refusal's line, pinned at the source: the drain names
+        // the address and the error in one `dropterm:` line.
+        let source = include_str!("app_shell.rs");
+        let production = source
+            .split("\nmod tests {")
+            .next()
+            .expect("the production half");
+        let arm = production
+            .split("HostEvent::OpenUrl { url, hide } =>")
+            .nth(1)
+            .expect("the drain's open_url arm")
+            .split("HostEvent::Hide")
+            .next()
+            .expect("the arm's body");
+        assert!(
+            arm.contains("open_url refused '{url}': {err}"),
+            "the refusal names the address and the error in one line: {arm}"
+        );
+    }
+
+    /// The `hide` request rides the hide funnel the user's own hide
+    /// takes: one Hide signal on the wire the tick decides.
+    #[gpui::test]
+    fn a_hide_event_rides_the_hide_funnel(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("drain-hide");
+        three_calls_fixture(&dir);
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        let landed = run_and_drain_until(&shell, "away", 3, cx, |shell| {
+            shell.pane_signals.try_recv().is_ok()
+        });
+        assert!(landed, "the hide landed on the wire");
+        // The loop consumed the one signal to see it: the wire held
+        // exactly the hide, and nothing queues behind it.
+        assert!(
+            cx.update(|cx| shell.read(cx).pane_signals.try_recv())
+                .is_err(),
+            "one hide alone"
+        );
+    }
+
+    /// The `run` request's landing: the row runs by id on the event's
+    /// own tab — the ask parks at the drain and lands at the render's
+    /// window point, `run_palette_row`'s one road.
+    #[gpui::test]
+    fn a_run_row_event_runs_the_row_on_its_tab(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("drain-run-row");
+        three_calls_fixture(&dir);
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        run_and_drain_until(&shell, "rerun", 7, cx, |shell| {
+            shell.pending_row_run.is_some()
+        });
+        let parked = cx.update(|cx| shell.read(cx).pending_row_run.clone());
+        let (tab, command) = parked.expect("the row run parked");
+        assert_eq!(tab, TabId(7), "the event's own tab, the dispatch's ctx");
+        assert_eq!(
+            command.id, "close-others",
+            "the row found in the live catalog by id"
         );
     }
 
