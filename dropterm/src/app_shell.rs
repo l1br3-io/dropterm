@@ -19131,6 +19131,25 @@ deploy:line('deploy started')";
         );
     }
 
+    /// A restart builds the rail from its key (rail-resize spec):
+    /// the constructor reads the config's width, and a floor-clamped
+    /// hand edit still lands through the container's own clamp.
+    #[test]
+    fn the_rails_are_born_at_the_config_width() {
+        let (_, rail, _) = plugin_surfaces(320);
+        assert_eq!(
+            rail.rail().map(|(_, width)| width),
+            Some(320.0),
+            "the right rail at the config's width"
+        );
+        let (_, rail, _) = plugin_surfaces(1);
+        assert_eq!(
+            rail.rail().map(|(_, width)| width),
+            Some(160.0),
+            "the floor holds at birth"
+        );
+    }
+
     /// A Shell over the host `boot` builds (panel-bands): the dir's
     /// host carrying the binary's embedded plugins, which every load
     /// puts first.
