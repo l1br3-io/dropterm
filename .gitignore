@@ -35,5 +35,9 @@ carried/alacritty-terminal/target/
 
 .DS_Store
 
+# Python bytecode from the docs gate scripts (check_docs_nav,
+# check_docs_links), run through unittest on every docs-check
+__pycache__/
+
 # The plugin figures verification artifacts, rebuilt from docs/figures
 docs/figures/shots/
