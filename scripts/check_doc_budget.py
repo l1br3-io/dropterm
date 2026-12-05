@@ -70,6 +70,7 @@ FEATURE_PAGES = frozenset(
         "faq.md",
         "howto.md",
         "images.md",
+        "links.md",
         "memory-diagnostics.md",
         "panel-containers.md",
         "rich-input.md",

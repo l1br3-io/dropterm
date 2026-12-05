@@ -129,6 +129,15 @@ Against an installed release build on a desktop with an SNI host; the degrade ro
 - [x] Reverse video paints its highlight — run backgrounds reach pixels: `printf 'Q\e[7mWWW\e[27mE'` in a pane reads Q and E plain and WWW as a highlighted block (the pane foreground behind, dark letters through), and a paste's bracketed-paste preview reads the same way the moment it lands — highlighted, never blank — with a backspace keeping the line visible; a `less` search hit or a `grep --color` match highlights the same pass (before the fix, the row painter never issued gpui's `paint_background` pass, so every reverse-video span drew its swapped foreground — the pane background — over the pane background: glyphs and caret present, the line reading blank until a redraw came plain; every "cover over the pasted text" report was this, headless-pinned by `reverse_video_rows_paint_their_highlight_band`) [Windows: applies]
 - [x] Every panel verb gives the hand its feedback: header buttons, row verbs, and the delete pair hover and show a pressed state (Kit buttons, the drawer's own style); the destructive pair stays danger-styled [Windows: applies]
 
+### Links
+
+- [ ] `printf 'https://example.com/a?b=1\n'`: hovering the address underlines exactly the address, the pointer is a hand, and the tooltip shows the address; moving off removes all three (a link on the pane's last row can get its tooltip flipped onto its own row - gpui's placement rule, noted on the links page's known shape) [Windows: applies]
+- [ ] `printf '\e]8;;https://example.org\e\\click me\e]8;;\e\\\n'`: the label `click me` underlines on hover and the tooltip shows `https://example.org`, the tagged address [Windows: applies]
+- [ ] A link wrapped over two lines by a narrow window: hovering either row underlines the whole link [Windows: applies]
+- [ ] In vim with `set mouse=a`: hover still underlines and shows the tooltip, and vim's own mouse handling is unchanged [Windows: applies]
+- [ ] The text cursor is back over plain text; drag selection, double-click word and triple-click line behave as before [Windows: applies]
+- [ ] Scroll with the wheel while a link is hovered: the underline follows the text or disappears, and never sticks to the row [Windows: applies]
+
 ### Notifications
 
 - [x] Hidden command finishes ≥5 s notify once per tab per hide, naming the tab; visible finishes stay silent; the toggle and threshold persist [Windows: applies]

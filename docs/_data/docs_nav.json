@@ -24,6 +24,7 @@
         { "path": "autosuggestions.md", "label": "Autosuggestions" },
         { "path": "shell-integration.md", "label": "Shell integration" },
         { "path": "images.md", "label": "Inline images" },
+        { "path": "links.md", "label": "Links" },
         { "path": "bell.md", "label": "Bell notifications" }
       ]
     },

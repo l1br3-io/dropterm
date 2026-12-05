@@ -313,6 +313,7 @@ GOLDEN_LABELS = [
     "Autosuggestions",
     "Shell integration",
     "Inline images",
+    "Links",
     "Bell notifications",
     "Configuration",
     "Keybindings",
