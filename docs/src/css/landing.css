@@ -191,57 +191,40 @@ html[data-theme="light"] .landing .nav-icon.icon-light { display: inline; }
   max-width: 42rem;
   margin: var(--space-xl) auto 0;
   text-align: left;
-  border: 1px solid var(--border);
+  border: 1px solid var(--term-border);
   border-radius: var(--radius-lg);
-  background: var(--bg-panel);
+  background: var(--term-bg);
+  box-shadow: 0 1.5rem 3rem var(--term-shadow);
   overflow: hidden;
 }
-.landing .terminal-header {
+/* The tab strip, the app's own: pills, no traffic lights, the active
+   tab in the chrome accent blue. */
+.landing .tab-strip {
+  display: flex;
   align-items: center;
   gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-md);
-  background: var(--bg-code);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-}
-.landing .terminal-dot {
-  background: var(--border);
-  border-radius: 50%;
-  width: 12px;
-  height: 12px;
-}
-.landing .terminal-title {
-  margin-left: var(--space-sm);
+  padding: var(--space-sm) var(--space-sm) 0;
   font-family: var(--font-mono);
-  color: var(--text-tertiary);
-  font-size: .8rem;
+  font-size: .75rem;
+  line-height: 1.4;
 }
-/* The mockup's own dark tier: --bg-chips and --text-ghost do not
-   follow the mode (see custom.css), so the terminal reads as a
-   terminal in light mode too. */
-.landing .chips-band {
-  gap: var(--space-md);
-  padding: .375rem var(--space-md);
-  background: var(--bg-chips);
-  border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: .7rem;
-  color: var(--text-tertiary);
-  display: flex;
-  flex-wrap: wrap;
+.landing .tab {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .3rem .75rem;
+  border-radius: .375rem;
+  color: var(--term-dim);
 }
-.landing .chip {
-  display: flex;
-  gap: .35rem;
+.landing .tab-active {
+  background: var(--term-blue);
+  color: var(--term-on-blue);
 }
-.landing .chip b {
-  color: var(--text-muted);
-  font-weight: 500;
-}
+.landing .tab-close { opacity: .75; }
 .landing .terminal-body {
   padding: var(--space-md) var(--space-lg);
   font-family: var(--font-mono);
-  color: var(--text-muted);
+  color: var(--term-text);
   font-size: .8rem;
   line-height: 1.7;
   overflow-x: auto;
@@ -249,12 +232,43 @@ html[data-theme="light"] .landing .nav-icon.icon-light { display: inline; }
 .landing .terminal-body pre {
   margin: 0;
   font-family: inherit;
+  /* Infima paints pre with the mode's --ifm-pre-background; the mock's
+     body is the terminal's own dark, in either mode. */
+  background: transparent;
 }
-.landing .terminal-body .prompt { color: var(--accent); }
-.landing .terminal-body .out { color: var(--text-tertiary); }
+.landing .terminal-body .prompt { color: var(--term-green); }
+.landing .terminal-body .out { color: var(--term-dim); }
 .landing .terminal-body .ghost {
-  color: var(--text-ghost);
+  color: var(--term-ghost);
   font-style: italic;
+}
+/* Rich input's block cursor between the typed text and its ghost. */
+.landing .terminal-body .cursor {
+  display: inline-block;
+  width: .55em;
+  height: 1.05em;
+  background: var(--term-text);
+  vertical-align: -.15em;
+}
+/* The chips band rides the bottom edge — the core-chips plugin's
+   row, glyph prefixes and all — instead of the generic terminal's
+   header strip. */
+.landing .chips-band {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  font-family: var(--font-mono);
+  font-size: .7rem;
+}
+.landing .chip {
+  display: inline-flex;
+  padding: .25rem .7rem;
+  border: 1px solid var(--term-border);
+  border-radius: var(--radius-md);
+  background: var(--term-chip);
+  color: var(--term-dim);
+  white-space: nowrap;
 }
 
 .landing .feature-blocks, .landing .grid, .landing .how {

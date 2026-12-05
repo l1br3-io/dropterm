@@ -26,8 +26,19 @@
   /* Elevated past the page bg so the bar reads as a bar; translucent
      so the blur shows the page moving under it. */
   --bg-nav: #141417d9;
-  --bg-chips: #0d0d0f;
-  --text-ghost: #5a5a63;
+  /* The landing mock paints the app's own default scheme (GitHub
+     Dark) and keeps it in the light mode too: a terminal reads as a
+     terminal either way, so these tokens sit only on :root. */
+  --term-bg: #0d1117;
+  --term-border: #30363d;
+  --term-chip: #161b22;
+  --term-text: #e6edf3;
+  --term-dim: #8b949e;
+  --term-ghost: #6e7681;
+  --term-blue: #2f81f7;
+  --term-on-blue: #ffffff;
+  --term-green: #3fb950;
+  --term-shadow: rgba(0, 0, 0, 0.5);
   --code-comment: #8a8a93;
   --code-keyword: #7cb987;
   --code-string: #a8c8ec;

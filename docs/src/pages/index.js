@@ -45,20 +45,24 @@ export default function Landing() {
             {/* The hero's visual slot (landing LD1): the owner-supplied
                 screenshot when both the file and _data/screenshot.json
                 exist, the CSS-drawn mock until then. No screenshot is
-                supplied, so the mock is the one visual. */}
+                supplied, so the mock is the one visual. The mock draws
+                the panel's own chrome — the tab strip up top, the core
+                chips band along the bottom — over the default GitHub
+                Dark scheme, not a generic terminal window. */}
             <div className="hero-visual">
-              <div className="terminal" role="img" aria-label="A DropTerm session: a chips band showing the directory, git branch, last command, and clock, above a prompt running dropterm commands">
-                <div className="terminal-header">
-                  <span className="terminal-dot"></span><span className="terminal-dot"></span><span className="terminal-dot"></span>
-                  <span className="terminal-title">dropterm — summoned with F12</span>
+              <div className="terminal" role="img" aria-label="A DropTerm session: the tab strip with Terminal 1 active, a prompt running dropterm commands, and the chips band showing the shell, the working directory, the git branch, the last command, and the clock">
+                <div className="tab-strip">
+                  <span className="tab tab-active">Terminal 1<span className="tab-close">&times;</span></span>
+                  <span className="tab">Terminal 2<span className="tab-close">&times;</span></span>
                 </div>
+                <div className="terminal-body"><pre><code><span className="prompt">$</span>{" dropterm new-tab --profile \"ssh web-prod\"\n"}<span className="prompt">$</span>{" dropterm --is-visible\n"}<span className="out">true</span>{"\n"}<span className="prompt">$</span>{" systemctl "}<span className="cursor"></span><span className="ghost">status</span></code></pre></div>
                 <div className="chips-band">
-                  <span className="chip"><b>~/src/dropterm</b></span>
-                  <span className="chip"><b>main*</b></span>
-                  <span className="chip">last <b>cargo build --locked</b> · 4.1s</span>
-                  <span className="chip"><b>12:47</b></span>
+                  <span className="chip">○ zsh</span>
+                  <span className="chip">⌂ ~/src/dropterm</span>
+                  <span className="chip">⎇ main</span>
+                  <span className="chip">⧗ cargo build --locked 4.1s</span>
+                  <span className="chip">◷ 12:47</span>
                 </div>
-                <div className="terminal-body"><pre><code><span className="prompt">$</span>{" dropterm new-tab --profile \"ssh web-prod\"\n"}<span className="prompt">$</span>{" dropterm --is-visible\n"}<span className="out">true</span>{"\n"}<span className="prompt">$</span>{" systemctl "}<span className="ghost">status</span></code></pre></div>
               </div>
             </div>
           </div>
