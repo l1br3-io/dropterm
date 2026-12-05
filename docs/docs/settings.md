@@ -46,7 +46,7 @@ The page column on the left lists eleven pages under three headers, the open pag
 - **Tabs** (the hide button, new-tab placement and directory, close confirmation, session persistence)
 - **Side panel** (each side panel's switch and its section list - its own section below)
 - **Dropdown** (hide on focus loss, slide animation)
-- **Terminal** (shell, arguments, default directory, scrollback, bell notifications, inline images, shell integration)
+- **Terminal** (shell, arguments, default directory, scrollback, the scrollbar, bell notifications, inline images, shell integration)
 - **Auto complete** (input mode, the ghost, the suggestion menu - [configuration](configuration.md#auto-complete))
 - **General** (the General information block - the version line, the **Open config file** button, the **Run setup again** button, the **About** button, and the project link - over the Advanced section's `respect_panel`, `layer`, `keyboard_mode` rows)
 
@@ -248,6 +248,7 @@ Each control states next to it when its edit applies. With Settings covering the
 | `left_rail_enabled` | live - the left rail stands or leaves on the next frame; a press in Settings or the palette lands at once |
 | `left_rail_sections` | live - the left rail lays its views in the new order on the next frame; a press in Settings lands at once |
 | `hide_button_enabled` | live - the hide button leaves or returns on the tab strip's next frame |
+| `scrollbar_visible` | live - the strip stands or leaves on the next tick's pass, the grid reflowing to the new width |
 | `font_name`, `font_size`, `opacity`, `color_scheme_dark`, `color_scheme_light`, `theme_preference` | live, applied to the running tabs at once. `font_size` and the scheme pair apply to every tab whose profile does not override that field |
 | `respect_panel` | live - a shown drop-down re-places itself in place (one recreate with the shape standing, the anchor-edit path); a hidden one picks the value up at its next show. In window mode the switch is disabled and pinned on: the setting has no effect there ([known issues](known-issues.md)). On Windows the switch is disabled and pinned on: the setting has no effect - the taskbar is always kept clear |
 | `layer`, `keyboard_mode` | next show - a shown surface is never recreated for these |

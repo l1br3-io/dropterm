@@ -457,6 +457,29 @@ fn missing_hide_button_enabled_key_loads_as_true() {
 }
 
 #[test]
+fn scrollbar_visible_defaults_on() {
+    // The terminal-scrollbar spec's ask: the strip ships visible, so
+    // a fresh install carries the scrollbar. The Terminal page's
+    // switch turns it off.
+    assert!(DropTermConfig::default().scrollbar_visible);
+}
+
+#[test]
+fn missing_scrollbar_visible_key_loads_as_true() {
+    // A settings section from a version that did not yet write
+    // `scrollbar_visible` loads as `true` through the same
+    // missing-key leniency pinned for `hide_button_enabled`; the key
+    // list is additive.
+    let dir = TempDir::new("missing-scrollbar-key");
+    write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+    let loaded = load_config(&dir);
+    assert!(loaded.scrollbar_visible);
+    // The file is live, not ignored: the written key comes back.
+    assert_eq!(loaded.height_percent, 70);
+}
+
+#[test]
 fn missing_profile_keys_load_as_empty_and_unset() {
     // A store from a version that did not yet write `profiles` or
     // `default_profile` — a settings section on disk, no profiles

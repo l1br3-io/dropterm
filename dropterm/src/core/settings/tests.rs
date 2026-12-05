@@ -173,16 +173,17 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 }
 
 #[test]
-fn the_exactly_once_count_is_45() {
+fn the_exactly_once_count_is_46() {
     // One planned-write variant per exposed key, each in exactly one
-    // section: forty-five rows across the eleven pages; macOS's summon
+    // section: forty-six rows across the eleven pages (the
+    // scrollbar's row, terminal-scrollbar spec); macOS's summon
     // hotkey row (macos-hotkey mh-4) adds the one more.
     #[cfg(target_os = "macos")]
-    assert_eq!(section_keys().len(), 46);
-    #[cfg(target_os = "windows")]
     assert_eq!(section_keys().len(), 47);
+    #[cfg(target_os = "windows")]
+    assert_eq!(section_keys().len(), 48);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    assert_eq!(section_keys().len(), 45);
+    assert_eq!(section_keys().len(), 46);
 }
 
 /// The window lists eleven pages and no Status bar page
@@ -236,6 +237,7 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::AutosuggestionsCompletionsExtended(true),
         PlannedWrite::AutosuggestionsDelayMs(0),
         PlannedWrite::ImagesEnabled(true),
+        PlannedWrite::ScrollbarVisible(true),
         PlannedWrite::ShellIntegration(true),
         PlannedWrite::HideButtonEnabled(true),
         PlannedWrite::NewTabAfterCurrent(true),
@@ -348,6 +350,7 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::Shell, "shell"),
         (ConfigKey::Args, "args"),
         (ConfigKey::ScrollbackLines, "scrollback_lines"),
+        (ConfigKey::ScrollbarVisible, "scrollbar_visible"),
         (ConfigKey::Layer, "layer"),
         (ConfigKey::KeyboardMode, "keyboard_mode"),
         (ConfigKey::RespectPanel, "respect_panel"),
@@ -624,6 +627,10 @@ fn apply_timing_states_each_field_s_documented_semantics() {
         // The hide button's switch (close-button R3): the button
         // leaves or returns on the strip's next frame.
         ConfigKey::HideButtonEnabled,
+        // The scrollbar's toggle (terminal-scrollbar spec): the pane's
+        // strip stands or leaves on the next tick's pass, the grid
+        // reflowing to the new width.
+        ConfigKey::ScrollbarVisible,
         // The rail's gate (rail-settings spec): the rail stands or
         // leaves on the next frame.
         ConfigKey::PanelRailEnabled,
@@ -1145,6 +1152,7 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
             ConfigKey::Args,
             ConfigKey::DefaultCwd,
             ConfigKey::ScrollbackLines,
+            ConfigKey::ScrollbarVisible,
             ConfigKey::BellNotificationEnabled,
             ConfigKey::CommandFinishNotificationEnabled,
             ConfigKey::CommandFinishNotificationAfterSecs,
@@ -1180,6 +1188,12 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
     assert_eq!(
         toggle_write(ConfigKey::ShellIntegration, false),
         Some(PlannedWrite::ShellIntegration(false))
+    );
+    // The scrollbar's toggle rides the scroll family's rows
+    // (terminal-scrollbar spec): the strip stands or leaves live.
+    assert_eq!(
+        toggle_write(ConfigKey::ScrollbarVisible, false),
+        Some(PlannedWrite::ScrollbarVisible(false))
     );
     // The ghost's own toggle rides the Auto complete card, flipping
     // live through the same single planned-write path — and the path

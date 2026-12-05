@@ -52,7 +52,7 @@ The docs live at [l1br3-io.github.io/dropterm/docs/](https://l1br3-io.github.io/
 
 - [Getting started](docs/docs/getting-started.md) - install, bind the key, first summon
 - [Common tasks](docs/docs/howto.md) - the recipe index
-- [Configuration](docs/docs/configuration.md) - all 62 config keys, profiles, direct editing
+- [Configuration](docs/docs/configuration.md) - all 63 config keys, profiles, direct editing
 - [Keybindings](docs/docs/keybindings.md) - every chord, and rebinding
 - [Autosuggestions](docs/docs/autosuggestions.md) - fish-style ghost text from the tab's own history
 - [Rich input](docs/docs/rich-input.md) - suggestions over the shell's own line
