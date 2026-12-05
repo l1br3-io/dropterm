@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::keybinds::{valid_command_name, MAX_COMMAND_NAME_LEN};
-use crate::core::profile::{command_line_parts, Profile};
-use crate::core::settings::{plan_profile_offer, profile_named, ProfileSavePlan};
+use crate::core::keybinds::{MAX_COMMAND_NAME_LEN, valid_command_name};
+use crate::core::profile::{Profile, command_line_parts};
+use crate::core::settings::{ProfileSavePlan, plan_profile_offer, profile_named};
 use crate::core::theme_files::UserScheme;
 
 /// The script file every plugin dir carries (`plugins/<id>/plugin.lua`).
@@ -2096,9 +2096,11 @@ mod tests {
         assert!(scan.plugins.is_empty());
         assert_eq!(
             scan.logs,
-            vec!["skipped loose loose.lua: plugins are plugin dirs now \
+            vec![
+                "skipped loose loose.lua: plugins are plugin dirs now \
                  (plugins/<id>/plugin.lua); see docs/docs/plugins.md"
-                .to_owned()]
+                    .to_owned()
+            ]
         );
     }
 
@@ -3113,22 +3115,26 @@ mod tests {
             .filter(|line| line.contains("sloppy:"))
             .collect();
         assert_eq!(drops.len(), 4, "{:?}", scan.logs);
-        assert!(scan
-            .logs
-            .iter()
-            .any(|l| l.contains("the selector '' does not parse")));
-        assert!(scan
-            .logs
-            .iter()
-            .any(|l| l.contains("does not parse: the character '>'")));
-        assert!(scan
-            .logs
-            .iter()
-            .any(|l| l.contains("the rule carries no usable declarations")));
-        assert!(scan
-            .logs
-            .iter()
-            .any(|l| l.contains("ignoring unknown style-rule key 'bogus'")));
+        assert!(
+            scan.logs
+                .iter()
+                .any(|l| l.contains("the selector '' does not parse"))
+        );
+        assert!(
+            scan.logs
+                .iter()
+                .any(|l| l.contains("does not parse: the character '>'"))
+        );
+        assert!(
+            scan.logs
+                .iter()
+                .any(|l| l.contains("the rule carries no usable declarations"))
+        );
+        assert!(
+            scan.logs
+                .iter()
+                .any(|l| l.contains("ignoring unknown style-rule key 'bogus'"))
+        );
         assert!(
             !scan
                 .logs
@@ -3661,9 +3667,11 @@ mod tests {
                 profile: user_profile("z2", "z2"),
             }
         );
-        assert!(offers
-            .iter()
-            .all(|offer| offer.status == OfferStatus::Addable));
+        assert!(
+            offers
+                .iter()
+                .all(|offer| offer.status == OfferStatus::Addable)
+        );
     }
 
     #[test]
@@ -3924,8 +3932,8 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_fixtures_add_lands_where_the_next_launch_reads_it_and_a_second_click_plans_no_write(
-    ) {
+    fn the_walk_fixtures_add_lands_where_the_next_launch_reads_it_and_a_second_click_plans_no_write()
+     {
         // The walk's rows 1 and 2 as a headless test reaches them, over
         // the real section writer: nothing is the user's before the
         // click; Add's plan lands the declared profile on the profile
