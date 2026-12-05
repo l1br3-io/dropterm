@@ -12,7 +12,7 @@ Each example plugin is drawn the way it looks. The examples live in the reposito
 dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/paste-uptime
 ```
 
-The window in every figure is the same DropTerm window - tab strip, pane, chips band and rail - with the plugin's own surface as the one lit part, wearing the plugin's colors at the app's default scheme. Every visible string comes from the plugin's source. All twenty examples are drawn here, and the shipped core chips too.
+Every figure is the same DropTerm window, with the plugin's surface as the one lit part in its colors. Every visible string comes from the plugin's source. All twenty-one examples are drawn here, and the shipped core chips and core labels too.
 
 :::warning
 Settings' Plugins page lists a plugin only when its manifest declares something for it - a settings row (an entry in `settings[]`, see [Settings rows](plugin-manifest.md#settings-rows)), an offered profile, or a permission. Most of the examples here declare none, so a plugin can work exactly as drawn and still never appear on that page.
@@ -125,8 +125,8 @@ dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-ki
 
 ## deploy-panel — a floating panel
 
-![The DropTerm window with the deploy-panel plugin's panel floated: a titled window named Deploy inside the drop-down, reading Deploy target: this machine, with the note to bind deploy-float or pick the panel in the palette.](../static/docs/assets/figures/deploy-panel.svg)
-![The DropTerm window with the deploy-panel plugin's panel floated: a titled window named Deploy inside the drop-down, reading Deploy target: this machine, with the note to bind deploy-float or pick the panel in the palette.](../static/docs/assets/figures/deploy-panel-light.svg)
+![The DropTerm window with the deploy-panel plugin's Deploy panel floated as a titled window.](../static/docs/assets/figures/deploy-panel.svg)
+![The DropTerm window with the deploy-panel plugin's Deploy panel floated as a titled window.](../static/docs/assets/figures/deploy-panel-light.svg)
 
 A declared Panel titled **Deploy**: pick it under *Plugin panels* in the palette and it pops out as a titled window inside the drop-down - drag it where you like, and `deploy-dock` puts it back in the right rail.
 
@@ -140,8 +140,8 @@ dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-ki
 
 ## deploy-progress — a progress chip
 
-![The DropTerm window with the deploy-progress plugin running: the chip ◐ Deploying 30% leading the chips band, and the rail's Deploy section counting Step 3 of 10 with a note that clicking the chip cancels.](../static/docs/assets/figures/deploy-progress.svg)
-![The DropTerm window with the deploy-progress plugin running: the chip ◐ Deploying 30% leading the chips band, and the rail's Deploy section counting Step 3 of 10 with a note that clicking the chip cancels.](../static/docs/assets/figures/deploy-progress-light.svg)
+![The DropTerm window with the deploy-progress plugin running: its percentage chip and the rail's Deploy section.](../static/docs/assets/figures/deploy-progress.svg)
+![The DropTerm window with the deploy-progress plugin running: its percentage chip and the rail's Deploy section.](../static/docs/assets/figures/deploy-progress-light.svg)
 
 Run *Start a 10-step demo deploy* and the chip `◐ Deploying <n>%` leads the chips band, climbing once a second, while the rail's **Deploy** section counts the steps. Click the chip to cancel. At ten, the section flashes **Deployed. 10 of 10 steps.**
 
@@ -305,8 +305,8 @@ dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-ki
 
 ## color-showcase — every surface at once
 
-![The DropTerm window with the color-showcase plugin painting its candy palette everywhere: swatch chips in the band, classed tabs, the Palette rail view, and the palette card.](../static/docs/assets/figures/color-showcase.svg)
-![The DropTerm window with the color-showcase plugin painting its candy palette everywhere: swatch chips in the band, classed tabs, the Palette rail view, and the palette card.](../static/docs/assets/figures/color-showcase-light.svg)
+![The DropTerm window with the color-showcase plugin painting its candy palette everywhere: swatch chips, classed tabs, the Palette rail view, and the palette card.](../static/docs/assets/figures/color-showcase.svg)
+![The DropTerm window with the color-showcase plugin painting its candy palette everywhere: swatch chips, classed tabs, the Palette rail view, and the palette card.](../static/docs/assets/figures/color-showcase-light.svg)
 
 Every surface a plugin can color, painted at once: swatch chips,
 classed tabs, the Palette rail view (open the right side panel), a
@@ -322,11 +322,32 @@ Install:
 dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/color-showcase
 ```
 
+## tab-menu — rows on a tab's own menu
+
+![The DropTerm window with the tab-menu example's Plugins submenu open on a tab's menu.](../static/docs/assets/figures/tab-menu.svg)
+![The DropTerm window with the tab-menu example's Plugins submenu open on a tab's menu.](../static/docs/assets/figures/tab-menu-light.svg)
+
+Right-click a tab and open **Plugins ▸**: **Mark for review** sets a yellow *review* badge, **Clear label** removes it. The rows are the manifest's `tab-menu`, the label is `dropterm.tabs.label`, and the badge is the core labels plugin's paint.
+
+Example: [`plugin-kit/examples/tab-menu/`](https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-menu) · [README](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/tab-menu/README.md)
+
+Install:
+
+```
+dropterm plugin install https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/tab-menu
+```
+
 ## core-chips — the shipped chips
 
-![The DropTerm window with its full chips band - foreground process, directory, git branch, last command with its duration, the scrolled-back count, the clock, the missed-activity mark and the tab's pasted images - and the band's right-click menu open above it.](../static/docs/assets/figures/core-chips.svg)
-![The DropTerm window with its full chips band - foreground process, directory, git branch, last command with its duration, the scrolled-back count, the clock, the missed-activity mark and the tab's pasted images - and the band's right-click menu open above it.](../static/docs/assets/figures/core-chips-light.svg)
+![The DropTerm window with its full chips band and the band's right-click menu open above it.](../static/docs/assets/figures/core-chips.svg)
+![The DropTerm window with its full chips band and the band's right-click menu open above it.](../static/docs/assets/figures/core-chips-light.svg)
 
 DropTerm's own chips - the foreground process, the working directory, the git branch, the last command, the scrolled-back lines, the clock, the missed-activity mark and the tab's pasted images - are one Lua plugin embedded in the binary. Your chips take seats in the same band, and a user plugin named `core-chips` can take a chip's seat or replace the whole set.
 
 Shipped in the binary: [`dropterm/src/core/plugins/core-chips/`](https://github.com/l1br3-io/dropterm/tree/main/dropterm/src/core/plugins/core-chips)
+
+## core-labels — the shipped labels
+
+A label is a short colored text beside a tab's title, saved with the session. The **Label…** command picks a recent label or a typed one and a color; the recents live in `state`. It is one Lua plugin embedded in the binary, painting through `tab_chips` with a `tab-badge.<word>` rule per palette word; a user plugin named `core-labels` replaces it whole.
+
+Shipped in the binary: [`dropterm/src/core/plugins/core-labels/`](https://github.com/l1br3-io/dropterm/tree/main/dropterm/src/core/plugins/core-labels)

@@ -28,23 +28,23 @@ the surfaces its files demonstrate.
 | Name | Demonstrated by |
 |---|---|
 | `name` | every example (`plugin.json`) |
-| `commands` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`) |
+| `commands` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [color-showcase](examples/color-showcase/README.md), [tab-menu](examples/tab-menu/README.md) (`plugin.json`) |
 | `settings` | [clipboard-history](examples/clipboard-history/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.json`) |
 | `profiles` | [ssh-profiles](examples/ssh-profiles/README.md) (`plugin.json`) |
 | `bands` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 | `menu` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
-| `tab-menu` | waived: no example declares it yet; the example that demonstrates it ships with the `tab-labels` module |
+| `tab-menu` | [tab-menu](examples/tab-menu/README.md) (`plugin.json`) |
 | `permissions` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `styles` | [accent-styles](examples/accent-styles/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`) |
-| `activation` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [bell-notify](examples/bell-notify/README.md), [bottom-band](examples/bottom-band/README.md), [clipboard-history](examples/clipboard-history/README.md), [job-exit](examples/job-exit/README.md), [remote-chip](examples/remote-chip/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`)
+| `activation` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [bell-notify](examples/bell-notify/README.md), [bottom-band](examples/bottom-band/README.md), [clipboard-history](examples/clipboard-history/README.md), [job-exit](examples/job-exit/README.md), [remote-chip](examples/remote-chip/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md), [tab-menu](examples/tab-menu/README.md) (`plugin.json`)
 
 ## Command keys
 
 | Name | Demonstrated by |
 |---|---|
 | `id` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`) |
-| `description` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`) |
+| `description` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [color-showcase](examples/color-showcase/README.md), [tab-menu](examples/tab-menu/README.md) (`plugin.json`) |
 
 ## Setting-row keys
 
@@ -130,8 +130,8 @@ the surfaces its files demonstrate.
 
 | Name | Demonstrated by |
 |---|---|
-| `label` | waived: no example declares a `tab-menu` row yet; the example that demonstrates it ships with the `tab-labels` module |
-| `command` | waived: no example declares a `tab-menu` row yet; the example that demonstrates it ships with the `tab-labels` module |
+| `label` | [tab-menu](examples/tab-menu/README.md) (`plugin.json`) |
+| `command` | [tab-menu](examples/tab-menu/README.md) (`plugin.json`) |
 
 ## Permission slugs
 
@@ -185,14 +185,14 @@ the surfaces its files demonstrate.
 | `tab_title` | [tab-titles-by-dir](examples/tab-titles-by-dir/README.md) (`plugin.lua`) |
 | `tab_chips` | [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `tab_rows` | [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
-| `command` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
+| `command` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [color-showcase](examples/color-showcase/README.md), [tab-menu](examples/tab-menu/README.md) (`plugin.lua`) |
 | `send_text` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [toggle-greet](examples/toggle-greet/README.md) (`plugin.lua`) |
 | `dialog` | [pomodoro](examples/pomodoro/README.md), [tasks-panel](examples/tasks-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `panel_view` | [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [bottom-band](examples/bottom-band/README.md), [deploy-panel](examples/deploy-panel/README.md), [tab-tools](examples/tab-tools/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `output` | [build-log](examples/build-log/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `state` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `progress` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
-| `tabs` | [tab-tools](examples/tab-tools/README.md), [tab-rows](examples/tab-rows/README.md) (`plugin.lua`)
+| `tabs` | [tab-tools](examples/tab-tools/README.md), [tab-rows](examples/tab-rows/README.md), [tab-menu](examples/tab-menu/README.md) (`plugin.lua`)
 | `clipboard` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 
@@ -212,7 +212,7 @@ the surfaces its files demonstrate.
 | `tabs.duplicate` | [tab-tools](examples/tab-tools/README.md), [tab-rows](examples/tab-rows/README.md) (`plugin.lua`)
 | `tabs.move` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `tabs.pin` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
-| `tabs.label` | waived: its example lands with the `tab-labels` module, whose ctx `label` the call's example reads |
+| `tabs.label` | [tab-menu](examples/tab-menu/README.md) (`plugin.lua`) |
 | `panels.open` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.dock` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |

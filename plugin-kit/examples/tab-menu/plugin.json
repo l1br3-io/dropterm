@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Tab menu",
+  "commands": [
+    { "id": "mark", "description": "Mark the clicked tab for review" },
+    { "id": "unmark", "description": "Clear the clicked tab's label" }
+  ],
+  "tab-menu": [
+    { "label": "Mark for review", "command": "mark" },
+    { "label": "Clear label", "command": "unmark" }
+  ],
+  "activation": []
+}

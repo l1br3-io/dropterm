@@ -50,6 +50,7 @@ the brief that teaches the surface.
 | settings rows that steer a command | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
 | tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
 | to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
+| a row on a tab's own right-click menu | [tab-menu](tab-menu/README.md) | [tab menu rows](../../docs/docs/plugin-manifest.md#tab-menu-rows) |
 | to fill a tab with rows in place of its title | [tab-rows](tab-rows/README.md) | [filling a tab](../../docs/docs/bands.md#filling-a-tab-droptermtab_rows) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
 | to restyle what DropTerm paints | [accent-styles](accent-styles/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
@@ -75,6 +76,7 @@ the brief that teaches the surface.
 | [ssh-profiles](ssh-profiles/README.md) | offered shell profiles, no code | manifest `profiles`, a manifest-only plugin |
 | [deploy-panel](deploy-panel/README.md) | a declared Panel that floats and docks | manifest `panels`, the `panels` module, its three calls |
 | [tab-tools](tab-tools/README.md) | every `tabs` verb from chords and a switcher | the `tabs` module, all seven `tabs.*` calls |
+| [tab-menu](tab-menu/README.md) | two rows on a tab's own menu, setting and clearing its label | manifest `tab-menu` rows, `tabs.label`, the ctx `label`, the core labels badge |
 | [tab-rows](tab-rows/README.md) | a remote shell's tab wearing two buttons, its name, and a color | `tab_rows`, a tab button's `copy` and its press, manifest `styles` on a `tab.<class>` rule |
 | [build-log](build-log/README.md) | the plugin's own log in the rail | the `output` module, `output.line`, `output.clear` |
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
@@ -2892,6 +2894,135 @@ the command on the card before you add it.
     }
   ]
 }
+```
+
+
+## tab-menu
+
+### README.md
+
+```markdown
+# Tab menu
+
+Two rows on a tab's own right-click menu, each acting on the clicked
+tab: **Mark for review** sets a label, **Clear label** removes it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the tab-menu example's Plugins submenu open on a tab's right-click menu - Mark for review and Clear label - beside a tab wearing its review badge.">
+</picture>
+
+**What you should see:** right-click a tab and open **Plugins ▸** on
+its menu: the example's **Mark for review** and **Clear label** stand
+there, whatever tab you clicked and whether or not it is focused.
+Pick **Mark for review** and the tab wears a yellow *review* badge
+beside its title; its title is untouched, and nothing activates the
+tab. Pick **Clear label** and the badge leaves. The badge itself is
+the core labels plugin's paint (the `core-labels` plugin embedded in
+the binary); this example only sets and clears the label.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. Two commands, `mark` and `unmark`,
+and two `tab-menu` rows naming them. `activation: []` - nothing loads
+until the first pick, then the registrations exist for the session.
+The rows stand on every tab, with no condition.
+
+**`plugin.lua`** - the script. `mark` calls
+`dropterm.tabs.label(p.tab, 'review', 'yellow')`, skipped when the tab
+already wears the `review` label; `unmark` calls
+`dropterm.tabs.label(p.tab, '')`, an empty text being the clear.
+`p.tab` is the clicked tab's id on a `tab-menu` pick, active or not;
+a chord or palette run reaches the same key with the active tab.
+
+## Surfaces this demonstrates
+
+- the manifest's `tab-menu` rows - each a `label` and a `command` this
+  manifest declares
+- `dropterm.tabs.label` - the eighth tab verb, setting and clearing
+  the clicked tab's label
+- the `label` key on a command run's ctx - `p.label`, the clicked
+  tab's standing label, here read to skip a repeat
+- the core labels plugin's `tab_chips` paint and its manifest
+  `tab-badge.<word>` rules - what draws the badge this example sets
+
+## Reading further
+
+- [Acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) -
+  the eight verbs, the checks, the refusals
+- [Tab menu rows](../../docs/docs/plugin-manifest.md#tab-menu-rows) -
+  the manifest key and its rows
+- [Styling](../../docs/docs/styling.md) - the addressable tree,
+  `tab-badge` among it
+```
+
+### figure-light.svg
+
+```
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="480" viewBox="0 0 760 480" role="img" class="iso" data-theme="light"><style>.iso{--anatomy-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}text{font-family:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}.ft{font-family:var(--anatomy-mono);letter-spacing:0}
+.c-fg{fill:var(--fig-fg)}.c-dim{fill:var(--fig-dim)}.c-acc{fill:var(--fig-acc)}.c-onacc{fill:var(--fig-onacc)}.c-red{fill:var(--fig-red)}.c-green{fill:var(--fig-green)}.c-yellow{fill:var(--fig-yellow)}.c-cardt{fill:var(--fig-cardt)}.c-rt{fill:var(--fig-rt)}
+.fl-bg{fill:var(--fig-bg)}.fl-strip{fill:var(--fig-strip)}.fl-band{fill:var(--fig-band)}.fl-chip{fill:var(--fig-chip)}.fl-acc{fill:var(--fig-acc)}.fl-dim{fill:var(--fig-dim)}.fl-scrim{fill:var(--fig-scrim)}.fl-card{fill:var(--fig-card)}.fl-rbg{fill:var(--fig-rbg)}.fl-fg{fill:var(--fig-fg)}.fl-red{fill:var(--fig-red)}.fl-green{fill:var(--fig-green)}.fl-yellow{fill:var(--fig-yellow)}.fl-border{fill:var(--fig-border)}
+.s-acc{stroke:var(--fig-acc)}.s-dim{stroke:var(--fig-dim)}.s-rt{stroke:var(--fig-rt)}.s-onacc{stroke:var(--fig-onacc)}.s-cardt{stroke:var(--fig-cardt)}.s-border{stroke:var(--fig-border)}<style>.iso[data-theme="light"]{--fig-fg:#1f2328;--fig-border:#e4e4e7;--fig-bg:#ffffff;--fig-strip:#f4f4f5;--fig-band:#f4f4f5;--fig-chip:#e4e4e7;--fig-dim:#52525b;--fig-acc:#0969da;--fig-onacc:#ffffff;--fig-red:#cf222e;--fig-green:#116329;--fig-yellow:#633c01;--fig-scrim:rgba(0, 0, 0, 0.22);--fig-card:#18181b;--fig-cardt:#f4f4f5;}.ft{font-family:var(--anatomy-mono);letter-spacing:0}
+.c-fg{fill:var(--fig-fg)}.c-dim{fill:var(--fig-dim)}.c-acc{fill:var(--fig-acc)}.c-onacc{fill:var(--fig-onacc)}.c-red{fill:var(--fig-red)}.c-green{fill:var(--fig-green)}.c-yellow{fill:var(--fig-yellow)}.c-cardt{fill:var(--fig-cardt)}.c-rt{fill:var(--fig-rt)}
+.fl-bg{fill:var(--fig-bg)}.fl-strip{fill:var(--fig-strip)}.fl-band{fill:var(--fig-band)}.fl-chip{fill:var(--fig-chip)}.fl-acc{fill:var(--fig-acc)}.fl-dim{fill:var(--fig-dim)}.fl-scrim{fill:var(--fig-scrim)}.fl-card{fill:var(--fig-card)}.fl-rbg{fill:var(--fig-rbg)}.fl-fg{fill:var(--fig-fg)}.fl-red{fill:var(--fig-red)}.fl-green{fill:var(--fig-green)}.fl-yellow{fill:var(--fig-yellow)}.fl-border{fill:var(--fig-border)}
+.s-acc{stroke:var(--fig-acc)}.s-dim{stroke:var(--fig-dim)}.s-rt{stroke:var(--fig-rt)}.s-onacc{stroke:var(--fig-onacc)}.s-cardt{stroke:var(--fig-cardt)}.s-border{stroke:var(--fig-border)}</style></style><defs><clipPath id="fig-win"><rect x="0" y="20" width="720" height="440" rx="10"/></clipPath><filter id="fig-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-opacity="0.38"/></filter></defs><defs><filter id="fig-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-opacity="0.38"/></filter></defs><g clip-path="url(#fig-win)"><rect x="0" y="20" width="720" height="440" rx="10" class="fl-strip" /><rect x="0" y="20" width="720" height="32" rx="0" class="fl-strip" /><rect x="10" y="24" width="109" height="24" rx="6" class="fl-acc" /><text x="20" y="40" font-size="11.5" text-anchor="start" xml:space="preserve" class="ft c-onacc">Terminal 1</text><path class="iso-line s-onacc" stroke-width="1.3" fill="none" d="M101.8 32.8L108.2 39.2M101.8 39.2L108.2 32.8" data-free=""/><rect x="127" y="24" width="155" height="24" rx="6" class="fl-chip" /><text x="137" y="40" font-size="11.5" text-anchor="start" xml:space="preserve" class="ft c-dim">Terminal 2</text><rect x="223.8" y="28" width="42" height="16" rx="4" class="fl-chip" /><text x="227.8" y="39.5" font-size="9.5" text-anchor="start" xml:space="preserve" class="ft c-dim">review</text><path class="iso-line s-dim" stroke-width="1.3" fill="none" d="M264.8 32.8L271.2 39.2M264.8 39.2L271.2 32.8" data-free=""/><rect x="290" y="24" width="109" height="24" rx="6" class="fl-chip" /><text x="300" y="40" font-size="11.5" text-anchor="start" xml:space="preserve" class="ft c-dim">Terminal 3</text><path class="iso-line s-dim" stroke-width="1.3" fill="none" d="M381.8 32.8L388.2 39.2M381.8 39.2L388.2 32.8" data-free=""/><path class="iso-line s-dim" stroke-width="1.3" fill="none" d="M417 36L425 36M421 32L421 40" data-free=""/><rect x="0" y="52" width="720" height="378" rx="0" class="fl-bg" /><text x="16" y="360" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-fg">$ just check</text><text x="16" y="380" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-green">ok</text><text x="31.6" y="380" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-dim">  fmt · clippy · test · docs-check</text><text x="16" y="404" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-green">$</text><rect x="31.6" y="392" width="7.8" height="15" rx="1.5" class="fl-fg" /><text x="42.6" y="404" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-dim">just check</text><rect x="0" y="430" width="720" height="30" rx="0" class="fl-band" /><rect x="10" y="434" width="51" height="22" rx="6" class="fl-chip" /><text x="19" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-dim">○ zsh</text><rect x="69" y="434" width="104" height="22" rx="6" class="fl-chip" /><text x="78" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">⌂ ~/dropterm4</text><rect x="181" y="434" width="58" height="22" rx="6" class="fl-chip" /><text x="190" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">⎇ main</text><rect x="247" y="434" width="97" height="22" rx="6" class="fl-chip" /><text x="256" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">⧗ build 2:41</text><rect x="352" y="434" width="64" height="22" rx="6" class="fl-chip" /><text x="361" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">◷ 12:34</text><g filter="url(#fig-shadow)"><rect x="530" y="60" width="176" height="220" rx="8" class="fl-strip" /></g><rect x="530.5" y="60.5" width="175" height="219" rx="8" fill="none" stroke-width="1" class="s-border"/><text x="544" y="84" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Pin Tab</text><text x="544" y="110" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Duplicate Tab</text><text x="544" y="136" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Move to top</text><text x="544" y="162" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Move to bottom</text><path class="iso-line s-border" stroke-width="1" d="M540 188L696 188"/><rect x="536" y="182" width="164" height="24" rx="5" class="fl-acc" /><text x="544" y="198" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-onacc">Plugins ›</text><path class="iso-line s-border" stroke-width="1" d="M540 224L696 224"/><text x="544" y="234" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Close Tab</text><g filter="url(#fig-shadow)"><rect x="356" y="182" width="168" height="64" rx="8" class="fl-strip" /></g><rect x="356.5" y="182.5" width="167" height="63" rx="8" fill="none" stroke-width="1" class="s-border"/><rect x="362" y="188" width="156" height="24" rx="5" class="fl-chip" /><rect x="362" y="188" width="156" height="24" rx="5" fill="none" stroke-width="1.2" class="s-acc"/><text x="370" y="204" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-acc">Mark for review</text><text x="370" y="230" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Clear label</text></g><rect x="0.5" y="20.5" width="719" height="439" rx="10" fill="none" stroke-width="1" class="s-border"/></svg>
+```
+
+### figure.svg
+
+```
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="480" viewBox="0 0 760 480" role="img" class="iso" data-theme="dark"><style>.iso{--anatomy-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}text{font-family:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}.ft{font-family:var(--anatomy-mono);letter-spacing:0}
+.c-fg{fill:var(--fig-fg)}.c-dim{fill:var(--fig-dim)}.c-acc{fill:var(--fig-acc)}.c-onacc{fill:var(--fig-onacc)}.c-red{fill:var(--fig-red)}.c-green{fill:var(--fig-green)}.c-yellow{fill:var(--fig-yellow)}.c-cardt{fill:var(--fig-cardt)}.c-rt{fill:var(--fig-rt)}
+.fl-bg{fill:var(--fig-bg)}.fl-strip{fill:var(--fig-strip)}.fl-band{fill:var(--fig-band)}.fl-chip{fill:var(--fig-chip)}.fl-acc{fill:var(--fig-acc)}.fl-dim{fill:var(--fig-dim)}.fl-scrim{fill:var(--fig-scrim)}.fl-card{fill:var(--fig-card)}.fl-rbg{fill:var(--fig-rbg)}.fl-fg{fill:var(--fig-fg)}.fl-red{fill:var(--fig-red)}.fl-green{fill:var(--fig-green)}.fl-yellow{fill:var(--fig-yellow)}.fl-border{fill:var(--fig-border)}
+.s-acc{stroke:var(--fig-acc)}.s-dim{stroke:var(--fig-dim)}.s-rt{stroke:var(--fig-rt)}.s-onacc{stroke:var(--fig-onacc)}.s-cardt{stroke:var(--fig-cardt)}.s-border{stroke:var(--fig-border)}<style>.iso[data-theme="dark"]{--fig-fg:#e6edf3;--fig-border:#27272a;--fig-bg:#0d1117;--fig-strip:#161b22;--fig-band:#0d0d0f;--fig-chip:#1b1f24;--fig-dim:#6e7681;--fig-acc:#2f81f7;--fig-onacc:#0d1117;--fig-red:#ff7b72;--fig-green:#3fb950;--fig-yellow:#e3b341;--fig-scrim:rgba(0, 0, 0, 0.42);--fig-card:#f4f4f5;--fig-cardt:#18181b;}.ft{font-family:var(--anatomy-mono);letter-spacing:0}
+.c-fg{fill:var(--fig-fg)}.c-dim{fill:var(--fig-dim)}.c-acc{fill:var(--fig-acc)}.c-onacc{fill:var(--fig-onacc)}.c-red{fill:var(--fig-red)}.c-green{fill:var(--fig-green)}.c-yellow{fill:var(--fig-yellow)}.c-cardt{fill:var(--fig-cardt)}.c-rt{fill:var(--fig-rt)}
+.fl-bg{fill:var(--fig-bg)}.fl-strip{fill:var(--fig-strip)}.fl-band{fill:var(--fig-band)}.fl-chip{fill:var(--fig-chip)}.fl-acc{fill:var(--fig-acc)}.fl-dim{fill:var(--fig-dim)}.fl-scrim{fill:var(--fig-scrim)}.fl-card{fill:var(--fig-card)}.fl-rbg{fill:var(--fig-rbg)}.fl-fg{fill:var(--fig-fg)}.fl-red{fill:var(--fig-red)}.fl-green{fill:var(--fig-green)}.fl-yellow{fill:var(--fig-yellow)}.fl-border{fill:var(--fig-border)}
+.s-acc{stroke:var(--fig-acc)}.s-dim{stroke:var(--fig-dim)}.s-rt{stroke:var(--fig-rt)}.s-onacc{stroke:var(--fig-onacc)}.s-cardt{stroke:var(--fig-cardt)}.s-border{stroke:var(--fig-border)}</style></style><defs><clipPath id="fig-win"><rect x="0" y="20" width="720" height="440" rx="10"/></clipPath><filter id="fig-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-opacity="0.38"/></filter></defs><defs><filter id="fig-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-opacity="0.38"/></filter></defs><g clip-path="url(#fig-win)"><rect x="0" y="20" width="720" height="440" rx="10" class="fl-strip" /><rect x="0" y="20" width="720" height="32" rx="0" class="fl-strip" /><rect x="10" y="24" width="109" height="24" rx="6" class="fl-acc" /><text x="20" y="40" font-size="11.5" text-anchor="start" xml:space="preserve" class="ft c-onacc">Terminal 1</text><path class="iso-line s-onacc" stroke-width="1.3" fill="none" d="M101.8 32.8L108.2 39.2M101.8 39.2L108.2 32.8" data-free=""/><rect x="127" y="24" width="155" height="24" rx="6" class="fl-chip" /><text x="137" y="40" font-size="11.5" text-anchor="start" xml:space="preserve" class="ft c-dim">Terminal 2</text><rect x="223.8" y="28" width="42" height="16" rx="4" class="fl-chip" /><text x="227.8" y="39.5" font-size="9.5" text-anchor="start" xml:space="preserve" class="ft c-dim">review</text><path class="iso-line s-dim" stroke-width="1.3" fill="none" d="M264.8 32.8L271.2 39.2M264.8 39.2L271.2 32.8" data-free=""/><rect x="290" y="24" width="109" height="24" rx="6" class="fl-chip" /><text x="300" y="40" font-size="11.5" text-anchor="start" xml:space="preserve" class="ft c-dim">Terminal 3</text><path class="iso-line s-dim" stroke-width="1.3" fill="none" d="M381.8 32.8L388.2 39.2M381.8 39.2L388.2 32.8" data-free=""/><path class="iso-line s-dim" stroke-width="1.3" fill="none" d="M417 36L425 36M421 32L421 40" data-free=""/><rect x="0" y="52" width="720" height="378" rx="0" class="fl-bg" /><text x="16" y="360" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-fg">$ just check</text><text x="16" y="380" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-green">ok</text><text x="31.6" y="380" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-dim">  fmt · clippy · test · docs-check</text><text x="16" y="404" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-green">$</text><rect x="31.6" y="392" width="7.8" height="15" rx="1.5" class="fl-fg" /><text x="42.6" y="404" font-size="13" text-anchor="start" xml:space="preserve" class="ft c-dim">just check</text><rect x="0" y="430" width="720" height="30" rx="0" class="fl-band" /><rect x="10" y="434" width="51" height="22" rx="6" class="fl-chip" /><text x="19" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-dim">○ zsh</text><rect x="69" y="434" width="104" height="22" rx="6" class="fl-chip" /><text x="78" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">⌂ ~/dropterm4</text><rect x="181" y="434" width="58" height="22" rx="6" class="fl-chip" /><text x="190" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">⎇ main</text><rect x="247" y="434" width="97" height="22" rx="6" class="fl-chip" /><text x="256" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">⧗ build 2:41</text><rect x="352" y="434" width="64" height="22" rx="6" class="fl-chip" /><text x="361" y="449" font-size="11" text-anchor="start" xml:space="preserve" class="ft c-fg">◷ 12:34</text><g filter="url(#fig-shadow)"><rect x="530" y="60" width="176" height="220" rx="8" class="fl-strip" /></g><rect x="530.5" y="60.5" width="175" height="219" rx="8" fill="none" stroke-width="1" class="s-border"/><text x="544" y="84" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Pin Tab</text><text x="544" y="110" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Duplicate Tab</text><text x="544" y="136" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Move to top</text><text x="544" y="162" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Move to bottom</text><path class="iso-line s-border" stroke-width="1" d="M540 188L696 188"/><rect x="536" y="182" width="164" height="24" rx="5" class="fl-acc" /><text x="544" y="198" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-onacc">Plugins ›</text><path class="iso-line s-border" stroke-width="1" d="M540 224L696 224"/><text x="544" y="234" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Close Tab</text><g filter="url(#fig-shadow)"><rect x="356" y="182" width="168" height="64" rx="8" class="fl-strip" /></g><rect x="356.5" y="182.5" width="167" height="63" rx="8" fill="none" stroke-width="1" class="s-border"/><rect x="362" y="188" width="156" height="24" rx="5" class="fl-chip" /><rect x="362" y="188" width="156" height="24" rx="5" fill="none" stroke-width="1.2" class="s-acc"/><text x="370" y="204" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-acc">Mark for review</text><text x="370" y="230" font-size="12" text-anchor="start" xml:space="preserve" class="ft c-fg">Clear label</text></g><rect x="0.5" y="20.5" width="719" height="439" rx="10" fill="none" stroke-width="1" class="s-border"/></svg>
+```
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Tab menu",
+  "commands": [
+    { "id": "mark", "description": "Mark the clicked tab for review" },
+    { "id": "unmark", "description": "Clear the clicked tab's label" }
+  ],
+  "tab-menu": [
+    { "label": "Mark for review", "command": "mark" },
+    { "label": "Clear label", "command": "unmark" }
+  ],
+  "activation": []
+}
+```
+
+### plugin.lua
+
+```lua
+-- The tab-menu example: two rows on a tab's own right-click menu, each
+-- acting on the clicked tab. The badge is the core labels plugin's
+-- paint; this example only sets and clears the label.
+--
+-- A `tab-menu` row runs its command with the clicked tab's id in ctx,
+-- active or not, so `p.tab` is the tab the menu opened on. A command
+-- also runs from a chord or the palette, where the active tab's id
+-- stands in the same key.
+
+local dropterm = require('dropterm')
+
+-- Mark the clicked tab, unless it already says `review`: one set is
+-- enough, and a second press is a no-op.
+dropterm.command('mark', 'Mark the clicked tab for review', function(p)
+  if p.label and p.label.text == 'review' then return end
+  dropterm.tabs.label(p.tab, 'review', 'yellow')
+end)
+
+-- Clear the clicked tab's label. An empty text is the clear.
+dropterm.command('unmark', "Clear the clicked tab's label", function(p)
+  dropterm.tabs.label(p.tab, '')
+end)
 ```
 
 

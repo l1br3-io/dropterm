@@ -38,6 +38,7 @@ the brief that teaches the surface.
 | settings rows that steer a command | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
 | tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
 | to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
+| a row on a tab's own right-click menu | [tab-menu](tab-menu/README.md) | [tab menu rows](../../docs/docs/plugin-manifest.md#tab-menu-rows) |
 | to fill a tab with rows in place of its title | [tab-rows](tab-rows/README.md) | [filling a tab](../../docs/docs/bands.md#filling-a-tab-droptermtab_rows) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
 | to restyle what DropTerm paints | [accent-styles](accent-styles/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
@@ -63,6 +64,7 @@ the brief that teaches the surface.
 | [ssh-profiles](ssh-profiles/README.md) | offered shell profiles, no code | manifest `profiles`, a manifest-only plugin |
 | [deploy-panel](deploy-panel/README.md) | a declared Panel that floats and docks | manifest `panels`, the `panels` module, its three calls |
 | [tab-tools](tab-tools/README.md) | every `tabs` verb from chords and a switcher | the `tabs` module, all seven `tabs.*` calls |
+| [tab-menu](tab-menu/README.md) | two rows on a tab's own menu, setting and clearing its label | manifest `tab-menu` rows, `tabs.label`, the ctx `label`, the core labels badge |
 | [tab-rows](tab-rows/README.md) | a remote shell's tab wearing two buttons, its name, and a color | `tab_rows`, a tab button's `copy` and its press, manifest `styles` on a `tab.<class>` rule |
 | [build-log](build-log/README.md) | the plugin's own log in the rail | the `output` module, `output.line`, `output.clear` |
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
