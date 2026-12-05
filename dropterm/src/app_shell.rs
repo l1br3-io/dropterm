@@ -20893,7 +20893,7 @@ deploy:line('deploy started')";
                 .collect();
             assert_eq!(
                 ids,
-                ["core-chips", "core-labels"],
+                ["core-chips", "core-labels", "core-links"],
                 "the boot scan merges the embedded plugins"
             );
             assert!(

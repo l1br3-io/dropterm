@@ -8390,10 +8390,11 @@ end)"
             [
                 "loaded core-chips",
                 "loaded core-labels",
+                "loaded core-links",
                 "loaded aaa",
                 "loaded zzz"
             ],
-            "through the one load path, first"
+            "through the one load path, the embedded three first"
         );
     }
 
@@ -18716,6 +18717,172 @@ end)";
                 .iter()
                 .any(|event| matches!(event, HostEvent::LinkAnswer { .. })),
             "a scripted emit of the chain's name answers nothing"
+        );
+    }
+
+    // --- the embedded core-links plugin (link-hooks Task 8) ---
+
+    /// One embedded round: wait for the token's reply, drain to the
+    /// silence, hand back the events for the emits the handler made.
+    /// [`link_round`]'s events-and-answer shape: the round reads from
+    /// one collected stream.
+    fn embedded_round(host: &LuaHost, token: u64) -> (Vec<HostEvent>, LinkAnswer, bool) {
+        let mut events = events_until(
+            host,
+            |event| matches!(event, HostEvent::LinkAnswer { token: t, .. } if *t == token),
+            LONG_WAIT,
+        );
+        events.extend(events_until_quiet(host));
+        let (answer, stale) = events
+            .iter()
+            .find_map(|event| match event {
+                HostEvent::LinkAnswer {
+                    token: t,
+                    answer,
+                    stale,
+                } if *t == token => Some((answer.clone(), *stale)),
+                _ => None,
+            })
+            .expect("the chain replies exactly once");
+        (events, answer, stale)
+    }
+
+    #[test]
+    fn the_embedded_plugin_answers_after_every_user_plugin() {
+        // A user handler that passes everything: the chain's user
+        // pass decides nothing, and the embedded `core-links` answers
+        // from the last seat — the open leaves, the chain claims.
+        // The user handler's word prints first, the two-pass order's
+        // own trace.
+        let dir = TempDir::new("core-links-last");
+        script(
+            &dir,
+            "mine.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   print('mine passed', p.url)\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::with_embedded(dir.0.clone(), plugins_manifest::core_plugins());
+        ask_link(&host, 1, 2, "https://example.org/last-seat");
+        let (events, answer, stale) = embedded_round(&host, 1);
+        assert_eq!(
+            answer,
+            LinkAnswer::Claimed,
+            "the embedded plugin took the link the user passed over"
+        );
+        assert!(!stale, "the embedded answer rides inside the bound");
+        assert_eq!(
+            open_urls(&events),
+            [("https://example.org/last-seat".to_owned(), true)],
+            "the embedded floor's open, hide set"
+        );
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        assert_eq!(
+            prints(&lines),
+            ["mine passed\thttps://example.org/last-seat".to_owned()],
+            "the user handler ran before the embedded answer: the two-pass order"
+        );
+    }
+
+    #[test]
+    fn a_web_link_yields_open_url_then_a_claim() {
+        let dir = TempDir::new("core-links-web");
+        let host = LuaHost::with_embedded(dir.0.clone(), plugins_manifest::core_plugins());
+        ask_link(&host, 1, 2, "https://example.org/page");
+        let (events, answer, _stale) = embedded_round(&host, 1);
+        assert_eq!(
+            answer,
+            LinkAnswer::Claimed,
+            "the floor claims what it opens"
+        );
+        assert_eq!(
+            open_urls(&events),
+            [("https://example.org/page".to_owned(), true)],
+            "one open, hide set"
+        );
+        let open_pos = events
+            .iter()
+            .position(|event| matches!(event, HostEvent::OpenUrl { .. }))
+            .expect("the open");
+        let reply_pos = events
+            .iter()
+            .position(|event| matches!(event, HostEvent::LinkAnswer { token: 1, .. }))
+            .expect("the reply");
+        assert!(
+            open_pos < reply_pos,
+            "the open leaves before the chain's claim: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_foreign_file_link_yields_the_warn() {
+        let dir = TempDir::new("core-links-file");
+        let host = LuaHost::with_embedded(dir.0.clone(), plugins_manifest::core_plugins());
+        ask_link(&host, 1, 2, "file://bigbox/share/report.pdf");
+        let (events, answer, _stale) = embedded_round(&host, 1);
+        assert_eq!(
+            answer,
+            LinkAnswer::Warn("That file is on another machine".to_owned()),
+            "the foreign host's file is refused with the spec's text"
+        );
+        assert!(
+            open_urls(&events).is_empty(),
+            "nothing opens for a foreign file: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_foreign_namespace_yields_a_pass() {
+        let dir = TempDir::new("core-links-foreign");
+        let host = LuaHost::with_embedded(dir.0.clone(), plugins_manifest::core_plugins());
+        // A web ask first proves the embedded plugin is loaded and
+        // answering: the pass below is its `another namespace` branch,
+        // never an empty registry's.
+        ask_link(&host, 1, 2, "https://example.org/proof");
+        let (events, answer, _stale) = embedded_round(&host, 1);
+        assert_eq!(answer, LinkAnswer::Claimed, "the floor stands loaded");
+        assert_eq!(open_urls(&events).len(), 1, "and it opens");
+        ask_link(&host, 2, 2, "dropterm://other.greet");
+        let (events, answer, _stale) = embedded_round(&host, 2);
+        assert_eq!(
+            answer,
+            LinkAnswer::Pass,
+            "another namespace's owner answers: the floor passes"
+        );
+        assert!(
+            open_urls(&events).is_empty() && row_runs(&events).is_empty(),
+            "the pass emits nothing: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_link_ask_loads_the_embedded_plugin_in_a_session_with_no_plugins_dir() {
+        // The plugins dir does not exist at all: the ask loads the
+        // embedded plugin and gets its answer anyway (criterion 10's
+        // embedded half).
+        let missing = std::env::temp_dir().join(format!(
+            "dropterm-no-plugins-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the clock stands")
+                .as_nanos()
+        ));
+        let host = LuaHost::with_embedded(missing, plugins_manifest::core_plugins());
+        ask_link(&host, 1, 2, "https://example.org/boot");
+        let (events, answer, _stale) = embedded_round(&host, 1);
+        assert_eq!(
+            answer,
+            LinkAnswer::Claimed,
+            "the embedded plugin loaded and claimed"
+        );
+        assert_eq!(
+            open_urls(&events),
+            [("https://example.org/boot".to_owned(), true)],
+            "its open left with the ask's address"
         );
     }
 

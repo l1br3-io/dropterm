@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::keybinds::{MAX_COMMAND_NAME_LEN, valid_command_name};
-use crate::core::profile::{Profile, command_line_parts};
-use crate::core::settings::{ProfileSavePlan, plan_profile_offer, profile_named};
+use crate::core::keybinds::{valid_command_name, MAX_COMMAND_NAME_LEN};
+use crate::core::profile::{command_line_parts, Profile};
+use crate::core::settings::{plan_profile_offer, profile_named, ProfileSavePlan};
 use crate::core::theme_files::UserScheme;
 
 /// The script file every plugin dir carries (`plugins/<id>/plugin.lua`).
@@ -69,7 +69,9 @@ pub struct EmbeddedPlugin {
 }
 
 /// The plugins the binary ships inside itself (panel-bands spec): the
-/// core chips, then the core labels (tab-labels).
+/// core chips, then the core labels (tab-labels), then the links floor
+/// — the list's own order, the link-open chain's last seat reading it
+/// (clickable-text spec).
 pub fn core_plugins() -> &'static [EmbeddedPlugin] {
     &[
         EmbeddedPlugin {
@@ -81,6 +83,11 @@ pub fn core_plugins() -> &'static [EmbeddedPlugin] {
             id: CORE_LABELS_ID,
             manifest: include_str!("plugins/core-labels/plugin.json"),
             script: include_str!("plugins/core-labels/plugin.lua"),
+        },
+        EmbeddedPlugin {
+            id: CORE_LINKS_ID,
+            manifest: include_str!("plugins/core-links/plugin.json"),
+            script: include_str!("plugins/core-links/plugin.lua"),
         },
     ]
 }
@@ -2089,11 +2096,9 @@ mod tests {
         assert!(scan.plugins.is_empty());
         assert_eq!(
             scan.logs,
-            vec![
-                "skipped loose loose.lua: plugins are plugin dirs now \
+            vec!["skipped loose loose.lua: plugins are plugin dirs now \
                  (plugins/<id>/plugin.lua); see docs/docs/plugins.md"
-                    .to_owned()
-            ]
+                .to_owned()]
         );
     }
 
@@ -3108,26 +3113,22 @@ mod tests {
             .filter(|line| line.contains("sloppy:"))
             .collect();
         assert_eq!(drops.len(), 4, "{:?}", scan.logs);
-        assert!(
-            scan.logs
-                .iter()
-                .any(|l| l.contains("the selector '' does not parse"))
-        );
-        assert!(
-            scan.logs
-                .iter()
-                .any(|l| l.contains("does not parse: the character '>'"))
-        );
-        assert!(
-            scan.logs
-                .iter()
-                .any(|l| l.contains("the rule carries no usable declarations"))
-        );
-        assert!(
-            scan.logs
-                .iter()
-                .any(|l| l.contains("ignoring unknown style-rule key 'bogus'"))
-        );
+        assert!(scan
+            .logs
+            .iter()
+            .any(|l| l.contains("the selector '' does not parse")));
+        assert!(scan
+            .logs
+            .iter()
+            .any(|l| l.contains("does not parse: the character '>'")));
+        assert!(scan
+            .logs
+            .iter()
+            .any(|l| l.contains("the rule carries no usable declarations")));
+        assert!(scan
+            .logs
+            .iter()
+            .any(|l| l.contains("ignoring unknown style-rule key 'bogus'")));
         assert!(
             !scan
                 .logs
@@ -3660,11 +3661,9 @@ mod tests {
                 profile: user_profile("z2", "z2"),
             }
         );
-        assert!(
-            offers
-                .iter()
-                .all(|offer| offer.status == OfferStatus::Addable)
-        );
+        assert!(offers
+            .iter()
+            .all(|offer| offer.status == OfferStatus::Addable));
     }
 
     #[test]
@@ -3925,8 +3924,8 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_fixtures_add_lands_where_the_next_launch_reads_it_and_a_second_click_plans_no_write()
-     {
+    fn the_walk_fixtures_add_lands_where_the_next_launch_reads_it_and_a_second_click_plans_no_write(
+    ) {
         // The walk's rows 1 and 2 as a headless test reaches them, over
         // the real section writer: nothing is the user's before the
         // click; Add's plan lands the declared profile on the profile
@@ -5091,14 +5090,57 @@ mod tests {
             .collect()
     }
 
+    /// The embedded plugins hold the pinned order (clickable-text
+    /// spec, link-hooks task 8): `core-chips`, `core-labels`, then
+    /// `core-links` — the chain's last seat reads the list's own order.
     #[test]
-    fn the_core_plugins_are_the_chips_and_the_labels() {
+    fn core_plugins_holds_the_three_in_pinned_order() {
+        let ids: Vec<&str> = core_plugins().iter().map(|plugin| plugin.id).collect();
+        assert_eq!(
+            ids,
+            [CORE_CHIPS_ID, CORE_LABELS_ID, CORE_LINKS_ID],
+            "core-chips, core-labels, core-links last: {ids:?}"
+        );
+    }
+
+    /// A user dir named `core-links` shadows the embedded one whole
+    /// (clickable-text spec): the user's rules stand, one shadow line,
+    /// and `core-chips` and `core-labels` are untouched beside them.
+    #[test]
+    fn a_user_dir_named_core_links_shadows_the_embedded_one() {
+        let root = TempDir::new("embedded-shadow-links");
+        plugin_dir(&root, "core-links", r#"{ "name": "The user's own rules" }"#);
+        let mut scan = scan(&root.0);
+        merge_embedded(&mut scan, core_plugins());
+        assert_eq!(
+            ids(&scan),
+            ["core-chips", "core-labels", "core-links"],
+            "chips and labels stand, links is the user's own"
+        );
+        let user = &scan.plugins[2];
+        assert!(!user.embedded, "the user's dir, not the binary's");
+        assert_eq!(user.display_name.as_deref(), Some("The user's own rules"));
+        assert_eq!(
+            scan.logs,
+            vec![format!(
+                "{CORE_LINKS_ID}: shadowed whole by the user's plugin dir with its id"
+            )],
+            "one line"
+        );
+    }
+
+    #[test]
+    fn the_core_plugins_are_the_chips_the_labels_and_the_links_floor() {
         assert_eq!(
             core_plugins().len(),
-            2,
-            "the binary ships the core chips and the core labels: {:?}",
+            3,
+            "the binary ships the core chips, the core labels and the links floor: {:?}",
             core_plugins()
         );
+        let links = core_plugins()
+            .last()
+            .expect("the links floor rides the list");
+        assert_eq!(links.id, CORE_LINKS_ID, "the chain's last seat");
         let core = core_plugins()
             .iter()
             .find(|plugin| plugin.id == CORE_CHIPS_ID)
@@ -5123,9 +5165,31 @@ mod tests {
             "no command, no setting row, no rule, no profile"
         );
         assert!(!core.script.trim().is_empty(), "the script rides along");
+        // The links floor (link-hooks task 8): startup, no bands, no
+        // declared rows — the script carries the rules whole.
+        let (links_data, links_logs) = parse_manifest(links.id, links.manifest);
+        assert!(links_logs.is_empty(), "{links_logs:?}");
+        let links_data = links_data.expect("the embedded manifest parses");
+        assert_eq!(links_data.activation, Activation::AtStartup);
+        assert!(
+            links_data.bands.is_empty()
+                && links_data.commands.is_empty()
+                && links_data.settings.is_empty()
+                && links_data.styles.is_empty()
+                && links_data.profiles.is_empty()
+                && links_data.panels.is_empty()
+                && links_data.menu.is_empty()
+                && links_data.tab_menu.is_empty(),
+            "the floor declares nothing but its load"
+        );
+        assert!(
+            links.script.contains("That file is on another machine"),
+            "the warn text the chain pins rides in the script"
+        );
+        assert!(!links.script.trim().is_empty(), "the script rides along");
     }
 
-    /// Both embedded scripts byte-compile under the crate's vendored
+    /// Every embedded script byte-compiles under the crate's vendored
     /// Lua (never executed here — the runtime pins exercise them):
     /// a syntax error in the binary's own text fails the gate.
     #[test]
@@ -5209,7 +5273,7 @@ mod tests {
             "the scan of a missing dir is empty"
         );
         merge_embedded(&mut scan, core_plugins());
-        assert_eq!(ids(&scan), ["core-chips", "core-labels"]);
+        assert_eq!(ids(&scan), ["core-chips", "core-labels", "core-links"]);
         let core = &scan.plugins[0];
         assert!(
             core.embedded && core.has_script && core.has_manifest,
@@ -5235,7 +5299,7 @@ mod tests {
         merge_embedded(&mut scan, core_plugins());
         assert_eq!(
             ids(&scan),
-            ["core-chips", "core-labels", "aaa", "zzz"],
+            ["core-chips", "core-labels", "core-links", "aaa", "zzz"],
             "first, in list order, whatever the plugin ids' order"
         );
         assert!(scan.logs.is_empty(), "{:?}", scan.logs);
@@ -5249,10 +5313,10 @@ mod tests {
         merge_embedded(&mut scan, core_plugins());
         assert_eq!(
             ids(&scan),
-            ["core-labels", "core-chips"],
-            "the embedded labels first, then the user's chips in its place"
+            ["core-labels", "core-links", "core-chips"],
+            "the embedded labels and links first, then the user's chips in its place"
         );
-        let user = &scan.plugins[1];
+        let user = &scan.plugins[2];
         assert!(!user.embedded, "the user's dir, not the binary's");
         assert_eq!(user.display_name.as_deref(), Some("The user's own"));
         assert_eq!(
@@ -5272,10 +5336,10 @@ mod tests {
         merge_embedded(&mut scan, core_plugins());
         assert_eq!(
             ids(&scan),
-            ["core-chips", "core-labels"],
-            "the chips first, then the user's labels in its place"
+            ["core-chips", "core-links", "core-labels"],
+            "the chips and the links first, then the user's labels in its place"
         );
-        let user = &scan.plugins[1];
+        let user = &scan.plugins[2];
         assert!(!user.embedded, "the user's dir, not the binary's");
         assert_eq!(user.display_name.as_deref(), Some("The user's own"));
         assert_eq!(
