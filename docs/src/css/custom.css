@@ -23,7 +23,9 @@
   --mark: #451a03;
   --scrim: rgba(0, 0, 0, 0.35);
   --accent-glow: #7cb98729;
-  --bg-nav: #0a0a0bcc;
+  /* Elevated past the page bg so the bar reads as a bar; translucent
+     so the blur shows the page moving under it. */
+  --bg-nav: #141417d9;
   --bg-chips: #0d0d0f;
   --text-ghost: #5a5a63;
   --code-comment: #8a8a93;
@@ -33,6 +35,11 @@
   --code-operator: #d7d7dc;
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+
+  /* The docs article takes the room: Infima's 1140/1320 container
+     leaves a third of a 1920 screen dead past the TOC. */
+  --ifm-container-width: 1400px;
+  --ifm-container-width-xl: 1680px;
 
   /* Infima mapped onto the tokens. The dark set is mirrored under
      html[data-theme="dark"] below: Infima's own dark block sits on
@@ -59,6 +66,10 @@
   --ifm-code-background: var(--bg-code);
   --ifm-pre-background: var(--bg-panel);
   --ifm-navbar-background-color: var(--bg-nav);
+  /* Infima's stock shadow is invisible on the dark palette, so the
+     border token draws the bar's bottom edge — each theme's own
+     --border, white's #e4e4e7 included. */
+  --ifm-navbar-shadow: 0 1px 0 0 var(--border);
   --ifm-navbar-link-color: var(--text-muted);
   --ifm-navbar-link-hover-color: var(--text);
   --ifm-navbar-link-active-color: var(--accent);
@@ -90,6 +101,7 @@ html[data-theme="dark"] {
   --ifm-code-background: var(--bg-code);
   --ifm-pre-background: var(--bg-panel);
   --ifm-navbar-background-color: var(--bg-nav);
+  --ifm-navbar-shadow: 0 1px 0 0 var(--border);
   --ifm-navbar-link-color: var(--text-muted);
   --ifm-navbar-link-hover-color: var(--text);
   --ifm-navbar-link-active-color: var(--accent);
@@ -150,6 +162,16 @@ html[data-theme="light"] {
   --ifm-alert-border-color: var(--border);
 }
 
+/* The navbar carries the edge and the same 12px blur the landing
+   nav has, both themes: the bar is translucent (--bg-nav's alpha),
+   and without the blur scrolling articles ghost through it
+   unsoftened. The dark token's --bg-nav is also elevated past the
+   page bg, so the bar reads as a bar there; light's white bar
+   leans on the token hairline. */
+.navbar {
+  backdrop-filter: blur(12px);
+}
+
 /* Self-hosted Inter and JetBrains Mono, the same Latin subsets
    site.css served, now beside this file: the relative urls let
    webpack rebase them under the base URL. font-display: swap keeps
@@ -183,35 +205,49 @@ html[data-theme="light"] {
   font-display: swap;
 }
 
-/* The reading measure and the title scale. Infima lets prose fill the
-   article column: 703px at the default sidebar/TOC split, about 90
-   characters of 16px Inter per line, past the 45-75 range a reader
-   tracks comfortably. Prose blocks cap at 60ch (Inter's "0" is 9.6px,
-   so ~575px, roughly 74 characters per line); tables, code fences, and
-   diagrams keep the full column — the reference tables were sized
-   against it (the key-column rule below), and their unbreakable chips
-   need the room. The first h1 drops from Infima's 3rem to 2rem, and
-   the h2/h3 desktop enlargement (2rem/1.5rem) drops to the base
-   1.5/1.25: a 48px bold-mono title shouts over a 16px body, mono's
-   fixed advance wraps titles early, and 32px section heads read as
-   another wall alongside a 60ch line. Headings
-   balance their wrapped lines; paragraphs pretty-wrap so a sentence
-   never ends on a one-word line. */
-.markdown > p,
-.markdown > ul,
-.markdown > ol,
-.markdown > blockquote,
-.markdown > dl {
-  max-width: 60ch;
+/* The reading measure, the article's base size, and the title scale.
+   The docs article is the page's point, so it takes the room — all of
+   it, by owner ruling (2026-12-05): prose blocks have no measure cap
+   and fill the article column edge to edge, the reading pass's 60ch
+   measure and its 74ch successor both gone (a capped column left the
+   article's right half blank on a 1920 screen, and reference tables
+   and fences already ran the full width around it). The 17px base
+   size rides on .markdown, not :root, because the landing page sets
+   its own sizes. Headings step up with the body, but mono's fixed
+   advance wraps titles early, so the h1 stops at 2.5rem and the h2 at
+   1.75rem. Headings balance their wrapped lines; paragraphs
+   pretty-wrap so a sentence never ends on a one-word line. */
+.markdown {
+  font-size: 17px;
+  line-height: 1.65;
 }
 .markdown h1:first-child {
-  --ifm-h1-font-size: 2rem;
+  --ifm-h1-font-size: 2.5rem;
 }
 .markdown > h2 {
-  --ifm-h2-font-size: 1.5rem;
+  --ifm-h2-font-size: 1.75rem;
 }
 .markdown > h3 {
-  --ifm-h3-font-size: 1.25rem;
+  --ifm-h3-font-size: 1.375rem;
+}
+
+/* The TOC column holds only its list: Infima's 25% col--3 is ~400px
+   for a ~200px list, and the slack read as a dead band right of the
+   article. At desktop widths the column pins to 15rem and the article
+   takes everything between sidebar and TOC; below 1440 the stock
+   25%/75% split stays, where the fixed column would squeeze the
+   article under ~700px. */
+@media (min-width: 1440px) {
+  [class*="docMainContainer"] .row > .col--3 {
+    flex: 0 0 15rem;
+    max-width: 15rem;
+  }
+  [class*="docMainContainer"] .row > [class*="docItemCol"] {
+    flex: 1 1 0%;
+    /* Docusaurus caps the column at 75% with !important; the later
+       sheet with the higher specificity needs its own to win. */
+    max-width: none !important;
+  }
 }
 .markdown h1,
 .markdown h2,
