@@ -2824,6 +2824,15 @@ impl Shell {
                         .send(dropterm::core::lua_host::HostCommand::LinkHover { tab: id.0, link });
                 }
             }
+            view::PaneSignal::OpenLink(id, hit) => {
+                // One log line and nothing else: asking the plugins
+                // and settling once is link-open Task 4's door.
+                println!(
+                    "dropterm: pane {id:?} open link {} at +{}ms",
+                    hit.url,
+                    self.boot.elapsed().as_millis()
+                );
+            }
             view::PaneSignal::Exited(id) => {
                 // A shell exit closes its tab ungated (never the
                 // confirm gate); the close touches panes and may

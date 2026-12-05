@@ -35,7 +35,7 @@ use gpui_component::ActiveTheme as _;
 use tokio::sync::mpsc;
 
 use dropterm::core::context_menu::{MenuSite, word_at};
-use dropterm::core::keybinds::ModifierName;
+use dropterm::core::keybinds::{LINK_MODIFIER, ModifierName};
 use dropterm::core::links::{LinkHit, tooltip as link_tooltip};
 use dropterm::core::tabs::TabId;
 use dropterm::core::terminal::Terminal;
@@ -91,13 +91,6 @@ fn tab_keystroke(shift: bool) -> gpui::Keystroke {
 /// event's modifiers - the name-to-flag mapping `chord` applies
 /// (`input.rs`), read the other way (link-open: the link modifier
 /// turns a click into an open).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "link-open lands in two commits: the press that reads it is Task 2's"
-    )
-)]
 fn modifier_held(modifier: ModifierName, held: gpui::Modifiers) -> bool {
     match modifier {
         ModifierName::Ctrl => held.control,
@@ -156,6 +149,11 @@ pub(crate) enum PaneSignal {
     /// pane; telling plugins about the hover is link-hooks, so the
     /// shell only logs for now.
     LinkHover(TabId, Option<LinkHit>),
+    /// A link was opened from the pane (link-open spec): the Ctrl+
+    /// click's release on the link its press took. The tab rides for
+    /// `LinkHover`'s reason; the shell asks the plugins, then the
+    /// core rules.
+    OpenLink(TabId, LinkHit),
 }
 
 /// The pane's polled attention latch (the tab markers' input): bell
@@ -285,6 +283,11 @@ pub(crate) struct TerminalPane {
     /// included — so a bypass that starts as a selection never hands
     /// the child a release it never saw).
     reporting_gesture: bool,
+    /// The link a press with the link modifier took, held until its
+    /// release (link-open spec): `Some` for exactly one press-to-
+    /// release, and the release opens it only where it resolves to
+    /// this same link.
+    link_gesture: Option<LinkHit>,
     /// The link under the pointer, with its tooltip anchor (`None`
     /// when no link sits under it). Set on a hit change only — one
     /// lookup per motion, and the work (repaint, pane signal)
@@ -503,6 +506,7 @@ impl TerminalPane {
             scroll_lines: 0.,
             reporter: MouseReporter::default(),
             reporting_gesture: false,
+            link_gesture: None,
             hovered: None,
             pointer_inside: false,
             shell_signals: None,
@@ -1806,15 +1810,35 @@ impl TerminalPane {
         );
     }
 
-    /// A press into the grid: a mouse-reporting child takes it
-    /// (encoding through the core reporter) unless Shift is held;
-    /// otherwise the left button runs the click-kind cycle, the
-    /// selection anchor (or a Shift-press extending the standing
-    /// one), and the drag arm.
+    /// The link under a window position, if one stands there
+    /// (link-open): the selection path's own conversion — `pane_local`,
+    /// `cell_at`, `viewport_to_point` — ending in the engine's hit
+    /// test. The link gesture's press and its release both resolve
+    /// through this one door.
+    fn link_at(&self, position: gpui::Point<Pixels>) -> Option<LinkHit> {
+        let local = self.pane_local(position);
+        let terminal = self.terminal.lock().expect("engine lock");
+        let size = terminal.size();
+        let (col, row) = selection::cell_at(
+            local.x.as_f32(),
+            local.y.as_f32(),
+            size.cell_width,
+            size.cell_height,
+        );
+        let point =
+            terminal.viewport_to_point(alacritty_terminal::index::Point::new(row, Column(col)));
+        terminal.link_under_point(point).map(|link| link.hit)
+    }
+
+    /// A press into the grid: a left press with the link modifier
+    /// over a link is the pane's own (link-open); a mouse-reporting
+    /// child takes the rest unless Shift is held; otherwise the left
+    /// button runs the click-kind cycle, the selection anchor (or a
+    /// Shift-press extending the standing one), and the drag arm.
     fn on_press(
         &mut self,
         button: gpui::MouseButton,
-        position: gpui::Point<gpui::Pixels>,
+        position: gpui::Point<Pixels>,
         modifiers: gpui::Modifiers,
         cx: &mut Context<Self>,
     ) {
@@ -1831,6 +1855,28 @@ impl TerminalPane {
                 position.y.as_f32(),
                 modifiers.shift
             );
+        }
+        // Any new press spends a link gesture whose release never
+        // came — the drag's lost-release rule, read for the gesture.
+        self.link_gesture = None;
+        let within_window = self
+            .click
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() < std::time::Duration::from_millis(500));
+        // The link gesture (link-open spec), taken ahead of the
+        // reporting branch: a mouse-reporting program never sees the
+        // press and the latch never sets. The press holds the link
+        // for its release; a second inside the click window starts no
+        // gesture, so a double Ctrl+click opens once.
+        if neutral == PointerButton::Left
+            && modifier_held(LINK_MODIFIER, modifiers)
+            && let Some(hit) = self.link_at(position)
+        {
+            if !within_window {
+                self.link_gesture = Some(hit);
+                self.click = Some((ClickKind::Single, std::time::Instant::now()));
+            }
+            return;
         }
         if self.pointer_child_owns(modifiers.shift) {
             // `report_pointer` owns the window→pane conversion (it is
@@ -1892,10 +1938,6 @@ impl TerminalPane {
             (col, (size.cell_width, size.cell_height, row))
         };
         let (_, _, row) = geometry;
-        let within_window = self
-            .click
-            .as_ref()
-            .is_some_and(|(_, at)| at.elapsed() < std::time::Duration::from_millis(500));
         let kind = selection::next_click_kind(self.click.map(|(kind, _)| kind), within_window);
         self.click = Some((kind, std::time::Instant::now()));
         self.dragging = true;
@@ -2040,7 +2082,8 @@ impl TerminalPane {
     /// drag then followed the bare pointer as if Shift were held.
     /// A free motion (no drag stands, no button held) also tracks
     /// the hovered link — before the drag branch's work, and never
-    /// while a gesture is in flight.
+    /// while a gesture is in flight — and ends a link gesture the same
+    /// way it ends a lost drag.
     fn on_motion(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
@@ -2081,6 +2124,9 @@ impl TerminalPane {
             return;
         }
         if !self.dragging && pressed.is_none() {
+            // A free motion while a link gesture stood: its release
+            // never reached the pane, and the gesture ends with it.
+            self.link_gesture = None;
             self.track_hover(position, cx);
         }
         self.on_left_drag(position, cx);
@@ -2222,14 +2268,16 @@ impl TerminalPane {
     }
 
     /// A release: a reported gesture ends through the encoder
-    /// (whatever button it pressed); the left button ends the
-    /// selection drag through [`Self::finalize_selection`]. The
-    /// libcosmic rows carry no copy-on-select — the selection stands
-    /// until Copy grabs it.
+    /// (whatever button it pressed); the link gesture's release opens
+    /// its link where the release resolves to the link the press took
+    /// (link-open), taken ahead of the reporting branch as its press
+    /// was; the left button ends the selection drag through
+    /// [`Self::finalize_selection`]. The libcosmic rows carry no
+    /// copy-on-select — the selection stands until Copy grabs it.
     fn on_release(
         &mut self,
         button: gpui::MouseButton,
-        position: gpui::Point<gpui::Pixels>,
+        position: gpui::Point<Pixels>,
         modifiers: gpui::Modifiers,
         cx: &mut Context<Self>,
     ) {
@@ -2245,6 +2293,28 @@ impl TerminalPane {
                 position.x.as_f32(),
                 position.y.as_f32()
             );
+        }
+        // The link gesture's release ends the gesture either way: no
+        // selection is finalized and nothing is forwarded. The open
+        // goes out only when the release lands on the link the press
+        // took.
+        if neutral == PointerButton::Left
+            && let Some(pressed) = self.link_gesture.take()
+        {
+            if self.link_at(position).as_ref() == Some(&pressed) {
+                match &self.shell_signals {
+                    Some(signals) => {
+                        let _ = signals.send(PaneSignal::OpenLink(self.id, pressed));
+                    }
+                    None => {
+                        println!(
+                            "dropterm: pane open link {} (no shell in the walk harness)",
+                            pressed.url
+                        );
+                    }
+                }
+            }
+            return;
         }
         if self.reporting_gesture {
             self.report_pointer(PointerEvent::Released(neutral), position, modifiers);
@@ -2274,13 +2344,16 @@ impl TerminalPane {
     /// 2026-11-27 report: the highlight "does not let go"). The
     /// capture phase sees the release wherever it lands in the
     /// window and hands it the same path. With no drag standing it is
-    /// another element's release and stays untouched.
+    /// another element's release and stays untouched. A link gesture
+    /// ends the same way: its open needs the release on the link
+    /// itself.
     fn on_release_outside(
         &mut self,
         position: gpui::Point<Pixels>,
         modifiers: gpui::Modifiers,
         cx: &mut Context<Self>,
     ) {
+        self.link_gesture = None;
         // A scrollbar drag's release lands here too (the capture
         // phase sees every release): disarm it and leave the
         // selection's path alone.
