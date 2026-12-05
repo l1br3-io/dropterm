@@ -93,6 +93,99 @@ pub(crate) fn classify(source: &str) -> Result<SourceKind, InstallFault> {
     )))
 }
 
+/// What a Git source that speaks `scheme://` names once it is read:
+/// the repo to clone, an optional subdirectory inside it, and an
+/// optional ref the URL itself carried (`…/tree/<ref>/…`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GithubSource {
+    /// The URL git clones — the repo, stripped of everything past it.
+    pub(crate) repo_url: String,
+    /// The path inside the clone the plugin sits at, `/`-separated.
+    pub(crate) subdir: Option<String>,
+    /// The ref a `tree/` URL named, if any.
+    pub(crate) ref_: Option<String>,
+}
+
+/// Split a Git source that speaks `scheme://` into its repo, an
+/// optional subdirectory, and an optional URL-carried ref. Only a
+/// github.com host gets path treatment — the URL a browser hands
+/// over installs as-is, query string, fragment, and trailing slash
+/// stripped before the segments are read. Any other host clones
+/// whole, today's behavior, unless the path past the repo is a
+/// `tree` view, which faults with the github-only guidance (a
+/// self-hosted repo's own longer path is a real repo URL, not a
+/// pointer inside one). A scheme-less scp shape has no path
+/// contract and stays a whole repo.
+pub(crate) fn split_github(source: &str) -> Result<GithubSource, InstallFault> {
+    let Some(scheme_end) = source.find("://") else {
+        return Ok(whole_repo(source));
+    };
+    let after_scheme = &source[scheme_end + 3..];
+    // The query and the fragment are the browser's, not the path's.
+    let path = after_scheme
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(after_scheme)
+        .trim_end_matches('/');
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let is_github = segments.first().is_some_and(|host| {
+        host.eq_ignore_ascii_case("github.com") || host.eq_ignore_ascii_case("www.github.com")
+    });
+    if segments.len() < 3 || (!is_github && !segments[3..].contains(&"tree")) {
+        // A whole repo, or a shape install cannot read — the string
+        // passes through and git's clone error is the user's answer.
+        return Ok(whole_repo(source));
+    }
+    if !is_github {
+        return Err(InstallFault::new(format!(
+            "{source} is a tree view, and only github.com URLs can point inside \
+             a repository — install the repository's own URL, or clone it and \
+             install the directory"
+        )));
+    }
+    let rest = &segments[3..];
+    if rest.first() == Some(&"blob") {
+        return Err(InstallFault::new(format!(
+            "{source} is a file view — install the folder's tree URL (…/tree/…) \
+             or the repository"
+        )));
+    }
+    let (parsed_ref, dirs) = match rest {
+        ["tree", ref_name, dirs @ ..] => (Some(*ref_name), dirs),
+        _ => (None, rest),
+    };
+    if dirs
+        .iter()
+        .any(|component| *component == ".." || *component == ".")
+    {
+        return Err(InstallFault::new(format!(
+            "{source} carries a `..` or `.` path component — install refuses \
+             paths that leave the repository"
+        )));
+    }
+    Ok(GithubSource {
+        repo_url: format!(
+            "{}//{}/{}/{}",
+            &source[..=scheme_end],
+            segments[0],
+            segments[1],
+            segments[2]
+        ),
+        subdir: (!dirs.is_empty()).then(|| dirs.join("/")),
+        ref_: parsed_ref.map(str::to_string),
+    })
+}
+
+/// A [`GithubSource`] that clones the source verbatim: no subdir, no
+/// ref, nothing read past the scheme.
+fn whole_repo(source: &str) -> GithubSource {
+    GithubSource {
+        repo_url: source.to_string(),
+        subdir: None,
+        ref_: None,
+    }
+}
+
 /// Locate the plugin dir inside a resolved source, by the manifest:
 /// `plugin.json` at the root, else exactly one subdir carrying one.
 /// Zero or several candidates is a fault listing what was found —
@@ -205,7 +298,23 @@ pub(crate) fn resolve(source: &str, ref_: Option<&str>) -> Result<Staged, Instal
         return Err(InstallFault::new("--ref applies only to a git URL source"));
     }
     match kind {
-        SourceKind::Git { url, .. } => stage_git(&url, ref_),
+        SourceKind::Git { url, .. } => {
+            let parsed = split_github(&url)?;
+            if ref_.is_some() && parsed.ref_.is_some() {
+                return Err(InstallFault::new(format!(
+                    "{url} already names a ref (`{}`) — drop --ref or install the \
+                     repository's bare URL",
+                    parsed.ref_.as_deref().unwrap_or_default()
+                )));
+            }
+            stage_git_with(
+                "git",
+                &parsed.repo_url,
+                parsed.ref_.as_deref().or(ref_),
+                parsed.subdir.as_deref(),
+                &url,
+            )
+        }
         SourceKind::Local(source_dir) => {
             let dir = locate(&source_dir)?;
             let id = sanitize_id(
@@ -370,12 +479,21 @@ fn check_entry_path(name: &str) -> Result<(), InstallFault> {
 /// commit, strip the history, locate the plugin dir. Branch and tag
 /// refs clone shallow; a raw SHA fetches that commit (a shallow fetch
 /// by SHA is not portable across hosts, so this one fetches full and
-/// the host's answer is the user's answer).
+/// the host's answer is the user's answer). The tests' seam — the
+/// verb goes through [`resolve`], which reads the URL first and
+/// threads the parsed subdir through.
+#[cfg(test)]
 pub(crate) fn stage_git(url: &str, ref_: Option<&str>) -> Result<Staged, InstallFault> {
-    stage_git_with("git", url, ref_)
+    stage_git_with("git", url, ref_, None, url)
 }
 
-fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged, InstallFault> {
+fn stage_git_with(
+    program: &str,
+    url: &str,
+    ref_: Option<&str>,
+    subdir: Option<&str>,
+    origin_url: &str,
+) -> Result<Staged, InstallFault> {
     let staging =
         tempfile::tempdir().map_err(|err| InstallFault::new(format!("staging dir: {err}")))?;
     let root = staging.path().to_path_buf();
@@ -403,7 +521,12 @@ fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged
         git(program, &["clone", "--depth", "1", url, &root_str], None)?;
     }
     let commit = git(program, &["rev-parse", "HEAD"], Some(&root))?;
-    let id = sanitize_id(&git_url_basename(url));
+    // A subdir source's id is the URL's last path segment — the folder
+    // the user pointed at, not the repo that carries it.
+    let id = sanitize_id(&subdir.map_or_else(
+        || git_url_basename(url),
+        |sub| sub.rsplit('/').next().unwrap_or(sub).to_string(),
+    ));
     // The history is the clone's business, not an installed plugin's:
     // strip it so the landed dir is pure content.
     let dotgit = root.join(".git");
@@ -411,7 +534,19 @@ fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged
         std::fs::remove_dir_all(&dotgit)
             .map_err(|err| InstallFault::new(format!("stripping the clone's history: {err}")))?;
     }
-    let dir = locate(&root)?;
+    let locate_root = match subdir {
+        Some(sub) => {
+            let dir = root.join(sub);
+            if !dir.is_dir() {
+                return Err(InstallFault::new(format!(
+                    "the URL's path `{sub}` does not exist in the repository"
+                )));
+            }
+            dir
+        }
+        None => root.clone(),
+    };
+    let dir = locate(&locate_root)?;
     let dir = if dir == root {
         relocate_root_layout(&root, &id)?
     } else {
@@ -422,7 +557,7 @@ fn stage_git_with(program: &str, url: &str, ref_: Option<&str>) -> Result<Staged
         dir,
         commit: Some(commit.clone()),
         origin: Origin::Git {
-            url: url.to_string(),
+            url: origin_url.to_string(),
             ref_: ref_.map(str::to_string),
             commit,
         },
@@ -1579,7 +1714,8 @@ mod tests {
     fn a_missing_git_binary_faults_naming_the_need() {
         let (_temp, root) = fixture_dir(&[]);
         let url = root.join("any-repo").to_string_lossy().to_string();
-        let fault = stage_git_with("/nonexistent-dir/git", &url, None).expect_err("no git faults");
+        let fault = stage_git_with("/nonexistent-dir/git", &url, None, None, &url)
+            .expect_err("no git faults");
         assert!(fault.line().contains("git"), "{}", fault.line());
     }
 
@@ -1603,6 +1739,257 @@ mod tests {
         assert_eq!(staged.dir, root);
         assert_eq!(staged.commit, None);
         assert_eq!(staged.staging_root(), None);
+        drop(temp);
+    }
+
+    // ── github.com path URLs (subdir install) ──
+
+    #[test]
+    fn whole_repo_urls_split_to_themselves() {
+        for url in [
+            "https://github.com/o/r",
+            "https://github.com/o/r.git",
+            "https://www.github.com/o/r",
+            "git@github.com:o/r",
+        ] {
+            assert_eq!(
+                split_github(url),
+                Ok(GithubSource {
+                    repo_url: url.to_string(),
+                    subdir: None,
+                    ref_: None,
+                }),
+                "{url} is a whole-repo source"
+            );
+        }
+    }
+
+    #[test]
+    fn trailing_slashes_queries_and_fragments_are_stripped() {
+        assert_eq!(
+            split_github("https://github.com/o/r/"),
+            Ok(GithubSource {
+                repo_url: "https://github.com/o/r".to_string(),
+                subdir: None,
+                ref_: None,
+            })
+        );
+        let parsed = split_github("https://github.com/o/r?tab=readme#readme").expect("parses");
+        assert_eq!(parsed.repo_url, "https://github.com/o/r");
+    }
+
+    #[test]
+    fn a_bare_github_host_passes_through_for_git_to_answer() {
+        // Fewer than owner and repo is not a source install can
+        // locate; the string passes through and git's own clone error
+        // is the user's answer.
+        assert_eq!(
+            split_github("https://github.com"),
+            Ok(GithubSource {
+                repo_url: "https://github.com".to_string(),
+                subdir: None,
+                ref_: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_bare_path_subdir_names_the_dir_at_the_default_branch() {
+        assert_eq!(
+            split_github("https://github.com/l1br3-io/dropterm/plugin-kit/examples/paste-uptime"),
+            Ok(GithubSource {
+                repo_url: "https://github.com/l1br3-io/dropterm".to_string(),
+                subdir: Some("plugin-kit/examples/paste-uptime".to_string()),
+                ref_: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_tree_url_with_only_a_ref_pins_the_whole_repo() {
+        assert_eq!(
+            split_github("https://github.com/o/r/tree/v1.2"),
+            Ok(GithubSource {
+                repo_url: "https://github.com/o/r".to_string(),
+                subdir: None,
+                ref_: Some("v1.2".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_tree_url_with_a_ref_and_a_path_carries_both() {
+        assert_eq!(
+            split_github(
+                "https://github.com/l1br3-io/dropterm/tree/main/plugin-kit/examples/paste-uptime"
+            ),
+            Ok(GithubSource {
+                repo_url: "https://github.com/l1br3-io/dropterm".to_string(),
+                subdir: Some("plugin-kit/examples/paste-uptime".to_string()),
+                ref_: Some("main".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_tree_url_keeps_its_scheme_and_strips_the_code_views_query() {
+        let parsed = split_github("http://github.com/o/r/tree/main/dir?plain=1#L1").expect("parses");
+        assert_eq!(parsed.repo_url, "http://github.com/o/r");
+        assert_eq!(parsed.ref_.as_deref(), Some("main"));
+        assert_eq!(parsed.subdir.as_deref(), Some("dir"));
+    }
+
+    #[test]
+    fn a_blob_url_is_a_fault_with_guidance() {
+        let fault = split_github("https://github.com/o/r/blob/main/plugin.json")
+            .expect_err("a file view is not a source");
+        assert!(fault.line().contains("blob"), "{}", fault.line());
+        assert!(fault.line().contains("tree"), "{}", fault.line());
+    }
+
+    #[test]
+    fn parent_and_self_components_in_the_path_fault() {
+        for url in [
+            "https://github.com/o/r/tree/main/a/../b",
+            "https://github.com/o/r/../elsewhere",
+        ] {
+            let fault = split_github(url).expect_err("a path that leaves the repo faults");
+            assert!(fault.line().contains(".."), "{}", fault.line());
+        }
+    }
+
+    #[test]
+    fn a_non_github_host_clones_whole_unless_the_path_is_a_tree_view() {
+        // A self-hosted repo whose URL carries a path is today's
+        // whole-repo clone, untouched.
+        assert_eq!(
+            split_github("https://git.example.com/group/project.git"),
+            Ok(GithubSource {
+                repo_url: "https://git.example.com/group/project.git".to_string(),
+                subdir: None,
+                ref_: None,
+            })
+        );
+        // A pasted tree view from another host faults with the
+        // github-only guidance.
+        let fault = split_github("https://gitlab.com/o/r/-/tree/main/dir")
+            .expect_err("a pasted tree view faults");
+        assert!(fault.line().contains("github.com"), "{}", fault.line());
+    }
+
+    #[test]
+    fn an_scp_shape_is_always_a_whole_repo() {
+        let scp = "git@github.com:o/r/tree/main/dir";
+        assert_eq!(
+            split_github(scp),
+            Ok(GithubSource {
+                repo_url: scp.to_string(),
+                subdir: None,
+                ref_: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_ref_flag_beside_a_url_that_names_one_faults() {
+        let fault = resolve("https://github.com/o/r/tree/main/dir", Some("v9"))
+            .expect_err("two refs fault");
+        assert!(fault.line().contains("--ref"), "{}", fault.line());
+    }
+
+    /// A repo whose plugin sits under a multi-level subdir — the
+    /// shape a github.com path URL names.
+    fn fixture_repo_nested() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("repo");
+        let plugin = repo.join("plugin-kit/examples/paste-uptime");
+        std::fs::create_dir_all(&plugin).expect("nested plugin dir");
+        std::fs::write(plugin.join("plugin.json"), MANIFEST).expect("manifest");
+        std::fs::write(plugin.join("plugin.lua"), "return").expect("script");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .expect("git runs")
+        };
+        assert!(git(&["init", "-b", "main"]).status.success());
+        assert!(git(&["add", "."]).status.success());
+        assert!(git(&["commit", "-m", "first"]).status.success());
+        (temp, repo)
+    }
+
+    #[test]
+    fn a_subdir_source_stages_the_dir_under_its_own_name() {
+        let (temp, repo) = fixture_repo_nested();
+        let staged = stage_git_with(
+            "git",
+            &repo.to_string_lossy(),
+            None,
+            Some("plugin-kit/examples/paste-uptime"),
+            "https://github.com/l1br3-io/dropterm/plugin-kit/examples/paste-uptime",
+        )
+        .expect("a subdir source stages");
+        assert_eq!(staged.id, "paste-uptime");
+        assert!(staged.dir.ends_with("plugin-kit/examples/paste-uptime"));
+        let manifest =
+            std::fs::read_to_string(staged.dir.join("plugin.json")).expect("manifest landed");
+        assert_eq!(manifest, MANIFEST);
+        drop(temp);
+    }
+
+    #[test]
+    fn a_subdir_with_one_manifest_child_locates_that_child() {
+        let (temp, repo) = fixture_repo_nested();
+        // A subdir whose manifest-carrying plugin is one level deeper
+        // (a release dir inside a checkout, say) locates it, and the
+        // id stays the URL's last segment.
+        let outer = repo.join("releases");
+        std::fs::create_dir_all(outer.join("v1")).expect("release dir");
+        std::fs::write(outer.join("v1/plugin.json"), MANIFEST).expect("manifest");
+        std::fs::write(outer.join("v1/plugin.lua"), "return").expect("script");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .expect("git runs")
+        };
+        assert!(git(&["add", "."]).status.success());
+        assert!(git(&["commit", "-m", "releases"]).status.success());
+        let staged = stage_git_with(
+            "git",
+            &repo.to_string_lossy(),
+            None,
+            Some("releases"),
+            "https://github.com/o/r/releases",
+        )
+        .expect("stages");
+        assert_eq!(staged.id, "releases");
+        assert!(staged.dir.ends_with("releases/v1"), "{}", staged.dir.display());
+        drop(temp);
+    }
+
+    #[test]
+    fn a_missing_subdir_faults_naming_the_path() {
+        let (temp, repo) = fixture_repo_nested();
+        let fault = stage_git_with(
+            "git",
+            &repo.to_string_lossy(),
+            None,
+            Some("nope/deeper"),
+            "https://github.com/o/r/nope/deeper",
+        )
+        .expect_err("a missing path faults");
+        assert!(fault.line().contains("nope/deeper"), "{}", fault.line());
         drop(temp);
     }
 
