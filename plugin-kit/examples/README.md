@@ -39,6 +39,7 @@ the brief that teaches the surface.
 | to fill a tab with rows in place of its title | [tab-rows](tab-rows/README.md) | [filling a tab](../../docs/docs/bands.md#filling-a-tab-droptermtab_rows) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
 | to restyle what DropTerm paints | [accent-styles](accent-styles/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
+| every surface that takes color, all at once | [color-showcase](color-showcase/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
 | a pick-one dialog | [deploy-where](deploy-where/README.md) | [input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) |
 | clipboard events and writes | [clipboard-history](clipboard-history/README.md) | [clipboard change](../../docs/docs/plugins.md#clipboard-change) |
 | `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
@@ -64,6 +65,7 @@ the brief that teaches the surface.
 | [build-log](build-log/README.md) | the plugin's own log in the rail | the `output` module, `output.line`, `output.clear` |
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
 | [accent-styles](accent-styles/README.md) | restyling from manifest and script | manifest `styles`, the style-rule keys, the `styles` module |
+| [color-showcase](color-showcase/README.md) | every color-bearing surface painted at once, three palettes one chord away | manifest `styles`, `panel_view` in `chips` and `right-rail`, `tab_rows`, `command`, `dialog`, `output`, `state` |
 | [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
 | [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |

@@ -51,6 +51,7 @@ the brief that teaches the surface.
 | to fill a tab with rows in place of its title | [tab-rows](tab-rows/README.md) | [filling a tab](../../docs/docs/bands.md#filling-a-tab-droptermtab_rows) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
 | to restyle what DropTerm paints | [accent-styles](accent-styles/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
+| every surface that takes color, all at once | [color-showcase](color-showcase/README.md) | [the two sources](../../docs/docs/styling.md#the-two-sources) |
 | a pick-one dialog | [deploy-where](deploy-where/README.md) | [input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) |
 | clipboard events and writes | [clipboard-history](clipboard-history/README.md) | [clipboard change](../../docs/docs/plugins.md#clipboard-change) |
 | `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
@@ -76,6 +77,7 @@ the brief that teaches the surface.
 | [build-log](build-log/README.md) | the plugin's own log in the rail | the `output` module, `output.line`, `output.clear` |
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
 | [accent-styles](accent-styles/README.md) | restyling from manifest and script | manifest `styles`, the style-rule keys, the `styles` module |
+| [color-showcase](color-showcase/README.md) | every color-bearing surface painted at once, three palettes one chord away | manifest `styles`, `panel_view` in `chips` and `right-rail`, `tab_rows`, `command`, `dialog`, `output`, `state` |
 | [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
 | [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
@@ -937,6 +939,244 @@ dropterm.on('slot-event', function(p)
       dropterm.clipboard.write(text)
     end
   end
+end)
+```
+
+
+## color-showcase
+
+### README.md
+
+````markdown
+# Color showcase
+
+It demonstrates every place a plugin can put color, all painted at
+once: four swatch chips in the band, a tab strip classed round-robin
+over the same fills, a rail view showing the palette and the fixed
+specimens, and the rule sheet in the manifest that colors all of it
+from launch. One palette, `candy`, carries the look; every element is
+labeled by what paints it.
+
+Copy the folder and it paints with nothing bound. The band and the
+strip show in the drop-down; the rail view needs the right side panel,
+which is off by default - Settings → Side Panel → **Show the right
+side panel**.
+
+**What you should see:**
+
+1. Four swatch chips in the chips band, each labeled with the hex it
+   wears; clicking one copies that hex. A fifth chip spells the
+   palette's name, a letter per ink token.
+2. Every tab in the strip wears one of the four fills, round-robin by
+   position, its name and a ● in the ink measured for that fill. The
+   focused tab keeps the app's highlight, and its label still reads:
+   each ink was measured over the highlight too.
+3. In the right side panel, a `Palette` view: the palette's name, one
+   row per fill (the row's background the fill, its text the ink over
+   it, naming the hex and the token that rides the slot), then six
+   fixed specimens - bold, italic, underline, line-through, an inline
+   color, an inline background with its color.
+4. All of it colors from launch with nothing bound: the sheet is the
+   manifest's, and the script paints from `state` (or candy when
+   state is empty).
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. The `styles` array is the candy
+sheet, twelve rules, one per line: `.fill-N` paints a background,
+`.on-N` the ink measured over that fill, `.ink-N` a theme token for
+text the app grounds itself. A bare-class rule reaches any node
+wearing the class, so one `.fill-1` rule colors the chip, the tab and
+the rail row alike. `activation: ["on_startup"]` stands the views and
+the tab rows up at launch. Two of the twelve rules:
+
+```json
+{ "selector": ".fill-2", "declarations": { "background": "#ffd93d" } },
+{ "selector": ".on-2", "declarations": { "color": "#1b1f24" } }
+```
+
+**`plugin.lua`** - the script. `PALETTES` carries the palette: `fills`
+(the fixed hexes), `ons` (the ink over each fill, each pair measured
+past 4.5 to 1) and `inks` (theme tokens). `live()` reads the palette
+from `state`, or candy. Three views read it.
+
+The chips band. Four swatches and the name chip:
+
+```lua
+rows[i] = { chip = 'swatch-' .. i, text = fill,
+            class = 'fill-' .. i .. ' on-' .. i,
+            tip = 'Fill ' .. i .. ' of the ' .. palette.label
+              .. ' palette. Click to copy',
+            copy = fill }
+```
+
+The tab strip. Each tab classed by its position, round-robin over the
+fills; the label is two spans in the matching ink:
+
+```lua
+out[tab.id] = { class = 'fill-' .. n .. ' on-' .. n, rows = {
+  { spans = { { text = tab.name, class = 'on-' .. n },
+              { text = '●', class = 'on-' .. n } } } } }
+```
+
+The rail view. One row per fill, then six fixed specimens, each one
+span with an inline `style` - the cascade's last word, so no sheet can
+move them:
+
+```lua
+rows[#rows + 1] = { class = 'fill-' .. i, spans = {
+  { text = fill .. ' - ' .. palette.inks[i], class = 'on-' .. i } } }
+```
+
+## Surfaces this demonstrates
+
+- the chips band - `dropterm.panel_view` seated in `container =
+  'chips'`, answering chip rows; a chip's `class` paints it through
+  the sheet
+- the tab strip - `dropterm.tab_rows`; the tab's `class` fills it, and
+  the label spans' `class` inks them
+- the rail view - `dropterm.panel_view` in `container =
+  'right-rail'`; the row's `class` is its background, the span's
+  `class` its ink, and the specimens' inline `style` the last word
+- manifest `styles` - the candy sheet, twelve rules standing from
+  launch with no interpreter
+
+## Reading further
+
+- [Styling](../../docs/docs/styling.md) - the two sources, the
+  cascade, the addressable tree
+- [Declarations](../../docs/docs/styling.md#declarations) - the
+  closed property vocabulary, the color tokens
+- [Bands and chips](../../docs/docs/bands.md) - the chip's keys,
+  the band view's ctx
+- [Filling a tab](../../docs/docs/bands.md#filling-a-tab-droptermtab_rows) -
+  the `tab_rows` contract
+- [Panel views](../../docs/docs/plugins.md#panel-views) - the rail
+  view's rows
+````
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Color showcase",
+  "styles": [
+    { "selector": ".fill-1", "declarations": { "background": "#ff6b9d" } },
+    { "selector": ".fill-2", "declarations": { "background": "#ffd93d" } },
+    { "selector": ".fill-3", "declarations": { "background": "#3ddc97" } },
+    { "selector": ".fill-4", "declarations": { "background": "#7452f5" } },
+    { "selector": ".on-1", "declarations": { "color": "#1b1f24" } },
+    { "selector": ".on-2", "declarations": { "color": "#1b1f24" } },
+    { "selector": ".on-3", "declarations": { "color": "#1b1f24" } },
+    { "selector": ".on-4", "declarations": { "color": "#ffffff" } },
+    { "selector": ".ink-1", "declarations": { "color": "bright_magenta" } },
+    { "selector": ".ink-2", "declarations": { "color": "bright_yellow" } },
+    { "selector": ".ink-3", "declarations": { "color": "bright_green" } },
+    { "selector": ".ink-4", "declarations": { "color": "bright_cyan" } }
+  ],
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+-- The gallery's showpiece: every surface a plugin can color, painted
+-- at once and labeled by what paints it. The manifest's candy sheet
+-- stands from launch; this script paints the chips, the tab strip and
+-- the rail view out of the same palette, and reads the live palette
+-- from state.
+
+local dropterm = require('dropterm')
+
+local VIEW_ID = 'color-showcase'
+local RAIL_ID = 'color-showcase-rail'
+
+-- A palette is its fills (fixed hex), the ink over each fill (fixed
+-- hex, each pair measured past 4.5 to 1, the ink measured over the
+-- active tab's highlight too), and four theme tokens for text the app
+-- grounds itself. The manifest's sheet is this table spelled as
+-- rules.
+local PALETTES = {
+  candy = { label = 'Candy',
+            fills = { '#ff6b9d', '#ffd93d', '#3ddc97', '#7452f5' },
+            ons = { '#1b1f24', '#1b1f24', '#1b1f24', '#ffffff' },
+            inks = { 'bright_magenta', 'bright_yellow', 'bright_green',
+                     'bright_cyan' } },
+}
+
+-- The palette to paint: the one state remembers, or candy.
+local function live()
+  return PALETTES[dropterm.state.get('palette') or 'candy']
+end
+
+-- The chips band: four swatches wearing a fill and the ink measured
+-- for it, each labeled with the hex it paints and copied on click,
+-- then one chip spelling the palette's name, a letter per ink.
+dropterm.panel_view(VIEW_ID, { container = 'chips', title = 'Palette' }, function()
+  local palette = live()
+  local rows = {}
+  for i, fill in ipairs(palette.fills) do
+    rows[i] = { chip = 'swatch-' .. i, text = fill,
+                class = 'fill-' .. i .. ' on-' .. i,
+                tip = 'Fill ' .. i .. ' of the ' .. palette.label
+                  .. ' palette. Click to copy',
+                copy = fill }
+  end
+  local letters = {}
+  for at = 1, #palette.label do
+    local n = (at - 1) % #palette.inks + 1
+    letters[at] = { text = palette.label:sub(at, at), class = 'ink-' .. n }
+  end
+  rows[#palette.fills + 1] = { chip = 'palette-name', spans = letters,
+                               tip = 'The live palette, a letter per ink' }
+  return { rows = rows }
+end)
+
+-- The tab strip: each tab classed by its position, round-robin over
+-- the fills, its name and its dot in the ink measured over that fill
+-- - and over the highlight too, since the focused tab keeps the
+-- highlight and takes the rule's color.
+dropterm.tab_rows(function(tabs)
+  local count = #live().fills
+  local out = {}
+  for at, tab in ipairs(tabs) do
+    local n = (at - 1) % count + 1
+    out[tab.id] = { class = 'fill-' .. n .. ' on-' .. n, rows = {
+      { spans = { { text = tab.name, class = 'on-' .. n },
+                  { text = '●', class = 'on-' .. n } } } } }
+  end
+  return out
+end)
+
+-- The fixed specimens: the four text styles and two inline colors,
+-- painted by inline style alone - the cascade's last word, so no
+-- sheet can move them.
+local SPECIMENS = {
+  { text = 'Bold', style = { ['font-weight'] = 'bold' } },
+  { text = 'Italic', style = { ['font-style'] = 'italic' } },
+  { text = 'Underline', style = { ['text-decoration'] = 'underline' } },
+  { text = 'Struck', style = { ['text-decoration'] = 'line-through' } },
+  { text = 'Inline color', style = { color = '#0969da' } },
+  { text = 'Inline badge', style = { background = '#0969da',
+                                     color = '#ffffff' } },
+}
+
+-- The rail view: the palette's name, one row per fill (the row's
+-- background the fill, its one span the ink over it, naming the hex
+-- and the token that rides the slot), then the six specimens.
+dropterm.panel_view(RAIL_ID, { container = 'right-rail', title = 'Palette' }, function()
+  local palette = live()
+  local rows = { { text = palette.label } }
+  for i, fill in ipairs(palette.fills) do
+    rows[#rows + 1] = { class = 'fill-' .. i, spans = {
+      { text = fill .. ' - ' .. palette.inks[i], class = 'on-' .. i } } }
+  end
+  for _, specimen in ipairs(SPECIMENS) do
+    rows[#rows + 1] = { spans = { specimen } }
+  end
+  return { kind = 'panel', rows = rows }
 end)
 ```
 

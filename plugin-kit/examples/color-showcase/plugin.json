@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Color showcase",
+  "styles": [
+    { "selector": ".fill-1", "declarations": { "background": "#ff6b9d" } },
+    { "selector": ".fill-2", "declarations": { "background": "#ffd93d" } },
+    { "selector": ".fill-3", "declarations": { "background": "#3ddc97" } },
+    { "selector": ".fill-4", "declarations": { "background": "#7452f5" } },
+    { "selector": ".on-1", "declarations": { "color": "#1b1f24" } },
+    { "selector": ".on-2", "declarations": { "color": "#1b1f24" } },
+    { "selector": ".on-3", "declarations": { "color": "#1b1f24" } },
+    { "selector": ".on-4", "declarations": { "color": "#ffffff" } },
+    { "selector": ".ink-1", "declarations": { "color": "bright_magenta" } },
+    { "selector": ".ink-2", "declarations": { "color": "bright_yellow" } },
+    { "selector": ".ink-3", "declarations": { "color": "bright_green" } },
+    { "selector": ".ink-4", "declarations": { "color": "bright_cyan" } }
+  ],
+  "activation": ["on_startup"]
+}
