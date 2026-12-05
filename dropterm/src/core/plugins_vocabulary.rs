@@ -4,7 +4,8 @@
 //! the runtime port, and the docs pin to, in one table (SPEC.md
 //! decision 9): manifest keys, command keys, setting-row keys and
 //! kinds, profile keys, band keys and edge words, panel keys and
-//! summon words, menu-row keys and when words, the permission slug,
+//! summon words, menu-row keys and when words, tab-menu-row keys, the
+//! permission slug,
 //! the activation tokens, the style-rule keys, the seven terminal
 //! event names and the two other bus events, the seventeen runtime
 //! module names and their nested calls, the container words, and the
@@ -60,6 +61,8 @@ pub enum VocabGroup {
     MenuRowKey,
     /// The words a menu row's `when` may name; absence means always.
     WhenWord,
+    /// The keys of one `tab-menu[]` entry.
+    TabMenuRowKey,
     /// The slugs `permissions[]` may name.
     PermissionSlug,
     /// The tokens `activation[]` may name, plus the derived prefix.
@@ -182,7 +185,16 @@ static ROWS: &[VocabRow] = &[
             source: "serde field on plugins_manifest::RawManifest",
         },
         grammar: None,
-        note: None,
+        note: Some("the terminal's context menu; a tab's own menu is the tab-menu key"),
+    },
+    VocabRow {
+        name: "tab-menu",
+        group: VocabGroup::ManifestKey,
+        pin: VocabPin::Pinned {
+            source: "serde field on plugins_manifest::RawManifest",
+        },
+        grammar: None,
+        note: Some("a tab's own right-click menu; the terminal's context menu is the menu key"),
     },
     VocabRow {
         name: "permissions",
@@ -256,7 +268,7 @@ static ROWS: &[VocabRow] = &[
             source: "serde field on plugins_manifest::RawSetting",
         },
         grammar: None,
-        note: Some("name repeats as a menu-row key"),
+        note: Some("name repeats as a menu-row key and a tab-menu-row key"),
     },
     VocabRow {
         name: "default",
@@ -517,7 +529,7 @@ static ROWS: &[VocabRow] = &[
             source: "serde field on plugins_manifest::RawMenuRow",
         },
         grammar: None,
-        note: Some("name repeats as a setting-row key"),
+        note: Some("name repeats as a setting-row key and a tab-menu-row key"),
     },
     VocabRow {
         name: "command",
@@ -526,7 +538,9 @@ static ROWS: &[VocabRow] = &[
             source: "serde field on plugins_manifest::RawMenuRow",
         },
         grammar: None,
-        note: Some("must name a command this manifest declares; name repeats as a module name"),
+        note: Some(
+            "must name a command this manifest declares; name repeats as a tab-menu-row key and a module name",
+        ),
     },
     VocabRow {
         name: "when",
@@ -555,6 +569,27 @@ static ROWS: &[VocabRow] = &[
         },
         grammar: None,
         note: None,
+    },
+    // ── Tab-menu-row keys (RawTabMenuRow's serde fields) ──
+    VocabRow {
+        name: "label",
+        group: VocabGroup::TabMenuRowKey,
+        pin: VocabPin::Pinned {
+            source: "serde field on plugins_manifest::RawTabMenuRow",
+        },
+        grammar: None,
+        note: Some("name repeats as a menu-row key and a setting-row key"),
+    },
+    VocabRow {
+        name: "command",
+        group: VocabGroup::TabMenuRowKey,
+        pin: VocabPin::Pinned {
+            source: "serde field on plugins_manifest::RawTabMenuRow",
+        },
+        grammar: None,
+        note: Some(
+            "must name a command this manifest declares; name repeats as a menu-row key and a module name",
+        ),
     },
     // ── Permission slugs (permission_of's arms) ──
     VocabRow {
@@ -785,7 +820,7 @@ static ROWS: &[VocabRow] = &[
             source: "module.set line in lua_host.rs",
         },
         grammar: None,
-        note: Some("name repeats as a menu-row key"),
+        note: Some("name repeats as a menu-row key and a tab-menu-row key"),
     },
     VocabRow {
         name: "send_text",
@@ -1133,6 +1168,7 @@ mod tests {
             VocabGroup::SummonWord,
             VocabGroup::MenuRowKey,
             VocabGroup::WhenWord,
+            VocabGroup::TabMenuRowKey,
             VocabGroup::PermissionSlug,
             VocabGroup::ActivationToken,
             VocabGroup::StyleRuleKey,
@@ -1170,6 +1206,7 @@ mod tests {
             VocabGroup::SummonWord,
             VocabGroup::MenuRowKey,
             VocabGroup::WhenWord,
+            VocabGroup::TabMenuRowKey,
             VocabGroup::PermissionSlug,
             VocabGroup::ActivationToken,
             VocabGroup::StyleRuleKey,
@@ -1219,14 +1256,14 @@ mod tests {
         }
     }
 
-    /// The counts the chunk's inventory states: ten manifest keys,
-    /// six setting kinds, seven terminal events, seventeen module
-    /// names. A row added or dropped in these groups fails here
-    /// before any consumer pin can.
+    /// The counts the chunk's inventory states: eleven manifest keys,
+    /// six setting kinds, two tab-menu-row keys, seven terminal events,
+    /// seventeen module names. A row added or dropped in these groups
+    /// fails here before any consumer pin can.
     #[test]
     fn vocabulary_counts_pin_the_chunk_inventory() {
         let count = |group| rows_in(group).count();
-        assert_eq!(count(VocabGroup::ManifestKey), 10, "manifest keys");
+        assert_eq!(count(VocabGroup::ManifestKey), 11, "manifest keys");
         assert_eq!(count(VocabGroup::CommandKey), 2, "command keys");
         assert_eq!(count(VocabGroup::SettingRowKey), 6, "setting-row keys");
         assert_eq!(count(VocabGroup::SettingKind), 6, "setting kinds");
@@ -1237,6 +1274,7 @@ mod tests {
         assert_eq!(count(VocabGroup::SummonWord), 2, "summon words");
         assert_eq!(count(VocabGroup::MenuRowKey), 3, "menu-row keys");
         assert_eq!(count(VocabGroup::WhenWord), 2, "when words");
+        assert_eq!(count(VocabGroup::TabMenuRowKey), 2, "tab-menu-row keys");
         assert_eq!(count(VocabGroup::PermissionSlug), 1, "permission slugs");
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");

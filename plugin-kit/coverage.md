@@ -14,7 +14,9 @@ A row is one of three things:
   for calls and events.
 - **Waived**: no example carries it, and the reason says why. The
   surface is retired, reserved, or a one-value variant of a key an
-  example already teaches; no example is promised.
+  example already teaches, and no example is promised; or the module
+  that ships the demonstrating example is named, and the row becomes
+  its citation when that example lands.
 - **Gap**: no example carries it and no waiver reason holds. None is
   named today.
 
@@ -32,6 +34,7 @@ the surfaces its files demonstrate.
 | `bands` | [bottom-band](examples/bottom-band/README.md) (`plugin.json`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.json`) |
 | `menu` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
+| `tab-menu` | waived: no example declares it yet; the example that demonstrates it ships with the `tab-labels` module |
 | `permissions` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `styles` | [accent-styles](examples/accent-styles/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`) |
 | `activation` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [bell-notify](examples/bell-notify/README.md), [bottom-band](examples/bottom-band/README.md), [clipboard-history](examples/clipboard-history/README.md), [job-exit](examples/job-exit/README.md), [remote-chip](examples/remote-chip/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`)
@@ -122,6 +125,13 @@ the surfaces its files demonstrate.
 |---|---|
 | `selection` | [selection-tools](examples/selection-tools/README.md) (`plugin.json`) |
 | `word` | waived: the other value of the `when` key selection-tools teaches |
+
+## Tab-menu-row keys
+
+| Name | Demonstrated by |
+|---|---|
+| `label` | waived: no example declares a `tab-menu` row yet; the example that demonstrates it ships with the `tab-labels` module |
+| `command` | waived: no example declares a `tab-menu` row yet; the example that demonstrates it ships with the `tab-labels` module |
 
 ## Permission slugs
 

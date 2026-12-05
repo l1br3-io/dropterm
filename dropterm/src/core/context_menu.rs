@@ -626,6 +626,7 @@ mod tests {
                     condition: *condition,
                 })
                 .collect(),
+            tab_menu: Vec::new(),
             permissions: Vec::new(),
             embedded: false,
         }

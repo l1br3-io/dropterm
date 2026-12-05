@@ -13,7 +13,8 @@
 //! rows are the schema's top-level properties, both directions, and
 //! each nested word enum (kinds, edges, `on_summon`, `when`,
 //! permissions, activation tokens, style-rule keys) is set-equal to
-//! its vocabulary group. The activation enum holds the two literal
+//! its vocabulary group, as the tab-menu row's keys are to its item's
+//! properties. The activation enum holds the two literal
 //! tokens only — the group's third row, the derived
 //! `on_command:<id>` prefix, is a grammar a manifest never writes,
 //! so the schema must not advertise it as a literal.
@@ -235,6 +236,14 @@ fn schema_pin_vocabulary() {
         group_names(VocabGroup::StyleRuleKey),
         property_names(&schema, &["styles", "items"]),
         "style-rule keys",
+    );
+
+    // The tab-menu row's keys: the TabMenuRowKey rows are the
+    // tab-menu item's properties, both directions.
+    assert_set_equal(
+        group_names(VocabGroup::TabMenuRowKey),
+        property_names(&schema, &["tab-menu", "items"]),
+        "tab-menu-row keys",
     );
 }
 
@@ -473,6 +482,7 @@ fn verdict_fixtures() -> [Fixture; 4] {
   "bands": [ { "id": "pin-band" } ],
   "panels": [ { "id": "pin-panel", "title": "Pin panel" } ],
   "menu": [ { "label": "Greet", "command": "greet" } ],
+  "tab-menu": [ { "label": "Pin", "command": "greet" } ],
   "permissions": ["clipboard-watch"],
   "styles": [
     { "selector": "terminal", "declarations": { "background": "#101010" } }
@@ -622,6 +632,7 @@ fn schema_scan_pin_verdicts() {
                     MenuWhen::Always,
                     "absent when → always"
                 );
+                assert_eq!(plugin.tab_menu.len(), 1, "the tab-menu row");
                 assert_eq!(
                     plugin.permissions,
                     vec![Permission::ClipboardWatch],

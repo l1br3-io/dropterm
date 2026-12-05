@@ -1435,6 +1435,7 @@ mod tests {
                 .collect(),
             panels: Vec::new(),
             menu: Vec::new(),
+            tab_menu: Vec::new(),
             permissions: Vec::new(),
             embedded: false,
         }
@@ -6170,6 +6171,7 @@ mod panel_tests {
                 })
                 .collect(),
             menu: Vec::new(),
+            tab_menu: Vec::new(),
             permissions: Vec::new(),
             embedded: false,
         }
