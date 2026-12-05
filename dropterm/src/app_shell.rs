@@ -3516,6 +3516,22 @@ impl Shell {
         }
     }
 
+    /// The tick's scrollbar apply point (terminal-scrollbar spec):
+    /// every pane's strip stands or leaves before the next frame, so
+    /// a drawer switch or a hand edit lands on the running terminal
+    /// without a restart — the grid reflowing to the new width, one
+    /// resize. The flag is global (no per-tab seam, unlike opacity or
+    /// the font), so the whole fleet takes the config's value;
+    /// `set_scrollbar` is a no-op for a pane already carrying it, and
+    /// an idle tick repaints nothing. Nothing is staged: the config
+    /// echo's swap is the whole story, this pass only hands it over.
+    fn reconcile_scrollbars(&mut self, cx: &mut Context<Self>) {
+        let visible = self.config.scrollbar_visible;
+        for pane in self.panes.values() {
+            pane.update(cx, |pane, cx| pane.set_scrollbar(visible, cx));
+        }
+    }
+
     /// The tick's font apply point (the live-font fix): every pane's
     /// skin and engine and the band's font retune before the next
     /// frame, so a drawer picker pick or a hand edit lands on the
@@ -12353,6 +12369,11 @@ pub(crate) fn boot(
                 // same apply point — nothing is staged, each pane's
                 // hand is a no-op while it already carries its bake.
                 shell.update(cx, Shell::reconcile_backdrops);
+                // terminal-scrollbar: the strip's reconcile on the
+                // same apply point, the same staged-free shape — the
+                // fleet's hands are no-ops while the panes carry the
+                // config's flag.
+                shell.update(cx, Shell::reconcile_scrollbars);
                 // gpui-parity Task 1: a landed completions load
                 // stores the table and pushes it to the panes.
                 shell.update(cx, Shell::drain_completions);
@@ -37191,6 +37212,36 @@ end)";
             font.contains("let global = resolve(&configured);")
                 && font.contains("self.band_font.family = global.into();"),
             "the band keeps the global's family:\n{font}"
+        );
+    }
+
+    /// The scrollbar pass's loop, read off the source the same way
+    /// (terminal-scrollbar spec): the fleet takes the config's flag
+    /// (the key is global — no per-tab seam), and the tick carries
+    /// the pass on the apply point beside the backdrop's.
+    #[test]
+    fn the_scrollbar_pass_hands_the_fleet_the_configs_flag() {
+        let source = include_str!("app_shell.rs");
+        let pass = source
+            .split("    fn reconcile_scrollbars(&mut self, cx: &mut Context<Self>) {")
+            .nth(1)
+            .expect("the scrollbar apply point stands")
+            .split("\n    }\n")
+            .next()
+            .expect("the apply point's body");
+        assert!(
+            pass.contains("let visible = self.config.scrollbar_visible;")
+                && pass.contains("pane.set_scrollbar(visible, cx)"),
+            "every pane takes the config's flag:\n{pass}"
+        );
+        let tick = source
+            .split("shell.update(cx, Shell::reconcile_backdrops);")
+            .nth(1)
+            .expect("the tick carries the backdrop's reconcile");
+        let near: String = tick.lines().take(6).collect::<Vec<_>>().join("\n");
+        assert!(
+            near.contains("Shell::reconcile_scrollbars"),
+            "the pass rides the tick right beside the backdrop's: {near}"
         );
     }
 }

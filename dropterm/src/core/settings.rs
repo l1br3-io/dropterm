@@ -122,6 +122,9 @@ impl Section {
                 ConfigKey::Args,
                 ConfigKey::DefaultCwd,
                 ConfigKey::ScrollbackLines,
+                // The scrollbar's toggle (terminal-scrollbar spec):
+                // the scroll family's strip, beside its capacity row.
+                ConfigKey::ScrollbarVisible,
                 ConfigKey::BellNotificationEnabled,
                 ConfigKey::CommandFinishNotificationEnabled,
                 ConfigKey::CommandFinishNotificationAfterSecs,
@@ -256,6 +259,11 @@ pub enum ConfigKey {
     /// cells and stored pixels stand either way. Sixel stays
     /// deferred; `inline=0` renders nothing whatever the key says.
     ImagesEnabled,
+    /// The terminal scrollbar's toggle (terminal-scrollbar spec) —
+    /// the Terminal card's switch beside the scrollback row: the
+    /// pane's right-edge strip and its thumb stand while on, the
+    /// grid taking the width back when off. Flips apply live.
+    ScrollbarVisible,
     /// The shell-integration kill switch (shell-integration spec) —
     /// the Terminal card's toggle: on, spawned bash/zsh/fish — and
     /// PowerShell, on Windows — carry
@@ -669,6 +677,7 @@ impl ConfigKey {
             ConfigKey::AutosuggestionsCommandsEnabled => "autosuggestions_commands_enabled",
             ConfigKey::AutosuggestionsCompletionsExtended => "autosuggestions_completions_extended",
             ConfigKey::ImagesEnabled => "images_enabled",
+            ConfigKey::ScrollbarVisible => "scrollbar_visible",
             ConfigKey::ShellIntegration => "shell_integration",
             ConfigKey::AutosuggestionsDelayMs => "autosuggestions_delay_ms",
             ConfigKey::NewTabAfterCurrent => "new_tab_after_current",
@@ -745,6 +754,7 @@ pub enum PlannedWrite {
     AutosuggestionsCommandsEnabled(bool),
     AutosuggestionsCompletionsExtended(bool),
     ImagesEnabled(bool),
+    ScrollbarVisible(bool),
     ShellIntegration(bool),
     AutosuggestionsDelayMs(u16),
     NewTabAfterCurrent(bool),
@@ -863,6 +873,7 @@ impl PlannedWrite {
                 ConfigKey::AutosuggestionsCompletionsExtended
             }
             PlannedWrite::ImagesEnabled(_) => ConfigKey::ImagesEnabled,
+            PlannedWrite::ScrollbarVisible(_) => ConfigKey::ScrollbarVisible,
             PlannedWrite::ShellIntegration(_) => ConfigKey::ShellIntegration,
             PlannedWrite::AutosuggestionsDelayMs(_) => ConfigKey::AutosuggestionsDelayMs,
             PlannedWrite::NewTabAfterCurrent(_) => ConfigKey::NewTabAfterCurrent,
@@ -1031,6 +1042,7 @@ impl PlannedWrite {
                 section.autosuggestions_commands_enabled = *value;
             }
             PlannedWrite::ImagesEnabled(value) => section.images_enabled = *value,
+            PlannedWrite::ScrollbarVisible(value) => section.scrollbar_visible = *value,
             PlannedWrite::ShellIntegration(value) => section.shell_integration = *value,
             PlannedWrite::AutosuggestionsCompletionsExtended(value) => {
                 section.autosuggestions_completions_extended = *value;
@@ -1344,6 +1356,10 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // (iterm-images spec): the echo's set_config swaps the flag,
         // the next 1337 arrival answers it.
         | ConfigKey::ImagesEnabled
+        // The scrollbar's toggle rides the tick's fleet pass
+        // (terminal-scrollbar spec): the strip stands or leaves on
+        // the next apply point, the grid reflowing to the new width.
+        | ConfigKey::ScrollbarVisible
         // The summon page's settled flag rides the same live pass
         // (onboarding-wizard spec, R9, 2026-11-29): an answer
         // persists at once; the landing re-reads it at the next cold
@@ -3695,6 +3711,7 @@ pub const fn toggle_write(key: ConfigKey, checked: bool) -> Option<PlannedWrite>
             Some(PlannedWrite::AutosuggestionsCompletionsExtended(checked))
         }
         ConfigKey::ImagesEnabled => Some(PlannedWrite::ImagesEnabled(checked)),
+        ConfigKey::ScrollbarVisible => Some(PlannedWrite::ScrollbarVisible(checked)),
         ConfigKey::ShellIntegration => Some(PlannedWrite::ShellIntegration(checked)),
         ConfigKey::NewTabAfterCurrent => Some(PlannedWrite::NewTabAfterCurrent(checked)),
         ConfigKey::HideButtonEnabled => Some(PlannedWrite::HideButtonEnabled(checked)),
@@ -3767,6 +3784,7 @@ impl ConfigKey {
             ConfigKey::AutosuggestionsCommandsEnabled => "Command completion",
             ConfigKey::AutosuggestionsCompletionsExtended => "Extended completions",
             ConfigKey::ImagesEnabled => "Inline images",
+            ConfigKey::ScrollbarVisible => "Show the scrollbar",
             ConfigKey::ShellIntegration => "Shell integration",
             ConfigKey::AutosuggestionsDelayMs => "Suggestion delay (milliseconds)",
             ConfigKey::NewTabAfterCurrent => "New tabs after current tab",

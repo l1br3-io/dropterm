@@ -67,6 +67,7 @@ A fresh install has no files here - each appears on its first save. These are th
 | `background_image_mode` | `Cover` |
 | `background_image_opacity` | `100` |
 | `scrollback_lines` | `10000` |
+| `scrollbar_visible` | `true` |
 | `hide_on_focus_loss` | `false` |
 | `hotkey` | `"Alt+Space"` (Linux, macOS) / `` "Ctrl+`" `` (Windows) |
 | `session_persistence_enabled` | `true` |
@@ -306,6 +307,7 @@ A shell exiting on its own never confirms. DropTerm reads the key at request tim
 | `new_tab_after_current` | `true` | New tabs land directly after the active tab. `false` appends at the end of the list (Guake's ordering); `duplicate-tab` always lands after the active tab. |
 | `hide_button_enabled` | `true` | A toggle on the tab strip that puts the terminal away, the `Ctrl+Shift+Q` action. Its arrow follows `edge`. It lays with the `+` and the gear, whenever the strip stands. Applies live. |
 | `scrollback_lines` | `10000` | Scrollback capacity per terminal - a hard ring cap, fixed when a terminal is created, so it applies to the next spawn. Worst-case resident cost at the default and 200 columns: ~53 MB (50.5 MiB) per saturated tab, scaling linearly with this value - ten saturated tabs sit near 0.5 GB. |
+| `scrollbar_visible` | `true` | The terminal's scrollbar: an 8 px strip at the pane's right edge whose thumb shows where the viewport stands in the scrollback. Drag the thumb to move through the scrollback; press the track above or below it to jump. The thumb shows only while there is scrollback to scroll, but the strip is reserved whenever the key is on, so the grid renders 8 px narrower - the first line of scrollback never reflows the pane. `false` removes the strip and the grid takes the width back. Applies live - the grid reflows to the new width. |
 
 The toggles apply at their next natural trigger - the session toggle at the next save/restore cycle, the slide toggle at the next transition, the bell toggle at the next bell, placement at the next new tab.
 

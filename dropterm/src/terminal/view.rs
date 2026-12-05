@@ -172,6 +172,11 @@ pub(crate) struct PaneSkin {
     backdrop: Option<Backdrop>,
     /// The base render font (runs refine weight/style per cell).
     font: gpui::Font,
+    /// Whether the scrollbar strip stands (config `scrollbar_visible`,
+    /// terminal-scrollbar spec). `false` at construction — the boot's
+    /// bake and the tick's fleet pass land the config's value through
+    /// [`TerminalPane::set_scrollbar`], the opacity pattern.
+    scrollbar: bool,
 }
 
 use super::backdrop::Backdrop;
@@ -190,6 +195,10 @@ struct GridGeometry {
 
 /// The pane view: one engine terminal, its resolved scheme, and the
 /// base font the host measured the cell through.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the pane's own state flags: each bool is one independent switch the frame and the pointer paths read (a drag, a gesture, a reveal timer, a strip hover); regrouping changes none of their truths"
+)]
 pub(crate) struct TerminalPane {
     pub(crate) terminal: Arc<Mutex<Terminal>>,
     skin: PaneSkin,
@@ -268,6 +277,15 @@ pub(crate) struct TerminalPane {
     /// show opens a new one — so the wiring follows the pane into
     /// each window it renders into ([`Self::wire_focus`]).
     focus_wiring: Option<(gpui::AnyWindowHandle, [gpui::Subscription; 3])>,
+    /// The standing scrollbar drag (terminal-scrollbar spec): the
+    /// press's y and the ratios it started from, the retired
+    /// widget's `Dragging::Scrollbar` shape. `None` whenever no drag
+    /// is armed; a press on the strip is the only armer.
+    scrollbar_drag: Option<(f32, (f32, f32))>,
+    /// Whether the pointer hovers the scrollbar strip (the thumb's
+    /// widened draw), updated on every motion over the pane — the
+    /// paint reads it beside the drag to pick the thumb's width.
+    scrollbar_hovered: bool,
 }
 
 impl TerminalPane {
@@ -402,6 +420,7 @@ impl TerminalPane {
                 opacity_alpha: opacity_alpha(opacity),
                 backdrop: None,
                 font,
+                scrollbar: false,
             },
             title: None,
             walk_log: Arc::new(Mutex::new(WalkLog::default())),
@@ -422,6 +441,8 @@ impl TerminalPane {
             attention: AttentionFlags::default(),
             reveal_armed: false,
             focus_wiring: None,
+            scrollbar_drag: None,
+            scrollbar_hovered: false,
         }
     }
 
@@ -897,6 +918,23 @@ impl TerminalPane {
     /// fresh tab would render.
     pub(crate) fn set_opacity(&mut self, opacity: u8, cx: &mut Context<Self>) {
         self.skin.opacity_alpha = opacity_alpha(opacity);
+        cx.notify();
+    }
+
+    /// Swap the pane's scrollbar strip (terminal-scrollbar spec,
+    /// called by the boot's bake and the tick's fleet pass): the
+    /// field swap and the notify, and an early return when the pane
+    /// already carries it — an idle tick repaints nothing. The
+    /// strip's width rides the frame's resize (the paint subtracts it
+    /// from the granted bounds), so the flip reflows the grid the
+    /// same way a window resize does.
+    pub(crate) fn set_scrollbar(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.skin.scrollbar == visible {
+            return;
+        }
+        self.skin.scrollbar = visible;
+        // A drag on a leaving strip has nothing left to drag.
+        self.scrollbar_drag = None;
         cx.notify();
     }
 
@@ -1736,6 +1774,26 @@ impl TerminalPane {
         // the reporting branch above skips it — that path converts
         // once, inside `report_pointer`.
         let position = self.pane_local(position);
+        // The scrollbar strip's claim (terminal-scrollbar spec):
+        // while the strip stands, a press past the grid's width is
+        // its — thumb drag or track jump — and never the selection's,
+        // thumb or not. The strip is chrome, not text (the retired
+        // widget's in-bounds guard); a mouse-reporting child already
+        // left through the gate above, so reporting is untouched.
+        if self.skin.scrollbar {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "surface px are far below 2^24: exact in f32"
+            )]
+            let grid_width = {
+                let terminal = self.terminal.lock().expect("engine lock");
+                terminal.size().width as f32
+            };
+            if position.x.as_f32() >= grid_width {
+                self.on_scrollbar_press(position, cx);
+                return;
+            }
+        }
         let (cell, geometry) = {
             let terminal = self.terminal.lock().expect("engine lock");
             let size = terminal.size();
@@ -1779,6 +1837,112 @@ impl TerminalPane {
         cx.notify();
     }
 
+    /// A left press on the standing strip (terminal-scrollbar spec):
+    /// on the thumb it arms the drag — the grab keeps its offset, the
+    /// retired widget's rule; on the track it jumps first
+    /// (`scroll_to` the press's ratio, the thumb centering on the
+    /// press) and arms the same drag from the jumped ratios. Without
+    /// scrollback the strip swallows the press and stands — chrome,
+    /// never text.
+    fn on_scrollbar_press(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let geometry = {
+            let terminal = self.terminal.lock().expect("engine lock");
+            let ratios = terminal.scrollbar();
+            let size = terminal.size();
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "surface px are far below 2^24: exact in f32"
+            )]
+            ScrollbarGeometry::resolve(size.width as f32, size.height as f32, ratios)
+        };
+        let Some(geometry) = geometry else {
+            return;
+        };
+        let (x, y) = (position.x.as_f32(), position.y.as_f32());
+        if geometry.on_thumb(x, y) {
+            // The thumb: the ratios stand, the grab keeps its offset.
+            let start_scroll = {
+                let terminal = self.terminal.lock().expect("engine lock");
+                terminal.scrollbar()
+            };
+            if let Some(start_scroll) = start_scroll {
+                self.scrollbar_drag = Some((y, start_scroll));
+            }
+        } else {
+            // The track: jump first, then drag from the jumped
+            // ratios — the press stays under the thumb's center.
+            let start_scroll = {
+                let terminal = self.terminal.lock().expect("engine lock");
+                terminal.scroll_to(geometry.ratio_at(y));
+                terminal.scrollbar()
+            };
+            if let Some(start_scroll) = start_scroll {
+                self.scrollbar_drag = Some((y, start_scroll));
+            }
+        }
+        self.scrollbar_hovered = true;
+        cx.notify();
+    }
+
+    /// The strip-hover flag against this motion's pane-local point
+    /// (terminal-scrollbar spec): the whole strip counts — the
+    /// retired widget's hover — and the flag only moves the frame
+    /// when it actually changes, so motion across the grid costs
+    /// nothing.
+    fn refresh_scrollbar_hover(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.skin.scrollbar {
+            return;
+        }
+        let hovered = {
+            let terminal = self.terminal.lock().expect("engine lock");
+            let ratios = terminal.scrollbar();
+            let size = terminal.size();
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "surface px are far below 2^24: exact in f32"
+            )]
+            ScrollbarGeometry::resolve(size.width as f32, size.height as f32, ratios)
+                .is_some_and(|geometry| geometry.in_strip(position.x.as_f32()))
+        };
+        if self.scrollbar_hovered != hovered {
+            self.scrollbar_hovered = hovered;
+            cx.notify();
+        }
+    }
+
+    /// One motion of the scrollbar drag (terminal-scrollbar spec):
+    /// the pointer's y travels the ratios — the retired widget's
+    /// `(y − start_y) / view_height + start_scroll`, `scroll_to`
+    /// landing it. A scrollback flush mid-drag leaves the drag armed
+    /// on a geometry-less strip; the next release (or lost-release
+    /// motion) disarms it.
+    fn drag_scrollbar(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        start_y: f32,
+        start_scroll: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        {
+            let terminal = self.terminal.lock().expect("engine lock");
+            let size = terminal.size();
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "surface px are far below 2^24: exact in f32"
+            )]
+            let Some(geometry) = ScrollbarGeometry::resolve(
+                size.width as f32,
+                size.height as f32,
+                terminal.scrollbar(),
+            ) else {
+                return;
+            };
+            let ratio = start_scroll.0 + (position.y.as_f32() - start_y) / geometry.pane_height;
+            terminal.scroll_to(ratio);
+        }
+        cx.notify();
+    }
+
     /// A motion: a reported gesture extends through the encoder
     /// (motion only encodes while a button holds — the reporter's
     /// own rule), a selection drag extends the selection — and a
@@ -1799,6 +1963,14 @@ impl TerminalPane {
             self.report_pointer(PointerEvent::Moved, position, modifiers);
             return;
         }
+        // The scrollbar drag's own lost-release guard (the
+        // selection's shape below): a motion holding no button ends
+        // it wherever its release went.
+        if self.scrollbar_drag.is_some() && pressed != Some(gpui::MouseButton::Left) {
+            self.scrollbar_drag = None;
+            self.refresh_scrollbar_hover(position, cx);
+            return;
+        }
         if self.dragging && pressed != Some(gpui::MouseButton::Left) {
             if std::env::var_os("DROPTERM_TRACE_KEYS").is_some() {
                 println!(
@@ -1810,6 +1982,13 @@ impl TerminalPane {
             }
             self.dragging = false;
             self.finalize_selection(cx);
+            return;
+        }
+        // The hover and the drag read the strip before the
+        // selection's drag path, which has nothing to do with it.
+        self.refresh_scrollbar_hover(position, cx);
+        if let Some((start_y, start_scroll)) = self.scrollbar_drag {
+            self.drag_scrollbar(position, start_y, start_scroll, cx);
             return;
         }
         self.on_left_drag(position, cx);
@@ -1880,6 +2059,13 @@ impl TerminalPane {
             return;
         }
         self.dragging = false;
+        // The scrollbar drag disarms on any left release (the
+        // terminal-scrollbar spec); the selection's finalize is not
+        // its concern.
+        if self.scrollbar_drag.take().is_some() {
+            cx.notify();
+            return;
+        }
         self.finalize_selection(cx);
     }
 
@@ -1895,10 +2081,17 @@ impl TerminalPane {
     /// another element's release and stays untouched.
     fn on_release_outside(
         &mut self,
-        position: gpui::Point<gpui::Pixels>,
+        position: gpui::Point<Pixels>,
         modifiers: gpui::Modifiers,
         cx: &mut Context<Self>,
     ) {
+        // A scrollbar drag's release lands here too (the capture
+        // phase sees every release): disarm it and leave the
+        // selection's path alone.
+        if self.scrollbar_drag.take().is_some() {
+            cx.notify();
+            return;
+        }
         if !self.dragging {
             return;
         }
@@ -2259,6 +2452,9 @@ impl gpui::Render for TerminalPane {
             argument_hint: self.options.input_argument_hint,
             compact_rows: self.options.input_compact_rows,
         };
+        // The thumb's width for this frame (terminal-scrollbar spec):
+        // hovered or dragged expands it, the rest draws the pill.
+        let scrollbar_expanded = self.scrollbar_drag.is_some() || self.scrollbar_hovered;
         let grid = canvas(
             move |bounds, _, _| bounds,
             move |bounds, _, window, cx| {
@@ -2269,6 +2465,7 @@ impl gpui::Render for TerminalPane {
                     &image_cache,
                     &viewport_origin,
                     menu_chrome,
+                    scrollbar_expanded,
                     bounds,
                     window,
                     cx,
@@ -2277,6 +2474,100 @@ impl gpui::Render for TerminalPane {
         );
         frame.child(grid.size_full())
     }
+}
+
+/// The scrollbar strip's width in px (terminal-scrollbar spec): the
+/// pane's reserved right edge while the setting stands. The grid
+/// renders narrower by it, so text never hides under the thumb and
+/// the thumb's presses never fight the grid.
+pub(crate) const SCROLLBAR_WIDTH: f32 = 8.0;
+
+/// The scrollbar's pane-local geometry for one frame (the
+/// terminal-scrollbar spec): the strip's claim over presses and the
+/// thumb's band, resolved from the pane's own numbers and the
+/// engine's ratios. The paint and the pointer handlers both call
+/// [`Self::resolve`], so neither can drift from the other — the
+/// retired widget carried its painted rect in a `Cell`; the shared
+/// derivation makes the cell unnecessary. The two sides agree to a
+/// resize's rounding hair at worst (the paint derives the strip from
+/// the granted bounds, the handlers from the engine's requested
+/// width), well inside the 8 px strip either way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ScrollbarGeometry {
+    /// The pane-local x the strip starts at — the grid's right edge.
+    strip_x: f32,
+    /// The pane's px height the ratios were resolved against.
+    pane_height: f32,
+    /// The thumb band's pane-local top: the engine's `start` ratio
+    /// mapped onto the pane.
+    thumb_top: f32,
+    /// The thumb band's pane-local height: `end − start` mapped.
+    thumb_height: f32,
+}
+
+impl ScrollbarGeometry {
+    /// The geometry for one frame's ratios: `None` without
+    /// scrollback — the engine answers `None` and the strip stands
+    /// empty, nothing to drag, jump, or hover.
+    fn resolve(strip_x: f32, pane_height: f32, ratios: Option<(f32, f32)>) -> Option<Self> {
+        let (start, end) = ratios?;
+        Some(Self {
+            strip_x,
+            pane_height,
+            thumb_top: start * pane_height,
+            thumb_height: (end - start) * pane_height,
+        })
+    }
+
+    /// Whether a pane-local x lands in the strip at all.
+    fn in_strip(&self, x: f32) -> bool {
+        x >= self.strip_x
+    }
+
+    /// Whether a pane-local point lands on the thumb's clickable
+    /// band: the strip's whole width over the thumb's y range — the
+    /// retired widget's stored rect, which hit-tested the strip's
+    /// width so a hair-off press still grabbed.
+    fn on_thumb(&self, x: f32, y: f32) -> bool {
+        self.in_strip(x) && y >= self.thumb_top && y < self.thumb_top + self.thumb_height
+    }
+
+    /// The scroll ratio a pane-local y maps to, the track jump's
+    /// input (`scroll_to` takes it): the y's share of the pane.
+    fn ratio_at(&self, y: f32) -> f32 {
+        y / self.pane_height
+    }
+
+    /// The thumb's painted rect, pane-local: the strip's full width
+    /// while hovered or dragged, half of it centered otherwise (the
+    /// retired widget's resting pill). The painter rounds it to the
+    /// pill.
+    fn thumb_rect(&self, expanded: bool) -> gpui::Bounds<Pixels> {
+        let (x, width) = if expanded {
+            (self.strip_x, SCROLLBAR_WIDTH)
+        } else {
+            (self.strip_x + SCROLLBAR_WIDTH / 4., SCROLLBAR_WIDTH / 2.)
+        };
+        gpui::Bounds {
+            origin: point(px(x), px(self.thumb_top)),
+            size: gpui::Size::new(px(width), px(self.thumb_height)),
+        }
+    }
+}
+
+/// The thumb's color (terminal-scrollbar spec): the scheme's dim set
+/// (`BrightBlack` — the same color the Kit token
+/// `scrollbar.thumb.background` maps in `theme_gen.rs`), full alpha
+/// while hovered or dragged, 0.7 at rest (the retired widget's base).
+fn scrollbar_thumb_color(colors: &Colors, active: bool) -> gpui::Hsla {
+    let mut thumb = grid::hsla(grid::resolve_color(
+        colors,
+        alacritty_terminal::vte::ansi::Color::Named(
+            alacritty_terminal::vte::ansi::NamedColor::BrightBlack,
+        ),
+    ));
+    thumb.a = if active { 1.0 } else { 0.7 };
+    thumb
 }
 
 /// One pane's paint: resize to the granted bounds, run the pin
@@ -2300,6 +2591,7 @@ fn paint_pane(
     image_cache: &Arc<Mutex<super::images::ImageCache>>,
     viewport_origin: &Arc<Mutex<gpui::Point<Pixels>>>,
     menu_chrome: suggest::MenuChrome,
+    scrollbar_expanded: bool,
     bounds: gpui::Bounds<Pixels>,
     window: &mut gpui::Window,
     cx: &mut App,
@@ -2310,7 +2602,8 @@ fn paint_pane(
     // slide-aware layout, the slide's `top` included).
     *viewport_origin.lock().expect("pane origin") = bounds.origin;
     let mut terminal = terminal.lock().expect("engine lock");
-    let granted = resize_to_bounds(&mut terminal, bounds);
+    let reserved = if skin.scrollbar { SCROLLBAR_WIDTH } else { 0. };
+    let granted = resize_to_bounds(&mut terminal, bounds, reserved);
     // The pin funnel's settle close (the fresh-start trace's shape):
     // this frame is where a laid-out surface's granted size lands —
     // the draw resized before any granted-size echo could arrive, and
@@ -2330,6 +2623,17 @@ fn paint_pane(
         terminal.needs_update = false;
         let _ = terminal.update();
     }
+
+    // The scrollbar's ratios (terminal-scrollbar spec), read before
+    // the term guard below: the engine's `scrollbar` takes the term
+    // lock itself, and this frame's guard would deadlock it. The
+    // resize above has already settled the grid the ratios describe;
+    // the strip's absence makes this the paint's `None` too.
+    let scrollbar_ratios = if skin.scrollbar {
+        terminal.scrollbar()
+    } else {
+        None
+    };
 
     // The overlays are the live rich pane's (suggest-overlay spec):
     // the fact and the menu's bundle are read once per frame here,
@@ -2573,6 +2877,34 @@ fn paint_pane(
             handle,
             0,
             false,
+        );
+    }
+
+    // The scrollbar thumb (terminal-scrollbar spec): the viewport's
+    // place in the scrollback, painted in the strip the resize
+    // reserved — over the grid, under the overlays that follow.
+    // Expanded while hovered or dragged, the pill at rest; nothing
+    // while there is no scrollback to place.
+    if let Some(geometry) = ScrollbarGeometry::resolve(
+        bounds.size.width.as_f32() - SCROLLBAR_WIDTH,
+        bounds.size.height.as_f32(),
+        scrollbar_ratios,
+    ) {
+        let thumb = geometry.thumb_rect(scrollbar_expanded);
+        let radius = px(thumb.size.width.as_f32() / 2.);
+        let rect = gpui::Bounds {
+            origin: point(
+                bounds.origin.x + thumb.origin.x,
+                bounds.origin.y + thumb.origin.y,
+            ),
+            size: thumb.size,
+        };
+        window.paint_quad(
+            fill(
+                rect,
+                scrollbar_thumb_color(&skin.colors, scrollbar_expanded),
+            )
+            .corner_radii(radius),
         );
     }
 
@@ -3087,9 +3419,13 @@ fn hsla_fg(colors: &Colors) -> gpui::Hsla {
 /// the engine's own cell metrics and applies the request. `true` is
 /// a real request — the frame the granted size landed on; `false` is
 /// the zero-width pre-configure frame, which touches nothing.
-fn resize_to_bounds(terminal: &mut Terminal, bounds: gpui::Bounds<Pixels>) -> bool {
+fn resize_to_bounds(
+    terminal: &mut Terminal,
+    bounds: gpui::Bounds<Pixels>,
+    reserved_width: f32,
+) -> bool {
     let size = terminal.size();
-    let Some(px_size) = resize_px(bounds, size.cell_width, size.cell_height) else {
+    let Some(px_size) = resize_px(bounds, size.cell_width, size.cell_height, reserved_width) else {
         return false;
     };
     if (size.width, size.height) != px_size {
@@ -3123,8 +3459,14 @@ fn resize_px(
     bounds: gpui::Bounds<Pixels>,
     cell_width: f32,
     cell_height: f32,
+    reserved_width: f32,
 ) -> Option<(u32, u32)> {
-    let width = bounds.size.width.as_f32().max(0.);
+    // The scrollbar strip (terminal-scrollbar spec) is the
+    // reservation: the request's width minus what the pane keeps for
+    // the strip, floored at zero — the one-cell clamp below still
+    // holds the smallest pane, and a zero remainder is never a
+    // request.
+    let width = (bounds.size.width.as_f32() - reserved_width).max(0.);
     if width <= 0. {
         return None;
     }
@@ -3541,6 +3883,10 @@ pub(crate) fn boot_pane(
     );
     pane.update(cx, |pane, cx| {
         pane.set_opacity(request.appearance.opacity, cx);
+        // The strip's bake (terminal-scrollbar spec) rides the same
+        // block: the config's flag lands before the first frame
+        // through the live arm, so a fresh tab opens at the setting.
+        pane.set_scrollbar(config.scrollbar_visible, cx);
         pane.set_font_family(&family, cx);
         // The backdrop lands beside the opacity, before the first
         // frame: every boot site funnels through this block, and the

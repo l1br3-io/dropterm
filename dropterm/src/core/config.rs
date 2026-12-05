@@ -258,6 +258,14 @@ pub struct DropTermConfig {
     pub background_image_opacity: u8,
     /// Number of scrollback lines kept per terminal.
     pub scrollback_lines: u32,
+    /// Whether the terminal pane shows its scrollbar (the
+    /// terminal-scrollbar spec): an 8 px strip at the pane's right
+    /// edge whose thumb tracks the viewport's place in the
+    /// scrollback, draggable to move through it, drawn only while
+    /// there is scrollback. Defaults to `true`; `false` removes the
+    /// strip and the pane's grid takes the width back. Flips apply
+    /// live — the grid reflowing to the new width, one resize.
+    pub scrollbar_visible: bool,
     /// Hide the terminal when it loses keyboard focus. Defaults to
     /// `false` (owner ruling, 2026-11-30): the terminal stays open when
     /// it loses focus, shares keyboard focus like a normal window
@@ -666,6 +674,7 @@ impl Default for DropTermConfig {
             background_image_mode: BackgroundImageMode::default(),
             background_image_opacity: 100,
             scrollback_lines: 10_000,
+            scrollbar_visible: true,
             hide_on_focus_loss: false,
             hotkey: DEFAULT_HOTKEY.to_string(),
             start_at_login: false,

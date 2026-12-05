@@ -2264,6 +2264,7 @@ fn toggle_state(key: ConfigKey, config: &DropTermConfig) -> bool {
             config.autosuggestions_completions_extended
         }
         ConfigKey::ImagesEnabled => config.images_enabled,
+        ConfigKey::ScrollbarVisible => config.scrollbar_visible,
         ConfigKey::ShellIntegration => config.shell_integration,
         ConfigKey::NewTabAfterCurrent => config.new_tab_after_current,
         ConfigKey::HideButtonEnabled => config.hide_button_enabled,
@@ -4616,6 +4617,22 @@ mod tests {
             ..DropTermConfig::default()
         };
         assert!(!toggle_state(ConfigKey::HideButtonEnabled, &off));
+    }
+
+    /// The gate the scrollbar's switch reads (terminal-scrollbar
+    /// spec), the same table's arm: ships on, flips off through the
+    /// key it names.
+    #[test]
+    fn toggle_state_reads_the_scrollbar_both_ways() {
+        assert!(
+            toggle_state(ConfigKey::ScrollbarVisible, &DropTermConfig::default()),
+            "the switch reads on at the default"
+        );
+        let off = DropTermConfig {
+            scrollbar_visible: false,
+            ..DropTermConfig::default()
+        };
+        assert!(!toggle_state(ConfigKey::ScrollbarVisible, &off));
     }
 
     /// The Side panel page's class word (rail-settings spec), the
