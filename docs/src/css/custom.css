@@ -316,6 +316,21 @@ html[class*="docs-doc-id-"] {
   }
 }
 
+/* The article column must be allowed to shrink: Infima's .col keeps
+   flexbox's min-width:auto, so the column's minimum size is its
+   content's min width, and one wide element raises it past the room
+   between the sidebars. Infima's .row is flex-wrap:wrap, so the row
+   then folds the TOC onto its own line under the article — the right
+   sidebar landing at the page bottom on the pages whose content is
+   wide (autosuggestions' natural-size mermaid flowchart,
+   shell-integration's unbreakable Windows tokens in table cells).
+   min-width:0 drops that minimum at every width; the wide children
+   scroll themselves — the mermaid container and pre already do, and
+   the table rule below gives tables theirs. */
+[class*="docItemCol"] {
+  min-width: 0;
+}
+
 /* The docs columns breathe below the appbar: Infima's utility gives
    the article column one rem under the bar (the sidebar's first entry
    sat eight pixels under it), where reactnative.dev opens its columns
@@ -431,6 +446,15 @@ article table:has(th:first-child code) th:first-child {
        them a little more room than 20% of 358px allows */
     width: 26%;
   }
+}
+article table {
+  /* A table grid wider than the article column — unbreakable tokens in
+     prose cells, long key chips — scrolls inside the article now that
+     the column can shrink (the docItemCol rule above); Infima's table
+     is display:block already, so one property makes it a scroll
+     container instead of painting over the TOC. Tables that fit are
+     untouched: auto overflow draws no scrollbar. */
+  overflow-x: auto;
 }
 table th {
   text-align: left;
