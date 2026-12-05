@@ -6429,13 +6429,15 @@ fn record_command(terminal: &mut Terminal, command: &str) {
         "the typed line echoes",
     );
     run_and_interrupt_back_to_the_prompt(terminal);
-    // The recipe's product is the ring entry, not the prompt's
-    // return: the commit lands at the idle→running edge inside
-    // `update`, and under CI's load the prompt can read back before
-    // that update ran — the callers' collects then answer from a
-    // ring without the command (2026-12-04, the `a_tab_fill` pins
-    // red twice in a row while the recipe's own polls were green).
-    // Wait for the entry the callers actually read.
+    // The recipe's product is the ring entry, and the callers'
+    // collects read the ring: read the entry back (2026-12-04, the
+    // `a_tab_fill` pins red twice in a row while the recipe's own
+    // polls were green). [`run_and_interrupt_back_to_the_prompt`]
+    // holds the engine's witness before the `^C`, so the commit
+    // stands by the prompt's return and this poll is the read-back.
+    // It began as the repair, and as the repair it only renamed the
+    // miss: a run that never committed waited here to the bound
+    // (2026-12-05).
     poll_update_until(
         terminal,
         |t| t.suggest.has_committed(command),
@@ -6490,16 +6492,41 @@ fn sigint_back_to_the_prompt(terminal: &mut Terminal) {
     );
 }
 
-/// Enter on the typed line, then [`sigint_back_to_the_prompt`]
-/// behind its precondition ([`a_foreign_image_holds_the_foreground`]).
+/// Enter on the typed line, then [`sigint_back_to_the_prompt`] behind
+/// its two preconditions: the command's own image leads the foreground
+/// ([`a_foreign_image_holds_the_foreground`]), and an update of the
+/// engine's own has read the child running ([`Terminal::command_live`]).
 /// One call, so no caller can send the interrupt without the Enter
 /// that precedes it.
+///
+/// The second holds the run's commit, and every caller reads the ring
+/// after this. The ring takes the typed line at the idle→running edge
+/// inside `update`, so a run no update ever saw running is never
+/// recorded. The look alone never vouched for it: it reads the kernel
+/// after the update it rode, and that update's own read sits at its
+/// top, right after the Enter's write and before the shell's fork. An
+/// idle machine showed that order 120 of 120 (the one update before
+/// the `^C` read `false`; the look read `true` a moment later): the
+/// interrupt always went out against a ring not yet written, and the
+/// commit fell to the next update's read racing the kill chain (`^C`
+/// → SIGINT → the child gone → the shell's group back in front). Four
+/// cores under twice their load lost 8 of 300 of this recipe's runs
+/// (2026-12-05), and CI lost six of the family over three days
+/// (12-03 to -05), every one the first read of the ring after this.
+/// A poll for the entry after the `^C` only renamed the miss a
+/// timeout.
+///
+/// The child holds the foreground until the `^C` below, so the update
+/// that reads it running is a poll's step away, and the edge it
+/// reports is the commit itself: the entry stands before the
+/// interrupt (0 of 2,000 of the same runs under the same load, the
+/// witness held).
 fn run_and_interrupt_back_to_the_prompt(terminal: &mut Terminal) {
     terminal.input_no_scroll(&b"\r"[..]);
     poll_update_until(
         terminal,
-        a_foreign_image_holds_the_foreground,
-        "the command's own image takes the foreground",
+        |t| t.command_live().0 && a_foreign_image_holds_the_foreground(t),
+        "the engine reads the command's own image in the foreground",
     );
     sigint_back_to_the_prompt(terminal);
 }
