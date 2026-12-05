@@ -64,16 +64,6 @@ flowchart TD
     Reload --> Loop
     Edit -- "no" --> Loop
     Loop -.-> Trust["A plugin runs as you, unsandboxed,<br/>with the full Lua standard library -<br/>treat it like a shell rc file"]
-
-    classDef decide fill:#FFD700,stroke:#333,stroke-width:2px,color:#000000
-    classDef step fill:#87CEEB,stroke:#333,stroke-width:2px,color:#0b3a5d
-    classDef warn fill:#FFB6C1,stroke:#DC143C,stroke-width:2px,color:#000000
-    classDef good fill:#90EE90,stroke:#333,stroke-width:2px,color:#1b4332
-
-    class B,E,Edit decide
-    class C,D,Startup,Finished,FirstUse,Loop step
-    class Skip,Trap,Trust warn
-    class NoManifest,Reload good
 ```
 
 ## What a plugin can do
