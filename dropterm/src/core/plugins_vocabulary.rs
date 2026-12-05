@@ -723,6 +723,17 @@ static ROWS: &[VocabRow] = &[
         grammar: None,
         note: None,
     },
+    VocabRow {
+        name: "link-open",
+        group: VocabGroup::TerminalEvent,
+        pin: VocabPin::Pinned {
+            source: "arm of lua_host::HostCommand::LinkOpen",
+        },
+        grammar: None,
+        note: Some(
+            "the chain: the first handled or warn wins, core-links answers last; a scripted emit of the name stays a bus emit",
+        ),
+    },
     // ── Other bus events ──
     VocabRow {
         name: "clipboard-change",
@@ -1296,7 +1307,7 @@ mod tests {
         assert_eq!(count(VocabGroup::PermissionSlug), 2, "permission slugs");
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
-        assert_eq!(count(VocabGroup::TerminalEvent), 7, "terminal events");
+        assert_eq!(count(VocabGroup::TerminalEvent), 8, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
         assert_eq!(count(VocabGroup::ModuleName), 17, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 20, "nested calls");

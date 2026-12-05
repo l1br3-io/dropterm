@@ -42,6 +42,11 @@ pub const SHELL_BAND_ID: &str = "tab-strip";
 /// shadows it whole.
 pub const CORE_CHIPS_ID: &str = "core-chips";
 
+/// The core links plugin's id (clickable-text spec): the embedded
+/// plugin that answers the `link-open` chain last. A user plugin dir
+/// with the same id shadows it whole.
+pub const CORE_LINKS_ID: &str = "core-links";
+
 /// The band the core chips fill (panel-bands ruling 32): the embedded
 /// manifest declares it, and the `Ctrl+Shift+B` chord's arm and the
 /// palette's row name it.

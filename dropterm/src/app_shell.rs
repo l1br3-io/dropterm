@@ -9345,6 +9345,14 @@ impl Shell {
                         cx.notify();
                     }
                 }
+                dropterm::core::lua_host::HostEvent::LinkAnswer { stale, .. } => {
+                    // The link-open ask's reply (clickable-text spec).
+                    // Nothing asks yet — the open side is that module's
+                    // — and the stale rule stands the day it does: a
+                    // trip past the soft bound drops whole at the
+                    // drain, like every ask's.
+                    let _ = stale;
+                }
             }
         }
     }

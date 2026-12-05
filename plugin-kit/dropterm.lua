@@ -116,6 +116,34 @@ local dropterm = {}
 ---`lua_host::CLIPBOARD_CHANGE_EVENT`.
 ---@field text string
 
+---@class dropterm.EventLink
+---The shared link payload, the one shape the link events send
+---(docs/plugins.md, "Link events"). `tab` is the pane the link sits
+---in; `url` is the address as it will be opened; `text` is the
+---on-screen text; `kind` is `tagged`, `spotted` or `path`. `path`,
+---`line` and `col` appear for a `path` link only, `line` and `col`
+---only when the text named them; an absent field is absent, never
+---nil. `via` rides the `link-open` payload alone: `click`, `menu`,
+---`picker` or `outside`. Pinned: `links::LinkHit::payload` and the
+---keyset pins in `dropterm/src/core/links.rs`.
+---@field tab integer
+---@field url string
+---@field text string
+---@field kind string
+---@field path? string
+---@field line? integer
+---@field col? integer
+---@field via? string
+
+---The `link-open` chain's answer: `{ handled = true }` claims the
+---link, `{ warn = 'text' }` refuses it with the verdict, and anything
+---else — nil included — passes it to the next handler. A non-table
+---answer, or a table carrying a key other than `handled` and `warn`,
+---costs one log line and passes.
+---@alias dropterm.LinkAnswer { handled: boolean|nil }|{ warn: string|nil }
+
+---@alias dropterm.LinkOpenHandler fun(link: dropterm.EventLink): dropterm.LinkAnswer
+
 ---@class dropterm.EventSlot
 ---The `slot-event` event: every interactive answer, from the dialog
 ---surface, the progress chip and the panel views (docs/plugins.md,

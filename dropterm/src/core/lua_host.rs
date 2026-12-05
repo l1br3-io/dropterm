@@ -75,6 +75,7 @@ use crate::core::clipboard::{
 };
 use crate::core::context_menu::MenuSite;
 use crate::core::keybinds::{CommandRow, MAX_COMMAND_NAME_LEN, valid_command_name};
+use crate::core::links::LinkAsk;
 use crate::core::plugins_manifest;
 use crate::core::plugins_manifest::{
     Activation, PluginScan, SCRIPT_FILE_NAME, ScannedPlugin, StoreValues, clipboard_watchers,
@@ -124,6 +125,12 @@ pub const STATUS_REFRESH_EVENT: &str = "status-refresh";
 /// `clipboard-watch` alone. Not reserved: a scripted `emit` of the
 /// name is an ordinary bus emit under the documented rule.
 pub const CLIPBOARD_CHANGE_EVENT: &str = "clipboard-change";
+
+/// The link-open event name (clickable-text spec, link-hooks Task 3):
+/// the chain the host walks when a link is opened. Not reserved: a
+/// scripted `emit` of the name is an ordinary bus emit, never an ask
+/// — only [`HostCommand::LinkOpen`] draws a reply.
+pub const LINK_OPEN_EVENT: &str = "link-open";
 
 /// The per-tab plugin scopes (plugin-audience): for each scoped tab,
 /// the ids of the plugins allowed to reach it. A tab absent from the
@@ -359,6 +366,37 @@ pub enum HostCommand {
         /// The Panel's id, the slug its declaration carries.
         id: String,
     },
+    /// Ask the `link-open` chain for one link (clickable-text spec):
+    /// the reply lands as [`HostEvent::LinkAnswer`] matched by token.
+    /// User plugins answer in load order and `core-links` answers
+    /// last; the first `handled` or `warn` wins and the handlers
+    /// behind it never run. A chain nobody claims replies `Pass` at
+    /// once. Only plugins inside the tab's scope are asked.
+    LinkOpen {
+        /// The drain-side match key; the reply carries it back.
+        token: u64,
+        /// The tab the link was opened from: the scope key, and the
+        /// payload's `tab`.
+        tab: u32,
+        /// What was opened, and how.
+        link: LinkAsk,
+    },
+}
+
+/// What the `link-open` chain decided (clickable-text spec, link-hooks
+/// Task 3): the first decided answer of the walk, or the walk's pass
+/// when nobody decided. The shell acts on it; the host only carries
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkAnswer {
+    /// A `{ handled = true }`: the plugin takes the link.
+    Claimed,
+    /// A `{ warn = 'text' }`: the plugin refuses it, the text the
+    /// verdict shows.
+    Warn(String),
+    /// Nothing decided: every handler passed, every handler was out
+    /// of scope, or no handler stood for the event at all.
+    Pass,
 }
 
 /// The startup budget the `on_startup_finished` ruling measures
@@ -679,6 +717,18 @@ pub enum HostEvent {
     Progress {
         /// The item now standing, or `None` when the seat is empty.
         item: Option<ProgressItem>,
+    },
+    /// The [`HostCommand::LinkOpen`] chain's one answer, matched by
+    /// token (clickable-text spec): `Claimed` or `Warn` settles the
+    /// open, `Pass` hands it to the shell's floor. `stale` marks a
+    /// trip that outlived the soft bound — the drain drops it whole.
+    LinkAnswer {
+        /// The ask's match key.
+        token: u64,
+        /// What the chain decided.
+        answer: LinkAnswer,
+        /// Whether the trip outlived the soft bound.
+        stale: bool,
     },
 }
 
@@ -1626,6 +1676,20 @@ fn host_thread(
                         break;
                     }
                 }
+                HostCommand::LinkOpen { token, tab, link } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    let scopes = tab_scopes.borrow();
+                    ask_link_open(&generation, token, tab, &link, &scopes, events, &frame);
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
                 HostCommand::QueryTabChips { token, tabs } => {
                     if !scanned {
                         load(&mut state);
@@ -2096,7 +2160,8 @@ fn host_thread(
                                 query @ (HostCommand::QueryTabTitles { .. }
                                 | HostCommand::QueryTabChips { .. }
                                 | HostCommand::QueryTabRows { .. }
-                                | HostCommand::PanelAsk { .. }),
+                                | HostCommand::PanelAsk { .. }
+                                | HostCommand::LinkOpen { .. }),
                             ) => {
                                 held = Some(query);
                                 break;
@@ -4466,6 +4531,222 @@ fn dispatch(
     }
 }
 
+/// Ask the `link-open` chain for one link (clickable-text spec,
+/// link-hooks Task 3), the walk its own beside [`dispatch`] because it
+/// needs the answers: the user handlers first in registration order,
+/// then the `core-links`-owned ones — the embedded plugins register
+/// before the user's, so the two passes restore the spec's order. The
+/// first decided answer wins and the handlers behind it never run; a
+/// chain nobody decides replies `Pass` at once. Only handlers whose
+/// owner the tab's scope admits are asked ([`scope_admits`], the rule
+/// every per-tab dispatch follows). A raising handler costs one line
+/// and passes — the hard cap's abort unwinds with no reply, as every
+/// ask's does — and exactly one [`HostEvent::LinkAnswer`] is sent, one
+/// per ask, stale-marked past the soft bound.
+fn ask_link_open(
+    generation: &Generation,
+    token: u64,
+    tab: u32,
+    link: &LinkAsk,
+    scopes: &TabScopes,
+    events: &Sender<HostEvent>,
+    frame: &Rc<TimeoutFrame>,
+) {
+    let handlers: Option<Table> = match generation.registry.get(LINK_OPEN_EVENT) {
+        Ok(handlers) => handlers,
+        Err(err) => {
+            log(
+                events,
+                format!("the registry read for '{LINK_OPEN_EVENT}' failed: {err}"),
+            );
+            return;
+        }
+    };
+    // The payload builds once: the one shape every handler sees,
+    // `LinkHit::payload`'s keys and nothing else (link-hooks Task 2).
+    let payload = match generation.lua.to_value(&link.payload(tab)) {
+        Ok(payload) => payload,
+        Err(err) => {
+            log(
+                events,
+                format!("the payload for '{LINK_OPEN_EVENT}' would not convert: {err}"),
+            );
+            return;
+        }
+    };
+    let Some(handlers) = handlers else {
+        // Nobody registered for the chain: the reply is immediate —
+        // the shell's floor takes it (link-open's safety net).
+        reply_link_answer(events, token, LinkAnswer::Pass, frame);
+        return;
+    };
+    // The chain's entries, read once: a malformed entry costs one line
+    // and stands out of the walk, as in `dispatch`.
+    let mut entries = Vec::new();
+    for slot in 1..=handlers.raw_len() {
+        let Ok(entry) = handlers.get::<Table>(slot).and_then(|entry| {
+            Ok((
+                entry.get::<Function>("handler")?,
+                entry.get::<Option<String>>("owner")?,
+            ))
+        }) else {
+            log(
+                events,
+                format!("a handler for '{LINK_OPEN_EVENT}' would not read"),
+            );
+            continue;
+        };
+        entries.push(entry);
+    }
+    // The walk's unit begins here, the asks' shape: the soft bound
+    // arms over the whole trip, the reply marks what outlived it. The
+    // link's tab is the ctx tab from here on, so a handler's calls
+    // act on the link's own pane.
+    frame.begin(true, format_args!("the link-open ask"));
+    frame.ctx_tab.set(Some(tab));
+    // The walk: two passes over the same registration order, the user
+    // handlers then `core-links`. A decision ends both.
+    let mut answer = LinkAnswer::Pass;
+    'passes: for core_pass in [false, true] {
+        for (handler, owner) in &entries {
+            let is_core = owner.as_deref() == Some(plugins_manifest::CORE_LINKS_ID);
+            if is_core != core_pass {
+                continue;
+            }
+            if !scope_admits(scopes, tab, owner.as_deref()) {
+                continue;
+            }
+            let settings_json = settings_object(
+                owner.as_deref(),
+                &generation.settings,
+                &generation.manifests,
+                events,
+            );
+            let Ok(settings_value) = generation
+                .lua
+                .to_value(&serde_json::json!({ "settings": settings_json }))
+            else {
+                // Unreachable for JSON payloads; honest if it ever
+                // fires: the handler runs without the carry.
+                log(
+                    events,
+                    format!("the settings carry for '{LINK_OPEN_EVENT}' would not convert"),
+                );
+                continue;
+            };
+            // The dispatch carry rides as it does everywhere: the
+            // handler's owner is the stamp; the link's tab is already
+            // the ctx tab, so the handler's calls act on its pane.
+            let _stamp = frame.stamp_plugin(owner.clone());
+            match handler.call::<Value>((payload.clone(), settings_value)) {
+                Ok(value) => match link_answer_of(&value) {
+                    Ok(Some(decided)) => {
+                        answer = decided;
+                        break 'passes;
+                    }
+                    Ok(None) => {}
+                    Err(reason) => log(
+                        events,
+                        format!(
+                            "a handler for '{LINK_OPEN_EVENT}' answered a shape \
+                             the chain cannot read: {reason}"
+                        ),
+                    ),
+                },
+                Err(err) => {
+                    if frame.hard_tripped.get() {
+                        // The hook logged the reload line; the abort
+                        // unwinds — no reply, as every ask's hard cap.
+                        return;
+                    }
+                    log(
+                        events,
+                        format!("a handler for '{LINK_OPEN_EVENT}' raised: {err}"),
+                    );
+                }
+            }
+        }
+    }
+    reply_link_answer(events, token, answer, frame);
+}
+
+/// Send the chain's one reply: the answer as the walk left it, stale
+/// when the unit outlived the soft bound (link-hooks Task 3).
+fn reply_link_answer(
+    events: &Sender<HostEvent>,
+    token: u64,
+    answer: LinkAnswer,
+    frame: &TimeoutFrame,
+) {
+    let stale = frame.started.get().elapsed() >= SOFT_BOUND;
+    let _ = events.send(HostEvent::LinkAnswer {
+        token,
+        answer,
+        stale,
+    });
+}
+
+/// Read one handler's answer (link-hooks Task 3): `{ handled = true }`
+/// claims, `{ warn = 'text' }` refuses with its text, and every
+/// undecided shape — no return, nil, the empty table, `{ handled =
+/// false }` — passes without a line. A non-table answer, a table
+/// carrying a key the chain does not know, or a malformed
+/// `handled`/`warn` value costs one log line (the `Err`) and passes.
+/// Both keys present, the warn takes it: a refusal is the more
+/// specific intent.
+fn link_answer_of(value: &Value) -> Result<Option<LinkAnswer>, String> {
+    // No return reads as nil: the undecided shapes' first member, a
+    // silent pass like the empty table's.
+    if matches!(value, Value::Nil) {
+        return Ok(None);
+    }
+    let Value::Table(table) = value else {
+        return Err(format!(
+            "an answer of type {}, not a table",
+            answer_type_name(value)
+        ));
+    };
+    let mut handled: Option<bool> = None;
+    let mut warn: Option<String> = None;
+    for pair in table.pairs::<String, Value>() {
+        let (key, value) = pair.map_err(|err| err.to_string())?;
+        match key.as_str() {
+            "handled" => {
+                handled =
+                    Some(value.as_boolean().ok_or_else(|| {
+                        format!("'handled' is {key}-shaped where a boolean stands")
+                    })?);
+            }
+            "warn" => {
+                let Value::String(text) = value else {
+                    return Err("'warn' is not a string".to_owned());
+                };
+                warn = Some(text.to_string_lossy());
+            }
+            other => return Err(format!("the key '{other}' is not the chain's")),
+        }
+    }
+    if let Some(text) = warn {
+        return Ok(Some(LinkAnswer::Warn(text)));
+    }
+    if handled == Some(true) {
+        return Ok(Some(LinkAnswer::Claimed));
+    }
+    Ok(None)
+}
+
+/// The word a log line names an answer's Lua type by: the chain's
+/// one-line verdict for a non-table answer.
+fn answer_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Nil => "nil",
+        Value::Boolean(_) => "a boolean",
+        Value::Integer(_) | Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        _ => "a value",
+    }
+}
+
 /// Forward scripts' `print` to the host's log — the only channel a
 /// headless host has (spec OQ-4's ruling): one line per call,
 /// arguments tab-joined like Lua's own `print`.
@@ -5611,6 +5892,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use crate::core::clipboard::tests::{FakeStep, FakeWatch};
+    use crate::core::links::{LinkHit, LinkKind, LinkVia};
     use crate::core::tabs::TabLabel;
 
     use super::*;
@@ -17515,6 +17797,428 @@ end)";
             prints(&lines),
             ["copied\t5".to_owned()],
             "a fake step of hello prints copied with 5: {lines:?}"
+        );
+    }
+    // --- the link-open chain (link-hooks Task 3) ---
+
+    /// Send one link ask under `token`: a tagged link for `url`,
+    /// clicked on `tab`. The shape every chain test asks with.
+    fn ask_link(host: &LuaHost, token: u64, tab: u32, url: &str) {
+        host.send(HostCommand::LinkOpen {
+            token,
+            tab,
+            link: LinkAsk {
+                hit: LinkHit {
+                    kind: LinkKind::Tagged,
+                    url: url.to_owned(),
+                    text: url.to_owned(),
+                    path: None,
+                    line: None,
+                    col: None,
+                },
+                via: LinkVia::Click,
+            },
+        });
+    }
+
+    /// The whole round an ask draws out of the host: wait for the one
+    /// reply the token names (a slow trip sleeps wall-clock time, so
+    /// the reply is waited on, never assumed), then drain to the
+    /// silence, and hand the log lines back for the handler-behavior
+    /// asserts. One stream per round: the lines and the reply read
+    /// from the same collected events.
+    fn link_round(host: &LuaHost, token: u64) -> (LinkAnswer, bool, Vec<String>) {
+        let mut events = events_until(
+            host,
+            |event| matches!(event, HostEvent::LinkAnswer { token: t, .. } if *t == token),
+            LONG_WAIT,
+        );
+        events.extend(events_until_quiet(host));
+        let (answer, stale) = events
+            .iter()
+            .find_map(|event| match event {
+                HostEvent::LinkAnswer {
+                    token: t,
+                    answer,
+                    stale,
+                } if *t == token => Some((answer.clone(), *stale)),
+                _ => None,
+            })
+            .expect("the chain replies exactly once");
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        (answer, stale, lines)
+    }
+
+    #[test]
+    fn the_first_claimed_answer_stops_the_chain() {
+        // Three handlers, each printing its own word: only the first's
+        // word prints, and the reply is its claim. The handlers behind
+        // a decision never run.
+        let dir = TempDir::new("link-chain-claim");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   print('a saw', p.url)\n\
+                   return {{ handled = true }}\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   print('b saw', p.url)\n\
+                   return {{ handled = true }}\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "c.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p) print('c saw', p.url) end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 1, 4, "https://example.org");
+        let (answer, stale, lines) = link_round(&host, 1);
+        assert_eq!(answer, LinkAnswer::Claimed);
+        assert!(!stale, "a swift chain replies fresh");
+        assert_eq!(
+            prints(&lines),
+            ["a saw\thttps://example.org".to_owned()],
+            "the first handler ran, and nobody behind it: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_warn_wins_over_a_later_claimed() {
+        // The first handler refuses with the text, the second would
+        // claim: the reply is the warn, and the claimer never ran.
+        let dir = TempDir::new("link-chain-warn");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   print('a refuses', p.url)\n\
+                   return {{ warn = 'no' }}\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   print('b claims', p.url)\n\
+                   return {{ handled = true }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 2, 4, "dropterm://dropterm.quit");
+        let (answer, _stale, lines) = link_round(&host, 2);
+        assert_eq!(answer, LinkAnswer::Warn("no".to_owned()));
+        assert_eq!(
+            prints(&lines),
+            ["a refuses\tdropterm://dropterm.quit".to_owned()],
+            "the warner ran alone: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn every_handler_passing_replies_pass_once() {
+        // Two handlers that return nothing: both run, the reply is
+        // Pass, and exactly one reply is sent for the one ask.
+        let dir = TempDir::new("link-chain-pass");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p) print('a passed', p.url) end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p) return nil end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 3, 4, "mailto:a@b.c");
+        let (answer, stale, lines) = link_round(&host, 3);
+        assert_eq!(answer, LinkAnswer::Pass);
+        assert!(!stale, "a pass costs no wait");
+        assert_eq!(
+            prints(&lines),
+            ["a passed\tmailto:a@b.c".to_owned()],
+            "every passing handler ran: {lines:?}"
+        );
+        // No second reply follows the quiet.
+        assert!(
+            !events_until_quiet(&host)
+                .iter()
+                .any(|event| matches!(event, HostEvent::LinkAnswer { .. })),
+            "the chain replies once"
+        );
+    }
+
+    #[test]
+    fn a_bad_answer_shape_costs_one_line_and_passes() {
+        // A string answer, and a table carrying a key the chain does
+        // not know: each costs one line, and each ask still replies
+        // Pass once.
+        let dir = TempDir::new("link-chain-bad");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p) return 'yes' end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 4, 4, "https://example.org");
+        let (answer, _stale, lines) = link_round(&host, 4);
+        assert_eq!(answer, LinkAnswer::Pass);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("answered a shape"))
+                .count(),
+            1,
+            "a non-table answer costs exactly one line: {lines:?}"
+        );
+        // The unknown-key table: another one-liner, another pass. The
+        // decided shapes stay legal on the same handler.
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   if p.url == 'second' then return {{ nope = 1 }} end\n\
+                   return {{ handled = false }}\n\
+                 end)"
+            ),
+        );
+        ask_link(&host, 5, 4, "second");
+        let (answer, _stale, lines) = link_round(&host, 5);
+        assert_eq!(answer, LinkAnswer::Pass);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("answered a shape"))
+                .count(),
+            1,
+            "an unknown key costs exactly one line: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_raising_handler_passes_and_costs_one_line() {
+        // The raise is `dispatch`'s rule: one line, the chain passes
+        // over it, and the next handler's claim still wins.
+        let dir = TempDir::new("link-chain-raise");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p) error('kaboom') end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p) return {{ handled = true }} end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 6, 4, "https://example.org");
+        let (answer, _stale, lines) = link_round(&host, 6);
+        assert_eq!(answer, LinkAnswer::Claimed);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("raised:") && line.contains("kaboom"))
+                .count(),
+            1,
+            "the raise costs exactly one line: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_scoped_tab_asks_only_its_allowed_plugins() {
+        // Tab 7 is scoped to `a`: its claim wins and `b` never runs.
+        // Tab 8 stays on the bus: `b`'s warn wins there. The ask's own
+        // tab is the scope key, the rule every per-tab dispatch
+        // follows.
+        let dir = TempDir::new("link-chain-scope");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   print('a on', p.tab)\n\
+                   if p.tab == 7 then return {{ handled = true }} end\n\
+                 end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   print('b on', p.tab)\n\
+                   return {{ warn = 'b only' }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        scope(&host, 7, &["a"]);
+        ask_link(&host, 7, 7, "https://example.org");
+        let (answer, _stale, lines) = link_round(&host, 7);
+        assert_eq!(answer, LinkAnswer::Claimed);
+        assert_eq!(
+            prints(&lines),
+            ["a on\t7".to_owned()],
+            "the scoped tab asks a alone: {lines:?}"
+        );
+        ask_link(&host, 8, 8, "https://example.org");
+        let (answer, _stale, lines) = link_round(&host, 8);
+        assert_eq!(answer, LinkAnswer::Warn("b only".to_owned()));
+        assert_eq!(
+            prints(&lines),
+            ["a on\t8".to_owned(), "b on\t8".to_owned()],
+            "the unscoped tab asks both, in registration order: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_chain_nobody_claims_replies_pass_at_once() {
+        // Three handlers that all pass on a tagged link, one claiming
+        // only on a path: the tagged ask runs them all and replies
+        // Pass — no decided answer, no wait. The reply is fresh.
+        let dir = TempDir::new("link-chain-nobody");
+        for name in ["a.lua", "b.lua", "c.lua"] {
+            script(
+                &dir,
+                name,
+                &format!(
+                    "{PORT}\n\
+                     d.on('link-open', function(p)\n\
+                       if p.kind == 'path' then return {{ handled = true }} end\n\
+                     end)"
+                ),
+            );
+        }
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 9, 4, "https://example.org");
+        let (answer, stale, _lines) = link_round(&host, 9);
+        assert_eq!(answer, LinkAnswer::Pass);
+        assert!(!stale, "a chain nobody claims waits out no bound");
+    }
+
+    #[test]
+    fn a_link_ask_wakes_a_dormant_host() {
+        // An empty plugins dir, a host that has never run: the ask is
+        // the first command, and its reply still lands. Criterion 10's
+        // wake half; the embedded half is Task 8's.
+        let dir = TempDir::new("link-chain-wake");
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 10, 4, "https://example.org");
+        let (answer, _stale, _lines) = link_round(&host, 10);
+        assert_eq!(answer, LinkAnswer::Pass);
+    }
+
+    #[test]
+    fn an_answer_past_the_soft_bound_is_marked_stale() {
+        // One handler spinning past the soft bound and then claiming:
+        // the reply still lands once, marked stale.
+        let dir = TempDir::new("link-chain-stale");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                   io.popen('sleep 0.2'):close()\n\
+                   local i = 0\n\
+                   while i < 200000 do i = i + 1 end\n\
+                   return {{ handled = true }}\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 11, 4, "https://example.org");
+        let (answer, stale, lines) = link_round(&host, 11);
+        assert_eq!(answer, LinkAnswer::Claimed);
+        assert!(stale, "a trip past the soft bound replies stale");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("going stale"))
+                .count(),
+            1,
+            "the stale line fires once: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_scripted_emit_of_link_open_stays_an_ordinary_bus_emit() {
+        // The chain's name is not a reserved emit word: a script
+        // emitting it dispatches over the bus and never draws a
+        // LinkAnswer.
+        let dir = TempDir::new("link-chain-emit");
+        script(
+            &dir,
+            "a.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p) print('bus', p.where) end)"
+            ),
+        );
+        script(
+            &dir,
+            "b.lua",
+            &format!(
+                "{PORT}\n\
+                 d.emit('link-open', {{ where = 'here' }})"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        // One unrelated emit wakes the host, whose first load runs
+        // both scripts in dir order: a registers, b emits.
+        emit(&host, "unrelated");
+        let events = events_until_quiet(&host);
+        let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+        assert_eq!(
+            prints(&lines),
+            ["bus\there".to_owned()],
+            "the scripted emit dispatches over the bus: {lines:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, HostEvent::LinkAnswer { .. })),
+            "a scripted emit of the chain's name answers nothing"
         );
     }
 }
