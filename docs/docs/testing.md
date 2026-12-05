@@ -137,6 +137,10 @@ Against an installed release build on a desktop with an SNI host; the degrade ro
 - [ ] In vim with `set mouse=a`: hover still underlines and shows the tooltip, and vim's own mouse handling is unchanged [Windows: applies]
 - [ ] The text cursor is back over plain text; drag selection, double-click word and triple-click line behave as before [Windows: applies]
 - [ ] Scroll with the wheel while a link is hovered: the underline follows the text or disappears, and never sticks to the row [Windows: applies]
+- [ ] A test plugin declaring `link-watch` prints each hovered address; it prints once more when the pointer leaves. The same plugin without the permission prints nothing. [Windows: applies]
+- [ ] With `link-guard` installed: Ctrl+clicking `dropterm://dropterm.quit` shows the verdict and DropTerm stays open. Without it the action runs. [Windows: applies]
+- [ ] A plugin whose `link-open` handler claims `mailto:` links and opens a dialog: Ctrl+click on a mail link shows that dialog and no mail app opens. With the plugin removed, the core rule runs and the mail app opens. [Windows: applies]
+- [ ] A user dir named `core-links` whose script refuses every web link replaces the core rules; deleting it brings them back after the reload. [Windows: applies]
 
 ### Notifications
 

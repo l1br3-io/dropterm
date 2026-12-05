@@ -313,11 +313,12 @@ and the log nudges toward declaring one.
 ### Permissions
 
 `permissions[]` declares what a plugin asks to be told. It is a list of
-slugs from a closed vocabulary. The vocabulary holds one slug:
+slugs from a closed vocabulary. The vocabulary holds two slugs:
 
 | Permission | What it grants |
 |---|---|
 | `clipboard-watch` | the [`clipboard-change`](plugins.md#clipboard-change) event, once per text copy |
+| `link-watch` | the [`link-hover`](plugin-runtime.md#link-events) event: each link the pointer comes onto, and the leave |
 
 ```json
 {
@@ -329,14 +330,16 @@ slugs from a closed vocabulary. The vocabulary holds one slug:
 
 A permission is a declaration the user sees, not a boundary. The
 Settings' [Plugins page](settings.md#plugins-page) shows **Can
-watch the clipboard** on the plugin's card, and a plugin that declares
+watch the clipboard** or **Can watch the links you point at** on the
+plugin's card, and a plugin that declares
 only a permission still gets a card. It gates nothing a script can do:
 the [trust model](plugins.md#the-trust-model-stated-plainly) is the same with or
 without one, and only the event is delivered by it.
 
 **A watcher declares `on_startup`.** An event never activates a lazy
 plugin - only a command press does - so a plugin that watches the
-clipboard loads at host start, or its handler is not there to hear.
+clipboard or the hovered links loads at host start, or its handler is
+not there to hear.
 
 **The scan checks shape.** A wrong entry costs one log line and the
 entry - never the plugin - in the `dropterm: plugins:` namespace,

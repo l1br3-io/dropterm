@@ -79,6 +79,56 @@ fire-and-forget on the host thread. Terminal events flow only when the
 `plugins/` dir stood at launch - a no-plugins session forwards
 nothing, and its channel stays empty.
 
+### Link events
+
+Links reach the bus as two events. A `link-open` handler is asked
+before anything opens, and may decide; a `link-hover` handler is only
+told.
+
+| Event | Payload | Fires |
+|---|---|---|
+| `link-open` | `{ tab, url, text, kind, via }` | a link is about to open - from a click, a menu row, the picker, or another app |
+| `link-hover` | `{ tab, url, text, kind }` | the pointer came onto a link |
+| `link-hover` | `{ tab }` | the pointer left the last link |
+
+| Key | Value |
+|---|---|
+| `tab` | the link's tab, the same opaque number the terminal events carry |
+| `url` | the address the link opens |
+| `text` | the on-screen text |
+| `kind` | `tagged`, `spotted`, or `path` |
+| `via` | `click`, `menu`, `picker`, or `outside` - the open payload alone |
+| `path` | the file's address - a `path` link alone |
+| `line`, `col` | a position the text names - a `path` link alone |
+
+The keys of the last two rows are absent on every other link, not
+present as `nil`.
+
+A `link-open` handler answers with one of three shapes. The first
+decided answer ends the walk:
+
+| The handler returns | The link |
+|---|---|
+| `{ handled = true }` | is the plugin's: nothing else runs for it |
+| `{ warn = 'text' }` | is refused: `text` shows as the verdict |
+| nothing, `nil`, or `{}` | passes to the next handler |
+
+The walk asks your handlers in registration order, then the core
+rules, which are the embedded plugin `core-links` - so yours are
+always asked first. A profile's `plugins` list scopes both events too
+([profiles](configuration.md#profiles)). A handler that returns
+anything else - a string, a table with another key - costs one log
+line and passes, and so does one that raises.
+
+Like any event, `link-open` never activates a lazy plugin: a plugin
+is asked once it is loaded, so one that wants links declares
+[`on_startup`](plugin-manifest.md#activation).
+
+`link-hover` is watch-only. What its handlers return is dropped, and
+it reaches only the plugins that declare
+[`link-watch`](plugin-manifest.md#permissions), each inside the
+hovered tab's scope.
+
 ### Typed answers
 
 Every slot's answer is one plain string, and a plain string stays
