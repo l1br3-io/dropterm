@@ -1,3 +1,5 @@
+use super::resize::{DRAG_EDGE_CURSOR, DRAG_HELD_CURSOR, RAIL_DRAG_CURSOR};
+use super::tests::module_text;
 use super::*;
 
 /// A per-test scratch dir standing in for the settings store,
@@ -322,15 +324,30 @@ fn a_drag_applies_nothing_until_its_release_swaps_once(cx: &mut gpui::TestAppCon
 /// (`TestPlatform::cursor_style`), so a test outside that crate
 /// can only pin the wiring.
 fn shell_item_body(signature: &str) -> String {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
-    let start = source
-        .find(signature)
+    let source = module_text();
+    // The definition, never a test's own literal of the signature:
+    // the head carries one of the three visibility forms.
+    let starts = ["    pub(super) ", "    pub(crate) ", "    "]
+        .iter()
+        .filter_map(|head| source.find(&format!("{head}{signature}")))
+        .collect::<Vec<_>>();
+    let start = *starts
+        .iter()
+        .min()
         .unwrap_or_else(|| panic!("{signature} stands in the shell source"));
-    source[start..]
-        .find("\n    fn ")
-        .map(|at| source[start..start + at].to_owned())
-        .expect("the next method closes the item's slice")
+    // The next method closes the item's slice, in any of the three
+    // visibility forms.
+    let ends = ["\n    fn ", "\n    pub(crate) fn ", "\n    pub(super) fn "]
+        .iter()
+        .filter_map(|m| source[start..].find(m))
+        .collect::<Vec<_>>();
+    // The last method in the tree closes at the text's end.
+    let at = ends
+        .iter()
+        .min()
+        .map(|at| start + at)
+        .unwrap_or(source.len());
+    source[start..at].to_owned()
 }
 
 #[test]

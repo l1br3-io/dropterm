@@ -15,7 +15,7 @@ use shell_rigs::*;
 /// The module's production text: the root's, then every area file's
 /// directly under `app_shell/` — what the module-wide source pins
 /// read, so a phrase count survives the areas leaving the root.
-fn module_text() -> String {
+pub(super) fn module_text() -> String {
     let mut text =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
             .expect("the shell's root beside the crate root");
@@ -146,16 +146,24 @@ fn the_drag_edge_strip_paints_the_bands_chrome() {
     // tab strip paint), a GPUI-side fact with no headless paint
     // assertion — so the builder's body is pinned, the manifest
     // pins' own idiom.
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = module_text();
     let start = source
-        .find("fn drag_edge_strip(")
+        .find("    pub(super) fn drag_edge_strip(")
         .expect("the drag edge's builder beside its doc");
-    let body = &source[start
-        ..source[start..]
-            .find("\n    fn ")
-            .map(|at| start + at)
-            .expect("the next method closes the builder's slice")];
+    let body = &source[start..{
+        // The next method closes the slice, in any of the three
+        // visibility forms the house writes.
+        let ends = ["\n    fn ", "\n    pub(crate) fn ", "\n    pub(super) fn "]
+            .iter()
+            .filter_map(|m| source[start..].find(m))
+            .collect::<Vec<_>>();
+        start
+            + ends
+                .iter()
+                .min()
+                .copied()
+                .expect("the next method closes the builder's slice")
+    }];
     assert!(
         body.contains(".bg("),
         "the grab strip paints chrome — a transparent slot shows what is behind the drawer:\n{body}"
@@ -172,8 +180,7 @@ fn the_windows_drag_edge_move_is_the_live_path() {
     // compiled `DRAG_MODE` the shell hands the machine answers
     // Live off mac. The source is pinned, the manifest pins' own
     // idiom.
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = module_text();
     let start = source
         .find("fn drag_edge_move(")
         .expect("the drag edge's move beside its doc");
