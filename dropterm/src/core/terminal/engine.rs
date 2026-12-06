@@ -40,7 +40,7 @@ use cosmic_text::{
     Stretch, Weight,
 };
 use indexmap::IndexSet;
-// The command catalog's set: the Linux walk's alone (windows-build, W8).
+// The command catalog's set: the Linux walk's alone.
 #[cfg(unix)]
 use std::collections::BTreeSet;
 use std::{
@@ -133,94 +133,81 @@ pub struct TerminalOptions {
     pub use_bright_bold: bool,
     pub font_size: u16,
     pub font_size_zoom_step_mul_100: u16,
-    /// Whether autosuggestions compute (autosuggest spec): resolved
-    /// from the app config's `autosuggestions_enabled` where options
-    /// are built — flips apply at the next `set_config` pass, so a
-    /// showing suggestion disappears the moment the kill switch
-    /// lands.
+    /// Whether autosuggestions compute: resolved from the app config's
+    /// `autosuggestions_enabled` where options are built, flips apply at
+    /// the next `set_config` pass, so a showing suggestion disappears the
+    /// moment the kill switch lands.
     pub autosuggestions_enabled: bool,
-    /// Whether inline images render (iterm-images spec): resolved
-    /// from the app config's `images_enabled` where options are
-    /// built — flips apply at the next `set_config` pass, making the
-    /// 1337 arm inert end to end while off.
+    /// Whether inline images render: resolved from the app config's
+    /// `images_enabled` where options are built, flips apply at the next
+    /// `set_config` pass, making the 1337 arm inert end to end while off.
     pub images_enabled: bool,
-    /// The program the tab is spawned as (path-suggest spec): the
-    /// spawn-resolved program word — the configured or recorded
-    /// shell, a command line's leading program, or a profile
-    /// command's leading program. Spawn truth: read once at
-    /// construction and never rewritten by `set_config` (a respawn is
-    /// a fresh terminal), so a mid-run config change cannot repaint a
+    /// The program the tab is spawned as: the spawn-resolved program word,
+    /// the configured or recorded shell, a command line's leading program,
+    /// or a profile command's leading program. Spawn truth: read once at
+    /// construction and never rewritten by `set_config` (a respawn is a
+    /// fresh terminal), so a mid-run config change cannot repaint a
     /// spawned-as-ssh tab into a shell tab.
     pub spawned_program: String,
-    /// The spawn-time HOME (path-suggest spec): the environment the
-    /// pty exec inherits — a profile env override when the preset
-    /// carries one, else this process's HOME. `~`-rooted path tokens
-    /// reduce against it; `None` leaves them unresolvable (silence).
-    /// Spawn truth, never rewritten by `set_config`.
+    /// The spawn-time HOME: the environment the pty exec inherits, a
+    /// profile env override when the preset carries one, else this
+    /// process's HOME. `~`-rooted path tokens reduce against it; `None`
+    /// leaves them unresolvable (silence). Spawn truth, never rewritten by
+    /// `set_config`.
     pub spawn_home: Option<String>,
-    /// The spawn-time PATH (command-catalog spec): the environment
-    /// the pty exec inherits — a profile env override when the preset
-    /// carries one, else this process's PATH. The command catalog's
-    /// snapshot walks it once at construction. Spawn truth, never
-    /// rewritten by `set_config` (a respawn is a fresh terminal, and
-    /// its catalog with it).
+    /// The spawn-time PATH: the environment the pty exec inherits, a
+    /// profile env override when the preset carries one, else this
+    /// process's PATH. The command catalog's snapshot walks it once at
+    /// construction. Spawn truth, never rewritten by `set_config` (a
+    /// respawn is a fresh terminal, and its catalog with it).
     pub spawn_path: Option<String>,
-    /// Whether the path provider joins the autosuggest merge
-    /// (path-suggest spec): resolved from the app config's
-    /// `autosuggestions_paths_enabled` — flips apply at the next
-    /// `set_config` pass, so a showing path ghost disappears the
+    /// Whether the path provider joins the autosuggest merge: resolved from
+    /// the app config's `autosuggestions_paths_enabled`, flips apply at the
+    /// next `set_config` pass, so a showing path ghost disappears the
     /// moment the toggle lands while history keeps suggesting.
     pub autosuggestions_paths_enabled: bool,
-    /// Whether the command-name provider joins the autosuggest merge
-    /// (command-catalog spec): resolved from the app config's
-    /// `autosuggestions_commands_enabled` — engine-`true` until the
-    /// config key lands (CC-3); flips apply at the next
-    /// `set_config` pass, so a showing catalog ghost disappears the
-    /// moment the toggle lands while history keeps suggesting.
+    /// Whether the command-name provider joins the autosuggest merge:
+    /// resolved from the app config's `autosuggestions_commands_enabled`,
+    /// engine-`true` until the config key lands; flips apply at the next
+    /// `set_config` pass, so a showing catalog ghost disappears the moment
+    /// the toggle lands while history keeps suggesting.
     pub autosuggestions_commands_enabled: bool,
-    /// Whether the curated-specs provider joins the autosuggest
-    /// merge (flag-specs spec): `autosuggestions_specs_enabled` —
-    /// engine-`true` until the config key lands (the catalog's
-    /// CC-3 precedent, ruled OQ 4); flips apply at the next
-    /// `set_config` pass, so a showing specs ghost disappears the
-    /// moment the toggle lands while history keeps suggesting.
+    /// Whether the curated-specs provider joins the autosuggest merge:
+    /// `autosuggestions_specs_enabled`, engine-`true` until the config key
+    /// lands; flips apply at the next `set_config` pass, so a showing specs
+    /// ghost disappears the moment the toggle lands while history keeps
+    /// suggesting.
     pub autosuggestions_specs_enabled: bool,
-    /// Whether the completion menu computes (suggest-menu spec):
-    /// resolved from the app config's
-    /// `autosuggestions_menu_enabled` — a flip applies at the next
-    /// `set_config` pass, and an off flip closes a showing menu on
-    /// the spot while the ghost keeps suggesting (the ghost and the
-    /// trigger are separable).
+    /// Whether the completion menu computes: resolved from the app config's
+    /// `autosuggestions_menu_enabled`, a flip applies at the next
+    /// `set_config` pass, and an off flip closes a showing menu on the spot
+    /// while the ghost keeps suggesting (the ghost and the trigger are
+    /// separable).
     pub autosuggestions_menu_enabled: bool,
-    /// The auto-popup opt-in (suggest-menu spec, Task 6): resolved
-    /// from the app config's `autosuggestions_menu_auto` — with it
-    /// on, an idle update whose typed segment collects two or more
-    /// candidates opens the menu without the chord. `false` (the
-    /// default) is today byte-for-bit: the block never runs.
+    /// The auto-popup opt-in: resolved from the app config's
+    /// `autosuggestions_menu_auto`, with it on, an idle update whose typed
+    /// segment collects two or more candidates opens the menu without the
+    /// chord. `false` (the default) is byte-for-byte: the block never runs.
     pub autosuggestions_menu_auto: bool,
-    /// The idle-delay display gate (suggest-delay spec):
-    /// `autosuggestions_delay_ms` as resolved from the app config —
-    /// a qualifying suggestion is withheld until the typed segment
-    /// has been stable this many milliseconds. Resolved per update
-    /// like the toggles: a `set_config` pass applies it live (a
-    /// lowered delay can reveal a withheld suggestion at the next
-    /// update). `0` is fish parity — nothing is ever withheld.
+    /// The idle-delay display gate: `autosuggestions_delay_ms` as resolved
+    /// from the app config, a qualifying suggestion is withheld until the
+    /// typed segment has been stable this many milliseconds. Resolved per
+    /// update like the toggles: a `set_config` pass applies it live (a
+    /// lowered delay can reveal a withheld suggestion at the next update).
+    /// `0` is fish parity, nothing is ever withheld.
     pub autosuggestions_delay_ms: u16,
-    /// The user-declared alias map (suggest-aliases spec):
-    /// `[autosuggestions.aliases]` as resolved from the app config —
-    /// one serialized map field (the `custom_key_binds` precedent).
-    /// Re-read at every `set_config`, so a map change applies live
-    /// at the next typed prefix; empty (the default) re-targets
-    /// nothing, today byte-for-byte.
+    /// The user-declared alias map: `[autosuggestions.aliases]` as resolved
+    /// from the app config, one serialized map field (the
+    /// `custom_key_binds` precedent). Re-read at every `set_config`, so a
+    /// map change applies live at the next typed prefix; empty (the
+    /// default) re-targets nothing, byte-for-byte.
     pub autosuggestions_aliases: HashMap<String, String>,
-    /// The specs provider's table (suggest-specs-data spec): the
-    /// built-in floor overlaid by `completions.toml` beside the
-    /// config and the installed extended tier, app-loaded and handed
-    /// down engine-side as a shared slice — the no-file default is
-    /// the built-in fallback itself, so no file is today's table
-    /// without an allocation. A changed table applies at the next
-    /// `set_config` pass, the next typed prefix borrowing the fresh
-    /// rows.
+    /// The specs provider's table: the built-in floor overlaid by
+    /// `completions.toml` beside the config and the installed extended
+    /// tier, app-loaded and handed down engine-side as a shared slice; the
+    /// no-file default is the built-in fallback itself. A changed table
+    /// applies at the next `set_config` pass, the next typed prefix
+    /// borrowing the fresh rows.
     pub autosuggestions_specs_table: Arc<[suggest::SpecCommand]>,
     /// Whether the completion files still load on a background thread
     /// (async-completions): while `true` the menu prepends a loading
@@ -229,22 +216,19 @@ pub struct TerminalOptions {
     /// load lands, on the `set_config` pass that hands down the
     /// fresh table.
     pub autosuggestions_specs_loading: bool,
-    /// Whether history commits carry their working directory and
-    /// persist DropTerm-side (suggest-depth spec, OQ-1/OQ-2):
-    /// resolved from the app config's
-    /// `autosuggestions_history_context` — a flip applies at the
-    /// next commit: `false` restores the recency-only ring exactly
-    /// (no cwd capture, no store read or write).
+    /// Whether history commits carry their working directory and persist
+    /// DropTerm-side: resolved from the app config's
+    /// `autosuggestions_history_context`, a flip applies at the next
+    /// commit: `false` restores the recency-only ring exactly (no cwd
+    /// capture, no store read or write).
     pub autosuggestions_history_context: bool,
-    /// The history store's explicit path (suggest-depth spec, OQ-2):
-    /// `None` resolves the XDG state seat's `history.ron` at
-    /// construction; the pty test harness points it at a temp path so
-    /// suites never read or write the real seat. Construction truth,
-    /// never rewritten by `set_config`.
+    /// The history store's explicit path: `None` resolves the XDG state
+    /// seat's `history.ron` at construction; the pty test harness points it
+    /// at a temp path so suites never read or write the real seat.
+    /// Construction truth, never rewritten by `set_config`.
     pub history_state_path: Option<PathBuf>,
-    /// Whether the menu's match ladder carries its fuzzy rung
-    /// (suggest-depth spec, OQ-5): engine-default `true`; a flip
-    /// applies at the next collection.
+    /// Whether the menu's match ladder carries its fuzzy rung:
+    /// engine-default `true`; a flip applies at the next collection.
     pub autosuggestions_menu_fuzzy: bool,
     /// The spawn-time environment-variable names (suggest-depth
     /// spec, LG4): the pty exec's env keys, sorted and deduped at
@@ -260,10 +244,9 @@ pub struct TerminalOptions {
     /// a live prompt. Flips apply at the next `set_config` pass, so
     /// the mode switch lands live.
     pub input_mode: InputMode,
-    /// The menu chrome's toggles (rich-input RI-7): descriptions,
-    /// badges, icons, the argument hint line (each default on), and
-    /// the compact density (default off) — resolved from the RI-1
-    /// keys, carried for the pane's paint.
+    /// The menu chrome's toggles: descriptions, badges, icons, the argument
+    /// hint line (each default on), and the compact density (default off),
+    /// resolved from the config keys, carried for the pane's paint.
     pub input_descriptions: bool,
     pub input_badges: bool,
     pub input_icons: bool,
@@ -406,13 +389,12 @@ impl EventListener for TaggedEventProxy {
     }
 }
 
-/// The shell's prompt zone, from the shell's own OSC 133 marks
-/// (shell-integration spec) — the one state the rich-input
-/// prompt-detection gate reads beside the grid-read. Written only by
-/// the event surface ([`Terminal::note_prompt_start`],
-/// [`Terminal::note_command_start`]); a `133;D` report flips nothing
-/// (the next `A` confirms the prompt), and RIS returns it to `Unfed`
-/// with everything else the reset clears.
+/// The shell's prompt zone, from the shell's own OSC 133 marks, the one
+/// state the rich-input prompt-detection gate reads beside the grid-read.
+/// Written only by the event surface ([`Terminal::note_prompt_start`],
+/// [`Terminal::note_command_start`]); a `133;D` report flips nothing (the
+/// next `A` confirms the prompt), and RIS returns it to `Unfed` with
+/// everything else the reset clears.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PromptZone {
     /// No mark seen yet — no integration on this shell, or nothing
@@ -499,36 +481,33 @@ pub struct Terminal {
     default_attrs: Attrs<'static>,
     dim_font_weight: Weight,
     notifier: Notifier,
-    /// Whether autosuggestions compute (autosuggest spec) — the
-    /// resolved options flag, re-read at every `set_config`.
+    /// Whether autosuggestions compute, the resolved options flag, re-read
+    /// at every `set_config`.
     autosuggestions_enabled: bool,
-    /// Whether the path provider joins the merge (path-suggest spec)
-    /// — the resolved options flag, re-read at every `set_config`;
-    /// also stops the listing cache's reads when off.
+    /// Whether the path provider joins the merge, the resolved options
+    /// flag, re-read at every `set_config`; also stops the listing cache's
+    /// reads when off.
     autosuggestions_paths_enabled: bool,
-    /// Whether the command-name provider joins the merge
-    /// (command-catalog spec) — the resolved options flag, re-read
-    /// at every `set_config`. The snapshot itself is spawn truth and
-    /// never re-walks.
+    /// Whether the command-name provider joins the merge, the resolved
+    /// options flag, re-read at every `set_config`. The snapshot itself is
+    /// spawn truth and never re-walks.
     autosuggestions_commands_enabled: bool,
-    /// Whether the curated-specs provider joins the merge
-    /// (flag-specs spec) — the resolved options flag, re-read at
-    /// every `set_config`. The table itself is static universal
-    /// knowledge; only the gate is state.
+    /// Whether the curated-specs provider joins the merge, the resolved
+    /// options flag, re-read at every `set_config`. The table itself is
+    /// static universal knowledge; only the gate is state.
     autosuggestions_specs_enabled: bool,
-    /// The user-declared alias map (suggest-aliases spec): the
-    /// resolved `[autosuggestions.aliases]` table re-targeting the
-    /// specs provider's command word, re-read at every `set_config`
-    /// so a map change applies live at the next typed prefix.
-    /// Config truth, never spawn truth — unlike the catalog
-    /// snapshot it follows the config, not the pty's birth.
+    /// The user-declared alias map: the resolved
+    /// `[autosuggestions.aliases]` table re-targeting the specs provider's
+    /// command word, re-read at every `set_config` so a map change applies
+    /// live at the next typed prefix. Config truth, never spawn truth:
+    /// unlike the catalog snapshot, it follows the config, not the pty's
+    /// birth.
     autosuggestions_aliases: HashMap<String, String>,
-    /// The specs provider's table (suggest-specs-data spec): the
-    /// built-in floor overlaid by `completions.toml` and the
-    /// installed extended tier, re-read at every `set_config` so an
-    /// edited or dropped file applies live at the next typed prefix —
-    /// config truth beside the config, never spawn truth. A shared
-    /// slice, so the whole-table swap is an `Arc` pointer swap.
+    /// The specs provider's table: the built-in floor overlaid by
+    /// `completions.toml` and the installed extended tier, re-read at every
+    /// `set_config` so an edited or dropped file applies live at the next
+    /// typed prefix. Config truth beside the config, never spawn truth. A
+    /// shared slice, so the whole-table swap is an `Arc` pointer swap.
     autosuggestions_specs_table: Arc<[suggest::SpecCommand]>,
     /// Whether the completion files still load on a background thread
     /// (async-completions): `true` until the app's load lands, the
@@ -536,33 +515,31 @@ pub struct Terminal {
     /// silent. Set on the same `set_config` pass that swaps in the
     /// table.
     autosuggestions_specs_loading: bool,
-    /// Whether history commits carry their working directory and
-    /// persist DropTerm-side (suggest-depth spec, OQ-1/OQ-2) — the
-    /// resolved options flag, re-read at every `set_config`; a flip
-    /// applies at the next commit.
+    /// Whether history commits carry their working directory and persist
+    /// DropTerm-side, the resolved options flag, re-read at every
+    /// `set_config`; a flip applies at the next commit.
     autosuggestions_history_context: bool,
-    /// The history store's resolved path (suggest-depth spec, OQ-2):
-    /// the options' explicit path or the state seat's default,
-    /// fixed at construction — every later read and write keys on it.
+    /// The history store's resolved path: the options' explicit path or the
+    /// state seat's default, fixed at construction; every later read and
+    /// write keys on it.
     history_state_path: PathBuf,
-    /// Whether the menu's match ladder carries its fuzzy rung
-    /// (suggest-depth spec, OQ-5) — the resolved options flag,
-    /// re-read at every `set_config`.
+    /// Whether the menu's match ladder carries its fuzzy rung, the resolved
+    /// options flag, re-read at every `set_config`.
     autosuggestions_menu_fuzzy: bool,
     /// The spawn-time environment-variable names (suggest-depth
     /// spec, LG4) — spawn truth, fixed at construction, never
     /// rewritten by `set_config`.
     spawn_env_names: Arc<[String]>,
-    /// Whether the completion menu computes (suggest-menu spec) —
-    /// the resolved options flag, re-read at every `set_config`;
-    /// an off flip closes a showing menu on the spot.
+    /// Whether the completion menu computes, the resolved options flag,
+    /// re-read at every `set_config`; an off flip closes a showing menu on
+    /// the spot.
     autosuggestions_menu_enabled: bool,
-    /// The auto-popup opt-in (suggest-menu spec) — the resolved
-    /// options flag, re-read at every `set_config`.
+    /// The auto-popup opt-in, the resolved options flag, re-read at every
+    /// `set_config`.
     autosuggestions_menu_auto: bool,
-    /// Who owns the prompt line (rich-input spec, RI-3) — the mode
-    /// truth the routing reads: the resolved options flag, re-read
-    /// at every `set_config`, so the mode switch flips live.
+    /// Who owns the prompt line, the mode truth the routing reads: the
+    /// resolved options flag, re-read at every `set_config`, so the mode
+    /// switch flips live.
     input_mode: InputMode,
     /// The menu's density (suggest-overlay SO-10): the resolved
     /// `input_compact_rows` flag, re-read at every `set_config`. The
@@ -572,33 +549,29 @@ pub struct Terminal {
     /// SO-10): the resolved `input_argument_hint` flag, re-read at
     /// every `set_config`. The row budget pays for the line first.
     input_argument_hint: bool,
-    /// Whether the open menu's session is auto-managed
-    /// (suggest-menu spec): an auto-opened menu closes itself when
-    /// narrowing leaves one or nothing; a chord-opened one obeys
-    /// only its own rules (the press, the lifecycle moments). Reset
-    /// on every open, either kind.
+    /// Whether the open menu's session is auto-managed: an auto-opened menu
+    /// closes itself when narrowing leaves one or nothing; a chord-opened
+    /// one obeys only its own rules (the press, the lifecycle moments).
+    /// Reset on every open, either kind.
     menu_auto_opened: bool,
-    /// One-shot accept-echo suppression (suggest-parity spec): a
-    /// menu accept's write echoes back as a typed change, and the
-    /// update that lands it must not re-collect, or the menu pops
-    /// over the line the accept just completed. The accept and fill
-    /// paths arm it; in rich mode the first update that sees a typed
-    /// change on a live pane consumes it, in `native` the popup's own
-    /// chain does — so only a genuine new keystroke re-collects.
+    /// One-shot accept-echo suppression: a menu accept's write echoes back
+    /// as a typed change, and the update that lands it must not re-collect,
+    /// or the menu pops over the line the accept just completed. The accept
+    /// and fill paths arm it; in rich mode the first update that sees a
+    /// typed change on a live pane consumes it, in `native` the popup's own
+    /// chain does, so only a genuine new keystroke re-collects.
     menu_accept_echo: bool,
-    /// The idle-delay display gate (suggest-delay spec) — the
-    /// resolved options value, re-read at every `set_config`: the
-    /// observation carries it per update, so a live flip applies
-    /// without a respawn.
+    /// The idle-delay display gate, the resolved options value, re-read at
+    /// every `set_config`: the observation carries it per update, so a live
+    /// flip applies without a respawn.
     autosuggestions_delay_ms: u16,
-    /// When the typed segment last changed (suggest-delay spec) —
-    /// the idle clock the observation's `typed_idle_ms` resolves
-    /// from. Reset before the step whenever this update's
-    /// `before_cursor` differs from the last seen (a keystroke's
-    /// own update reads as just-typed — instant dismiss) and after
-    /// the step whenever the model adopted a fresh anchor (a new
-    /// line is new typing). An unchanged line keeps its accumulated
-    /// idle: the user's typing is the fact, the viewport is not.
+    /// When the typed segment last changed, the idle clock the
+    /// observation's `typed_idle_ms` resolves from. Reset before the step
+    /// whenever this update's `before_cursor` differs from the last seen (a
+    /// keystroke's own update reads as just-typed, instant dismiss) and
+    /// after the step whenever the model adopted a fresh anchor (a new line
+    /// is new typing). An unchanged line keeps its accumulated idle: the
+    /// user's typing is the fact, the viewport is not.
     suggest_typed_at: Instant,
     /// The last update's bottom-row text — the change detector the
     /// idle clock resets on.
@@ -606,9 +579,9 @@ pub struct Terminal {
     /// The anchor as of the last update — the adoption detector
     /// (first adoption and every re-adoption both change it).
     suggest_last_anchor: Option<String>,
-    /// The program the tab is spawned as (path-suggest spec) — spawn
-    /// truth fixed for the terminal's life; the path provider's
-    /// allowlist gate reads it at every observation build.
+    /// The program the tab is spawned as, spawn truth fixed for the
+    /// terminal's life; the path provider's allowlist gate reads it at
+    /// every observation build.
     spawned_program: String,
     /// The WSL history seed's thread (windows-wsl, P62): started at
     /// construction when autosuggestions are on and the spawn names a
@@ -616,8 +589,8 @@ pub struct Terminal {
     /// update that finds it finished — nothing waits on a cold
     /// distribution.
     wsl_history_seed: Option<std::thread::JoinHandle<Vec<String>>>,
-    /// The spawn-time HOME (path-suggest spec) — the `~` root, read
-    /// from spawn-resolved truth at every listing refresh.
+    /// The spawn-time HOME, the `~` root, read from spawn-resolved truth at
+    /// every listing refresh.
     spawn_home: Option<String>,
     /// The command catalog's spawn-time snapshot (command-catalog
     /// spec): the sorted executable basenames of the spawn-time
@@ -625,58 +598,51 @@ pub struct Terminal {
     /// the pty exec inherits, never rescanned (PATH changes
     /// mid-session are rare; a rescan policy is ask-first forever).
     command_catalog: Vec<String>,
-    /// The path provider's listing cache (path-suggest spec) — see
-    /// [`PathListingCache`]; refreshed inside the synchronous update
-    /// flow, never from a thread.
+    /// The path provider's listing cache (see [`PathListingCache`]);
+    /// refreshed inside the synchronous update flow, never from a thread.
     path_cache: PathListingCache,
-    /// The generator runner (suggest-generators spec): spawn,
-    /// deadline, and stale-while-revalidate cache engine-side —
-    /// dies with the terminal, so a respawn starts its cache empty.
+    /// The generator runner: spawn, deadline, and stale-while-revalidate
+    /// cache engine-side; it dies with the terminal, so a respawn starts
+    /// its cache empty.
     generator: GeneratorRunner,
-    /// The ghost tint (autosuggest spec, OQ-2): the scheme fg→bg
-    /// blend, computed at construction and every `set_config` —
-    /// never per frame.
+    /// The ghost tint: the scheme fg→bg blend, computed at construction and
+    /// every `set_config`, never per frame.
     ghost_color: cosmic_text::Color,
-    /// The foreground-transition bookkeeping (autosuggest spec): the
-    /// foreground check's value at the previous update — the
-    /// running→idle edge is the finish that marks the next
-    /// observation a fresh prompt.
+    /// The foreground-transition bookkeeping: the foreground check's value
+    /// at the previous update; the running→idle edge is the finish that
+    /// marks the next observation a fresh prompt.
     last_foreground_child: bool,
-    /// The command timer (command-lifecycle spec): engine-owned
-    /// beside the diff that feeds it, timing always on — an
-    /// `Option` write per update, display and tick gated downstream.
-    /// A fresh terminal (a respawn) carries a fresh timer: no
-    /// duration survives either.
+    /// The command timer: engine-owned beside the diff that feeds it,
+    /// timing always on, an `Option` write per update, display and tick
+    /// gated downstream. A fresh terminal (a respawn) carries a fresh
+    /// timer: no duration survives either.
     timer: CommandTimer,
-    /// The drain-once finish latch (command-lifecycle spec):
-    /// `command-notify`'s seam — armed with the just-frozen duration
-    /// on the same edge that froze it, read exactly once
-    /// ([`Self::take_command_finished`]). The band's frozen display
-    /// is unaffected by the drain: it reads
-    /// [`Self::command_frozen`], which serves until the next start.
+    /// The drain-once finish latch: `command-notify`'s seam, armed with the
+    /// just-frozen duration on the same edge that froze it, read exactly
+    /// once ([`Self::take_command_finished`]). The band's frozen display is
+    /// unaffected by the drain: it reads [`Self::command_frozen`], which
+    /// serves until the next start.
     command_finished: Option<Duration>,
     /// Output landed on this tab while the surface was hidden and no
-    /// interaction has acknowledged it since (status-activity spec).
-    /// Set by the active tab's wakeup while hidden; cleared by
-    /// terminal touch or tab activation — never by the show itself,
-    /// because a mark cleared on show is never seen. A `Cell`
-    /// because the touch funnels ([`Self::input_scroll`],
-    /// [`Self::paste`], [`Self::scroll`]) take `&self`. Dies with
-    /// the terminal, so a respawn or session restore starts clean
-    /// by construction.
-    missed_activity: Cell<bool>,
-    /// The shell's own cwd report (osc7-cwd spec) — the path seat's
-    /// authoritative source, outranking the `/proc` cwd and the ssh
-    /// stand-in while it stands. Written only by the event surface
-    /// ([`Self::note_current_directory`]); a malformed report is
-    /// ignored whole, a newer one replaces whatever stood. Dies with
-    /// the terminal, so a respawn starts clean by construction.
-    reported_cwd: Option<ReportedCwd>,
-    /// The shell's prompt zone (shell-integration spec) — the
-    /// `133;A`/`133;C` marks' state machine, written only by the
-    /// event surface and read by the rich-input prompt-detection
-    /// gate. Dies with the terminal, so a respawn starts `Unfed` by
+    /// interaction has acknowledged it since. Set by the active tab's
+    /// wakeup while hidden; cleared by terminal touch or tab activation,
+    /// never by the show itself, because a mark cleared on show is never
+    /// seen. A `Cell` because the touch funnels ([`Self::input_scroll`],
+    /// [`Self::paste`], [`Self::scroll`]) take `&self`. Dies with the
+    /// terminal, so a respawn or session restore starts clean by
     /// construction.
+    missed_activity: Cell<bool>,
+    /// The shell's own cwd report, the path seat's authoritative source,
+    /// outranking the `/proc` cwd and the ssh stand-in while it stands.
+    /// Written only by the event surface
+    /// ([`Self::note_current_directory`]); a malformed report is ignored
+    /// whole, a newer one replaces whatever stood. Dies with the terminal,
+    /// so a respawn starts clean by construction.
+    reported_cwd: Option<ReportedCwd>,
+    /// The shell's prompt zone, the `133;A`/`133;C` marks' state machine,
+    /// written only by the event surface and read by the rich-input
+    /// prompt-detection gate. Dies with the terminal, so a respawn starts
+    /// `Unfed` by construction.
     prompt_zone: PromptZone,
     /// The running command's own progress report (osc94-progress
     /// spec) — the OSC 9;4 state and last value, written only by
@@ -702,20 +668,18 @@ pub struct Terminal {
     /// idle. Dies with the terminal, so a respawn starts clean by
     /// construction.
     image_session: Option<PendingImage>,
-    /// The inline-image id issuer (iterm-images spec): monotonic per
-    /// terminal — ids outlive eviction, and a respawn's ids restart
-    /// with the fresh store beside them.
+    /// The inline-image id issuer: monotonic per terminal, ids outlive
+    /// eviction, and a respawn's ids restart with the fresh store beside
+    /// them.
     image_seq: u64,
-    /// The decoded-image store (iterm-images spec): id → pixels,
-    /// oldest-evicted under the budget. Shared to the widget through
-    /// the Arc — the grid carries ids, this is the pixel side. Dies
-    /// with the terminal, so a respawn starts it empty by
-    /// construction.
+    /// The decoded-image store: id → pixels, oldest-evicted under the
+    /// budget. Shared to the widget through the Arc, the grid carries ids,
+    /// this is the pixel side. Dies with the terminal, so a respawn starts
+    /// it empty by construction.
     pub images: Arc<Mutex<ImageStore>>,
-    /// Whether the inline-image pipeline runs (iterm-images spec) —
-    /// the resolved `images_enabled` flag, re-read at every
-    /// `set_config`; false makes OSC 1337 inert end to end (the arm
-    /// never places).
+    /// Whether the inline-image pipeline runs, the resolved
+    /// `images_enabled` flag, re-read at every `set_config`; false makes
+    /// OSC 1337 inert end to end (the arm never places).
     images_enabled: bool,
     /// The kitty graphics transmissions in flight (kitty-images
     /// spec), keyed by the first chunk's client `i` — `None` is the
@@ -723,62 +687,56 @@ pub struct Terminal {
     /// stood under its key. Dies with the terminal, so a respawn
     /// starts clean by construction.
     kitty_chunks: HashMap<Option<u32>, KittyChunk>,
-    /// The kitty client-id → store-id map (kitty-images spec): `i=`
-    /// remaps on every retransmit; deletion and queries by `i`
-    /// resolve through it. `I=` numbers are the store ids themselves —
-    /// sequential from 1 by construction (OQ-1's default).
+    /// The kitty client-id → store-id map: `i=` remaps on every retransmit;
+    /// deletion and queries by `i` resolve through it. `I=` numbers are the
+    /// store ids themselves, sequential from 1 by construction.
     kitty_ids: HashMap<u32, u64>,
-    /// The kitty placements by placement id (kitty-images spec):
-    /// each seats under its own cell id so the move sweep takes
-    /// exactly it, while its pixels — copied once at creation — are
-    /// reused across every move (the same id, the same renderer
-    /// handle, no flicker). Dies with the terminal.
+    /// The kitty placements by placement id: each seats under its own cell
+    /// id so the move sweep takes exactly it, while its pixels, copied once
+    /// at creation, are reused across every move (the same id, the same
+    /// renderer handle, no flicker). Dies with the terminal.
     kitty_placements: HashMap<u32, KittyPlacement>,
-    /// The most recently transmitted kitty image's store id
-    /// (kitty-images spec) — `d=n`/`d=N`'s target.
+    /// The most recently transmitted kitty image's store id, `d=n`/`d=N`'s
+    /// target.
     kitty_last: Option<u64>,
-    /// The settle-close's fresh-prompt latch (autosuggest spec): set
-    /// when the spawn settle closes, held until an anchor is adopted
-    /// or a child runs — the shell's first prompt can land after the
-    /// settling update.
+    /// The settle-close's fresh-prompt latch: set when the spawn settle
+    /// closes, held until an anchor is adopted or a child runs, the shell's
+    /// first prompt can land after the settling update.
     settle_prompt_pending: bool,
     /// The finish-edge and prompt-start fresh-prompt latch (autosuggest
     /// spec): armed when a command finishes or the shell reports its
     /// prompt starting, spent by the first line it reads ([`PromptLatch`]).
     prompt_latch: PromptLatch,
-    /// The autosuggest state (autosuggest spec) — engine-owned, per
-    /// the status-glance lesson: it dies with the terminal, so a
-    /// respawn (a fresh terminal) resets history by construction.
+    /// The autosuggest state, engine-owned, per the status-glance lesson:
+    /// it dies with the terminal, so a respawn (a fresh terminal) resets
+    /// history by construction.
     suggest: Suggest,
-    /// The completion menu's state (suggest-menu spec): the pure
-    /// model, owned beside `suggest` so the collection, the scoped
-    /// presses, and the accept funnel share one truth — and die with
-    /// the terminal, like the ring.
+    /// The completion menu's state: the pure model, owned beside `suggest`
+    /// so the collection, the scoped presses, and the accept funnel share
+    /// one truth, and die with the terminal, like the ring.
     menu: suggest::MenuState,
     search_regex_opt: Option<RegexSearch>,
     search_value: String,
     shell_pid: Option<u32>,
     size: Size,
-    /// The grid recorded at the tab's spawn — the resting grid the
-    /// status band's grid segment measures deviation against
-    /// (status-glance criterion 1). Owned by the [`SpawnSettle`]
-    /// state machine; dies with the terminal, so a respawn (a fresh
-    /// terminal) resets it by construction.
+    /// The grid recorded at the tab's spawn, the resting grid the status
+    /// band's grid segment measures deviation against. Owned by the
+    /// [`SpawnSettle`] state machine; dies with the terminal, so a respawn
+    /// (a fresh terminal) resets it by construction.
     spawn_grid: (u16, u16),
     spawn_settle: SpawnSettle,
     use_bright_bold: bool,
     zoom_adj: i8,
 }
 
-/// The spawn-grid settle (status-glance criterion 1): a fresh
-/// terminal's first resizes are not user deviations — the
-/// construction default and the granted-size stream land before the
-/// resting grid exists — so the record re-baselines through them
-/// and freezes only once the surface has settled. The settle's one
-/// runtime arm is the paint: a pane's first frame under nonzero
-/// granted bounds calls [`Self::settle_spawn_grid_now`] (the
-/// `TerminalView`'s `resize_to_bounds`), which is the whole close —
-/// no app-side arm exists beside it.
+/// The spawn-grid settle: a fresh terminal's first resizes are not user
+/// deviations, because the construction default and the granted-size stream
+/// land before the resting grid exists, so the record re-baselines through
+/// them and freezes only once the surface has settled. The settle's one
+/// runtime arm is the paint: a pane's first frame under nonzero granted
+/// bounds calls [`Self::settle_spawn_grid_now`] (the `TerminalView`'s
+/// `resize_to_bounds`), which is the whole close; no app-side arm exists
+/// beside it.
 enum SpawnSettle {
     /// The surface is opening: every resize re-baselines the record
     /// (opening churn) until the pane's first granted frame closes
@@ -811,13 +769,12 @@ struct PathListingCache {
 }
 
 impl PathListingCache {
-    /// The reduced listing for `token`'s canonical parent
-    /// (path-suggest spec): the observation's `path_listing` input.
-    /// `gates_open` is the master toggle and the spawn allowlist
-    /// together — a closed gate returns before any filesystem touch —
-    /// and `token: None` (no path-shaped word being entered) is no
-    /// path-completion context. The filesystem read happens only when
-    /// the resolved parent differs from the cached key.
+    /// The reduced listing for `token`'s canonical parent: the
+    /// observation's `path_listing` input. `gates_open` is the master
+    /// toggle and the spawn allowlist together, a closed gate returns
+    /// before any filesystem touch, and `token: None` (no path-shaped word
+    /// being entered) is no path-completion context. The filesystem read
+    /// happens only when the resolved parent differs from the cached key.
     fn listing_for<'a>(
         &'a mut self,
         gates_open: bool,
@@ -871,15 +828,14 @@ fn resolve_token_parent(token: &str, home: Option<&str>, cwd: Option<&Path>) -> 
     }
 }
 
-/// One directory's sorted (name, is-a-directory) entries
-/// (path-suggest spec): all-or-nothing — any error along the way
-/// (unreadable directory, a failed stat, a non-UTF-8 name that could
-/// never be safely suggested) yields the empty listing. The
-/// is-a-directory bit is readdir's own `d_type` truth: a symlink to
-/// a directory completes without the `/`, the honest no-follow
-/// answer. The listing is the directory's own entries only: `./` and
-/// `../` are never rows (suggest-overlay spec, SO-1); a token typed
-/// `../` reaches its parent through `resolve_token_parent`.
+/// One directory's sorted (name, is-a-directory) entries: all-or-nothing,
+/// any error along the way (unreadable directory, a failed stat, a
+/// non-UTF-8 name that could never be safely suggested) yields the empty
+/// listing. The is-a-directory bit is readdir's own `d_type` truth: a
+/// symlink to a directory completes without the `/`, the honest no-follow
+/// answer. The listing is the directory's own entries only: `./` and `../`
+/// are never rows; a token typed `../` reaches its parent through
+/// `resolve_token_parent`.
 fn read_sorted_entries(dir: &Path) -> Vec<(String, bool)> {
     let Some(read_dir) = fs::read_dir(dir).ok() else {
         return Vec::new();
@@ -897,13 +853,13 @@ fn read_sorted_entries(dir: &Path) -> Vec<(String, bool)> {
     entries
 }
 
-/// The command catalog's snapshot walk (command-catalog spec): every
-/// executable basename on `path` — regular files carrying an execute
-/// bit, symlinks followed (the `python3` → `python3.11` shape PATH
-/// abuts in) — deduplicated case-sensitively into one sorted set,
-/// the shape the candidate logic scans. A missing or unreadable PATH
-/// directory contributes nothing, never a guess; a non-UTF-8 name
-/// could never be safely suggested, so it is skipped too.
+/// The command catalog's snapshot walk: every executable basename on
+/// `path`, regular files carrying an execute bit, symlinks followed (the
+/// `python3` → `python3.11` shape PATH abuts in), deduplicated
+/// case-sensitively into one sorted set, the shape the candidate logic
+/// scans. A missing or unreadable PATH directory contributes nothing, never
+/// a guess; a non-UTF-8 name could never be safely suggested, so it is
+/// skipped too.
 #[cfg(unix)]
 fn command_catalog_from_path(path: Option<&str>) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt;
@@ -940,14 +896,12 @@ fn command_catalog_from_path(_path: Option<&str>) -> Vec<String> {
     Vec::new()
 }
 
-/// The history seed's one-time read (history-seed spec): the shell's
-/// own persistent history file under its base — the Linux files under
-/// the spawn-time HOME, the `PSReadLine` files under %APPDATA% on
-/// Windows and read nowhere else (windows-powershell, P42) — read
-/// once at spawn and never written, any IO failure degrading to an
-/// empty seed (silence, never a guess). The allowlist is implicit in
-/// the file mapping: a program with no standard history file seeds
-/// nothing.
+/// The history seed's one-time read: the shell's own persistent history
+/// file under its base, the Linux files under the spawn-time HOME, the
+/// `PSReadLine` files under %APPDATA% on Windows and read nowhere else,
+/// read once at spawn and never written, any IO failure degrading to an
+/// empty seed (silence, never a guess). The allowlist is implicit in the
+/// file mapping: a program with no standard history file seeds nothing.
 fn shell_history_seed(program: &str, home: Option<&str>) -> Vec<String> {
     let Some(file) = suggest::shell_history_file(program) else {
         return Vec::new();
@@ -1028,12 +982,11 @@ fn quarantine_history_store(path: &Path) -> Vec<(String, Option<String>)> {
     Vec::new()
 }
 
-/// Merges one committed command into the app-global history store
-/// and writes it back atomically (suggest-depth spec, OQ-2): load —
-/// a bad standing file quarantines and a fresh store starts —
-/// commit, then the shared tmp-sibling + fsync + rename dance. Every
-/// tab commits into the same union, so a write merges rather than
-/// clobbers its peers' entries.
+/// Merges one committed command into the app-global history store and
+/// writes it back atomically: load (a bad standing file quarantines and a
+/// fresh store starts), commit, then the shared tmp-sibling + fsync +
+/// rename dance. Every tab commits into the same union, so a write merges
+/// rather than clobbers its peers' entries.
 fn save_history_store_commit(path: &Path, command: &str, cwd: Option<&str>) -> io::Result<()> {
     let mut store = match fs::read_to_string(path) {
         Ok(text) => suggest::parse_history_store(&text).unwrap_or_else(|| {
@@ -1120,10 +1073,10 @@ impl Terminal {
             cell_width,
             cell_height,
         };
-        // The generator runner (suggest-generators spec): spawn
-        // truth only — the shell gate, the spawn-PATH git binary,
-        // the spawn HOME — plus the wakeup channel the landed
-        // fetches nudge (the clone; the proxy owns the original).
+        // The generator runner: spawn truth only, the shell gate, the
+        // spawn-PATH git binary, the spawn HOME, plus the wakeup channel
+        // the landed fetches nudge (the clone; the proxy owns the
+        // original).
         let generator = GeneratorRunner::new(
             &options.spawned_program,
             options.spawn_path.as_deref(),
@@ -1148,12 +1101,11 @@ impl Terminal {
         #[cfg(windows)]
         let shell_pid = pty.child_watcher().pid().map(std::num::NonZero::get);
 
-        // The dup'd master handle foreground-process detection reads
-        // (close-confirm criterion 2): cloned before `pty` moves into
-        // the EventLoop, the same construction-time window that
-        // captures `shell_pid`. Non-unix keeps `None` — the check
-        // fails open there. A clone failure also reads as "no
-        // process".
+        // The dup'd master handle foreground-process detection reads:
+        // cloned before `pty` moves into the EventLoop, the same
+        // construction-time window that captures `shell_pid`. Non-unix
+        // keeps `None`, the check fails open there. A clone failure also
+        // reads as "no process".
         #[cfg(unix)]
         let master_fd = pty.file().try_clone().ok();
         #[cfg(not(unix))]
@@ -1251,16 +1203,14 @@ impl Terminal {
             settle_prompt_pending: false,
             prompt_latch: PromptLatch::default(),
             suggest: {
-                // The history seed (history-seed spec): read once at
-                // spawn, only on a tab whose autosuggestions are on —
-                // a disabled feature never touches the file — and
-                // only via the shell-gated default location. The
-                // persisted context store seeds first (suggest-depth
-                // spec, OQ-2): DropTerm's own committed history with
-                // its cwds, so the shell file's cross-session order
-                // wins collisions (commit's promote) while the cwds
-                // ride through the map — and only while the context
-                // key is on, so an off run never touches the file
+                // The history seed: read once at spawn, only on a tab whose
+                // autosuggestions are on, a disabled feature never touches
+                // the file, and only via the shell-gated default location.
+                // The persisted context store seeds first: DropTerm's own
+                // committed history with its cwds, so the shell file's
+                // cross-session order wins collisions (commit's promote)
+                // while the cwds ride through the map, and only while the
+                // context key is on, so an off run never touches the file
                 // (the session store's disabled-run ruling).
                 let mut suggest = Suggest::new();
                 if options.autosuggestions_enabled {
@@ -1389,13 +1339,12 @@ impl Terminal {
         rows
     }
 
-    /// The grid recorded at the tab's spawn — the resting grid the
-    /// status band's grid segment measures deviation against: the
-    /// band narrates a grid only while the live one differs from
-    /// this (status-glance criterion 1). Recorded through the
-    /// spawn-settle machinery ([`Self::settle_spawn_grid_now`], the
-    /// pane paint's first granted frame); a respawn is a fresh
-    /// terminal, so its settle — and record — start over.
+    /// The grid recorded at the tab's spawn, the resting grid the status
+    /// band's grid segment measures deviation against: the band narrates a
+    /// grid only while the live one differs from this. Recorded through the
+    /// spawn-settle machinery ([`Self::settle_spawn_grid_now`], the pane
+    /// paint's first granted frame); a respawn is a fresh terminal, so its
+    /// settle and record start over.
     pub fn spawn_grid(&self) -> (u16, u16) {
         self.spawn_grid
     }
@@ -1470,10 +1419,9 @@ impl Terminal {
         self.is_focused = is_focused;
 
         if focus_changed {
-            // The completion menu closes on focus loss
-            // (suggest-menu spec): an unfocused surface must not
-            // hold an interaction overlay over a grid it is not
-            // attending to.
+            // The completion menu closes on focus loss: an unfocused
+            // surface must not hold an interaction overlay over a grid it
+            // is not attending to.
             if !is_focused {
                 self.menu.close();
             }
@@ -1537,10 +1485,9 @@ impl Terminal {
         }
     }
 
-    /// The shared spawn gate (path-suggest + command-catalog specs):
-    /// the spawned program is an allowlisted shell — computed from
-    /// spawn-resolved truth that never changes over the terminal's
-    /// life, read at every observation build. Every static local
+    /// The shared spawn gate: the spawned program is an allowlisted shell,
+    /// computed from spawn-resolved truth that never changes over the
+    /// terminal's life, read at every observation build. Every static local
     /// provider (paths, catalog) gates on it; history never does.
     fn paths_eligible(&self) -> bool {
         suggest::is_allowlisted_shell(&self.spawned_program)
@@ -1581,9 +1528,9 @@ impl Terminal {
                 SpawnSettle::NextResize => {
                     self.spawn_grid = self.grid();
                     self.spawn_settle = SpawnSettle::Settled;
-                    // The settle's close is a fresh-prompt moment
-                    // (autosuggest spec): the update that follows
-                    // may adopt the shell's first prompt.
+                    // The settle's close is a fresh-prompt moment: the
+                    // update that follows may adopt the shell's first
+                    // prompt.
                     self.settle_prompt_pending = true;
                 }
                 SpawnSettle::Settled => {}
@@ -1654,10 +1601,9 @@ impl Terminal {
         }
     }
 
-    /// The viewport's lines scrolled back from the bottom
-    /// (status-scrolled spec): `display_offset` under the same
-    /// term lock the scrollbar's math takes, saturated into `u16`.
-    /// Zero at the bottom — the band's chip filters it to absence
+    /// The viewport's lines scrolled back from the bottom: `display_offset`
+    /// under the same term lock the scrollbar's math takes, saturated into
+    /// `u16`. Zero at the bottom, the band's chip filters it to absence
     /// downstream.
     pub fn scrolled_back_lines(&self) -> u16 {
         let term = self.term.lock();
