@@ -23,13 +23,12 @@ use super::{
     Arc, Duration, Event, HashMap, HashSet, Mutex, Path, PathBuf, TabId, fs, mpsc, suggest,
 };
 
-// The generator contract (suggest-generators spec): the program
-// list is this crate's own reviewed argv — data files never carry
-// scripts, the record's permanent rejection. The env is not
-// reproduced; it is reduced to two reproducible inputs: the
-// spawn-time PATH's absolute binary and the tab's `/proc` cwd.
-// Five seconds, then kill, then silence (Task 3) — a failed
-// generator is DropTerm's problem, never the prompt's.
+// The generator contract: the program list is this crate's own reviewed
+// argv, because data files never carry scripts, the record's permanent
+// rejection. The env is not reproduced; it is reduced to two reproducible
+// inputs: the spawn-time PATH's absolute binary and the tab's `/proc` cwd.
+// Five seconds, then kill, then silence, so a failed generator is
+// DropTerm's problem, never the prompt's.
 
 /// The branch generator's argv (VS Code's set, the record's
 /// verbatim pinning): local heads, newest commit first, the short
@@ -184,9 +183,8 @@ pub(super) fn resolve_generator_binary(
     None
 }
 
-/// The generator deadline (suggest-generators spec, ruled): five
-/// seconds, then kill, then silence — a hung generator is never the
-/// prompt's problem and never a user-visible error.
+/// The generator deadline: five seconds, then kill, then silence. A hung
+/// generator is never the prompt's problem and never a user-visible error.
 const GENERATOR_DEADLINE: Duration = Duration::from_secs(5);
 
 /// One cache key: which DropTerm-owned argv, in which cwd — the
@@ -216,16 +214,15 @@ pub(super) struct GenShared {
     pub(super) spawns: u64,
 }
 
-/// The generator runner (suggest-generators spec): engine-side
-/// spawn, deadline, and stale-while-revalidate cache for the
-/// model's generator sets. The cache serves whatever it holds the
-/// instant an update asks — stale included — and revalidation
-/// happens only on the ruled triggers (the menu's open moment and
-/// the eligibility onset at spawn), never on the damage-driven
-/// update path. Every failure is cached silence: a missing binary,
-/// a non-repo cwd, a failing command, a hung command — all degrade
-/// to the empty set (no TTL, no wall clock; a re-trigger refreshes,
-/// serve-forever-until-revalidation being the ruled horizon).
+/// The generator runner: engine-side spawn, deadline, and
+/// stale-while-revalidate cache for the model's generator sets. The cache
+/// serves whatever it holds the instant an update asks, stale included, and
+/// revalidation happens only on the ruled triggers (the menu's open moment
+/// and the eligibility onset at spawn), never on the damage-driven update
+/// path. Every failure is cached silence: a missing binary, a non-repo cwd,
+/// a failing command, a hung command, all degrade to the empty set (no TTL,
+/// no wall clock; a re-trigger refreshes, serve-forever-until-revalidation
+/// being the ruled horizon).
 pub(super) struct GeneratorRunner {
     /// The standing ssh gate, spawn truth: the tab's program is an
     /// allowlisted shell. An ineligible tab never spawns.
@@ -320,11 +317,10 @@ impl GeneratorRunner {
         })
     }
 
-    /// The revalidation trigger (suggest-generators spec): stale
-    /// keeps serving while a worker per argv revalidates — skipped
-    /// where one is already in flight (the SWR dedup). Menu-open
-    /// and the eligibility onset call this; the damage-driven
-    /// update path never does.
+    /// The revalidation trigger: stale keeps serving while a worker per
+    /// argv revalidates, skipped where one is already in flight (the SWR
+    /// dedup). Menu-open and the eligibility onset call this; the
+    /// damage-driven update path never does.
     pub(super) fn revalidate(&self, cwd: Option<&Path>) {
         if !self.eligible || self.binary.is_none() {
             return;
@@ -406,12 +402,11 @@ fn generator_extract(argv: &[&str]) -> fn(&str) -> Option<&str> {
     }
 }
 
-/// One spawn under the deadline (suggest-generators spec): a worker
-/// thread drains the child's stdout and waits it while the caller
-/// holds the `recv_timeout`; expiry SIGKILLs the child and discards
-/// everything. Every failure is `None` — a missing binary, a spawn
-/// error, a non-zero exit, a timeout, a non-UTF-8 pipe — never an
-/// error surface.
+/// One spawn under the deadline: a worker thread drains the child's stdout
+/// and waits it while the caller holds the `recv_timeout`; expiry SIGKILLs
+/// the child and discards everything. Every failure is `None`, a missing
+/// binary, a spawn error, a non-zero exit, a timeout, a non-UTF-8 pipe,
+/// never an error surface.
 pub(super) fn run_under_deadline(
     mut command: std::process::Command,
     deadline: Duration,
