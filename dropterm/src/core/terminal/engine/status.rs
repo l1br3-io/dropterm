@@ -21,18 +21,17 @@
 
 use super::{Duration, Instant, PathBuf, PromptZone, Terminal, fs};
 
-/// Whether a process group other than the shell's holds this
-/// terminal's foreground — kitty's check (close-confirm criterion 2):
-/// `tcgetpgrp` on a dup of the PTY master against the shell's own
-/// process group. `None` inputs and any syscall failure read as
-/// `false` — the check fails open, never trapping a tab behind its
-/// own confirmation (criterion 7). Non-unix reads `false` too: the
-/// master handle is only captured on unix. The pgrp gate itself is
-/// POSIX, not Linux (macos-process decision 1), so it runs on every
-/// unix target. Gone from the Windows lib target, where its one
-/// caller (`Terminal::foreground_child_running`'s non-Windows arm) is
-/// cfg'd out and the function would hang dead; present in test builds
-/// for the unix pins, the same shape [`zone_is_running`] takes.
+/// Whether a process group other than the shell's holds this terminal's
+/// foreground, kitty's check: `tcgetpgrp` on a dup of the PTY master
+/// against the shell's own process group. `None` inputs and any syscall
+/// failure read as `false`, so the check fails open and never traps a tab
+/// behind its own confirmation. Non-unix reads `false` too: the master
+/// handle is only captured on unix. The pgrp gate itself is POSIX, not
+/// Linux, so it runs on every unix target. Gone from the Windows lib
+/// target, where its one caller (`Terminal::foreground_child_running`'s
+/// non-Windows arm) is cfg'd out and the function would hang dead; present
+/// in test builds for the unix pins, the same shape [`zone_is_running`]
+/// takes.
 #[cfg(any(not(target_os = "windows"), test))]
 pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Option<u32>) -> bool {
     let (Some(master), Some(shell_pid)) = (master, shell_pid) else {
@@ -57,13 +56,12 @@ pub fn foreground_child_running(master: Option<&std::fs::File>, shell_pid: Optio
     }
 }
 
-/// Whether the shell's own marks say a command is running
-/// (windows-powershell, P39): the prompt zone, `InCommand` alone —
-/// the zone the marks set is the only "is a command running"
-/// Windows has, so the arm reads it and never a process. A shell
-/// that never reported is `Unfed` and never running (P12). Exists
-/// for Linux test builds too: the pure pin runs here; the Windows
-/// arm of [`Terminal::foreground_child_running`] reads it there.
+/// Whether the shell's own marks say a command is running: the prompt zone,
+/// `InCommand` alone, because the zone the marks set is the only "is a
+/// command running" Windows has, so the arm reads it and never a process. A
+/// shell that never reported is `Unfed` and never running. Exists for Linux
+/// test builds too: the pure pin runs here; the Windows arm of
+/// [`Terminal::foreground_child_running`] reads it there.
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn zone_is_running(zone: PromptZone) -> bool {
     zone == PromptZone::InCommand
@@ -159,12 +157,11 @@ pub(super) fn read_comm(_pid: i32) -> Option<String> {
     None
 }
 
-/// The ssh stand-in's destination token (status-remote spec): the
-/// foreground group's NUL-split argv through [`ssh_destination`],
-/// read only when the group's own comm is `ssh` (any other comm
-/// never reaches the argv read). `None` whenever the shell owns the
-/// foreground, the inputs are missing, or the argv is unreadable,
-/// non-UTF-8, or unparseable: the band keeps today's local path,
+/// The ssh stand-in's destination token: the foreground group's NUL-split
+/// argv through [`ssh_destination`], read only when the group's own comm is
+/// `ssh` (any other comm never reaches the argv read). `None` whenever the
+/// shell owns the foreground, the inputs are missing, or the argv is
+/// unreadable, non-UTF-8, or unparseable: the band keeps the local path,
 /// never a wrong host.
 pub fn foreground_ssh_destination(
     master: Option<&std::fs::File>,
@@ -333,16 +330,13 @@ fn read_cmdline_argv(pid: i32) -> Option<Vec<String>> {
     Some(argv)
 }
 
-// --- the command timer (command-lifecycle spec) ---
-
-/// The command timer's edge model (command-lifecycle spec): pure
-/// over the foreground diff `Terminal::update` already computes. A
-/// start sets `started_at` only when the diff witnessed the
-/// idle→running crossing — a timer born mid-run never learns that
-/// command's start, so it never reports a duration for it. A finish
-/// freezes the elapsed as the last command's duration; the next
-/// start clears the freeze. (Moved from the frontend's status bar by
-/// the shared-core spec: the engine is its only consumer.)
+/// The command timer's edge model: pure over the foreground diff
+/// `Terminal::update` already computes. A start sets `started_at` only when
+/// the diff witnessed the idle→running crossing, because a timer born
+/// mid-run never learns that command's start, so it never reports a
+/// duration for it. A finish freezes the elapsed as the last command's
+/// duration; the next start clears the freeze. (Moved from the frontend's
+/// status bar by the shared-core spec: the engine is its only consumer.)
 #[derive(Default)]
 pub struct CommandTimer {
     /// The last observed foreground state — `None` until the first
@@ -415,19 +409,18 @@ impl CommandTimer {
     }
 }
 
-/// The shell's own cwd report (osc7-cwd spec): an OSC 7 payload,
-/// parsed. `host` is `None` for an empty host (the local case);
-/// the path is percent-decoded and keeps its leading slash.
+/// The shell's own cwd report: an OSC 7 payload, parsed. `host` is `None`
+/// for an empty host (the local case); the path is percent-decoded and
+/// keeps its leading slash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportedCwd {
     pub host: Option<String>,
     pub path: String,
 }
 
-/// The standing states of an OSC 9;4 progress report
-/// (osc94-progress spec). State 0 is not one of them — it clears
-/// the report; the fork's parse guard already refuses anything
-/// past 4, so the enum needs no more members.
+/// The standing states of an OSC 9;4 progress report. State 0 is not one of
+/// them, because it clears the report; the fork's parse guard already
+/// refuses anything past 4, so the enum needs no more members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressState {
     InProgress,
@@ -436,18 +429,16 @@ pub enum ProgressState {
     Paused,
 }
 
-/// The progress decay window (osc94-progress spec): a standing
-/// OSC 9;4 report expires this long after its last refresh, so a
-/// reporter that dies mid-command cannot leave its last number
-/// lying — Ghostty's own hardcoding, the record's inherited rule.
-/// Fixed, no knob (OQ-2).
+/// The progress decay window: a standing OSC 9;4 report expires this long
+/// after its last refresh, so a reporter that dies mid-command cannot leave
+/// its last number lying. Ghostty's own hardcoding, the record's inherited
+/// rule. Fixed, no knob.
 const PROGRESS_DECAY: Duration = Duration::from_secs(15);
 
-/// A standing OSC 9;4 progress report (osc94-progress spec): the
-/// reporter's state, the last value it gave (a percent 0–100,
-/// inherited when a report omits its own — the protocol's
-/// leave-unchanged rule), and the instant of the last refresh —
-/// the decay clock's anchor.
+/// A standing OSC 9;4 progress report: the reporter's state, the last value
+/// it gave (a percent 0–100, inherited when a report omits its own, which
+/// is the protocol's leave-unchanged rule), and the instant of the last
+/// refresh, the decay clock's anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReportedProgress {
     pub state: ProgressState,
@@ -493,9 +484,9 @@ impl ReportedProgress {
     }
 }
 
-/// The program's own status states (OSC 7501, osc7501-status spec):
-/// the protocol's five reportable states. `clear` is not one of
-/// them — it clears the record rather than standing as one.
+/// The program's own status states (OSC 7501): the protocol's five
+/// reportable states. `clear` is not one of them, because it clears the
+/// record rather than standing as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramState {
     Idle,
@@ -511,12 +502,12 @@ pub enum ProgramState {
 /// standing record with one.
 const PROGRAM_STATUS_MAX: usize = 4096;
 
-/// A standing OSC 7501 root-record report (osc7501-status spec): the
-/// program's own status — `blocked` and `error` tint the disc
-/// `attention` — with its optional progress percent 0–100. Child
-/// records never reach the seat (root-only: one disc, one name seat,
-/// the program's own summary); `app`, `title`, `msg`, and `kind` are
-/// consumed by nothing — ignored by design, named in the docs.
+/// A standing OSC 7501 root-record report: the program's own status, where
+/// `blocked` and `error` tint the disc `attention`, with its optional
+/// progress percent 0–100. Child records never reach the seat (root-only:
+/// one disc, one name seat, the program's own summary); `app`, `title`,
+/// `msg`, and `kind` are consumed by nothing, ignored by design and named
+/// in the docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProgramStatus {
     pub state: ProgramState,
@@ -605,11 +596,10 @@ impl ProgramStatus {
     }
 }
 
-/// The OSC 7 payload cap (osc7-cwd spec, /ship hardening): a cwd
-/// past 4 KiB is not a cwd worth narrating — and an unbounded
-/// payload is a `cat`-away UI stall, its whole length text-shaped
-/// on every band layout — so over-long reports reject whole, never
-/// truncate.
+/// The OSC 7 payload cap: a cwd past 4 KiB is not a cwd worth narrating,
+/// and an unbounded payload is a `cat`-away UI stall, its whole length
+/// text-shaped on every band layout, so over-long reports reject whole and
+/// never truncate.
 const REPORTED_CWD_MAX: usize = 4096;
 
 impl ReportedCwd {
@@ -647,14 +637,12 @@ impl ReportedCwd {
         }
     }
 
-    /// The Windows form of a reported path (windows-powershell, P44):
-    /// a report that starts with `/`, a drive letter, and a colon
-    /// drops its slash and writes the rest with backslashes
-    /// (`/C:/Users/x` becomes `C:\Users\x`); every other path is
-    /// returned as it is, so a WSL tab's Linux path survives for its
-    /// module. Exists for Linux test builds too: the pure pin runs
-    /// here; the Windows arm of [`Terminal::working_directory`] reads
-    /// it there.
+    /// The Windows form of a reported path: a report that starts with `/`,
+    /// a drive letter, and a colon drops its slash and writes the rest with
+    /// backslashes (`/C:/Users/x` becomes `C:\Users\x`); every other path
+    /// is returned as it is, so a WSL tab's Linux path survives for its
+    /// module. Exists for Linux test builds too: the pure pin runs here;
+    /// the Windows arm of [`Terminal::working_directory`] reads it there.
     #[cfg(any(target_os = "windows", test))]
     pub(super) fn windows_form(path: &str) -> String {
         let bytes = path.as_bytes();
@@ -717,15 +705,14 @@ fn is_invisible(c: char) -> bool {
                 | '\u{FEFF}')
 }
 
-/// The ssh command's destination token (status-remote spec): the
-/// last argument that is neither an option nor a value an option
-/// consumed — `ssh -p 2222 box`, `ssh -i key git@host`, and
-/// `ssh host -W %h:%p` all yield their host token, because the
-/// value-taking options' arguments are skipped and a bare `--`
-/// ends the option walk. `None` when nothing survives: the local
-/// path stands, never a wrong host. Pure argv parsing, shared by
-/// every platform's [`read_ssh_destination`] arm (Linux reads
-/// `/proc/<pid>/cmdline`, macOS reads `KERN_PROCARGS2`).
+/// The ssh command's destination token: the last argument that is neither
+/// an option nor a value an option consumed. `ssh -p 2222 box`, `ssh -i key
+/// git@host`, and `ssh host -W %h:%p` all yield their host token, because
+/// the value-taking options' arguments are skipped and a bare `--` ends the
+/// option walk. `None` when nothing survives: the local path stands, never
+/// a wrong host. Pure argv parsing, shared by every platform's
+/// [`read_ssh_destination`] arm (Linux reads `/proc/<pid>/cmdline`, macOS
+/// reads `KERN_PROCARGS2`).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn ssh_destination(argv: &[&str]) -> Option<String> {
     /// The short options whose *separate* next argument is a value,
@@ -819,10 +806,9 @@ impl Terminal {
                 .map(PathBuf::from)
         }
 
-        // The folder on Windows is the report, in Windows form
-        // (windows-powershell, P40): the shell's own OSC 7 through
-        // [`ReportedCwd::windows_form`]. Nothing reported is `None`
-        // (P12), as on every other non-unix system below.
+        // The folder on Windows is the report, in Windows form: the shell's
+        // own OSC 7 through [`ReportedCwd::windows_form`]. Nothing reported
+        // is `None`, as on every other non-unix system below.
         #[cfg(target_os = "windows")]
         {
             self.reported_cwd
@@ -836,14 +822,13 @@ impl Terminal {
         }
     }
 
-    /// Whether a process group other than this terminal's shell holds
-    /// the PTY foreground (close-confirm criterion 2) — the "a process
-    /// is running" signal, read lazily off the dup'd master handle and
-    /// the recorded shell pid. Fails open (criterion 7): a missing
-    /// handle or unreadable state reads as "no process". Windows
-    /// answers the shell's own marks through the prompt zone instead
-    /// (windows-powershell, P39) — the zone rule is the only "a
-    /// command is running" Windows has, and never a process read.
+    /// Whether a process group other than this terminal's shell holds the
+    /// PTY foreground, the "a process is running" signal, read lazily off
+    /// the dup'd master handle and the recorded shell pid. Fails open: a
+    /// missing handle or unreadable state reads as "no process". Windows
+    /// answers the shell's own marks through the prompt zone instead,
+    /// because the zone rule is the only "a command is running" Windows
+    /// has, and never a process read.
     pub fn foreground_child_running(&self) -> bool {
         #[cfg(target_os = "windows")]
         {
@@ -872,21 +857,19 @@ impl Terminal {
         foreground_process_name(self.master_fd.as_ref(), self.shell_pid)
     }
 
-    /// The ssh stand-in's destination token for the status band's
-    /// path seat (status-remote spec): [`foreground_ssh_destination`]
-    /// over this terminal's dup'd master and recorded shell pid —
-    /// `None` reads idle, non-ssh, or unparseable, and the band
-    /// keeps the local path.
+    /// The ssh stand-in's destination token for the status band's path
+    /// seat: [`foreground_ssh_destination`] over this terminal's dup'd
+    /// master and recorded shell pid. `None` reads idle, non-ssh, or
+    /// unparseable, and the band keeps the local path.
     pub fn ssh_destination(&self) -> Option<String> {
         foreground_ssh_destination(self.master_fd.as_ref(), self.shell_pid)
     }
 
-    /// The running command's state (command-lifecycle spec): whether
-    /// a foreground child holds the PTY — the engine's cached kernel
-    /// truth from the last update, no syscall here — and its live
-    /// elapsed when the timer witnessed the start. A command born
-    /// mid-observation runs with no elapsed: the both-edges honesty
-    /// rule, never a guessed duration.
+    /// The running command's state: whether a foreground child holds the
+    /// PTY (the engine's cached kernel truth from the last update, no
+    /// syscall here) and its live elapsed when the timer witnessed the
+    /// start. A command born mid-observation runs with no elapsed: the
+    /// both-edges honesty rule, never a guessed duration.
     pub fn command_live(&self) -> (bool, Option<Duration>) {
         (
             self.last_foreground_child,
@@ -928,74 +911,70 @@ impl Terminal {
         self.prompt_latch.disarm();
     }
 
-    /// The shell's prompt zone (shell-integration spec) — the marks'
-    /// state as the prompt-detection gate reads it.
+    /// The shell's prompt zone: the marks' state as the prompt-detection
+    /// gate reads it.
     pub fn prompt_zone(&self) -> PromptZone {
         self.prompt_zone
     }
 
-    /// Records the shell's own verdict for the finished command
-    /// (status-exit spec): the OSC 133;D report forwarded from the
-    /// event surface, held by the command timer on the frozen pair's
-    /// lifecycle — cleared by the next witnessed start, never guessed.
+    /// Records the shell's own verdict for the finished command: the OSC
+    /// 133;D report forwarded from the event surface, held by the command
+    /// timer on the frozen pair's lifecycle, cleared by the next witnessed
+    /// start, never guessed.
     pub fn note_prompt_exit(&mut self, code: u32) {
         self.timer.note_exit(code);
     }
 
-    /// The last finished command's exit code (status-exit spec): the
-    /// shell's own 133;D report — success and absent facts both read
-    /// `None` — served until the next command starts.
+    /// The last finished command's exit code: the shell's own 133;D report,
+    /// where success and absent facts both read `None`, served until the
+    /// next command starts.
     pub fn command_exit(&self) -> Option<u32> {
         self.timer.last_exit()
     }
 
-    /// Records the shell's own cwd report (osc7-cwd spec): the OSC 7
-    /// payload forwarded from the event surface. A malformed report
-    /// is ignored whole — it never disturbs a standing one; a valid
-    /// report replaces whatever stood.
+    /// Records the shell's own cwd report: the OSC 7 payload forwarded from
+    /// the event surface. A malformed report is ignored whole and never
+    /// disturbs a standing one; a valid report replaces whatever stood.
     pub fn note_current_directory(&mut self, url: &str) {
         if let Some(report) = ReportedCwd::parse(url) {
             self.reported_cwd = Some(report);
         }
     }
 
-    /// The shell's own cwd report (osc7-cwd spec), served until the
-    /// next report or the terminal's death — the path seat's
-    /// authoritative source, never a guess.
+    /// The shell's own cwd report, served until the next report or the
+    /// terminal's death: the path seat's authoritative source, never a
+    /// guess.
     pub fn reported_cwd(&self) -> Option<ReportedCwd> {
         self.reported_cwd.clone()
     }
 
-    /// Records the running command's own progress report
-    /// (osc94-progress spec): the OSC 9;4 payload forwarded from
-    /// the event surface. State 0 clears; a report that omits its
-    /// value keeps the standing one; every report re-anchors the
-    /// decay clock.
+    /// Records the running command's own progress report: the OSC 9;4
+    /// payload forwarded from the event surface. State 0 clears; a report
+    /// that omits its value keeps the standing one; every report re-anchors
+    /// the decay clock.
     pub fn note_progress_report(&mut self, state: u8, value: Option<u8>) {
         self.reported_progress =
             ReportedProgress::apply(self.reported_progress, state, value, Instant::now());
     }
 
-    /// The standing progress report (osc94-progress spec), until
-    /// state 0, the foreground handoff, or the decay window clears
-    /// it — never a guess.
+    /// The standing progress report, until state 0, the foreground handoff,
+    /// or the decay window clears it: never a guess.
     pub fn reported_progress(&self) -> Option<ReportedProgress> {
         self.reported_progress
     }
 
-    /// The decay deadline of the standing progress report
-    /// (osc94-progress spec): the instant it expires without a
-    /// refresh — `None` when nothing stands. The app sleeps until
-    /// this instant and then expires, so a dead reporter's last
-    /// number never outlives its window.
+    /// The decay deadline of the standing progress report: the instant it
+    /// expires without a refresh, `None` when nothing stands. The app
+    /// sleeps until this instant and then expires, so a dead reporter's
+    /// last number never outlives its window.
     pub fn progress_decay_deadline(&self) -> Option<Instant> {
         self.reported_progress
             .map(|report| report.refreshed_at + PROGRESS_DECAY)
     }
 
-    /// Expires the standing progress report if its decay window
-    /// has passed (osc94-progress spec); a no-op before the
-    /// deadline — an early fire caught a refreshed anchor.
+    /// Expires the standing progress report if its decay window has passed;
+    /// a no-op before the deadline, because an early fire caught a
+    /// refreshed anchor.
     pub fn expire_progress(&mut self) {
         if self
             .reported_progress
@@ -1015,58 +994,53 @@ impl Terminal {
         self.program_status = ProgramStatus::apply(self.program_status, body);
     }
 
-    /// The standing program status report (osc7501-status spec),
-    /// until the root `clear`, the foreground handoff (for
-    /// `working`/`blocked` alone), a full reset, or the terminal's
-    /// own death — never a guess.
+    /// The standing program status report, until the root `clear`, the
+    /// foreground handoff (for `working`/`blocked` alone), a full reset, or
+    /// the terminal's own death: never a guess.
     pub fn program_status(&self) -> Option<ProgramStatus> {
         self.program_status
     }
 
-    /// The terminal was fully reset (osc7501-status spec): RIS
-    /// removes every record — the fork's `FullReset` event's seat,
-    /// clearing even the persistent `done`/`error` and the shell's
-    /// prompt-zone marks (shell-integration spec: the reset wipes the
-    /// marks the shell would have to re-emit).
+    /// The terminal was fully reset: RIS removes every record, the fork's
+    /// `FullReset` event's seat, clearing even the persistent
+    /// `done`/`error` and the shell's prompt-zone marks, because the reset
+    /// wipes the marks the shell would have to re-emit.
     pub fn note_terminal_reset(&mut self) {
         self.program_status = None;
         self.prompt_zone = PromptZone::Unfed;
         self.prompt_latch.disarm();
     }
 
-    /// Drains the finish latch once (command-lifecycle spec): the
-    /// frozen duration of the most recently finished command,
-    /// returned exactly once per finish — `command-notify`'s seam.
-    /// The band's frozen display reads [`Self::command_frozen`] and
-    /// is unaffected by the drain.
+    /// Drains the finish latch once: the frozen duration of the most
+    /// recently finished command, returned exactly once per finish,
+    /// `command-notify`'s seam. The band's frozen display reads
+    /// [`Self::command_frozen`] and is unaffected by the drain.
     pub fn take_command_finished(&mut self) -> Option<Duration> {
         self.command_finished.take()
     }
 
-    /// Arms the missed-activity latch (status-activity spec): output
-    /// landed on this tab while the surface was hidden. Called by
-    /// the app's Wakeup handler for the active tab, gated on the
-    /// hidden surface — never by anything inside the engine, whose
-    /// own output writes must not arm their own mark.
+    /// Arms the missed-activity latch: output landed on this tab while the
+    /// surface was hidden. Called by the app's Wakeup handler for the
+    /// active tab, gated on the hidden surface, never by anything inside
+    /// the engine, whose own output writes must not arm their own mark.
     pub fn note_missed_activity(&mut self) {
         self.missed_activity.set(true);
     }
 
     /// Whether output landed while the surface was hidden and no
-    /// interaction has acknowledged it since (status-activity spec)
-    /// — the band's attention halo's fact. A pure read: the band
-    /// samples it every refresh without draining it.
+    /// interaction has acknowledged it since: the band's attention halo's
+    /// fact. A pure read: the band samples it every refresh without
+    /// draining it.
     pub fn missed_activity(&self) -> bool {
         self.missed_activity.get()
     }
 
-    /// Clears the missed-activity latch — the acknowledgment itself
-    /// (status-activity spec). The shared head of the three user
-    /// touch funnels ([`Self::input_scroll`], [`Self::paste`],
-    /// [`Self::scroll`]) and the widget's pane-press site: any input
-    /// routed into the terminal pane is the user saying "seen".
-    /// Internal engine writes ride [`Self::input_no_scroll`]
-    /// directly, so they never masquerade as touches.
+    /// Clears the missed-activity latch, the acknowledgment itself. The
+    /// shared head of the three user touch funnels ([`Self::input_scroll`],
+    /// [`Self::paste`], [`Self::scroll`]) and the widget's pane-press site:
+    /// any input routed into the terminal pane is the user saying "seen".
+    /// Internal engine writes ride [`Self::input_no_scroll`] directly, so
+    /// they never masquerade as touches.
     pub fn clear_missed_activity(&self) {
         self.missed_activity.set(false);
     }
