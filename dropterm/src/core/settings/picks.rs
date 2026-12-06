@@ -431,11 +431,10 @@ pub const PROFILE_PICK_ROWS: [ProfilePickRow; 17] = [
 /// a picker is always offered, whatever the file's state.
 const SHELL_FALLBACK: &[&str] = &["/bin/bash", "/bin/zsh", "/bin/fish", "/bin/sh"];
 
-/// A picker row's label: the path's basename (`zsh`), the whole path
-/// when it has no final component. Basenames only, no suffixes —
-/// OQ-1's default ruling. A value naming WSL labels the
-/// distribution instead (windows-wsl, P10): `WSL: <name>` for a
-/// `wsl.exe -d <name>` value, `WSL` for a bare one.
+/// A picker row's label: the path's basename (`zsh`), the whole path when
+/// it has no final component. Basenames only, no suffixes (the default
+/// ruling). A value naming WSL labels the distribution instead: `WSL:
+/// <name>` for a `wsl.exe -d <name>` value, `WSL` for a bare one.
 pub fn shell_label(path: &str) -> String {
     if crate::core::wsl::names_wsl(path) {
         return wsl_value_label(path);
@@ -446,11 +445,10 @@ pub fn shell_label(path: &str) -> String {
     )
 }
 
-/// The WSL value's label (windows-wsl, P10): the `-d` pair's value as
-/// the rest of the line — a distribution name may carry spaces — the
-/// `=` spellings taking their value to the word's end, `WSL` when no
-/// pair names one. The first pair answers; the dropdown only ever
-/// writes one.
+/// The WSL value's label: the `-d` pair's value as the rest of the line,
+/// because a distribution name may carry spaces; the `=` spellings take
+/// their value to the word's end; `WSL` when no pair names one. The first
+/// pair answers; the dropdown only ever writes one.
 fn wsl_value_label(path: &str) -> String {
     let Some((_, rest)) = path.split_once(char::is_whitespace) else {
         return "WSL".to_owned();
@@ -544,12 +542,11 @@ pub fn etc_shells_content() -> Option<String> {
     std::fs::read_to_string("/etc/shells").ok()
 }
 
-/// The shell dropdown's options, per view (windows-boot, P46): the
-/// Linux arm reads `/etc/shells` — the same expression as before the
-/// seam — and the Windows arm walks `PATH` for the shells Windows
-/// runs, never offering a Unix path. The WSL rows follow (windows-wsl,
-/// P64): one row per distribution [`crate::core::wsl::listed`] holds,
-/// in list order.
+/// The shell dropdown's options, per view: the Linux arm reads
+/// `/etc/shells`, the same expression as before the seam, and the Windows
+/// arm walks `PATH` for the shells Windows runs, never offering a Unix
+/// path. The WSL rows follow: one row per distribution
+/// [`crate::core::wsl::listed`] holds, in list order.
 pub fn shell_dropdown_options() -> Vec<String> {
     #[cfg(not(target_os = "windows"))]
     {
@@ -576,12 +573,11 @@ pub fn shell_dropdown_options() -> Vec<String> {
     }
 }
 
-/// The dropdown's WSL rows (windows-wsl, P64, P10): one
-/// `wsl.exe -d <name>` per distribution, in list order, after the
-/// shells. No names, no rows, no message — absent WSL is silence. A
-/// name carrying whitespace lists no row: the value grammar spells
-/// the pair in words, so such a row could not round-trip a pick (the
-/// review's fix; the gap rides the known-issues page).
+/// The dropdown's WSL rows: one `wsl.exe -d <name>` per distribution, in
+/// list order, after the shells. No names, no rows, no message: absent WSL
+/// is silence. A name carrying whitespace lists no row, because the value
+/// grammar spells the pair in words, so such a row could not round-trip a
+/// pick (the review's fix; the gap rides the known-issues page).
 pub(super) fn with_wsl_rows(options: Vec<String>, names: &[String]) -> Vec<String> {
     let mut rows = options;
     rows.extend(
@@ -593,13 +589,12 @@ pub(super) fn with_wsl_rows(options: Vec<String>, names: &[String]) -> Vec<Strin
     rows
 }
 
-/// The Windows dropdown's pure core (windows-boot, P46), every input
-/// explicit so the rules are table-testable: for each of `names` in
-/// the chain's order, the first directory of `dirs` holding it, as
-/// its full path; a missing directory contributes nothing; with
-/// nothing found the two literals `powershell.exe` and `cmd.exe`, so
-/// the dropdown is never empty. The PowerShell entries carry the
-/// extras, cmd does not (windows-powershell).
+/// The Windows dropdown's pure core, every input explicit so the rules are
+/// table-testable: for each of `names` in the chain's order, the first
+/// directory of `dirs` holding it, as its full path; a missing directory
+/// contributes nothing; with nothing found the two literals
+/// `powershell.exe` and `cmd.exe`, so the dropdown is never empty. The
+/// PowerShell entries carry the extras, cmd does not.
 #[cfg_attr(
     all(not(target_os = "windows"), not(test)),
     expect(
