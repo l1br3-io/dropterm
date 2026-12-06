@@ -43,7 +43,6 @@ pub(super) type SessionRow<'a> = (
     Option<&'a dropterm::core::tabs::TabLabel>,
 );
 
-/// The shape of the fleet as it stands.
 pub(super) fn session_shape(tabs: &tab_bar::TabList) -> SessionShape {
     (
         tabs.records()
@@ -103,52 +102,49 @@ impl Shell {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {
         let config = DropTermConfig::reload_from(dir, &self.config);
-        // A profile edit arms the appearance pass (profile-live-apply
-        // L1): the profiles section compares before the swap lands the
-        // new one, because a profile's scheme, family, or opacity
-        // rides none of the global keys the stages below compare.
+        // A profile edit arms the appearance pass: the profiles
+        // section compares before the swap lands the new one, because
+        // a profile's scheme, family, or opacity rides none of the
+        // global keys the stages below compare.
         let profiles_changed = config.profiles_section() != self.config.profiles_section();
-        // The summon key's live re-registration (macos-hotkey mh-3):
-        // an edited `hotkey` unregisters the standing chord and
-        // registers the new one before the echo's other stages run.
-        // A refusal (the key taken, a parse miss) surfaces in the
-        // drawer's field; the CLI verbs keep working regardless.
+        // The summon key's live re-registration: an edited `hotkey`
+        // unregisters the standing chord and registers the new one
+        // before the echo's other stages run. A refusal (the key
+        // taken, a parse miss) surfaces in the drawer's field; the
+        // CLI verbs keep working regardless.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if self.hotkey_applied.as_deref() != Some(config.hotkey.as_str()) {
             let spec = config.hotkey.clone();
             self.reregister_hotkey(&spec);
         }
-        // The login entry follows the setting on the same echo
-        // (windows-hotkey task 7).
         #[cfg(target_os = "windows")]
         self.apply_login_entry_change(&config);
-        // gpui-tabs Task 1: the strip's placement, border, and title
-        // mode read the live config at render/sync time, so the echo
-        // lands the snapshot the next frame reads.
+        // The strip's placement, border, and title mode read the
+        // live config at render/sync time, so the echo lands the
+        // snapshot the next frame reads.
         let binds_changed = config.custom_key_binds != self.config.custom_key_binds;
         self.config.clone_from(&config);
         self.after_config_swap();
-        // The rails' widths follow the file on the echo (rail-resize
-        // spec), each deferring to an armed drag on its rail: the
-        // settle's write outranks the file, and the next echo carries
-        // a deferred edit.
+        // The rails' widths follow the file on the echo, each
+        // deferring to an armed drag on its rail: the settle's write
+        // outranks the file, and the next echo carries a deferred
+        // edit.
         self.sync_rail_widths();
         self.settings.config_epoch += 1;
-        // The key map is the fleet's to take on the tick (keybind-clear
-        // KC5), staged here because this reload has no context.
+        // The key map is the fleet's to take on the tick, staged
+        // here because this reload has no context.
         self.pending_binds |= binds_changed;
-        // gpui-parity Task 1: the config echo reloads the
-        // completions table on a background thread — an edited
-        // `completions.toml` or the extended toggle's flip applies
-        // live at the pane pass below (the libcosmic echo's own
-        // re-arm).
+        // The config echo reloads the completions table on a
+        // background thread, so an edited `completions.toml` or the
+        // extended toggle's flip applies live at the pane pass below
+        // (the libcosmic echo's own re-arm).
         self.specs.arm_reload(&config);
-        // The theme-files rescan (F2): every echo re-reads the themes
-        // dir — the themes watch and the config watch share this
-        // channel — so a dropped, edited, or deleted scheme file is
-        // current before the theme stage compares (and a deleted
-        // worn scheme's GitHub-pair fallback re-themes through the
-        // colors arm of the identity).
+        // Every echo re-reads the themes dir (the themes watch and
+        // the config watch share this channel), so a dropped,
+        // edited, or deleted scheme file is current before the theme
+        // stage compares (and a deleted worn scheme's GitHub-pair
+        // fallback re-themes through the colors arm of the
+        // identity).
         self.user_schemes = dropterm::core::theme_files::load_dir(&dir.join("themes"));
         self.stage_appearance_edits(&config, profiles_changed);
         let new_inputs = SurfaceInputs::from_config(&config);
@@ -227,10 +223,9 @@ impl Shell {
         self.execute_into(intents, actions);
     }
 
-    /// The login entry follows the setting on the same echo
-    /// (windows-hotkey task 7): a change applies at once over the
-    /// binary's own path and logs the outcome; the seed makes a
-    /// boot write nothing.
+    /// The login entry follows the setting on the same echo: a
+    /// change applies at once over the binary's own path and logs
+    /// the outcome; the seed makes a boot write nothing.
     #[cfg(target_os = "windows")]
     pub(super) fn apply_login_entry_change(&mut self, config: &DropTermConfig) {
         if self.start_at_login_applied != config.start_at_login {
@@ -247,9 +242,9 @@ impl Shell {
                         "dropterm: login entry {}",
                         if config.start_at_login { "on" } else { "off" }
                     );
-                    // The seed moves only on success: a failed write
-                    // leaves the echo's answer standing, so the next
-                    // change's echo retries (windows-hotkey review).
+                    // The seed moves only on success: a failed
+                    // write leaves the echo's answer standing, so the
+                    // next change's echo retries.
                     self.start_at_login_applied = config.start_at_login;
                 }
                 Err(reason) => eprintln!("dropterm: {reason}"),
@@ -257,15 +252,14 @@ impl Shell {
         }
     }
 
-    /// The tick's session save point (gpui-parity Task 3): the
-    /// fleet's structural shape against the last written baseline
-    /// detects every save trigger — opens, closes, reorders, renames,
-    /// pins, switches, cwd moves (the record the title sync
-    /// maintains) — and the debounce coalesces bursts into at most
-    /// one write per interval (core's own [`SessionSave`] machine,
-    /// the tick the wake the libcosmic sleep task is). The toggle
-    /// gates the whole path: disabled, nothing marks and a pending
-    /// window's write stops, the file on disk waiting untouched.
+    /// The tick's session save point: the fleet's structural shape
+    /// against the last written baseline detects every save trigger
+    /// (opens, closes, reorders, renames, pins, switches, cwd moves),
+    /// and the debounce coalesces bursts into at most one write per
+    /// interval (core's own [`SessionSave`] machine, the tick the
+    /// wake the libcosmic sleep task is). The toggle gates the whole
+    /// path: disabled, nothing marks and a pending window's write
+    /// stops, the file on disk waiting untouched.
     pub(super) fn pump_session_save(&mut self, cx: &mut Context<Self>) {
         let shape = session_shape(&self.tabs);
         let enabled = self.config.session_persistence_enabled;
@@ -288,16 +282,16 @@ impl Shell {
         }
     }
 
-    /// Captures the live fleet and writes the session file atomically
-    /// (the libcosmic `write_session` port): the cwd readlinks happen
-    /// here — at write time, not schedule time — so saved cwds are as
-    /// fresh as the debounce allows, `capture` staleness-filtering
-    /// each one. A failed write logs and leaves the old file in
-    /// place: the next dirty window retries.
+    /// Captures the live fleet and writes the session file
+    /// atomically (the libcosmic `write_session` port): the cwd
+    /// readlinks happen here, at write time rather than schedule
+    /// time, so saved cwds are as fresh as the debounce allows and
+    /// `capture` staleness-filters each one. A failed write logs and
+    /// leaves the old file in place: the next dirty window retries.
     pub(super) fn write_session(&self, cx: &Context<Self>) {
-        // Collected first (the libcosmic shape): the snapshots borrow
-        // these locals, and capture's staleness filter reads them
-        // whole.
+        // Collected first (the libcosmic shape): the snapshots
+        // borrow these locals, and capture's staleness filter reads
+        // them whole.
         let collected: Vec<SessionRow<'_>> = self
             .tabs
             .records()
@@ -326,11 +320,11 @@ impl Shell {
                         title_override: *title_override,
                         shell,
                         cwd: cwd.as_deref(),
-                        // The spawn facts (py-5): the profile id the tab
-                        // launched under — never on a plain or degraded
-                        // arm — and the `--cmd` ephemeral flag, the one
-                        // fact the session saves and the other it never
-                        // does.
+                        // The spawn facts: the profile id the tab
+                        // launched under (never on a plain or degraded
+                        // arm) and the `--cmd` ephemeral flag, the one
+                        // fact the session saves and the other it
+                        // never does.
                         profile: *profile,
                         ephemeral: *ephemeral,
                         pinned: *pinned,
