@@ -426,8 +426,11 @@ fn a_permission_only_plugin_renders_its_card_and_its_line(cx: &mut gpui::TestApp
 /// second write path.
 #[test]
 fn the_offer_accept_writes_through_write_profile_alone() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/settings_editor.rs"
+    ))
+    .expect("the settings editor beside the crate root");
     let start = source
         .find("fn profile_offer_accept(")
         .expect("the gesture beside its doc");

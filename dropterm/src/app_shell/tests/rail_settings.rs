@@ -133,8 +133,11 @@ fn a_rail_write_that_fails_to_persist_applies_nothing(cx: &mut gpui::TestAppCont
 /// write on the running config only after that.
 #[test]
 fn a_rail_write_persists_before_it_lands_on_the_running_config() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/settings_editor.rs"
+    ))
+    .expect("the settings editor beside the crate root");
     let start = source
         .find("fn write_settings_in(")
         .expect("the write path beside its doc");

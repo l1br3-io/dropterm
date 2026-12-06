@@ -10,7 +10,7 @@ use super::*;
 /// purpose: the red of a run would be that very write.
 #[test]
 fn the_keybinds_write_lands_in_the_test_store() {
-    let source = include_str!("../../app_shell.rs");
+    let source = include_str!("../../app_shell/settings_editor.rs");
     let store_dir = source
         .split("    fn keybinds_store_dir(")
         .nth(1)
