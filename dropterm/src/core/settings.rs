@@ -97,9 +97,8 @@ pub enum Section {
     Tabs,
     Dropdown,
     Terminal,
-    /// The prompt-line surfaces (rich-input spec): the mode and
-    /// position dropdowns, the per-feature toggles, and the provider
-    /// knobs that survived the cull.
+    /// The prompt-line surfaces: the mode and position dropdowns, the
+    /// per-feature toggles, and the provider knobs that survived the cull.
     AutoComplete,
     Advanced,
 }
@@ -159,9 +158,8 @@ impl Section {
                 // behavior card, the summon being its front door.
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 ConfigKey::Hotkey,
-                // The login entry's switch (windows-hotkey P58):
-                // Start with Windows asks once in the wizard and
-                // live-edits here; Windows only (W10).
+                // The login entry's switch: Start with Windows asks once in
+                // the wizard and live-edits here; Windows only.
                 #[cfg(target_os = "windows")]
                 ConfigKey::StartAtLogin,
             ],
@@ -170,8 +168,8 @@ impl Section {
                 ConfigKey::Args,
                 ConfigKey::DefaultCwd,
                 ConfigKey::ScrollbackLines,
-                // The scrollbar's toggle (terminal-scrollbar spec):
-                // the scroll family's strip, beside its capacity row.
+                // The scrollbar's toggle: the scroll family's strip, beside
+                // its capacity row.
                 ConfigKey::ScrollbarVisible,
                 ConfigKey::BellNotificationEnabled,
                 ConfigKey::CommandFinishNotificationEnabled,
@@ -203,13 +201,12 @@ impl Section {
     }
 }
 
-/// Every config key the settings window exposes: all of
-/// `DropTermConfig` except `output`, which is dead at runtime and
-/// unreachable from the UI. The two drawer keys retired with the
-/// window (settings-window SW6): the width key had no pane left to
-/// drag and the click-close key no terminal beneath to click — a
-/// file still carrying either retired line keeps loading and
-/// ignores it (pinned by test).
+/// Every config key the settings window exposes: all of `DropTermConfig`
+/// except `output`, which is dead at runtime and unreachable from the UI.
+/// The two drawer keys retired with the window: the width key had no pane
+/// left to drag and the click-close key no terminal beneath to click, a
+/// file still carrying either retired line keeps loading and ignores it
+/// (pinned by test).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConfigKey {
     HeightPercent,
@@ -227,61 +224,53 @@ pub enum ConfigKey {
     /// the UI surface, absent on linux where the row never shows.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
-    /// Run at login (windows-hotkey P58): the Drop-down card's
-    /// switch on Windows writes it; on macOS and Linux the key
-    /// loads and no row shows.
+    /// Run at login: the Drop-down card's switch on Windows writes it; on
+    /// macOS and Linux the key loads and no row shows.
     StartAtLogin,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
     BellNotificationEnabled,
-    /// The finished-command notification's kill switch
-    /// (command-notify spec) — the Terminal card's toggle beside the
-    /// bell, honored at the next finish.
+    /// The finished-command notification's kill switch, the Terminal card's
+    /// toggle beside the bell, honored at the next finish.
     CommandFinishNotificationEnabled,
-    /// The finished-command notification's minimum duration in
-    /// seconds (command-notify spec, OQ-1) — the Terminal card's
-    /// numeric row, the scrollback parse shape.
+    /// The finished-command notification's minimum duration in seconds, the
+    /// Terminal card's numeric row, the scrollback parse shape.
     CommandFinishNotificationAfterSecs,
-    /// The suggestion mode (rich-input spec) — the Auto complete
-    /// card's dropdown: `Native` (the default) is the bare shell,
-    /// `Rich` the suggestions over the shell's line. Per-profile through
-    /// `Profile::input_mode`; flips apply live on the echo.
+    /// The suggestion mode, the Auto complete card's dropdown: `Native`
+    /// (the default) is the bare shell, `Rich` the suggestions over the
+    /// shell's line. Per-profile through `Profile::input_mode`; flips apply
+    /// live on the echo.
     InputMode,
-    /// The ghost's own toggle (rich-input spec) — the old
-    /// `autosuggestions_enabled` role under its decoupled name:
-    /// `false` darkens the ghost alone, flipping live.
+    /// The ghost's own toggle, the old `autosuggestions_enabled` role under
+    /// its decoupled name: `false` darkens the ghost alone, flipping live.
     InputGhost,
-    /// The completion menu's own toggle (rich-input spec) — the old
+    /// The completion menu's own toggle, the old
     /// `autosuggestions_menu_enabled` role: `false` removes the menu
-    /// surface exactly, the ghost untouched; a showing menu closes
-    /// the moment the switch lands.
+    /// surface exactly, the ghost untouched; a showing menu closes the
+    /// moment the switch lands.
     InputMenu,
-    /// The auto-popup toggle (rich-input spec) — the old
-    /// `autosuggestions_menu_auto` role: with it on the menu opens as
-    /// you type behind the parity gates; `false` leaves the list to
-    /// Tab and the chord.
+    /// The auto-popup toggle, the old `autosuggestions_menu_auto` role:
+    /// with it on the menu opens as you type behind the parity gates;
+    /// `false` leaves the list to Tab and the chord.
     InputAutoPopup,
-    /// The menu rows' corpus descriptions (rich-input spec).
+    /// The menu rows' corpus descriptions.
     InputDescriptions,
-    /// The menu rows' type badges — cmd/flag/folder/file/hist/env/sub
-    /// (rich-input spec).
+    /// The menu rows' type badges, cmd/flag/folder/file/hist/env/sub.
     InputBadges,
-    /// The menu rows' icons (rich-input spec).
+    /// The menu rows' icons.
     InputIcons,
-    /// The argument hint line above the menu (rich-input spec).
+    /// The argument hint line above the menu.
     InputArgumentHint,
-    /// The menu's density switch (rich-input spec): comfortable rows
-    /// (the default) or compact.
+    /// The menu's density switch: comfortable rows (the default) or
+    /// compact.
     InputCompactRows,
-    /// The path provider's own toggle (path-suggest spec) — the
-    /// Auto complete card's row beside the mode dropdowns, flipping
-    /// live at the next typed prefix; `false` restores history-only
-    /// suggestions exactly.
+    /// The path provider's own toggle, the Auto complete card's row beside
+    /// the mode dropdowns, flipping live at the next typed prefix; `false`
+    /// restores history-only suggestions exactly.
     AutosuggestionsPathsEnabled,
-    /// The command-name provider's own toggle (command-catalog spec)
-    /// — the Terminal card's row beside its siblings, flipping live
-    /// at the next typed prefix; `false` restores history-only
-    /// suggestions exactly.
+    /// The command-name provider's own toggle, the Terminal card's row
+    /// beside its siblings, flipping live at the next typed prefix; `false`
+    /// restores history-only suggestions exactly.
     AutosuggestionsCommandsEnabled,
     /// The installed extended tier's kill switch (suggest-embed
     /// spec, the generous default) — the Terminal card's row beside
@@ -292,38 +281,34 @@ pub enum ConfigKey {
     /// reused — a system data file does not change under a running
     /// app.
     AutosuggestionsCompletionsExtended,
-    /// The autosuggest idle-delay display gate (suggest-delay spec) —
-    /// the Auto complete card's numeric row beside the provider
-    /// toggles: a qualifying suggestion waits until the typed segment
-    /// has been stable this many milliseconds. `0` is fish parity
-    /// (the ghost appears the moment it computes); the knob applies
-    /// live, and it changes *when* a suggestion is seen, never
-    /// *which* one wins.
+    /// The autosuggest idle-delay display gate, the Auto complete card's
+    /// numeric row beside the provider toggles: a qualifying suggestion
+    /// waits until the typed segment has been stable this many
+    /// milliseconds. `0` is fish parity (the ghost appears the moment it
+    /// computes); the knob applies live, and it changes *when* a suggestion
+    /// is seen, never *which* one wins.
     AutosuggestionsDelayMs,
-    /// The inline-image kill switch (iterm-images spec) — the
-    /// Terminal card's row: OSC 1337 sequences decode and ride the
-    /// grid like text while on. An off flip makes the arm inert at
-    /// the next arrival — nothing decodes, nothing places; placed
-    /// cells and stored pixels stand either way. Sixel stays
+    /// The inline-image kill switch, the Terminal card's row: OSC 1337
+    /// sequences decode and ride the grid like text while on. An off flip
+    /// makes the arm inert at the next arrival, nothing decodes, nothing
+    /// places; placed cells and stored pixels stand either way. Sixel stays
     /// deferred; `inline=0` renders nothing whatever the key says.
     ImagesEnabled,
-    /// The terminal scrollbar's toggle (terminal-scrollbar spec) —
-    /// the Terminal card's switch beside the scrollback row: the
-    /// pane's right-edge strip and its thumb stand while on, the
-    /// grid taking the width back when off. Flips apply live.
+    /// The terminal scrollbar's toggle, the Terminal card's switch beside
+    /// the scrollback row: the pane's right-edge strip and its thumb stand
+    /// while on, the grid taking the width back when off. Flips apply live.
     ScrollbarVisible,
-    /// The shell-integration kill switch (shell-integration spec) —
-    /// the Terminal card's toggle: on, spawned bash/zsh/fish — and
-    /// PowerShell, on Windows — carry
-    /// `DropTerm`'s own emitters (prompt marks, exit codes, cwd);
-    /// `false` spawns every shell untouched. Read once per spawn.
+    /// The shell-integration kill switch, the Terminal card's toggle: on,
+    /// spawned bash/zsh/fish, and PowerShell, on Windows, carry
+    /// `DropTerm`'s own emitters (prompt marks, exit codes, cwd); `false`
+    /// spawns every shell untouched. Read once per spawn.
     ShellIntegration,
     NewTabAfterCurrent,
     NewTabCwd,
     CloseConfirmationEnabled,
-    /// The tab strip's hide button (close-button spec, R3, 2026-11-30):
-    /// the Tabs card's "Show the hide button" switch. `true` (the
-    /// default) lays the arrow left of the gear; a flip applies live.
+    /// The tab strip's hide button: the Tabs card's "Show the hide button"
+    /// switch. `true` (the default) lays the arrow left of the gear; a flip
+    /// applies live.
     HideButtonEnabled,
     Shell,
     Args,
@@ -349,45 +334,38 @@ pub enum ConfigKey {
     /// spec, R9, 2026-11-29) — written programmatically by the page's
     /// answers, never a drawer control row.
     OnboardingDismissed,
-    /// The setup wizard's GNOME extension page, settled
-    /// (onboarding-extension R4): written programmatically from the
-    /// page's two answers, never a Settings row.
+    /// The setup wizard's GNOME extension page, settled: written
+    /// programmatically from the page's two answers, never a Settings row.
     GnomeExtensionAsked,
-    /// The setup wizard's suggestions page, settled
-    /// (onboarding-autocomplete R6, 2026-11-29): written
-    /// programmatically from the page's two answers — **Turn on
-    /// suggestions** or **Skip** — never a Settings row.
+    /// The setup wizard's suggestions page, settled: written
+    /// programmatically from the page's two answers, **Turn on
+    /// suggestions** or **Skip**, never a Settings row.
     OnboardingAutocompleteSettled,
-    /// The setup wizard's plugins page, settled
-    /// (onboarding-plugins R5, 2026-12-01): written programmatically
+    /// The setup wizard's plugins page, settled: written programmatically
     /// by the footer's forward button, **Skip** or **Next**; never a
     /// Settings row.
     OnboardingPluginsSettled,
-    /// The setup wizard's Start with Windows page, settled
-    /// (windows-hotkey P58): written programmatically from the
-    /// page's answer — switch on or **Skip** — never a Settings
-    /// row.
+    /// The setup wizard's Start with Windows page, settled: written
+    /// programmatically from the page's answer, switch on or **Skip**,
+    /// never a Settings row.
     OnboardingStartAtLoginSettled,
-    /// The side panel's gate (rail-settings spec): the Side panel
-    /// page's switch writes it, and the rail stands or leaves on the
-    /// config echo's next view pass.
+    /// The side panel's gate: the Side panel page's switch writes it, and
+    /// the rail stands or leaves on the config echo's next view pass.
     PanelRailEnabled,
-    /// The side panel's section list (rail-settings spec): the Side
-    /// panel page's rows write it, one whole list per press.
+    /// The side panel's section list: the Side panel page's rows write it,
+    /// one whole list per press.
     PanelRailSections,
-    /// The left side panel's gate (left-rail spec): the Side panel
-    /// page's second switch writes it, and the left rail stands or
-    /// leaves on the next frame.
+    /// The left side panel's gate: the Side panel page's second switch
+    /// writes it, and the left rail stands or leaves on the next frame.
     LeftRailEnabled,
-    /// The left side panel's section list (left-rail spec): the Side
-    /// panel page's second list's rows write it, one whole list per
-    /// press.
+    /// The left side panel's section list: the Side panel page's second
+    /// list's rows write it, one whole list per press.
     LeftRailSections,
-    /// The side panel's width in pixels (rail-resize spec): a
-    /// settled rail drag writes it; no Settings row hosts it.
+    /// The side panel's width in pixels: a settled rail drag writes it; no
+    /// Settings row hosts it.
     PanelRailWidthPx,
-    /// The left side panel's width in pixels (rail-resize spec): a
-    /// settled left-rail drag writes it; no Settings row hosts it.
+    /// The left side panel's width in pixels: a settled left-rail drag
+    /// writes it; no Settings row hosts it.
     LeftRailWidthPx,
 }
 
@@ -416,17 +394,16 @@ pub enum SettingsPage {
     /// The keybinding editor — no sections, so it never perturbs
     /// the section partition.
     Keybindings,
-    /// The General page (settings-general spec): the General
-    /// information block over the power controls — the Advanced
-    /// section. The strip names the page General; the section keeps
-    /// the Advanced heading.
+    /// The General page: the General information block over the power
+    /// controls, the Advanced section. The strip names the page General;
+    /// the section keeps the Advanced heading.
     Advanced,
     /// The plugin-declared rows — no sections, so it never perturbs
     /// the section partition; the rows come from the manifest scan,
     /// not from any config key (plugin-manifest PM5).
     Plugins,
-    /// The side panel's switch and its section list — no sections, so
-    /// it never perturbs the section partition (rail-settings spec).
+    /// The side panel's switch and its section list, no sections, so it
+    /// never perturbs the section partition.
     SidePanel,
 }
 
@@ -499,10 +476,9 @@ pub const fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::Dropdown => Section::Dropdown.title(),
         SettingsPage::Terminal => Section::Terminal.title(),
         SettingsPage::AutoComplete => Section::AutoComplete.title(),
-        // The strip names this page General (settings-general spec);
-        // its section keeps the Advanced heading under the General
-        // block — the one section page whose title is not its
-        // section's.
+        // The strip names this page General ; its section keeps the
+        // Advanced heading under the General block, the one section page
+        // whose title is not its section's.
         SettingsPage::Advanced => "General",
         SettingsPage::Profiles => "Profiles",
         SettingsPage::Keybindings => "Keybindings",
