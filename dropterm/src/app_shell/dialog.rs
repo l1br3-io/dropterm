@@ -7,9 +7,9 @@ use super::{App, Context, Shell, Window, resolve_theme};
 use gpui::div;
 use gpui::prelude::*;
 impl Shell {
-    /// The slot-event's one emit (dialog-slot): the shell routes the
-    /// dialog's press and dismissal over the bus — the SL3-proven
-    /// path, the payload the contract's own type serializes.
+    /// The slot-event's one emit: the shell routes the dialog's
+    /// press and dismissal over the bus, the payload the contract's
+    /// own type serializes.
     pub(super) fn emit_slot_event(&self, event: &dropterm::core::slots::SlotEvent) {
         let Some(bus) = self.lua_bus.as_ref() else {
             println!("dropterm: plugins: slot-event dropped: the plugins host is down");
@@ -21,24 +21,21 @@ impl Shell {
         }
     }
 
-    /// The dialog's mount (dialog-slot spec, DS2): the render lands
-    /// the drain's pending spec here — entity creation only, no
-    /// window work (the keyboard is the entity's own first-paint
-    /// repair, the palette's precedent). One live seat: a second
-    /// mount replaces the first, logged.
-    /// The drain's pending dialog mounts at the render's head
-    /// (dialog-slot): the pump has no window and the mount carries
-    /// none — creation only, the keyboard is the entity's own
-    /// first-paint repair. The window builds the input kind's field
-    /// state and moves no focus. The focus-escape latch reads after
-    /// (the pump closes on it; state changes never land in a render).
+    /// The dialog's mount: the render lands the drain's pending
+    /// spec here, entity creation only, no window work (the
+    /// keyboard is the entity's own first-paint repair, the
+    /// palette's precedent). One live seat: a second mount
+    /// replaces the first, logged. The window builds the input
+    /// kind's field state and moves no focus; the focus-escape
+    /// latch reads after (the pump closes on it; state changes
+    /// never land in a render).
     pub(super) fn mount_pending_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spec) = self.pending_dialog.take() {
             self.mount_dialog(spec, window, cx);
         }
-        // The parked palette-row run (clickable-text spec, link-hooks
-        // task 6): the drain's ask had no window, this point does —
-        // one application with the pending dialog's.
+        // The parked palette-row run: the drain's ask had no
+        // window, this point does, one application with the pending
+        // dialog's.
         if let Some((tab, command)) = self.pending_row_run.take() {
             self.run_pick_on_tab(command, Some(tab), window, cx);
         }
@@ -47,8 +44,8 @@ impl Shell {
             .as_ref()
             .is_some_and(|dialog| dialog.read(cx).focus_escaped())
         {
-            // The latch is the pump's to spend (sr-1): it closes
-            // there, the repair block hands the keyboard back.
+            // The latch is the pump's to spend: it closes there,
+            // the repair block hands the keyboard back.
         }
     }
 
@@ -67,10 +64,11 @@ impl Shell {
         let colors = resolve_theme(&self.config, &self.user_schemes).colors;
         let palette = crate::band::ScriptPalette::from_scheme(&colors);
         let shell = cx.entity();
-        // The kind's dismissal, built before the spec rides into the
-        // entity: the shell is the one place a payload is built. The
-        // sink reports it for Escape, the scrim and Cancel; the pump
-        // reports it for a focus escape, where no sink runs.
+        // The kind's dismissal, built before the spec rides into
+        // the entity: the shell is the one place a payload is
+        // built. The sink reports it for Escape, the scrim and
+        // Cancel; the pump reports it for a focus escape, where no
+        // sink runs.
         let dismiss = dropterm::core::slots::SlotEvent {
             surface: "dialog".to_owned(),
             slot: "dialog".to_owned(),
@@ -121,9 +119,10 @@ impl Shell {
         let dialog = cx.new(|cx| {
             crate::dialog_slot::DialogSlot::new(spec, &palette, &engine, on_outcome, window, cx)
         });
-        // The close path's repair handles, captured while the read is
-        // safe (the palette's own shape): every one the keyboard can
-        // rest on, so the repair starts from whichever holds it.
+        // The close path's repair handles, captured while the read
+        // is safe (the palette's own shape): every one the keyboard
+        // can rest on, so the repair starts from whichever holds
+        // it.
         self.dialog_focus = dialog.read(cx).keyboard_holds();
         println!(
             "dropterm: plugins: dialog opened at +{}ms",
@@ -132,16 +131,15 @@ impl Shell {
         self.dialog = Some(dialog);
     }
 
-    /// The dialog's dismissal — Escape, the scrim, the press's own
+    /// The dialog's dismissal: Escape, the scrim, the press's own
     /// close, the replacement, the focus escape (via the pump's
     /// latch), and the reload's drain-side close all land here. The
     /// event already went out where one was owed; this is the seat
     /// and the repair. `true` when a dialog actually closed (the
-    /// caller notifies).
-    /// A departed modal's repair (the palette's and the dialog's one
-    /// shape): where the keyboard returns is the target — the active
-    /// pane's handle, or the top popup's while one shows — and the
-    /// slot drops once anything else holds the keyboard.
+    /// caller notifies). Where the keyboard returns is the repair's
+    /// target: the active pane's handle, or the top popup's while
+    /// one shows, and the slot drops once anything else holds the
+    /// keyboard.
     pub(super) fn repair_modal_focus(
         departed: &mut Option<gpui::FocusHandle>,
         target: Option<&gpui::FocusHandle>,
@@ -163,8 +161,8 @@ impl Shell {
     }
 
     /// Every departed handle of one modal through the repair: the
-    /// dialog's keyboard can rest on more than one, and the hand-back
-    /// must start from whichever holds it.
+    /// dialog's keyboard can rest on more than one, and the
+    /// hand-back must start from whichever holds it.
     pub(super) fn repair_modal_focus_many(
         departed: &mut Vec<gpui::FocusHandle>,
         target: Option<&gpui::FocusHandle>,
@@ -187,8 +185,8 @@ impl Shell {
     }
 
     pub(super) fn close_dialog_quiet(&mut self) -> bool {
-        // The pump's dismissal dies with the seat: a later close path
-        // emits its own event, or nothing (a replacement).
+        // The pump's dismissal dies with the seat: a later close
+        // path emits its own event, or nothing (a replacement).
         self.dialog_dismiss = None;
         if self.dialog.take().is_none() {
             return false;
