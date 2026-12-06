@@ -673,6 +673,15 @@ fn set_bounds_in_place(
 }
 
 // The layer-shell show's: Linux's (windows-build, W8).
+/// The measuring probe: the two-surface show's first pass. A
+/// transparent full-output stretch whose granted bounds carry the
+/// output's real size, reported through a slot the shell's tick
+/// polls. Two timing facts shape the report: `open_window` draws once
+/// before the compositor's configure arrives (the first render sees
+/// the degenerate pre-configure bounds, so the probe waits for bounds
+/// that grew past it), and the probe must never touch the shell from
+/// inside its render — queued entity updates flush inside the
+/// caller's borrow, so the report rides plain shared state instead.
 #[cfg(target_os = "linux")]
 pub(super) struct MeasureProbe {
     slot: Arc<Mutex<Option<(u32, u32)>>>,

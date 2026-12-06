@@ -1,4 +1,6 @@
 use super::*;
+
+use crate::app_shell::panels::Parked;
 // --- the Panel calls through the shell (panel-verbs spec) ---
 
 /// `panel_plugins`' dir plus the eager `caller`, whose `go`

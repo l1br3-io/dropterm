@@ -1,4 +1,6 @@
 use super::*;
+
+use crate::panels::RailSectionRef;
 // --- the rail's section list (rail-sections, RS2) ---
 
 /// The ordered rail (rail-sections spec): a set list lays exactly

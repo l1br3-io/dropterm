@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::panels::order_rail_sections;
+use crate::panels::{LaidItem, LaidRow};
 
 /// A scratch dir with a state dir in it, and the band state
 /// file's path under that.
