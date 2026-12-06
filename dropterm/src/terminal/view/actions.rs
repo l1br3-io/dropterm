@@ -127,12 +127,11 @@ impl TerminalPane {
         cx.notify();
     }
 
-    /// The live config pass (gpui-parity Task 1): fresh options from
-    /// a config echo re-apply through the engine's `set_config`
-    /// (spawn truth stays the pane's own — it is read once at
-    /// construction and never rewritten), so a Behavior toggle or a
-    /// delay edit applies at the next update with no respawn — the
-    /// libcosmic config echo's own shape.
+    /// The live config pass: fresh options from a config echo re-apply
+    /// through the engine's `set_config` (spawn truth stays the pane's own,
+    /// because it is read once at construction and never rewritten), so a
+    /// Behavior toggle or a delay edit applies at the next update with no
+    /// respawn, the libcosmic config echo's own shape.
     pub(crate) fn apply_options(&mut self, options: TerminalOptions, cx: &mut Context<Self>) {
         let colors = self.skin.colors;
         {
@@ -286,18 +285,16 @@ impl TerminalPane {
         }
     }
 
-    /// The overlay lane's routing, before the byte translation
-    /// (suggest-overlay spec): in rich mode with the overlays live, a
-    /// showing menu's keys, the ghost's accepts, and the ghost's
-    /// dismiss (Escape, the owner's 2026-11-30 ruling) are claimed
-    /// here; every other press returns false and becomes the shell's
-    /// bytes. The list's chord, plain Ctrl+Space (the owner's
-    /// 2026-11-29 ruling), is claimed ahead of a showing menu's keys,
-    /// so the closing press is consumed too; a declined open returns
-    /// false like any other press. `native` and a stood-aside rich
-    /// pane return false at once: no overlay claims a key there,
-    /// whatever the engine's suggest state holds. True when the press
-    /// is consumed.
+    /// The overlay lane's routing, before the byte translation: in rich
+    /// mode with the overlays live, a showing menu's keys, the ghost's
+    /// accepts, and the ghost's dismiss (Escape, the owner's 2026-11-30
+    /// ruling) are claimed here; every other press returns false and
+    /// becomes the shell's bytes. The list's chord, plain Ctrl+Space (the
+    /// owner's 2026-11-29 ruling), is claimed ahead of a showing menu's
+    /// keys, so the closing press is consumed too; a declined open returns
+    /// false like any other press. `native` and a stood-aside rich pane
+    /// return false at once: no overlay claims a key there, whatever the
+    /// engine's suggest state holds. True when the press is consumed.
     fn route_overlay_and_claim(
         &mut self,
         keystroke: &gpui::Keystroke,
@@ -305,10 +302,10 @@ impl TerminalPane {
     ) -> bool {
         let (overlays_live, menu_open, equal_line) = {
             let engine = self.terminal.lock().expect("engine lock");
-            // The two-stage Enter's pre-check (suggest-parity spec),
-            // scraped only for a bare Enter: the typed line already
-            // equals the selection, and the routing then
-            // closes-and-processes so the Enter bytes run the line.
+            // The two-stage Enter's pre-check, scraped only for a bare
+            // Enter: the typed line already equals the selection, and the
+            // routing then closes-and-processes so the Enter bytes run the
+            // line.
             let unmodified = !(keystroke.modifiers.control
                 || keystroke.modifiers.alt
                 || keystroke.modifiers.shift
@@ -402,13 +399,12 @@ impl TerminalPane {
         true
     }
 
-    /// One press against the showing menu (suggest-overlay spec):
-    /// the restored table's decision applied over the lane — the
-    /// navigation, the two-stage Enter, Tab's fill (letters typed, or
-    /// the menu closed and the press yielded to the shell), and the
-    /// close paths — with `KeepOpen`, `FillOrYield` on nothing to
-    /// type, and `CloseThenProcess` falling through to the byte
-    /// translation after their own side effects. True when the press
+    /// One press against the showing menu: the restored table's decision
+    /// applied over the lane, meaning the navigation, the two-stage Enter,
+    /// Tab's fill (letters typed, or the menu closed and the press yielded
+    /// to the shell), and the close paths, with `KeepOpen`, `FillOrYield`
+    /// on nothing to type, and `CloseThenProcess` falling through to the
+    /// byte translation after their own side effects. True when the press
     /// is consumed here.
     fn route_overlay_menu_press(
         &mut self,
