@@ -2,11 +2,12 @@
 
 //! The writes: what a control commits, when it takes effect, the drafts buffered until it does.
 
+use super::profiles::parse_cwd;
 use super::{
     BackgroundImageMode, ConfigKey, DropTermConfig, Edge, HAlign, HashMap, InputMode, KeyboardMode,
     Layer, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_RAIL_WIDTH,
     MIN_WIDTH_PERCENT, NewTabCwd, Path, PathBuf, SETTINGS_FILE, ThemePreference, UserScheme, io,
-    merged_scheme_names, parse_cwd, store,
+    merged_scheme_names, store,
 };
 
 impl ConfigKey {
