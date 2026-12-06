@@ -32,12 +32,9 @@ fn open_plugins_dir(dir: &std::path::Path) {
     }
 }
 
-// --- the Plugins page's copy (profile-contrib PR3) ---
-
-/// The one trust sentence above the first offered profile on the
-/// Plugins page (the spec's open question 5, on its default). An offer
-/// is a command that will run as the user: the sentence says so before
-/// the first one they can add.
+/// The one trust sentence above the first offered profile on the Plugins
+/// page. An offer is a command that will run as the user: the sentence says
+/// so before the first one they can add.
 pub(super) const OFFER_TRUST_SENTENCE: &str =
     "Profiles a plugin offers run nothing until you add them. Read the command.";
 
@@ -46,11 +43,9 @@ pub(super) const OFFER_TRUST_SENTENCE: &str =
 pub(super) const PLUGINS_EMPTY_LEAD: &str =
     "No plugin declares settings, profiles, or permissions yet.";
 
-// --- the offered profile's card lines (profile-contrib PR3) ---
-
-/// One line an offered profile's card shows under its name
-/// (profile-contrib PR3). Pure, so the card's texts are pinned
-/// headlessly and the render pins only ask that the lines laid out.
+/// One line an offered profile's card shows under its name. Pure, so the
+/// card's texts are pinned headlessly and the render pins only ask that the
+/// lines laid out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum OfferLine<'a> {
     /// The full command line, in the terminal's monospace.
@@ -101,13 +96,12 @@ pub(super) fn offer_lines(
 }
 
 impl SettingsWindow {
-    /// The Plugins page (plugin-manifest PM5): the scan's declared
-    /// rows over the store's current values, grouped by plugin
-    /// (display name over dir id) in dir order — no interpreter, no
-    /// host activity. Each row's editor matches its declared kind:
-    /// a toggle, a text field, a number field, a choice strip, or a
-    /// JSON text area; a rejected write sets the row's inline error
-    /// and keeps the prior store value standing.
+    /// The Plugins page: the scan's declared rows over the store's current
+    /// values, grouped by plugin (display name over dir id) in dir order —
+    /// no interpreter, no host activity. Each row's editor matches its
+    /// declared kind: a toggle, a text field, a number field, a choice
+    /// strip, or a JSON text area; a rejected write sets the row's inline
+    /// error and keeps the prior store value standing.
     pub(super) fn plugins_page(
         &mut self,
         window: &mut Window,
@@ -186,14 +180,13 @@ impl SettingsWindow {
     }
 
     /// One plugin's group card: the display name over the dir id, the
-    /// declared rows in a bordered group with hairlines between them
-    /// (the section pages' own shape), and — when the plugin offers
-    /// profiles — the **Offered profiles** block after them
-    /// (profile-contrib PR3). The JSON rows' text areas are full-width
-    /// editors, so their cards gap the tail below the label rather than
-    /// holding it beside. A plugin that only offers renders no empty
-    /// rows box. Each permission the plugin declares (clipboard-signal
-    /// spec) is a muted line under the name, the id line's own style.
+    /// declared rows in a bordered group with hairlines between them (the
+    /// section pages' own shape), and — when the plugin offers profiles —
+    /// the **Offered profiles** block after them. The JSON rows' text areas
+    /// are full-width editors, so their cards gap the tail below the label
+    /// rather than holding it beside. A plugin that only offers renders no
+    /// empty rows box. Each permission the plugin declares is a muted line
+    /// under the name, the id line's own style.
     fn plugin_group_card(
         &mut self,
         group: &dropterm::core::plugins_manifest::PluginGroup,
@@ -264,10 +257,9 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// The **Offered profiles** block (profile-contrib PR3): one card
-    /// per offer under a heading, hairlines between them — the trust
-    /// review, where every other plugin declaration is reviewed. Each
-    /// card carries the command in full.
+    /// The **Offered profiles** block: one card per offer under a heading,
+    /// hairlines between them — the trust review, where every other plugin
+    /// declaration is reviewed. Each card carries the command in full.
     fn offered_profiles_block(
         &mut self,
         group: &dropterm::core::plugins_manifest::PluginGroup,
@@ -304,13 +296,12 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// One offered profile's card (profile-contrib PR3): the name, the
-    /// declaration's lines — the command in the terminal's monospace,
-    /// wrapping rather than truncating — and the state: a button **Add
-    /// to profiles**, the label **Added**, a button **Update** with the
-    /// hint naming the profile it replaces, or the refusal's reason
-    /// with no button. Update is the quiet button: it replaces the
-    /// user's own copy, so it never shouts louder than Add.
+    /// One offered profile's card: the name, the declaration's lines — the
+    /// command in the terminal's monospace, wrapping rather than truncating
+    /// — and the state: a button **Add to profiles**, the label **Added**,
+    /// a button **Update** with the hint naming the profile it replaces, or
+    /// the refusal's reason with no button. Update is the quiet button: it
+    /// replaces the user's own copy, so it never shouts louder than Add.
     fn profile_offer_card(
         &mut self,
         offer: &dropterm::core::plugins_manifest::ProfileOffer,
@@ -609,11 +600,11 @@ impl SettingsWindow {
         }
     }
 
-    /// The text editors' lazy build (plugin-manifest PM5): one
-    /// `InputState` per `(plugin id, key)`, seeded from the row source,
-    /// subscribed to the shell's write path — string rows write their
-    /// text verbatim, number rows write the parsed number and let a
-    /// non-parseable string fall to the shell's wrong-type error.
+    /// The text editors' lazy build: one `InputState` per `(plugin id,
+    /// key)`, seeded from the row source, subscribed to the shell's write
+    /// path — string rows write their text verbatim, number rows write the
+    /// parsed number and let a non-parseable string fall to the shell's
+    /// wrong-type error.
     fn ensure_plugin_text_input(
         &mut self,
         plugin_id: &str,
