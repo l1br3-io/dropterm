@@ -21,16 +21,16 @@ impl Shell {
             .map(|tab| tab.title.clone())
             .collect();
         let scheme_names = dropterm::core::theme_source::merged_scheme_names(&self.user_schemes);
-        // The extras (panel-bands ruling 15): the bands' rows, then the
-        // script commands (plugin-manifest advertising), the merged
-        // declared + runtime rows, searchable from launch. A declared
-        // lazy plugin's row stands with no interpreter alive. The
-        // label is the description (the manifest requires one); the
-        // chord hint resolves through the same effective-binding the
-        // keybind rows use, a bound `script/<name>` showing its chord.
-        // The active tab's scope decides which rows stand
-        // (profile-plugin-scope): the catalog composes at the open, so
-        // the filter reads the scope then and costs nothing before.
+        // The extras: the bands' rows, then the script commands (the
+        // merged declared and runtime rows), searchable from launch.
+        // A declared lazy plugin's row stands with no interpreter
+        // alive. The label is the description (the manifest requires
+        // one); the chord hint resolves through the same
+        // effective-binding the keybind rows use, a bound
+        // `script/<name>` showing its chord. The active tab's scope
+        // decides which rows stand: the catalog composes at the
+        // open, so the filter reads the scope then and costs nothing
+        // before.
         let scope = self.tab_scope(self.tabs.active_id());
         let mut extra = dropterm::core::palette::band_rows(self.bands.ids(), custom_binds);
         extra.extend(
@@ -49,9 +49,9 @@ impl Shell {
                     verb: dropterm::core::palette::Verb::ScriptCommand(row.name.clone()),
                 }),
         );
-        // The Panels' rows (panel-float decision 15): one per standing
-        // Panel, by id, after the script commands. A declared Panel's
-        // row stands from its manifest alone.
+        // The Panels' rows: one per standing Panel, by id, after the
+        // script commands. A declared Panel's row stands from its
+        // manifest alone.
         extra.extend(dropterm::core::palette::panel_rows(
             self.panels
                 .rows()
@@ -68,17 +68,18 @@ impl Shell {
         )
     }
 
-    /// The command palette's toggle — the `command_palette` chord's
+    /// The command palette's toggle: the `command_palette` chord's
     /// shell arm, and the chord again while open (the peers'
-    /// `toggle_modal` rule). A pending close-confirm swallows it: one
-    /// key-context modal at a time, the palette never opens over
-    /// another modal (the inverse ordering cannot arise — the
-    /// close-confirm is reached only through a close flow, which the
-    /// palette's own rows route through the gate after the palette
-    /// has closed). The catalog composes at open over the live
-    /// inputs — tab titles, profile list, scheme names, custom binds
-    /// — so a mid-session edit is already in the next open, and a
-    /// pick that went stale while the palette stood dies in `route`.
+    /// `toggle_modal` rule). A pending close-confirm swallows it:
+    /// one key-context modal at a time, the palette never opens
+    /// over another modal (the inverse ordering cannot arise, since
+    /// the close-confirm is reached only through a close flow,
+    /// which the palette's own rows route through the gate after
+    /// the palette has closed). The catalog composes at open over
+    /// the live inputs (tab titles, profile list, scheme names,
+    /// custom binds), so a mid-session edit is already in the next
+    /// open, and a pick that went stale while the palette stood
+    /// dies in `route`.
     pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending_close.is_some() {
             println!(
@@ -87,8 +88,8 @@ impl Shell {
             );
             return;
         }
-        // One thing over the terminal (settings-popup spec): while a
-        // popup shows, the palette does not open.
+        // One thing over the terminal: while a popup shows, the
+        // palette does not open.
         if self.settings.open {
             println!(
                 "dropterm: palette chord swallowed (Settings shows) at +{}ms",
@@ -101,13 +102,13 @@ impl Shell {
             return;
         }
         let catalog = self.palette_catalog();
-        // The palette's two callbacks — the wiring only: the pick
+        // The palette's two callbacks, the wiring only: the pick
         // closes the palette then routes, every dismissal closes.
         let shell = cx.entity();
         let pick_shell = shell.clone();
         let on_pick: crate::palette::PickFn = std::rc::Rc::new(move |command, window, cx| {
-            // Close first, then execute — activate-then-close, never
-            // act-under-the-modal (the peers' rule the spec pins).
+            // Close first, then execute: activate-then-close, never
+            // act-under-the-modal (the peers' rule).
             pick_shell.update(cx, |shell, cx| {
                 shell.close_palette(cx);
                 shell.run_pick(command, window, cx);
@@ -167,11 +168,10 @@ impl Shell {
         self.run_pick_on_tab(command, active, window, cx);
     }
 
-    /// The landing `run_pick` shares with the palette-row-by-id run
-    /// (clickable-text spec, link-hooks task 6): one route, on the
-    /// tab it is given — `run_pick` is its active-tab case, so the
-    /// two cannot drift. The tab-menu pick is the precedent for a
-    /// landing that is not the active tab's.
+    /// The landing `run_pick` shares with the palette-row-by-id
+    /// run: one route, on the tab it is given. `run_pick` is its
+    /// active-tab case, so the two cannot drift. The tab-menu pick
+    /// is the precedent for a landing that is not the active tab's.
     pub(super) fn run_pick_on_tab(
         &mut self,
         command: dropterm::core::palette::Command,
@@ -209,7 +209,7 @@ impl Shell {
             }
             Route::ShellVerb(action) => {
                 // The palette's own registry row: the pick's close
-                // already delivered the toggle's effect (open ->
+                // already delivered the toggle's effect (open to
                 // closed); re-entering the toggle would reopen what
                 // the pick just dismissed.
                 if matches!(action, crate::terminal::input::TermAction::CommandPalette) {
@@ -262,11 +262,11 @@ impl Shell {
                 cx.notify();
             }
             Route::ScriptCommand(name) => {
-                // The keybind funnel's own dispatch (script-commands
-                // spec): fire-and-forget `RunCommand`, the landing
-                // tab's id the handler's ctx. A paneless session has
-                // no tab to hand the handler — one line, the pick
-                // dropped (the stale-pick drop's own culture).
+                // The keybind funnel's own dispatch: fire-and-forget
+                // `RunCommand`, the landing tab's id the handler's
+                // ctx. A paneless session has no tab to hand the
+                // handler, so one line and the pick is dropped (the
+                // stale-pick drop's own culture).
                 let Some(id) = tab.or_else(|| self.tabs.active_id()) else {
                     println!(
                         "dropterm: palette pick script/{} dropped: no pane at +{}ms",
@@ -281,14 +281,14 @@ impl Shell {
         }
     }
 
-    /// The one place a row runs by id (clickable-text spec,
-    /// link-hooks task 8's safety net runs here too): find the row in
-    /// the live catalog, park its run for the render's window point —
-    /// the drain has no window and the landing needs one, the
-    /// pending-dialog's own split. `run` calls it now; the shell's
-    /// drains call it through [`HostEvent::RunRow`]. No row with that
-    /// id: the verdict names it and nothing is sent. The arguments
-    /// ride unused until dropterm-scheme's rule lands.
+    /// The one place a row runs by id (link-open's safety net runs
+    /// here too): find the row in the live catalog, park its run
+    /// for the render's window point. The drain has no window and
+    /// the landing needs one, the pending-dialog's own split. `run`
+    /// calls it now; the shell's drains call it through
+    /// [`HostEvent::RunRow`]. No row with that id: the verdict
+    /// names it and nothing is sent. The arguments ride unused
+    /// until dropterm-scheme's rule lands.
     pub(super) fn run_palette_row(
         &mut self,
         tab: TabId,
@@ -314,14 +314,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// The verdict's one writer (clickable-text spec, link-hooks
-    /// task 6): one short line in the chips band, the paste refusal's
-    /// own seat, look and flash. A newer call replaces the older.
+    /// The verdict's one writer: one short line in the chips band,
+    /// the paste refusal's own seat, look and flash. A newer call
+    /// replaces the older.
     pub(super) fn show_link_verdict(&mut self, text: &str) {
         self.link_verdict = Some((text.to_owned(), Instant::now() + STATUS_REFUSAL_FLASH));
     }
 
-    /// Composes the open palette over the band — the close-confirm's
+    /// Composes the open palette over the band, the close-confirm's
     /// own shape: the band beneath, the palette entity above it
     /// whole (its render is the full-surface scrim, the press-away,
     /// and the top-centered panel; its occlusion keeps the panel's
