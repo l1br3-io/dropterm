@@ -8,15 +8,15 @@ use super::{App, Context, DismissSettings, Entity, Shell, Window};
 use gpui::div;
 use gpui::prelude::*;
 
-/// The global-summon snapshot's cold-start load (global-toggle-
-/// guidance spec): the session family off `XDG_CURRENT_DESKTOP` and
-/// the COSMIC custom map's own-stem toggle chords. Absent files,
-/// unreadable paths, and unparseable maps all answer the empty
-/// snapshot — the Global row's guidance and the onboarding's decision
-/// degrade, never an error surface. Env-and-filesystem glue around
-/// core's pure model (its tests pin every decision). The onboarding's
+/// The global-summon snapshot's cold-start load: the session
+/// family off `XDG_CURRENT_DESKTOP` and the COSMIC custom map's
+/// own-stem toggle chords. Absent files, unreadable paths, and
+/// unparseable maps all answer the empty snapshot, so the Global
+/// row's guidance and the onboarding's decision degrade, never an
+/// error surface. Env-and-filesystem glue around core's pure
+/// model (its tests pin every decision). The onboarding's
 /// "Check again" and the confirmation refresh call it again.
-// The summon key's road is a Linux-session shape (windows-build, W8).
+// The summon key's road is a Linux-session shape.
 #[cfg(target_os = "linux")]
 pub(crate) fn load_summon_snapshot() -> crate::settings::SummonSnapshot {
     use dropterm::core::global_shortcut as gs;
@@ -116,10 +116,11 @@ impl Shell {
         }
     }
 
-    /// A font-family pick buffers into the draft through the one pure
-    /// rule, read against the list the dropdown was built from (the
-    /// drawer's scan, held here so a click never resolves against a
-    /// list it did not show). A stale row writes nothing.
+    /// A font-family pick buffers into the draft through the one
+    /// pure rule, read against the list the dropdown was built
+    /// from (the drawer's scan, held here so a click never
+    /// resolves against a list it did not show). A stale row
+    /// writes nothing.
     pub(crate) fn profile_draft_font_name(&mut self, row: usize, cx: &mut Context<Self>) {
         if let Some(pick) =
             dropterm::core::settings::profile_font_write(row, &self.settings.font_families)
@@ -130,14 +131,14 @@ impl Shell {
         }
     }
 
-    /// A confirmed row of one of the form's "Input and suggestions"
-    /// dropdowns (per-profile settings, profile-pane-options O5). The
-    /// row resolves through the field's own fixed row list — a
-    /// boolean's "Use the global setting / On / Off", the mode's "Use
-    /// the global setting / Rich / Native" — and writes the draft's
-    /// field; every dropdown of the section shares this one handler,
-    /// keyed by its field. A stale row, a field without a dropdown, or
-    /// no draft open writes nothing and opens none.
+    /// A confirmed row of one of the form's "Input and
+    /// suggestions" dropdowns. The row resolves through the
+    /// field's own fixed row list (a boolean's "Use the global
+    /// setting / On / Off", the mode's "Use the global setting /
+    /// Rich / Native") and writes the draft's field; every
+    /// dropdown of the section shares this one handler, keyed by
+    /// its field. A stale row, a field without a dropdown, or no
+    /// draft open writes nothing and opens none.
     pub(crate) fn profile_draft_pick(
         &mut self,
         field: dropterm::core::settings::ProfileField,
@@ -213,9 +214,9 @@ impl Shell {
 
     pub(crate) fn profile_draft_env_remove(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(draft) = self.settings.profile_draft.as_mut() {
-            // A stale index (the "-" button's capture double-fired
-            // before the re-render) removes nothing, never panics —
-            // the guarded core remove (ra-3).
+            // A stale index (the "-" button's capture
+            // double-fired before the re-render) removes nothing,
+            // never panics: the guarded core remove.
             if draft.remove_env_row(index) {
                 draft.errors.clear();
                 cx.notify();
@@ -281,14 +282,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// The Plugins page's accept gesture (profile-contrib PR3): the
-    /// offer is re-read from the live scan and re-planned against the
-    /// live list — `offer_plan`, the core's — so nothing the card
-    /// showed when it rendered is trusted at the click. A `Write`
-    /// lands through the one profile write path, the two calls the
-    /// form's Save makes, and the config echo's reload refreshes every
-    /// profile consumer, the page's cards included. Every other plan is
-    /// one line and no write.
+    /// The Plugins page's accept gesture: the offer is re-read
+    /// from the live scan and re-planned against the live list
+    /// (`offer_plan`, the core's), so nothing the card showed
+    /// when it rendered is trusted at the click. A `Write` lands
+    /// through the one profile write path, the two calls the
+    /// form's Save makes, and the config echo's reload refreshes
+    /// every profile consumer, the page's cards included. Every
+    /// other plan is one line and no write.
     pub(crate) fn profile_offer_accept(
         &mut self,
         plugin_id: &str,
@@ -415,8 +416,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// The store every keybinds read and write goes to: a test's, else the
-    /// real one (`write_settings`'s rule).
+    /// The store every keybinds read and write goes to: a test's,
+    /// else the real one (`write_settings`'s rule).
     fn keybinds_store_dir(&self) -> std::path::PathBuf {
         // A test that reached the keybinds without a scratch store would
         // read a person's `keybinds.ron`, and the whole-map write replaces
@@ -431,13 +432,14 @@ impl Shell {
             .unwrap_or_else(dropterm::core::config::store::store_dir)
     }
 
-    /// The map a keybinds gesture plans from: the file's current map when
-    /// it parses, else the running config's. The config lags the file
-    /// while a hand edit's echo is pending, and until a later echo lands
-    /// when the echo's quiet window dropped the first one, so a gesture
-    /// that planned from the config would write the lagging map back over
-    /// the file and erase the hand edit. The file's map is never behind
-    /// the config: a Settings write persists before it lands.
+    /// The map a keybinds gesture plans from: the file's current
+    /// map when it parses, else the running config's. The config
+    /// lags the file while a hand edit's echo is pending, and
+    /// until a later echo lands when the echo's quiet window
+    /// dropped the first one, so a gesture that planned from the
+    /// config would write the lagging map back over the file and
+    /// erase the hand edit. The file's map is never behind the
+    /// config: a Settings write persists before it lands.
     fn key_binds_to_plan_from(
         &self,
     ) -> std::collections::BTreeMap<String, dropterm::core::keybinds::Binding> {
@@ -452,16 +454,17 @@ impl Shell {
         )
     }
 
-    /// The one path every keybinds write takes: persist the whole
-    /// `custom_key_binds` map to the store a test names, else the real
-    /// one (`write_settings`'s rule, so no test's keybinds write can
-    /// touch a person's config file). Once the file took it, the map
-    /// lands on the running config and every standing pane at once (the
-    /// rail keys' exception, keybind-clear KC6): the echo drops the
-    /// signal of a write that lands inside its quiet window, and a
-    /// write that only persisted left the running config behind the
-    /// file for the next gesture to plan from. Answers whether the file
-    /// took the write; a failed persist applies nothing.
+    /// The one path every keybinds write takes: persist the
+    /// whole `custom_key_binds` map to the store a test names,
+    /// else the real one (`write_settings`'s rule, so no test's
+    /// keybinds write can touch a person's config file). Once the
+    /// file took it, the map lands on the running config and
+    /// every standing pane at once (the rail keys' exception):
+    /// the echo drops the signal of a write that lands inside its
+    /// quiet window, and a write that only persisted left the
+    /// running config behind the file for the next gesture to
+    /// plan from. Answers whether the file took the write; a
+    /// failed persist applies nothing.
     fn write_keybinds(
         &mut self,
         write: &dropterm::core::settings::KeybindsWrite,
@@ -483,13 +486,13 @@ impl Shell {
         true
     }
 
-    /// The Keybindings page's gestures (the libcosmic arms' rules):
-    /// arm a row's capture (clearing any standing conflict), disarm,
-    /// revert a row's custom entry (its defaults come back at once),
-    /// clear a row's binding (the empty-key entry; no chord
-    /// fires the action until the entry goes), and buffer the search
-    /// box. A committed write reaches the running config and every open
-    /// tab at once (keybind-clear KC6).
+    /// The Keybindings page's gestures: arm a row's capture
+    /// (clearing any standing conflict), disarm, revert a row's
+    /// custom entry (its defaults come back at once), clear a
+    /// row's binding (the empty-key entry; no chord fires the
+    /// action until the entry goes), and buffer the search box. A
+    /// committed write reaches the running config and every open
+    /// tab at once.
     pub(crate) fn keybind_capture_start(
         &mut self,
         id: String,
@@ -507,9 +510,9 @@ impl Shell {
 
     pub(crate) fn keybind_capture_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keybind_capture_disarm(cx);
-        // The keyboard returns to the open popup (settings-popup spec:
-        // the capture's hand-off has a seat to leave from), or, with
-        // none showing, to the active pane (the modal repair's rule).
+        // The keyboard returns to the open popup (the capture's
+        // hand-off has a seat to leave from), or, with none
+        // showing, to the active pane (the modal repair's rule).
         if let Some(popup) = self.top_popup_focus() {
             popup.focus(window, cx);
         } else if let Some(pane) = self.active_pane() {
@@ -605,10 +608,10 @@ impl Shell {
         cx.notify();
     }
 
-    /// The Keybindings page's Clear (keybind-clear KD3, KD4): the row's
-    /// entry becomes the cleared one, so no chord fires the action
-    /// until a capture or a Revert replaces the entry. Revert's twin:
-    /// the conflict line goes, the whole map is written, one log line.
+    /// The Keybindings page's Clear: the row's entry becomes the
+    /// cleared one, so no chord fires the action until a capture
+    /// or a Revert replaces the entry. Revert's twin: the conflict
+    /// line goes, the whole map is written, one log line.
     pub(crate) fn keybind_clear(&mut self, id: &str, cx: &mut Context<Self>) {
         self.settings.keybind_conflict = None;
         let write =
@@ -624,10 +627,10 @@ impl Shell {
         cx.notify();
     }
 
-    /// The sidebar search's one funnel (settings-search SS2): a
-    /// query's start pins the origin page, its clear lands on the
-    /// page the selection rule names — the picked page, else the
-    /// origin (assumption 4). Display-only state: nothing writes.
+    /// The sidebar search's one funnel: a query's start pins the
+    /// origin page, its clear lands on the page the selection
+    /// rule names (the picked page, else the origin).
+    /// Display-only state: nothing writes.
     pub(crate) fn settings_search(&mut self, text: String, cx: &mut Context<Self>) {
         if self.settings.search.is_empty() && !text.is_empty() {
             self.settings.search_origin = self.settings.page;
@@ -643,22 +646,22 @@ impl Shell {
         cx.notify();
     }
 
-    /// Every trigger's one door (settings-popup spec, R1, 2026-11-30):
-    /// the chord, the context-menu row, the gear, a palette row, and
-    /// the band's menu row. With Settings closed it opens on `page`;
-    /// with it open it switches the page. It opens no window and sends
-    /// no hide: Settings is a popup over the terminal, built at the
-    /// shell's first render after the open. Call at App level, as every
+    /// Every trigger's one door: the chord, the context-menu row,
+    /// the gear, a palette row, and the band's menu row. With
+    /// Settings closed it opens on `page`; with it open it
+    /// switches the page. It opens no window and sends no hide:
+    /// Settings is a popup over the terminal, built at the shell's
+    /// first render after the open. Call at App level, as every
     /// door does; a caller inside a shell update defers first
     /// (`Window::defer`), the chord's own shape. Swallowed while a
-    /// tab's close confirmation is up (R6).
+    /// tab's close confirmation is up.
     pub(crate) fn open_settings(
         shell: &Entity<Shell>,
         page: dropterm::core::settings::SettingsPage,
         cx: &mut App,
     ) {
-        // A trigger does nothing while a tab's close confirmation is
-        // up (R6), the palette's own guard: the modal holds the
+        // A trigger does nothing while a tab's close confirmation
+        // is up, the palette's own guard: the modal holds the
         // keyboard and its scrim covers the gear, but a palette
         // already open when a remote close arms the modal still
         // reaches this door, as does the chord's deferred call.
@@ -683,11 +686,11 @@ impl Shell {
             // The open commits an open rename first, exactly like the
             // reference bar's corner affordances.
             shell.commit_open_rename(cx);
-            // One thing over the terminal (settings-popup spec): the
-            // palette leaves before Settings stands.
+            // One thing over the terminal: the palette leaves
+            // before Settings stands.
             shell.close_palette(cx);
-            // A close's repair slot dies with the reopen: the popup's
-            // own claim (keyboard rule 2) holds the keyboard now.
+            // A close's repair slot dies with the reopen: the
+            // popup's own claim holds the keyboard now.
             shell.settings_focus_repair = None;
             shell.settings.open = true;
             shell.settings.page = page;
@@ -697,11 +700,11 @@ impl Shell {
             );
             cx.notify();
         });
-        // The settings chord inside the popup binds at open (SW3): the
-        // action's effective chord, a custom override included, answers
-        // to the same press the pane's own map does. A rebind during one
-        // open applies at the next (the newest binding wins in gpui; the
-        // plan owns the trade).
+        // The settings chord inside the popup binds at open: the
+        // action's effective chord, a custom override included,
+        // answers to the same press the pane's own map does. A
+        // rebind during one open applies at the next (the newest
+        // binding wins in gpui; the plan owns the trade).
         let binds = shell.read(cx).config.custom_key_binds.clone();
         if let Some(keystroke) = crate::palette::settings_chord_keystroke(&binds) {
             let predicate = gpui::KeyBindingContextPredicate::parse("settings-window")
@@ -721,11 +724,11 @@ impl Shell {
         }
     }
 
-    /// Every close route's landing (settings-popup spec, R1, R6): the
-    /// header's close button, Escape with nothing left to peel, and the
-    /// chord from inside. The view leaves, and the drafts and the
-    /// per-open page state reset, the reopen-fresh rule the window's
-    /// close ran. It writes nothing, hides nothing, and sends nothing:
+    /// Every close route's landing: the header's close button,
+    /// Escape with nothing left to peel, and the chord from
+    /// inside. The view leaves, and the drafts and the per-open
+    /// page state reset, the reopen-fresh rule the window's close
+    /// ran. It writes nothing, hides nothing, and sends nothing:
     /// the terminal never changed for the popup.
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings.open = false;
@@ -737,8 +740,8 @@ impl Shell {
         self.settings.keybind_search.clear();
         self.settings.keybind_capture = None;
         self.settings.keybind_conflict = None;
-        // The search rides the same reopen-fresh rule (settings-search
-        // SS2): query, origin, and pick drop with the popup.
+        // The search rides the same reopen-fresh rule: query,
+        // origin, and pick drop with the popup.
         self.settings.search.clear();
         self.settings.search_origin = dropterm::core::settings::SettingsPage::Appearance;
         self.settings.search_picked = None;
@@ -753,12 +756,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// The top popup's focus handle while one shows (settings-popup
-    /// spec, keyboard rule 2): the card's while it shows, then the
-    /// wizard's while one stands, then Settings' while it is open
-    /// (onboarding-popup spec, POP3; about-popup PAB5). The rules bind
-    /// the top popup alone, so a popup beneath never claims while
-    /// another shows over it.
+    /// The top popup's focus handle while one shows: the card's
+    /// while it shows, then the wizard's while one stands, then
+    /// Settings' while it is open. The rules bind the top popup
+    /// alone, so a popup beneath never claims while another shows
+    /// over it.
     fn top_popup_focus(&self) -> Option<gpui::FocusHandle> {
         if let Some(focus) = self.about_focus.as_ref() {
             return Some(focus.clone());
@@ -774,15 +776,16 @@ impl Shell {
             .then(|| self.settings_capture_focus.clone())
     }
 
-    /// The departed handles' repairs, the render's own focus work
-    /// after the popup's claim: a rename input's slot, a respawned
-    /// pane's, the palette's list, a dialog's, a closed popup's own.
-    /// Where the keyboard returns is the repair target — the top
-    /// popup's handle while one shows, the active pane's otherwise —
-    /// because a repair that landed on the pane under a showing popup
-    /// would hold the keyboard there until the next render's claim: a
-    /// frame of typing into the terminal. Each slot drops once anything
-    /// else holds the keyboard.
+    /// The departed handles' repairs, the render's own focus
+    /// work after the popup's claim: a rename input's slot, a
+    /// respawned pane's, the palette's list, a dialog's, a closed
+    /// popup's own. Where the keyboard returns is the repair
+    /// target (the top popup's handle while one shows, the active
+    /// pane's otherwise), because a repair that landed on the
+    /// pane under a showing popup would hold the keyboard there
+    /// until the next render's claim: a frame of typing into the
+    /// terminal. Each slot drops once anything else holds the
+    /// keyboard.
     pub(super) fn repair_departed_handles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repair_target = self
             .top_popup_focus()
@@ -835,9 +838,9 @@ impl Shell {
         Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);
     }
 
-    /// The width picks the page list's shape (settings-popup spec, R2):
-    /// read into the settings state every frame, and the view is told
-    /// when it moves.
+    /// The width picks the page list's shape: read into the
+    /// settings state every frame, and the view is told when it
+    /// moves.
     pub(super) fn read_the_width_into_settings_nav(
         &mut self,
         window: &mut Window,
@@ -852,16 +855,16 @@ impl Shell {
         }
     }
 
-    /// A showing popup keeps the keyboard (settings-popup spec,
-    /// keyboard rule 2), claimed in the shell's own render: with a
-    /// top popup showing, a window with no focused element, or a pane
-    /// holding the keyboard, gives it to the popup's handle, the
-    /// tab-swap repair's shape. The popup's own inputs and popovers
-    /// hold their own handles and are never touched, and the modal's
-    /// handle is no pane's. This also carries a popup across a hide
-    /// and show: the show path focuses nothing, and the pane's
-    /// cooperative claim would otherwise take the keyboard on the
-    /// first frame.
+    /// A showing popup keeps the keyboard, claimed in the shell's
+    /// own render: with a top popup showing, a window with no
+    /// focused element, or a pane holding the keyboard, gives it
+    /// to the popup's handle, the tab-swap repair's shape. The
+    /// popup's own inputs and popovers hold their own handles
+    /// and are never touched, and the modal's handle is no
+    /// pane's. This also carries a popup across a hide and show:
+    /// the show path focuses nothing, and the pane's cooperative
+    /// claim would otherwise take the keyboard on the first
+    /// frame.
     pub(super) fn keep_the_keyboard_on_the_top_popup(
         &self,
         window: &mut Window,
@@ -884,12 +887,12 @@ impl Shell {
         }
     }
 
-    /// The view is built at the shell's first render after an open
-    /// (settings-popup PSP1): `open_settings` runs at App level with no
-    /// window, and the Kit states need one. The build reads the shell,
-    /// so it cannot run under the render's lease (gpui refuses a second
-    /// lease of an entity): it is parked to the end of the effect
-    /// cycle, where the old window's build stood.
+    /// The view is built at the shell's first render after an
+    /// open: `open_settings` runs at App level with no window,
+    /// and the Kit states need one. The build reads the shell, so
+    /// it cannot run under the render's lease (gpui refuses a
+    /// second lease of an entity): it is parked to the end of the
+    /// effect cycle, where the old window's build stood.
     pub(super) fn ensure_settings_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.open || self.settings_view.is_some() {
             return;
@@ -908,10 +911,10 @@ impl Shell {
         });
     }
 
-    /// The page swap's one door (settings-window SW7): leaving the
-    /// Profiles page clears its draft and any armed delete — core's
+    /// The page swap's one door: leaving the Profiles page
+    /// clears its draft and any armed delete (core's
     /// `apply_profile_draft_transition(Clear)` finally gains its
-    /// caller — so the page never carries a stale half-form.
+    /// caller), so the page never carries a stale half-form.
     pub(crate) fn set_settings_page(
         &mut self,
         page: dropterm::core::settings::SettingsPage,
@@ -929,22 +932,22 @@ impl Shell {
             self.settings.profile_delete_armed = None;
         }
         self.settings.page = page;
-        // A page chosen while the search stands is the picked page
-        // the clear rule lands on (settings-search SS2, assumption 4).
+        // A page chosen while the search stands is the picked
+        // page the clear rule lands on.
         if !self.settings.search.is_empty() {
             self.settings.search_picked = Some(page);
         }
         cx.notify();
     }
 
-    /// The one write path every drawer commit rides (the libcosmic
-    /// `write_config`'s discipline): clamp, persist through the
-    /// store, and let the watcher's echo drive every apply — the
-    /// drawer never applies anything itself, and drawer writes and
-    /// hand edits remain one event stream. The rail's keys (rail-settings
-    /// spec) and the keybind gestures (keybind-clear KC6) are the
-    /// exceptions: a write to one of them lands on the running config
-    /// at once, because the echo drops the signal of a write that lands
+    /// The one write path every drawer commit rides (the
+    /// libcosmic `write_config`'s discipline): clamp, persist
+    /// through the store, and let the watcher's echo drive every
+    /// apply. The drawer never applies anything itself, and
+    /// drawer writes and hand edits remain one event stream. The
+    /// rail's keys and the keybind gestures are the exceptions: a
+    /// write to one of them lands on the running config at once,
+    /// because the echo drops the signal of a write that lands
     /// inside its quiet window.
     pub(crate) fn write_settings(&mut self, write: &dropterm::core::settings::PlannedWrite) {
         let dir = self
@@ -954,10 +957,11 @@ impl Shell {
         self.write_settings_in(write, &dir);
     }
 
-    /// [`Self::write_settings`] over a chosen store dir, so a pin can
-    /// write to a scratch store, never the real one. The persist comes
-    /// first: a rail key's value lands on the running config only
-    /// after the file took it, and a failed persist applies nothing.
+    /// [`Self::write_settings`] over a chosen store dir, so a
+    /// pin can write to a scratch store, never the real one. The
+    /// persist comes first: a rail key's value lands on the
+    /// running config only after the file took it, and a failed
+    /// persist applies nothing.
     pub(super) fn write_settings_in(
         &mut self,
         write: &dropterm::core::settings::PlannedWrite,
@@ -978,10 +982,10 @@ impl Shell {
             return;
         }
         write.apply_live(&mut self.config);
-        // The rails' width writes land on the containers at once too
-        // (rail-resize spec), each deferring to an armed drag on its
-        // rail - the settle's own write finds an empty slot and
-        // applies itself.
+        // The rails' width writes land on the containers at once
+        // too, each deferring to an armed drag on its rail: the
+        // settle's own write finds an empty slot and applies
+        // itself.
         if matches!(
             write,
             dropterm::core::settings::PlannedWrite::PanelRailWidthPx(_)
@@ -991,12 +995,12 @@ impl Shell {
         }
     }
 
-    /// Composes the open Settings over the band (settings-popup spec,
-    /// R1, R7): the band beneath, the popup above it whole, a sibling
-    /// of the terminal's column and never inside the pane's div, so no
-    /// key bubbles into the pane. The render applies it before the
-    /// slide, and the terminal's own overlays mount over the slid
-    /// result, as they always did.
+    /// Composes the open Settings over the band: the band
+    /// beneath, the popup above it whole, a sibling of the
+    /// terminal's column and never inside the pane's div, so no
+    /// key bubbles into the pane. The render applies it before
+    /// the slide, and the terminal's own overlays mount over the
+    /// slid result, as they always did.
     pub(super) fn popup_layer(&self, band: impl IntoElement) -> gpui::AnyElement {
         let Some(view) = self.settings_view.as_ref() else {
             return band.into_any_element();
