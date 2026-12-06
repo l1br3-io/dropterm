@@ -332,8 +332,8 @@ fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
         tick.contains("shell.update(cx, Shell::drain_completions);"),
         "the tick drains the landed table into the options pass:\n{tick}"
     );
-    let pass = include_str!("../../app_shell.rs")
-        .split("    fn drain_completions(&mut self, cx: &mut Context<Self>) {")
+    let pass = include_str!("../../app_shell/plugins.rs")
+        .split("    pub(super) fn drain_completions(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the completion pass stands")
         .split("\n    }\n")

@@ -1,4 +1,6 @@
 use super::*;
+
+use crate::app_shell::plugins::{declared_command_rows_of, merge_script_command_rows};
 // --- the advertising rows (plugin-manifest PM3) ---
 
 fn write_script(plugins: &std::path::Path, id: &str, text: &str) {

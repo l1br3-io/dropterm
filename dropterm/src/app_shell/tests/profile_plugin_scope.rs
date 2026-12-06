@@ -232,8 +232,8 @@ fn the_boot_push_precedes_the_startup_mark() {
         .expect("the host drain");
     assert!(push < mark, "the push precedes the mark");
     assert!(mark < drain, "the mark precedes the drain");
-    let send = source
-        .split("    fn send_startup_mark(&mut self) {")
+    let send = include_str!("../../app_shell/plugins.rs")
+        .split("    pub(super) fn send_startup_mark(&mut self) {")
         .nth(1)
         .expect("the mark's send stands")
         .split("\n    }\n")

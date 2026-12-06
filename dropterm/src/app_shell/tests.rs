@@ -1,4 +1,5 @@
 use super::*;
+use crate::panels::OverlayPanel;
 use appearance::{theme_colors, theme_identity};
 use bands::*;
 use close::{CLOSE_CONFIRM_VERBS, ModalFn, close_confirm_layer, confirm_verb};
