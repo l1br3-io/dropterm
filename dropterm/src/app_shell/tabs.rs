@@ -140,7 +140,7 @@ pub(super) fn boot_tab_fleet(
     restore: &mut dropterm::core::session::RestoreStash,
     edge: Edge,
 ) -> Option<TabFleet> {
-    // The session restore (gpui-parity Task 3): the plan wins unless
+    // The session restore: the plan wins unless
     // a walk owns the fleet through `DROPTERM_TABS` — one pane per
     // saved tab, in order, each in its re-validated cwd, the saved
     // chrome replayed onto the record (the resolved title, the rename
@@ -267,7 +267,7 @@ impl Shell {
             cx.notify();
         }
         // Both missed-activity latches clear at the switch
-        // (status-activity spec): the outgoing tab's because it
+        //: the outgoing tab's because it
         // ceased to be active, the incoming's because activation is
         // a touch verb — the user is now looking at it.
         for tab_id in [Some(id), previous].into_iter().flatten() {
@@ -293,7 +293,7 @@ impl Shell {
     }
 
     /// The shared tail of every plain new-tab press — the `+`, the
-    /// menu's New Tab row, the keybind (py-5): the configured default
+    /// menu's New Tab row, the keybind: the configured default
     /// owns the spawn (a set, existing `default_profile` runs its
     /// preset), and the cwd composes the libcosmic `open_new_tab`
     /// way — the preset's live cwd over the active tab's cwd for a
@@ -315,7 +315,7 @@ impl Shell {
     }
 
     /// The cwd a plain default spawn opens in — the libcosmic
-    /// `ensure_tabs`/`open_new_tab` chain (py-5): the preset's live
+    /// `ensure_tabs`/`open_new_tab` chain: the preset's live
     /// cwd when the default resolved to a profile, else the
     /// mode-threaded plain composition over `inherited`.
     pub(super) fn default_cwd_for(
@@ -331,7 +331,7 @@ impl Shell {
         }
     }
 
-    /// The one pane-spawning body every command spawn rides (py-5) —
+    /// The one pane-spawning body every command spawn rides —
     /// the `+`/menu/keybind's default composition, the remote
     /// `new-tab`'s explicit one, the never-empty respawn: the record
     /// through core's insert (the config's placement), the pane
@@ -620,13 +620,13 @@ impl Shell {
         }
     }
 
-    /// A row was pressed (tab-drag-preview): the pointer's x is the
+    /// A row was pressed: the pointer's x is the
     /// grip a lift of this tab takes, when the press becomes a drag.
     pub(super) fn note_tab_press(&mut self, id: TabId, pointer_x: f32) {
         self.tab_press = Some((id, pointer_x));
     }
 
-    /// A row lifted (tab-drag-preview): the shell holds the drag from
+    /// A row lifted: the shell holds the drag from
     /// the lift — the tab, its own index, the pointer, and the grip
     /// inside the row. The grip is the press's place in the row: the
     /// lift's own offset less the pointer's travel since the press, so
@@ -655,7 +655,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// A lifted row's pointer moved over the strip (tab-drag-preview):
+    /// A lifted row's pointer moved over the strip:
     /// the landing slot and the pointer follow it, and the strip paints
     /// the rows it displaces from the next frame on.
     pub(super) fn tab_drag_hover(
@@ -677,7 +677,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// A release over the strip (tab-drag-preview): the dragged tab
+    /// A release over the strip: the dragged tab
     /// lands at the slot its preview showed, through the same move a
     /// drop always made, and the preview retires with it.
     pub(super) fn tab_drag_dropped(&mut self, dragged: TabId, cx: &mut Context<Self>) {
@@ -759,7 +759,7 @@ impl Shell {
             TabMenuPick::SwitchProfile(profile_index) => {
                 self.switch_tab_profile(id, profile_index, cx);
             }
-            // A plugin's `tab-menu` row (plugin-tab-menu spec): the
+            // A plugin's `tab-menu` row: the
             // command runs on the clicked tab through the palette's
             // door, the handler's ctx `{ tab, settings }`, and nothing
             // activates the tab. The host holds the scope gate and the
@@ -986,7 +986,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// One forwarded tab verb's application (py-5), at the tick's
+    /// One forwarded tab verb's application, at the tick's
     /// apply point where pane spawning's App context lives — the
     /// libcosmic dispatch's semantics verbatim: close and rename are
     /// quiet state edits (nothing re-shows), while new-tab, select,
@@ -1109,7 +1109,7 @@ impl Shell {
         }
     }
 
-    /// The gated close's windowless arm (py-5): the same decision the
+    /// The gated close's windowless arm: the same decision the
     /// front door runs — a pinned tab refuses (warn, no-op), a
     /// running foreground child under the confirm toggle arms the
     /// modal, everything else closes now — but with no window on the
