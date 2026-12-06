@@ -1,6 +1,10 @@
 use super::*;
+use appearance::{theme_colors, theme_identity};
 use bands::*;
+use close::{CLOSE_CONFIRM_VERBS, ModalFn, close_confirm_layer, confirm_verb};
 use dropterm::core::palette::{Command, Section, Verb};
+use dropterm::core::profile::Profile;
+
 use dropterm::core::plugins_manifest::{CHIPS_BAND_ID, DeclaredEdge, SHELL_BAND_ID};
 use host::*;
 use probes::*;
@@ -18,7 +22,7 @@ fn module_text() -> String {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app_shell");
     let mut names: Vec<_> = std::fs::read_dir(&dir)
         .expect("the shell's directory beside the crate root")
-        .filter_map(|entry| entry.ok())
+        .filter_map(std::result::Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
             path.extension().is_some_and(|ext| ext == "rs")
