@@ -182,17 +182,17 @@ impl Shell {
                 self.dispatch(cx, action, &mut actions, &mut tab_verbs);
             }
         }
-        // The summon key's fired events (macos-hotkey mh-3), drained
+        // The summon key's fired events, drained
         // beside the verbs.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         self.hotkey_fire_tick(cx, &mut actions, &mut tab_verbs);
-        // The tray's polled events (windows-desktop, P69): the
+        // The tray's polled events: the
         // crate's two channels drain into the shell's own tray
         // channel here, one line beside the mac hotkey's, so their
         // actions ride `drain_tray_actions`'s one funnel below.
         #[cfg(target_os = "windows")]
         crate::tray::poll_windows();
-        // The tray's activations (tray Task T3), drained beside the
+        // The tray's activations, drained beside the
         // verbs: each maps onto the verb queue's own action, so a
         // tray Toggle rides the debounced funnel and a tray Quit the
         // bypassing peel — one dispatch path, two arrival wires. About
@@ -226,7 +226,7 @@ impl Shell {
                 self.apply_pane_signal(signal, cx, &mut actions, &mut exited);
             }
         }
-        // The Lua host's outbound stream (lua-host Task L4): one
+        // The Lua host's outbound stream: one
         // try_recv drain beside the tray/pane channels — the log
         // lines sink to println, the surface every other dropterm:
         // line already uses, and the segment replies land in the
@@ -234,13 +234,13 @@ impl Shell {
         // way the drain never blocks; try_recv on the tick is the
         // pty-test-gate pin: no waker ever crosses the host thread
         // into the foreground executor's pump.
-        // The queued focus flips ride the same apply point (EH2),
+        // The queued focus flips ride the same apply point,
         // forwarded before the drain so a handler's own print lands
         // in this tick's drain.
         self.forward_lua_focus_flips();
-        // The dialog's focus escape (dialog-slot): the dialog's own
+        // The dialog's focus escape: the dialog's own
         // render latched it, the pump closes — the seat and the
-        // repair, never a render-time state change (sr-1). The close
+        // repair, never a render-time state change. The close
         // is the kind's dismissal, as Escape and the scrim's press
         // are: it emits, where no sink runs to.
         let escaped = self
@@ -300,7 +300,7 @@ impl Shell {
         };
         let quit = self.quit_at.is_some() || timer_quit;
         // The fleet's size, published for the dbus mirror's
-        // `TabCount` (py-5): one write per pump, the mirror's poller
+        // `TabCount`: one write per pump, the mirror's poller
         // derives and emits on the real flip.
         if let Ok(mut count) = self.tab_count.lock() {
             *count = u32::try_from(self.tabs.records().len()).unwrap_or(u32::MAX);
@@ -416,7 +416,7 @@ impl Shell {
                 self.paste_landed(cx);
             }
             view::PaneSignal::PasteRefused(refusal) => {
-                // The paste verdict (the audit's F7): the band's
+                // The paste verdict: the band's
                 // flash channel narrates the refusal for its 3 s
                 // window; the log warn already fired at the read.
                 println!("dropterm: paste refused ({refusal:?}) -> the band's verdict chip");
@@ -489,7 +489,7 @@ impl Shell {
         }
     }
 
-    /// The RAM watch's beat (ram-telemetry rt-2): every 10th tick of
+    /// The RAM watch's beat: every 10th tick of
     /// the 100 ms loop is the 1 Hz sample — the tick's own cadence
     /// divided, no new timer, no new thread.
     pub(super) fn tick_mem_watch(&mut self, cx: &mut Context<Self>) {
@@ -499,7 +499,7 @@ impl Shell {
         }
     }
 
-    /// The tick's system-mode check (theme-defaults td-2), beside
+    /// The tick's system-mode check, beside
     /// [`Self::tick_mem_watch`]: a portal-read revision bump is an OS
     /// dark/light flip — staged through the same identity-gated
     /// funnel a config echo uses, so geometry-only echoes still never
@@ -514,7 +514,7 @@ impl Shell {
         }
     }
 
-    /// One RAM sample (ram-telemetry): the panes' tracked PTY child
+    /// One RAM sample: the panes' tracked PTY child
     /// pids feed the children columns — one bounded status read per
     /// pane, a dead shell reads nothing — beside the own-process
     /// reading, landing as one row in the rotating log under XDG
@@ -525,7 +525,7 @@ impl Shell {
             .values()
             .filter_map(|pane| pane.read(cx).shell_pid())
             .collect();
-        // The RAM figure stays dashed on Windows (windows-desktop, P67):
+        // The RAM figure stays dashed on Windows:
         // no Windows reader is written — the sampler finds no `/proc`,
         // every sample answers false, and no memory.log row is ever
         // written. One line says so, the first time only; the known
@@ -593,7 +593,7 @@ impl Shell {
                 // hidden leaves no other trace — the markers accrue
                 // only for inactive tabs — so the engine's
                 // missed-activity latch is that trace
-                // (status-activity spec), armed here at the poll the
+                //, armed here at the poll the
                 // reference arms at the wakeup.
                 if output && matches!(self.machine.state, SurfaceState::Hidden) {
                     let engine = pane.read(cx).terminal.clone();
@@ -619,12 +619,12 @@ impl Shell {
         self.prune_rename(cx);
     }
 
-    /// The Lua host's outbound drain (the L4 log drain): log lines
+    /// The Lua host's outbound drain: log lines
     /// print, every registry's sync lands in its own state, and a
     /// translated dirty request pulls the rail's re-ask. Never
     /// blocks — [`LuaHost::try_event`] on the tick, the
     /// pty-test-gate pin.
-    /// Hand one pane the Lua bus inlet (event-hooks spec): the
+    /// Hand one pane the Lua bus inlet: the
     /// shell's side of the dir-gate — a no-plugins boot holds no
     /// inlet, so the pane never gets one and its engine events stay
     /// off the channel entirely.
@@ -647,7 +647,7 @@ impl Shell {
                 dropterm::core::lua_host::HostEvent::SegmentsDirty => {
                     // A script pulled its own refresh through the
                     // reserved emit: the pull is the one cadence's
-                    // second trigger (panel-slot), and the rail
+                    // second trigger, and the rail
                     // re-asks with it.
                     self.panel_rail.note_dirty();
                 }
@@ -704,7 +704,7 @@ impl Shell {
                 } => self.apply_panel_verb(call, &panel, bounds, cx),
                 dropterm::core::lua_host::HostEvent::TabChipsProvider { sources } => {
                     // The report's list against the last one
-                    // (tab-chips-compose). An empty list closes the
+                    //. An empty list closes the
                     // gate and clears nothing, one source leaving's
                     // rule; the same non-empty list again is no
                     // arrival, so a reload that registers the same
@@ -748,7 +748,7 @@ impl Shell {
                     self.note_script_commands(commands, cx);
                 }
                 dropterm::core::lua_host::HostEvent::StylesSync { plugin, rules } => {
-                    // The caller's whole sheet, replacing (SE3): the
+                    // The caller's whole sheet, replacing: the
                     // plugin's old rules leave, the new rules join at
                     // the arrival end, and the surfaces repaint by
                     // the standing notify.
@@ -759,7 +759,7 @@ impl Shell {
                 }
                 dropterm::core::lua_host::HostEvent::StylesReset => {
                     // A fresh interpreter: every runtime sheet died
-                    // with the old one (SE3) — the shell drops all
+                    // with the old one — the shell drops all
                     // runtime sheets, manifest sheets standing.
                     let dropped = self.style_engine.borrow_mut().clear_runtime_sheets();
                     if dropped > 0 {
@@ -813,7 +813,7 @@ impl Shell {
                     }
                 }
                 dropterm::core::lua_host::HostEvent::LinkAnswer { stale, .. } => {
-                    // The link-open ask's reply (clickable-text spec).
+                    // The link-open ask's reply.
                     // Nothing asks yet — the open side is that module's
                     // — and the stale rule stands the day it does: a
                     // trip past the soft bound drops whole at the
@@ -841,11 +841,11 @@ impl Shell {
                 }
                 // The hide request rides the funnel the user's own
                 // hide takes: one signal on the wire, decided at the
-                // tick's window point (link-hooks task 7).
+                // tick's window point.
                 dropterm::core::lua_host::HostEvent::Hide => self.request_hide(),
                 // The run request: the palette row by id, on the
                 // dispatch's own ctx tab, through `run_palette_row`'s
-                // one road (link-hooks task 7).
+                // one road.
                 dropterm::core::lua_host::HostEvent::RunRow { tab, name, args } => {
                     self.run_palette_row(TabId(tab), &name, &args, cx);
                 }
