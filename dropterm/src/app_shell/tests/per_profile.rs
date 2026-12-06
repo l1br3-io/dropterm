@@ -1076,9 +1076,9 @@ fn a_plain_fleet_is_unchanged(cx: &mut gpui::TestAppContext) {
 /// the pass's own per-tab call, never the global's palette.
 #[test]
 fn the_theme_pass_hands_each_pane_its_own_tab_s_colors() {
-    let source = include_str!("../../app_shell.rs");
+    let source = include_str!("../../app_shell/appearance.rs");
     let pass = source
-        .split("    fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {")
+        .split("    pub(super) fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the theme apply point stands")
         .split("\n    }\n")
@@ -1236,9 +1236,9 @@ fn a_plain_pane_retunes_to_the_global_pair(cx: &mut gpui::TestAppContext) {
 /// resolves once, and the band keeps the global's.
 #[test]
 fn the_opacity_and_font_passes_hand_each_pane_its_own_tab_s_pair() {
-    let source = include_str!("../../app_shell.rs");
+    let source = include_str!("../../app_shell/appearance.rs");
     let opacity = source
-        .split("    fn apply_pending_opacity(&mut self, cx: &mut Context<Self>) {")
+        .split("    pub(super) fn apply_pending_opacity(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the opacity apply point stands")
         .split("\n    }\n")
@@ -1250,7 +1250,7 @@ fn the_opacity_and_font_passes_hand_each_pane_its_own_tab_s_pair() {
         "each pane's opacity resolves through its own tab:\n{opacity}"
     );
     let font = source
-        .split("    fn apply_pending_font(&mut self, cx: &mut Context<Self>) {")
+        .split("    pub(super) fn apply_pending_font(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the font apply point stands")
         .split("\n    }\n")
@@ -1277,9 +1277,9 @@ fn the_opacity_and_font_passes_hand_each_pane_its_own_tab_s_pair() {
 /// the pass on the apply point beside the backdrop's.
 #[test]
 fn the_scrollbar_pass_hands_the_fleet_the_configs_flag() {
-    let source = include_str!("../../app_shell.rs");
+    let source = include_str!("../../app_shell/appearance.rs");
     let pass = source
-        .split("    fn reconcile_scrollbars(&mut self, cx: &mut Context<Self>) {")
+        .split("    pub(super) fn reconcile_scrollbars(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the scrollbar apply point stands")
         .split("\n    }\n")
@@ -1290,7 +1290,7 @@ fn the_scrollbar_pass_hands_the_fleet_the_configs_flag() {
             && pass.contains("pane.set_scrollbar(visible, cx)"),
         "every pane takes the config's flag:\n{pass}"
     );
-    let tick = source
+    let tick = include_str!("../../app_shell.rs")
         .split("shell.update(cx, Shell::reconcile_backdrops);")
         .nth(1)
         .expect("the tick carries the backdrop's reconcile");
