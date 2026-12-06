@@ -6,6 +6,8 @@ use crate::app_shell::surface::{
     NoDisplay, apply_action, open_shaped_window, primary_output, reset_show_watch,
     seed_window_mode_output, tray_toggle_swallowed, tray_verb,
 };
+use dropterm::core::config::Edge;
+use gpui::Focusable as _;
 use gpui::div;
 use gpui::px;
 use gpui_component::Root as KitRoot;

@@ -355,15 +355,15 @@ fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
 #[test]
 fn both_close_gates_and_the_bell_poll_read_the_tab_s_own_key() {
     let close_source = include_str!("../../app_shell/close.rs");
-    let root_source = include_str!("../../app_shell.rs");
+    let tabs_source = include_str!("../../app_shell/tabs.rs");
     for (source, gate) in [
         (
             close_source,
             "    pub(super) fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {",
         ),
         (
-            root_source,
-            "    fn request_close_windowless(&mut self, id: TabId, cx: &mut Context<Self>) {",
+            tabs_source,
+            "    pub(super) fn request_close_windowless(&mut self, id: TabId, cx: &mut Context<Self>) {",
         ),
     ] {
         let body = source

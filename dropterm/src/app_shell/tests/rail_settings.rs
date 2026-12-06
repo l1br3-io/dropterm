@@ -2,6 +2,7 @@ use super::*;
 
 use crate::app_shell::bands::chip_vm;
 use crate::app_shell::pump::phase_of;
+use crate::app_shell::tabs::tab_walk_count;
 use crate::band::ChipSeat;
 use crate::panels::{plan_rail_section_move, plan_rail_section_toggle};
 // --- a rail write lands at once (rail-settings RT2) ---
@@ -270,8 +271,11 @@ fn a_rail_list_press_writes_its_own_rail_s_key() {
 /// presses the chord, because both write through the real store.
 #[test]
 fn the_side_panel_toggle_verb_reads_the_live_gate_and_writes_through_write_settings_alone() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/tabs.rs"
+    ))
+    .expect("the tab fleet beside the crate root");
     let start = source
         .find("pub(crate) fn shell_verb(")
         .expect("the verb handoff beside its doc");
@@ -330,8 +334,11 @@ fn the_side_panel_toggle_verb_reads_the_live_gate_and_writes_through_write_setti
 /// the row, because both write through the real store.
 #[test]
 fn the_left_side_panel_toggle_verb_routes_to_its_funnel() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/tabs.rs"
+    ))
+    .expect("the tab fleet beside the crate root");
     let start = source
         .find("pub(crate) fn shell_verb(")
         .expect("the verb handoff beside its doc");
