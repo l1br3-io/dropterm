@@ -47,13 +47,10 @@ pub(super) enum Parked {
     Float(Option<dropterm::core::lua_host::PanelSuggestion>),
 }
 
-/// What one paint of the rail's sections has in hand (panel-float
-/// spec): the standing palette, the theme, and the two style nodes
-/// every section shares, resolved once per paint.
-/// A reveal's ring (panel-float default 5): a box shadow of one
-/// pixel's spread and no blur in the theme's primary, with no border
-/// and no child, so no section's size moves. gpui-pre 0.3.12 has no
-/// outline style beyond the red debugging one.
+/// A reveal's ring: a box shadow of one pixel's spread and no blur
+/// in the theme's primary, with no border and no child, so no
+/// section's size moves. gpui-pre 0.3.12 has no outline style
+/// beyond the red debugging one.
 pub(super) fn reveal_ring(theme: &gpui_component::Theme) -> gpui::BoxShadow {
     gpui::BoxShadow {
         color: theme.primary,
@@ -65,7 +62,7 @@ pub(super) fn reveal_ring(theme: &gpui_component::Theme) -> gpui::BoxShadow {
 }
 
 impl Shell {
-    /// The rail row's press (panel-slot PS3): the registry is the
+    /// The rail row's press: the registry is the
     /// truth about who answers — a registered view's press routes
     /// its slot-event, a reloaded-away view's press costs one line
     /// and nothing else.
@@ -78,11 +75,11 @@ impl Shell {
         }
     }
 
-    /// The rail's one cadence (panel-slot): the requery decision
+    /// The rail's one cadence: the requery decision
     /// fires the ask at the tick's App-level point, the send itself
     /// the shell's (never blocking). The decision reads whether the
     /// drop-down is shown (a measuring surface is not shown) and the
-    /// status mirror (panel-bands rulings 20 and 28).
+    /// status mirror.
     pub(super) fn panel_ask_tick(&mut self) {
         let now = std::time::Instant::now();
         let shown = matches!(self.machine.state, SurfaceState::Shown(_));
@@ -99,7 +96,7 @@ impl Shell {
         }
     }
 
-    /// The rail's field pass (panel-controls spec), at the head of
+    /// The rail's field pass, at the head of
     /// `Shell::render` where a window exists: the ledger plans over
     /// the rail's content and the inputs follow, the dialog mount's
     /// own shape (entities built here, no other shell state touched).
@@ -112,7 +109,7 @@ impl Shell {
     /// owes no keyboard repair: its handle dies with it, and the
     /// toolkit blurs a window whose focused handle dropped.
     pub(super) fn mount_panel_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The keyboard repair (panel-controls spec): a focused field
+        // The keyboard repair: a focused field
         // whose view does not paint this frame hands the keyboard on.
         // Its input stands on and the pane's claim defers to any
         // holder, so nothing else would take the keyboard from it.
@@ -197,7 +194,7 @@ impl Shell {
     /// Whether a view's section paints this frame (panel-controls
     /// spec): its own rail's gate on, the view among that rail's
     /// resolver sections, and content to paint. Each rail's gate and
-    /// list are its own (left-rail spec). The paint's own three
+    /// list are its own. The paint's own three
     /// conditions, read by the keyboard repair.
     pub(super) fn view_paints(&self, view: &str) -> bool {
         let has_content = self.panel_rail.has_content(view);
@@ -223,7 +220,7 @@ impl Shell {
             && has_content
     }
 
-    /// Tab's rule for one rail field (panel-controls spec): the
+    /// Tab's rule for one rail field: the
     /// keyboard moves to the view's next field in row order, or the
     /// previous when `backward` is set, wrapping at both ends. A
     /// view's only field keeps the keyboard; an id the view no longer
@@ -251,7 +248,7 @@ impl Shell {
     }
 
     /// Hand the keyboard off the rail's fields to the active pane, or
-    /// blur where no pane stands (panel-controls spec). Escape calls
+    /// blur where no pane stands. Escape calls
     /// it, and so does the pass for a field whose view stopped
     /// painting. A dropped input needs none of it: its handle dies
     /// with it, and the toolkit blurs a window whose focused handle
@@ -275,8 +272,8 @@ impl Shell {
     }
 
     /// The panel state file, written whole and atomically
-    /// (panel-bands spec): every band as it stands, the entries
-    /// nothing declares, and (panel-float) every floating Panel's
+    ///: every band as it stands, the entries
+    /// nothing declares, and every floating Panel's
     /// remembered bounds. A failed write costs one line and leaves the
     /// old file; the next change tries again.
     pub(super) fn write_panels_state(&self) {
@@ -291,7 +288,7 @@ impl Shell {
         }
     }
 
-    /// The pasted chip's door (py-6): the panel opens over the active
+    /// The pasted chip's door: the panel opens over the active
     /// tab's ledger, its missing thumbnails decoding off the UI
     /// thread's clock — the reference panel's batch-open arm.
     pub(super) fn open_images_panel(&mut self, cx: &mut Context<Self>) {
@@ -304,7 +301,7 @@ impl Shell {
             self.close_images_panel(cx);
             return;
         }
-        // One thing over the terminal (settings-popup spec): while a
+        // One thing over the terminal: while a
         // popup shows, the images panel does not open.
         if self.settings.open {
             println!(
@@ -470,7 +467,7 @@ impl Shell {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
             }
             PanelVerb::CopyImage(path) => {
-                // The backend's own road (windows-desktop, P15): the
+                // The backend's own road: the
                 // data-control write on Linux, GPUI on Windows. No road
                 // on mac yet — the binding drops, silent like the
                 // module's other absent roads.
@@ -563,7 +560,7 @@ impl Shell {
         }
     }
 
-    /// The rail's titled sections' truth (panel-slot): the registry
+    /// The rail's titled sections' truth: the registry
     /// report lands here; the drain-side close rides it the dialog's
     /// way — a reload cleared the interpreter's seats.
     pub(super) fn note_panel_views(
@@ -577,7 +574,7 @@ impl Shell {
         self.rail_section_notices.note_registry_report();
         self.left_rail_section_notices.note_registry_report();
         // A parked summon performs once at the report it receives
-        // (panel-float decision 7), before the early return: a bare
+        //, before the early return: a bare
         // report is the one a parked summon waits for when nobody was
         // woken. The registry is brought up to date first, so the
         // Panel's new members are its own when the summon decides.
@@ -618,7 +615,7 @@ impl Shell {
         }
     }
 
-    /// One rail view's section (panel-float spec): the `rail_column`
+    /// One rail view's section: the `rail_column`
     /// painter as a `Shell` method, so a floating Panel builds the
     /// same section. `shared` carries what the rail's paint had in
     /// hand: the engine, the standing palette, the color resolve, the
@@ -738,7 +735,7 @@ impl Shell {
             };
             gpui::div().debug_selector(move || name).child(text)
         };
-        // A field is one `panel-input` node (panel-controls):
+        // A field is one `panel-input` node:
         // the Kit's input in a frame of its own, under the
         // field's selector, with no press target since a field
         // is no button. A resolved `color` rides the frame the
@@ -754,7 +751,7 @@ impl Shell {
                 view: view_id.clone(),
                 field: field.field.clone(),
             };
-            // The field's key context (panel-controls spec):
+            // The field's key context:
             // its frame claims Tab, Shift-Tab, and Escape deeper
             // than every ancestor, and handles each here
             // without propagating, so the Kit Root's traversal
@@ -851,7 +848,7 @@ impl Shell {
         section_div
     }
 
-    /// One output channel's section (panel-float spec): the
+    /// One output channel's section: the
     /// `rail_column` painter as a `Shell` function, the view painter's
     /// sibling, so a floating Panel builds the same section. An
     /// associated function: nothing of the shell's is read here.
@@ -917,15 +914,9 @@ impl Shell {
         section_div
     }
 
-    /// Composes the open dialog over the band (dialog-slot): the
-    /// palette's own shape — the band beneath, the dialog entity
-    /// above it whole (its render is the full-surface scrim and the
-    /// top-centered panel; its occlusion keeps the panel's presses
-    /// off the scrim). In-window chrome, identical in layer-shell
-    /// and plain-window modes.
-    /// Float the Panel `id` (panel-float): the one transition every
-    /// door rides, the pop-out icon here and the palette row to come.
-    /// A floating Panel comes to the front. Nothing else moves: the
+    /// Float the Panel `id`: the one transition every door rides,
+    /// the pop-out icon here and the palette row to come. A
+    /// floating Panel comes to the front. Nothing else moves: the
     /// rail's state keeps every member's content and its ask.
     pub(super) fn pop_out(&mut self, id: &str, cx: &mut Context<Self>) {
         self.floating.float(id);
@@ -980,7 +971,7 @@ impl Shell {
             })
     }
 
-    /// Perform one floating-window verb (panel-float): the shell owns
+    /// Perform one floating-window verb: the shell owns
     /// every transition. A pointer move gates on a drag being armed
     /// before any update, so a move over the drop-down with no drag
     /// costs nothing.
@@ -1069,7 +1060,7 @@ impl Shell {
         }
     }
 
-    /// The floating windows' one verb callback (panel-float), the
+    /// The floating windows' one verb callback, the
     /// images panel's shape: every door rides it.
     pub(super) fn float_verb(shell: &Entity<Shell>) -> crate::panel_float::FloatVerbFn {
         let shell = shell.clone();
@@ -1079,7 +1070,7 @@ impl Shell {
     }
 
     /// Summon the Panel `id`, from its row or from its chord
-    /// (panel-float): [`resolve_summon`] decides before anything
+    ///: [`resolve_summon`] decides before anything
     /// moves, and nothing is written to the user's config. A Panel
     /// that does not stand costs one line and moves nothing; the
     /// answer is that line.
@@ -1101,7 +1092,7 @@ impl Shell {
     }
 
     /// The wake gate of a summon and of a `dropterm.panels` call on a
-    /// declared, memberless Panel (panel-float decision 7): its
+    /// declared, memberless Panel: its
     /// declarers wake, the summon parks with its kind, and the views
     /// report that follows the wake performs it. `declared_memberless`
     /// is the row's fact, taken by value because the gate borrows the
@@ -1185,7 +1176,7 @@ impl Shell {
     /// (panel-float decision 6): what would paint in the rails as
     /// things stand, nothing from a rail whose gate is off (ruling 24),
     /// handed to [`resolve_summon`]. Each rail reads behind its own
-    /// gate (left-rail spec), the left rail's members first, as it
+    /// gate, the left rail's members first, as it
     /// stands first.
     pub(super) fn summon_decision(&self, panel: &crate::panels::PanelRow) -> Summon {
         let mut paintable: Vec<String> = Vec::new();
@@ -1228,7 +1219,7 @@ impl Shell {
     pub(super) fn reveal_panel(&mut self, id: &str, cx: &mut Context<Self>) {
         self.reveal_flash = Some((id.to_owned(), Instant::now() + REVEAL_FLASH));
         if let Some((seat, ix)) = self.reveal_scroll_index(id) {
-            // Each rail scrolls through its own handle (left-rail spec).
+            // Each rail scrolls through its own handle.
             let scroll = match seat {
                 PanelSeat::RightRail => &self.reveal_scroll,
                 PanelSeat::LeftRail => &self.left_reveal_scroll,
@@ -1242,7 +1233,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The reveal's expiry (panel-float): the tick clears the seat
+    /// The reveal's expiry: the tick clears the seat
     /// once its instant passes, with one notify, as the status band
     /// clears its own two flashes.
     pub(super) fn refresh_reveal_flash(&mut self, cx: &mut Context<Self>) {
@@ -1255,7 +1246,7 @@ impl Shell {
     }
 
     /// The rail's painted children, in the order it paints them
-    /// (panel-float): the resolver's order minus every member of a
+    ///: the resolver's order minus every member of a
     /// floating Panel, and minus a view that stands without content
     /// this round, which paints nothing.
     pub(super) fn rail_paintable<'a>(
@@ -1369,7 +1360,7 @@ impl Shell {
             .filter_map(|(id, bounds)| {
                 let panel = self.panels.row(&id)?;
                 // A window gathers every member, from both rails
-                // (left-rail spec): the left rail's first, as it stands
+                //: the left rail's first, as it stands
                 // first, each rail in the resolver's order.
                 let content: Vec<gpui::AnyElement> = floating_members(&left, panel)
                     .into_iter()
@@ -1402,7 +1393,7 @@ impl Shell {
         crate::panel_float::overlay(band.into_any_element(), windows, &verb)
     }
 
-    /// The pasted-images panel's overlay mount (py-6): the live band
+    /// The pasted-images panel's overlay mount: the live band
     /// beneath the module's own composition — the rows over the
     /// active tab's ledger with the armed cluster per row, the verb
     /// routed through the shell handler — at the drawer's width rule.
