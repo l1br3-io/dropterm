@@ -343,11 +343,10 @@ fn shell_item_body(signature: &str) -> String {
         .filter_map(|m| source[start..].find(m))
         .collect::<Vec<_>>();
     // The last method in the tree closes at the text's end.
-    let at = ends
-        .iter()
-        .min()
-        .map(|at| start + at)
-        .unwrap_or(source.len());
+    let at = match ends.iter().min() {
+        Some(at) => start + at,
+        None => source.len(),
+    };
     source[start..at].to_owned()
 }
 
