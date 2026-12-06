@@ -921,7 +921,7 @@ fn the_menus_paint_holds_no_pixel_of_its_own() {
     // fitting shaper name no `px(<literal>)`. The cell sizes
     // everything; a literal here would be a size the font cannot
     // scale.
-    let source = include_str!("../../view.rs");
+    let source = include_str!("../paint.rs");
     for header in [
         "fn paint_menu(",
         "fn place_run(",
