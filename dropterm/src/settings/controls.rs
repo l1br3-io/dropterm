@@ -8,12 +8,14 @@ use super::{
     IntoElement, Rc, SchemePickerHandle, Select, SelectEvent, SelectState, SettingsBuffer,
     SettingsWindow, SharedString, Shell, ShellControl, Sizable, Slider, SliderEvent, SliderState,
     Switch, TextField, Window, blur_decision, control_kind, drawer_description, dropdown_options,
-    dropdown_selected, h_flex, pickers, pinned_note, pinned_toggle, settings,
-    shell_dropdown_options, shell_dropdown_selected, shell_label, slider_band, slider_value,
-    toggle_write, v_flex, windows_pinned_note, windows_pinned_toggle,
+    dropdown_selected, h_flex, pickers, settings, shell_dropdown_options, shell_dropdown_selected,
+    shell_label, slider_band, slider_value, toggle_write, v_flex,
 };
 
 use super::profiles_page::placeholder_row;
+use super::section_pages::{
+    pinned_note, pinned_toggle, windows_pinned_note, windows_pinned_toggle,
+};
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 

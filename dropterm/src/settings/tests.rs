@@ -335,8 +335,11 @@ fn the_rail_empty_line_and_its_two_marks_are_the_chunks_copy() {
 /// read, so the wiring is read from the source.
 #[test]
 fn the_rail_row_buttons_take_their_disabled_state_from_the_disabled_rule() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
-        .expect("the window's source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/settings/section_pages.rs"
+    ))
+    .expect("the window's source beside the crate root");
     let start = source
         .find("fn rail_row_button(")
         .expect("the move button beside its doc");
