@@ -161,26 +161,6 @@ const WIDE_PRESS_CHIPS: &str = "    { chip = 'alpha', text = 'aaaaaaaaaaaaaaaaaa
          { chip = 'bravo', text = 'bbbbbbbbbbbbbbbbbbbb' },\n    \
          { chip = 'charlie', text = 'cccccccccccccccccccc' },";
 
-impl gpui::Render for BandProbe {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bands = self
-            .shell
-            .update(cx, |shell, cx| shell.standing_bands(None, cx));
-        let column = div()
-            .size_full()
-            .debug_selector(|| "probe-column".to_owned())
-            .children(bands.into_iter().map(|(_, band)| band));
-        let column: gpui::AnyElement = match self.column {
-            Some(width) => div().w(px(width)).child(column).into_any_element(),
-            None => column.into_any_element(),
-        };
-        div()
-            .size_full()
-            .debug_selector(|| "probe-root".to_owned())
-            .child(column)
-    }
-}
-
 /// Ask the views again through the tick, as the pump would on a
 /// shown surface.
 fn re_ask(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
@@ -1456,40 +1436,6 @@ fn the_shell_s_column_keeps_today_s_order_on_both_anchors_and_band_edges(
         ["chips", "pane"],
         "a hidden strip lays no row"
     );
-}
-
-impl gpui::Render for ColumnHost {
-    fn render(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        // The elements stand in no row's order: a composer that
-        // took the i-th element for the i-th row would lay the
-        // wrong bands.
-        let marker = |name: &'static str| {
-            div()
-                .h(px(10.))
-                .flex_none()
-                .debug_selector(move || name.to_owned())
-                .into_any_element()
-        };
-        let bands = Vec::from([
-            ("build".to_owned(), marker("row-build")),
-            ("tab-strip".to_owned(), marker("row-strip")),
-            ("chips".to_owned(), marker("row-chips")),
-            ("logs".to_owned(), marker("row-logs")),
-        ]);
-        let pane = div()
-            .h(px(100.))
-            .debug_selector(|| "pane".to_owned())
-            .into_any_element();
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(Shell::column_children(&self.rows, pane, bands))
-    }
 }
 
 // --- the tab verbs through the shell (panel-bands decision 16) ---
