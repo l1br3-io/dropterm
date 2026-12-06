@@ -31,7 +31,7 @@ use gpui_component::menu::ContextMenuExt as _;
 /// clears the seat on the tick.
 pub(super) const STATUS_COPY_FLASH: Duration = Duration::from_millis(800);
 
-/// The shell's own chips' view id (panel-bands decision 8): the
+/// The shell's own chips' view id: the
 /// progress chip and the paste-refusal verdict are the shell's, so
 /// their address names this view rather than a plugin's.
 pub(super) const SHELL_CHIPS: &str = "shell";
@@ -40,7 +40,7 @@ pub(super) const SHELL_CHIPS: &str = "shell";
 pub(super) const PROGRESS_GLYPH: &str = "\u{25D0}";
 
 /// How long a drag's moves wait before the state file is written
-/// (panel-bands ruling 9), the session save's own shape: a burst
+///, the session save's own shape: a burst
 /// coalesces on at most one write per this interval.
 pub(super) const BANDS_WRITE_DEBOUNCE: Duration = Duration::from_millis(400);
 
@@ -57,12 +57,12 @@ pub(super) fn px_height(height: f32) -> u32 {
     px
 }
 
-/// The paste-refusal verdict's window (the audit's F7) — readable,
+/// The paste-refusal verdict's window — readable,
 /// unlike the copy flash: a verdict the user must read to learn
 /// their paste failed.
 pub(super) const STATUS_REFUSAL_FLASH: Duration = Duration::from_secs(3);
 
-/// One laid chip as a band paints it (panel-bands): its label's runs
+/// One laid chip as a band paints it: its label's runs
 /// and the look its class resolves to through the engine, a `chip`
 /// node, with the palette the rail resolves through. A plain-text
 /// chip wears the resolved text color on its one run; a spans chip
@@ -134,7 +134,7 @@ pub(super) fn chip_vm(
     }
 }
 
-/// A filled tab's text row, laid as a view's is (tab-rows spec): the
+/// A filled tab's text row, laid as a view's is: the
 /// spans' runs, and the `row` node's resolved color and background. A
 /// span that set no color keeps none here: the tab's own text color
 /// paints it, which only the strip's row knows.
@@ -185,7 +185,7 @@ pub(super) fn tab_text(
 }
 
 impl Shell {
-    /// The bands the column lays (panel-bands): the set's bands that
+    /// The bands the column lays: the set's bands that
     /// stand, each at its resolved edge. A band stands on content:
     /// the strip band by its own rule, any tab or one docked view
     /// (decision 2, superseded 2026-12-02 at the owner's call); the
@@ -229,7 +229,7 @@ impl Shell {
             || self.link_verdict.is_some()
     }
 
-    /// The standing bands' elements (panel-bands), in declaration
+    /// The standing bands' elements, in declaration
     /// order, each under its band's id: the column's rows take theirs
     /// by name. A chips band is the chips of the shell's own and of
     /// its seated views in registration order; the strip band is the
@@ -302,7 +302,7 @@ impl Shell {
                     return (id, frame.into_any_element());
                 }
                 // The shell's own chips lead the chips band, and are
-                // the chips that drop first (panel-bands decision 8).
+                // the chips that drop first.
                 let (chips, drops_first) = if id == dropterm::core::plugins_manifest::CHIPS_BAND_ID
                 {
                     let mut all = std::mem::take(&mut own);
@@ -376,7 +376,7 @@ impl Shell {
         (laid, width)
     }
 
-    /// The strip band's section (panel-bands decision 12): the tab
+    /// The strip band's section: the tab
     /// strip, with the chips of the views docked in the band in its
     /// slot after the last tab row. The band's frame around it is the
     /// caller's: the section owns its rows alone, and `row_height` is
@@ -423,7 +423,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The shell's own chips (panel-bands decision 8): the progress
+    /// The shell's own chips: the progress
     /// chip while a script progress item stands, then the paste-refusal
     /// verdict while its window stands. Both lead the chips band and
     /// drop before the plugin chips do. The verdict reads in the
@@ -469,7 +469,7 @@ impl Shell {
                 ChipClick::Inert,
             ));
         }
-        // The link verdict (clickable-text spec, link-hooks task 6):
+        // The link verdict:
         // one chip after the refusal's, the refusal's own look — the
         // seat a refused paste uses, the links' text.
         if let Some((verdict, _)) = &self.link_verdict {
@@ -484,7 +484,7 @@ impl Shell {
         chips
     }
 
-    /// A band's chips (panel-bands): its seated views' chip entries
+    /// A band's chips: its seated views' chip entries
     /// in registration order, each with the look the engine resolves
     /// for its class, through the palette the rail and the strip
     /// resolve through.
@@ -558,14 +558,14 @@ impl Shell {
             (_, ChipClick::Action(dropterm::core::slots::ChipAction::ScrollToBottom)) => {
                 self.scroll_active_to_bottom(cx);
             }
-            // The images panel's word (py-6 revival): the panel opens
+            // The images panel's word: the panel opens
             // over the active tab, wherever the chip sits — the door
             // the band menu row and the chord ride.
             (_, ChipClick::Action(dropterm::core::slots::ChipAction::OpenImagesPanel)) => {
                 self.open_images_panel(cx);
             }
             // The progress chip's click forks on the standing item
-            // (panel-bands decision 8): the cancel intent while the
+            //: the cancel intent while the
             // item is cancellable, and the copy otherwise.
             (_, ChipClick::Progress) => {
                 let Some(item) = self.script_progress.clone() else {
@@ -582,7 +582,7 @@ impl Shell {
         }
     }
 
-    /// A chip's copy (panel-bands decision 7): the clipboard write
+    /// A chip's copy: the clipboard write
     /// and the `✓` flash.
     pub(super) fn chip_copy(&mut self, key: &ChipKey, payload: &str, cx: &mut Context<Self>) {
         println!(
@@ -597,7 +597,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// A move of a band's handle (panel-bands ruling 5): the height
+    /// A move of a band's handle: the height
     /// the pointer's travel asks for, which the band reports
     /// unclamped, lands in the clamp (a 20 px floor and half the
     /// column), and the file's write waits the debounce out, so a
@@ -622,7 +622,7 @@ impl Shell {
             .map_or(u32::MAX, |bounds| px_height(f32::from(bounds.size.height)))
     }
 
-    /// A press on a row of a band's menu (panel-bands ruling 30), at
+    /// A press on a row of a band's menu, at
     /// the App level: the Settings door opens a window, which no
     /// shell update may wrap, the way the strip's gear does it. Every
     /// other pick lands in the shell.
@@ -638,7 +638,7 @@ impl Shell {
         shell.update(cx, |shell, cx| shell.band_menu_pick_in(id, pick, cx));
     }
 
-    /// The menu's other picks (panel-bands ruling 30): the band's
+    /// The menu's other picks: the band's
     /// three doors change the band and write its state, and the two
     /// of the strip's doors that ride the shell take its own paths.
     pub(super) fn band_menu_pick_in(
@@ -670,7 +670,7 @@ impl Shell {
         }
     }
 
-    /// Hide a band (panel-bands): its flag turns, its seat and its
+    /// Hide a band: its flag turns, its seat and its
     /// views' content stand, and the state is written.
     pub(super) fn hide_band(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(band) = self.bands.get_mut(id) {
@@ -680,7 +680,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// A band's toggle (panel-bands ruling 15): the `Ctrl+Shift+B`
+    /// A band's toggle: the `Ctrl+Shift+B`
     /// chord for the chips band, a bound `toggle_band_<id>` chord, and
     /// the palette's row all land here. The flag flips in the band set
     /// and the state file is written; `config.ron` is not touched. A
@@ -699,7 +699,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// A change to a band (panel-bands ruling 9): the state file is
+    /// A change to a band: the state file is
     /// written at the tick's apply point, `delay` from now at the
     /// latest. The session save's shape: a change inside a pending
     /// debounce brings its write no later than `delay` allows, never
@@ -709,7 +709,7 @@ impl Shell {
         self.bands_due = Some(self.bands_due.map_or(due, |pending| pending.min(due)));
     }
 
-    /// The tab-chips reply's landing step (panel-bands decision 13),
+    /// The tab-chips reply's landing step,
     /// the titles' own shape: a matched reply writes each tab's
     /// decoration (`None` clears it), a tab the source malformed is
     /// absent and keeps its prior, and a stale or superseded reply
@@ -730,7 +730,7 @@ impl Shell {
         }
     }
 
-    /// The tab rows reply's landing step (tab-rows spec), the
+    /// The tab rows reply's landing step, the
     /// decoration's own shape: a matched reply writes each tab's
     /// content (`None` is the app's own tab and clears it), a tab the
     /// source malformed is absent and keeps its prior, and a stale or
@@ -750,7 +750,7 @@ impl Shell {
         }
     }
 
-    /// The status gather (panel-bands): the tick's snapshot of the
+    /// The status gather: the tick's snapshot of the
     /// active tab's facts, read off the engine and the filesystem
     /// once, which the mirror carries to every band view's ctx. The
     /// render path performs zero filesystem reads by construction.
@@ -762,7 +762,7 @@ impl Shell {
         reason = "the reference app's own assembly shape: every seat's read beside its gate, one StatusInputs build"
     )]
     pub(super) fn refresh_status_band(&mut self, cx: &mut Context<Self>) {
-        // The refusal verdict's expiry (the audit's F7): the tick
+        // The refusal verdict's expiry: the tick
         // clears the chip when its 3 s window passes.
         if let Some((_, until)) = self.paste_refusal
             && Instant::now() >= until
@@ -778,7 +778,7 @@ impl Shell {
             self.link_verdict = None;
             cx.notify();
         }
-        // A band chip's copy flash (panel-bands): the copy's own
+        // A band chip's copy flash: the copy's own
         // window.
         if let Some((_, until)) = self.chip_copied
             && Instant::now() >= until
@@ -815,7 +815,7 @@ impl Shell {
         // the two filesystem reads outside it (the reference's own
         // split: the comm read and the `.git` walk are the band's
         // lone syscalls, refreshed at event points, never per
-        // frame). Every read is ungated (panel-bands): the mirror a
+        // frame). Every read is ungated: the mirror a
         // band view's ctx carries needs every fact whatever the old
         // band's keys hide, and those keys gate their own seats at
         // the resolve.
@@ -884,7 +884,7 @@ impl Shell {
             self.status_elapsed_figure = elapsed_figure;
             cx.notify();
         }
-        // The ssh stand-in (status-remote spec): the cmdline read
+        // The ssh stand-in: the cmdline read
         // waits for an ssh foreground, and the engine re-verifies the
         // comm before the read itself. Always gathered: the mirror
         // carries it.
@@ -909,7 +909,7 @@ impl Shell {
         let shell = self.config.resolved_shell();
         let frozen =
             frozen_duration.map(|duration| (frozen_name.clone().unwrap_or_default(), duration));
-        // The inputs, built once a tick and ungated (panel-bands):
+        // The inputs, built once a tick and ungated:
         // the mirror a band view's ctx carries needs every fact.
         let inputs = StatusInputs {
             home: home.as_deref(),
@@ -917,7 +917,7 @@ impl Shell {
             reported_cwd: reported_cwd.clone(),
             hostname: self.hostname.as_deref(),
             shell: &shell,
-            // The profile seat (py-5): the active tab's id resolved
+            // The profile seat: the active tab's id resolved
             // against the live config — a deleted or renamed profile
             // reads absent, never a stale name.
             profile_name: self
@@ -948,7 +948,7 @@ impl Shell {
                 .map(|(name, duration)| (name.as_str(), *duration)),
             exit_status,
             scrolled_back: Some(scrolled_back),
-            // The pasted chip (py-6): the active tab's ledger count —
+            // The pasted chip: the active tab's ledger count —
             // the chip's visibility is its conditionality, zero
             // pastes reads the same as absent.
             pasted: self
@@ -962,11 +962,11 @@ impl Shell {
             missed_activity,
             attention_red,
             attention_bright_red,
-            // The host's last progress report (progress-slot spec):
+            // The host's last progress report:
             // a store, never a gather; the resolver gates it on its key.
             script_progress: self.script_progress.as_ref(),
         };
-        // The mirror (panel-bands): every fact, ungated, as a band
+        // The mirror: every fact, ungated, as a band
         // view's ctx carries it.
         self.status_mirror = dropterm::core::lua_host::status_ctx(&inputs);
         // The command timer's boundary rows (the duration rows' walk
@@ -1010,7 +1010,7 @@ impl Shell {
         row_height: f32,
     ) -> tab_bar::TabBarView {
         let shell = cx.entity();
-        // The strip's palette beside the band's (SE3): same scheme,
+        // The strip's palette beside the band's: same scheme,
         // the strip's own fg and background — one color source.
         let colors = resolve_theme(&self.config, &self.user_schemes).colors;
         let bg = resolve_theme(&self.config, &self.user_schemes).colors
@@ -1048,7 +1048,7 @@ impl Shell {
                     shell.update(cx, |shell, cx| shell.start_rename(id, window, cx));
                 }
             })
-            // The drag's reports (tab-drag-preview): the lift, each
+            // The drag's reports: the lift, each
             // move over the strip, and the drop, all into the shell
             // that owns the drag.
             .on_drag_start({
@@ -1091,7 +1091,7 @@ impl Shell {
                     shell.update(cx, Shell::new_tab);
                 }
             })
-            // The `+` dropdown's pick (py-5): the plain row rides the
+            // The `+` dropdown's pick: the plain row rides the
             // `+`'s own funnel, a profile row launches the preset.
             .on_plus_menu({
                 let shell = shell.clone();
@@ -1109,13 +1109,13 @@ impl Shell {
                     .map(|profile| profile.name.clone())
                     .collect(),
             )
-            // Each tab's plugin rows (plugin-tab-menu spec), composed
+            // Each tab's plugin rows, composed
             // per tab under that tab's own scope at the render.
             .plugin_menu_rows(self.tab_plugin_rows())
-            // The drag in flight (tab-drag-preview): the shell's
+            // The drag in flight: the shell's
             // preview, when there is one.
             .drag(self.tab_drag)
-            // The hide button (close-button R1 to R3): shown while the
+            // The hide button: shown while the
             // key is on, its arrow by the edge, its tip naming the
             // chord the keybind table holds for the hide action.
             .hide_button(self.hide_button())
@@ -1146,7 +1146,7 @@ impl Shell {
     }
 
     /// The strip's rows, each wearing the content the tab rows source
-    /// answered for its tab (tab-rows spec).
+    /// answered for its tab.
     pub(super) fn laid_rows(
         &self,
         palette: &crate::band::ScriptPalette,
@@ -1292,7 +1292,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The column's children, top to bottom (panel-bands decision 4):
+    /// The column's children, top to bottom:
     /// the top rows above the pane and the bottom rows under it, each
     /// row taking its own band's element and the strip row the
     /// strip's. Every row's band stands among `bands`: both read one
