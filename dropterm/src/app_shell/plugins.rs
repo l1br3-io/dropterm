@@ -18,15 +18,15 @@ use crate::panels::{OverlayPanel, PanelContainer, PanelRail};
 /// tier, as one shared slice every pane renders from.
 pub(super) type SpecsTable = Arc<[dropterm::core::terminal::suggest::SpecCommand]>;
 
-/// The completions table's shared load (gpui-parity Task 1; the
-/// libcosmic `completions_reload_task` port): the CPU-bound read +
-/// parse runs on a plain thread (the config watcher's own shape) and
-/// lands on the channel the shell's tick drains — the tick stores it
-/// and pushes it to every pane through the live options pass, never
-/// blocking startup or a config echo on the parse. Armed at boot and
-/// re-armed on every absorbed config echo (an edited
-/// `completions.toml` and the extended toggle's flip both apply
-/// live).
+/// The completions table's shared load (the libcosmic
+/// `completions_reload_task` port): the CPU-bound read plus
+/// parse runs on a plain thread (the config watcher's own shape)
+/// and lands on the channel the shell's tick drains. The tick
+/// stores it and pushes it to every pane through the live options
+/// pass, never blocking startup or a config echo on the parse.
+/// Armed at boot and re-armed on every absorbed config echo (an
+/// edited `completions.toml` and the extended toggle's flip
+/// both apply live).
 pub(super) struct SpecsWatch {
     pub(super) table: Option<SpecsTable>,
     pub(super) tx: std::sync::mpsc::Sender<SpecsTable>,
@@ -34,7 +34,6 @@ pub(super) struct SpecsWatch {
 }
 
 impl SpecsWatch {
-    /// The boot watch: the channel plus the initial load thread.
     pub(super) fn spawn_initial(config: &DropTermConfig) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<SpecsTable>();
         Self::arm_load(&tx, config.autosuggestions_completions_extended);
@@ -62,8 +61,6 @@ impl SpecsWatch {
         Self::arm_load(&self.tx, config.autosuggestions_completions_extended);
     }
 
-    /// Takes a landed table, if any load finished since the last
-    /// drain.
     pub(super) fn drain(&mut self) -> Option<SpecsTable> {
         let mut landed = None;
         while let Ok(table) = self.rx.try_recv() {
@@ -76,13 +73,8 @@ impl SpecsWatch {
     }
 }
 
-/// The plugin rail's surface pair (panel-containers PC3 + panel-slot):
-/// the declared right rail at the shared memory's default, and the
-/// state fresh.
-/// The plugin surfaces' construction (panel-containers PC2/PC3 +
-/// panel-slot): the images panel behind its container, the declared
-/// right rail at the config's width (rail-resize spec - a restart
-/// builds the rail from its key), and the rail state fresh.
+/// The plugin rail's surface pair: the declared right rail at
+/// the shared memory's default, and the state fresh.
 pub(super) fn plugin_surfaces(width: u32) -> (PanelContainer, PanelContainer, PanelRail) {
     (
         PanelContainer::Overlay(OverlayPanel::default()),
@@ -91,9 +83,9 @@ pub(super) fn plugin_surfaces(width: u32) -> (PanelContainer, PanelContainer, Pa
     )
 }
 
-/// The manifest-declared commands as advertising rows, in dir order —
-/// the scan's registry speaking, no interpreter (plugin-manifest).
-/// Each row names the plugin whose manifest declares it.
+/// The manifest-declared commands as advertising rows, in dir
+/// order: the scan's registry speaking, no interpreter. Each
+/// row names the plugin whose manifest declares it.
 pub(super) fn declared_command_rows_of(
     manifests: &[dropterm::core::plugins_manifest::ScannedPlugin],
 ) -> Vec<dropterm::core::keybinds::CommandRow> {
@@ -112,12 +104,13 @@ pub(super) fn declared_command_rows_of(
         .collect()
 }
 
-/// The advertising merge (plugin-manifest spec): the manifest-declared
-/// rows and the host's runtime registrations unify one seat per slug —
-/// the manifest wins the row when a slug stands in both (advertising
-/// is the manifest's job; dispatch is the runtime's, PM2's gate).
-/// Declared rows lead in dir order, the runtime-only seats follow in
-/// registration order — deterministic both ways.
+/// The advertising merge: the manifest-declared rows and the
+/// host's runtime registrations unify one seat per slug, the
+/// manifest winning the row when a slug stands in both
+/// (advertising is the manifest's job; dispatch is the
+/// runtime's gate). Declared rows lead in dir order, the
+/// runtime-only seats follow in registration order,
+/// deterministic both ways.
 pub(super) fn merge_script_command_rows(
     declared: &[dropterm::core::keybinds::CommandRow],
     runtime: Vec<dropterm::core::keybinds::CommandRow>,
@@ -132,13 +125,13 @@ pub(super) fn merge_script_command_rows(
 }
 
 impl Shell {
-    /// The plugins-dir boot facts, read once at construction: the bus
-    /// inlet (`None` when no plugins dir stood at boot — a dir that
-    /// appears mid-run is the next launch's, the watcher's own rule),
-    /// the tab-title boot ask (TT2), and
-    /// the manifest scan with its advertising rows (plugin-manifest) —
-    /// pure data over PM1's module, no interpreter and no host wake,
-    /// so a no-plugins boot stays byte-identical (a missing dir scans
+    /// The plugins-dir boot facts, read once at construction: the
+    /// bus inlet (`None` when no plugins dir stood at boot, a dir
+    /// that appears mid-run being the next launch's, the
+    /// watcher's own rule), the tab-title boot ask, and the
+    /// manifest scan with its advertising rows: pure data over the
+    /// scan module, no interpreter and no host wake, so a
+    /// no-plugins boot stays byte-identical (a missing dir scans
     /// silent-empty).
     pub(super) fn plugins_boot_state(
         lua_host: &dropterm::core::lua_host::LuaHost,
@@ -149,13 +142,13 @@ impl Shell {
         Vec<dropterm::core::plugins_manifest::ScannedPlugin>,
         dropterm::core::plugins_manifest::StoreValues,
     ) {
-        // Every session stands the bus and scans (panel-bands
-        // decision 11): the binary's embedded plugins are plugins
-        // too, so the gate on the plugins dir standing is gone. The
-        // host stays lazy at its own level: the first pump's startup
-        // mark is its first work item. The tab-title asks take no
-        // boot arm of their own: the mark's load delivers the
-        // provider sync, whose arrival asks (ruling 14).
+        // Every session stands the bus and scans: the binary's
+        // embedded plugins are plugins too, so the gate on the
+        // plugins dir standing is gone. The host stays lazy at its
+        // own level: the first pump's startup mark is its first
+        // work item. The tab-title asks take no boot arm of their
+        // own: the mark's load delivers the provider sync, whose
+        // arrival asks.
         let lua_bus = Some(lua_host.handle());
         let asks = dropterm::core::tabs::TabTitleAsks::default();
         let mut scan = dropterm::core::plugins_manifest::scan(lua_host.plugins_dir());
@@ -169,10 +162,10 @@ impl Shell {
         // event, so no registry log line rides it.
         let script_commands =
             merge_script_command_rows(&declared_command_rows_of(&plugin_manifests), Vec::new());
-        // The settings store's launch read (plugin-manifest PM4):
-        // tolerant, next-launch semantics — the file is read here and
-        // pushed once at the first pump's mark, never watched. One
-        // line when it carries values, the launch's observable step.
+        // The settings store's launch read: tolerant, next-launch
+        // semantics. The file is read here and pushed once at the
+        // first pump's mark, never watched. One line when it
+        // carries values, the launch's observable step.
         let store_path = dropterm::core::config::store::store_dir()
             .join(dropterm::core::plugins_manifest::STORE_FILE_NAME);
         let (plugin_settings_values, store_logs) =
@@ -193,32 +186,31 @@ impl Shell {
         )
     }
 
-    /// The running build's plugins folder (onboarding-plugins R7,
-    /// 2026-12-01; POPL3): the wizard's plugins page prints it, read
-    /// from the live host so an installed build, a dev build, and a
-    /// test rig each print their own. The shell reads the folder; the
-    /// page only shortens and shows it.
+    /// The running build's plugins folder: the wizard's plugins
+    /// page prints it, read from the live host so an installed
+    /// build, a dev build, and a test rig each print their own.
+    /// The shell reads the folder; the page only shortens and
+    /// shows it.
     pub(crate) fn plugins_dir(&self) -> &std::path::Path {
         self.lua_host.plugins_dir()
     }
 
-    /// The startup mark (plugin-manifest spec): the first painted
-    /// frame's pump is the anchor — boot-to-frame milliseconds, the
-    /// 50 ms window's measure, sent once and in every session
-    /// (panel-bands decision 11 ended the plugins-dir gate on the
-    /// bus; the bus always stands). The mark is the host's first
-    /// work item, so `on_startup_finished` plugins load past this
-    /// point in either direction of the ruled branch. Whatever the
-    /// mark's loads must already find in the host crosses before this
-    /// call: the scope map's push in [`Self::pump`], the settings push
-    /// inside.
+    /// The startup mark: the first painted frame's pump is the
+    /// anchor (boot-to-frame milliseconds, the 50 ms window's
+    /// measure), sent once and in every session, the bus always
+    /// standing. The mark is the host's first work item, so
+    /// `on_startup_finished` plugins load past this point in
+    /// either direction of the ruled branch. Whatever the mark's
+    /// loads must already find in the host crosses before this
+    /// call: the scope map's push in [`Self::pump`], the settings
+    /// push inside.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn send_startup_mark(&mut self) {
         if self.lua_bus.is_some() && !self.startup_marked {
             self.startup_marked = true;
-            // The settings push rides the mark's guard (plugin-manifest
-            // PM4): the values cross first, so the mark's own loads —
-            // an `on_startup` handler's first dispatch included —
+            // The settings push rides the mark's guard: the
+            // values cross first, so the mark's own loads (an
+            // `on_startup` handler's first dispatch included)
             // resolve against them.
             self.push_plugin_settings();
             self.lua_host
@@ -228,11 +220,11 @@ impl Shell {
         }
     }
 
-    /// The tick's completions apply point (gpui-parity Task 1): a
-    /// landed background load stores the shared table and pushes it
-    /// to every pane through the live options pass, each pane through
-    /// its own tab's profile — the loading row the menu carried
-    /// clears, and the specs tier answers from the next typed prefix.
+    /// The tick's completions apply point: a landed background
+    /// load stores the shared table and pushes it to every pane
+    /// through the live options pass, each pane through its own
+    /// tab's profile. The loading row the menu carried clears,
+    /// and the specs tier answers from the next typed prefix.
     pub(super) fn drain_completions(&mut self, cx: &mut Context<Self>) {
         if let Some(table) = self.specs.drain() {
             println!(
@@ -246,12 +238,12 @@ impl Shell {
         }
     }
 
-    /// One channel's open (output-channels spec): the seat is taken
-    /// — idempotent, the store's own rule — and the log lines the
-    /// open costs come back for the drain to print: the creation
-    /// line, on the seat's first open only, and — once per session —
-    /// the notice that the rail's gate is off, since a section may
-    /// stand where nothing shows it.
+    /// One channel's open: the seat is taken (idempotent, the
+    /// store's own rule) and the log lines the open costs come
+    /// back for the drain to print: the creation line, on the
+    /// seat's first open only, and once per session the notice
+    /// that the rail's gate is off, since a section may stand
+    /// where nothing shows it.
     pub(super) fn open_output_channel(
         &mut self,
         plugin: &str,
@@ -274,9 +266,9 @@ impl Shell {
         lines
     }
 
-    /// The channels whose plugin left the last scan (output-channels
-    /// spec): swept, and the one line their leaving costs when any
-    /// dropped — a sweep with nothing to drop is quiet.
+    /// The channels whose plugin left the last scan: swept, and
+    /// the one line their leaving costs when any dropped. A sweep
+    /// with nothing to drop is quiet.
     pub(super) fn sweep_output_channels(&mut self) -> Option<String> {
         let swept = self.output_channels.sweep(
             self.plugin_manifests
@@ -292,11 +284,11 @@ impl Shell {
         })
     }
 
-    /// The commands registry's sync (script-commands spec): the
-    /// keybind editor's runtime rows, merged with the manifest-declared
-    /// set one seat per slug (plugin-manifest advertising — the
-    /// manifest wins the row when a slug stands in both), the
-    /// reload-close riding the dialog's rule.
+    /// The commands registry's sync: the keybind editor's
+    /// runtime rows, merged with the manifest-declared set one
+    /// seat per slug (the manifest winning the row when a slug
+    /// stands in both), the reload-close riding the dialog's
+    /// rule.
     pub(super) fn note_script_commands(
         &mut self,
         commands: Vec<dropterm::core::keybinds::CommandRow>,
@@ -328,16 +320,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// The manifest-declared commands as advertising rows, in dir
-    /// order — the scan's registry speaking, no interpreter.
     pub(super) fn declared_command_rows(&self) -> Vec<dropterm::core::keybinds::CommandRow> {
         declared_command_rows_of(&self.plugin_manifests)
     }
 
-    /// The settings store's path (plugin-manifest PM5): the config
-    /// dir's own file — derived from the plugins dir's parent so the
-    /// derivation cannot drift from the dir the host scans (and so a
-    /// test's scratch plugins dir carries its own isolated store).
+    /// The settings store's path: the config dir's own file,
+    /// derived from the plugins dir's parent so the derivation
+    /// cannot drift from the dir the host scans (and so a test's
+    /// scratch plugins dir carries its own isolated store).
     pub(super) fn plugins_store_path(&self) -> std::path::PathBuf {
         self.lua_host.plugins_dir().parent().map_or_else(
             || {
@@ -348,12 +338,12 @@ impl Shell {
         )
     }
 
-    /// One Plugins page editor's write (plugin-manifest PM5): the
-    /// declared row gates the value — an unknown row or a wrong-typed
-    /// value sets the row's inline error and keeps the prior store
-    /// value standing; a valid one clears the error, updates the
-    /// shell's values, writes the store atomically, and pushes the
-    /// host's carry. The window is the store's only writer.
+    /// One Plugins page editor's write: the declared row gates
+    /// the value. An unknown row or a wrong-typed value sets the
+    /// row's inline error and keeps the prior store value
+    /// standing; a valid one clears the error, updates the
+    /// shell's values, writes the store atomically, and pushes
+    /// the host's carry. The window is the store's only writer.
     pub(crate) fn plugin_setting_write(
         &mut self,
         plugin_id: &str,
@@ -408,16 +398,16 @@ impl Shell {
         cx.notify();
     }
 
-    /// One editor row's inline error (plugin-manifest PM5).
+    /// One editor row's inline error.
     pub(crate) fn plugin_setting_error(&self, plugin_id: &str, key: &str) -> Option<&String> {
         self.plugin_setting_errors
             .get(&(plugin_id.to_owned(), key.to_owned()))
     }
 
-    /// The settings store's push (plugin-manifest PM4): the shell's
-    /// current per-plugin values cross to the host as one passive
-    /// command — the boot arm and the settings save's own step (the
-    /// Plugins page calls it after its writes, PM5).
+    /// The settings store's push: the shell's current per-plugin
+    /// values cross to the host as one passive command, the boot
+    /// arm and the settings save's own step (the Plugins page
+    /// calls it after its writes).
     pub(super) fn push_plugin_settings(&self) {
         self.lua_host
             .send(dropterm::core::lua_host::HostCommand::SettingsSync {
@@ -425,11 +415,12 @@ impl Shell {
             });
     }
 
-    /// The tab mirror's push (panel-bands decision 16): the fleet's
-    /// ids in strip order cross to the host whenever they change, one
-    /// passive command on the tick's apply point. The `dropterm.tabs`
-    /// verbs are judged against what stood at the last push, so one
-    /// for a tab this tick opened or closed is judged a tick late.
+    /// The tab mirror's push: the fleet's ids in strip order
+    /// cross to the host whenever they change, one passive
+    /// command on the tick's apply point. The `dropterm.tabs`
+    /// verbs are judged against what stood at the last push, so
+    /// one for a tab this tick opened or closed is judged a tick
+    /// late.
     pub(super) fn push_tabs_mirror(&mut self) {
         let ids: Vec<u32> = self.tabs.records().iter().map(|tab| tab.id.0).collect();
         if ids != self.tabs_mirror {
@@ -441,11 +432,11 @@ impl Shell {
         }
     }
 
-    /// The labels mirror's push (tab-labels), `push_tabs_mirror`'s
-    /// shape: each labelled tab's id and label cross to the host
+    /// The labels mirror's push, `push_tabs_mirror`'s shape:
+    /// each labelled tab's id and label cross to the host
     /// whenever the set changes, so a command run's ctx reads the
-    /// ctx tab's standing label. One passive command; no load rides
-    /// it.
+    /// ctx tab's standing label. One passive command; no load
+    /// rides it.
     pub(super) fn push_tab_labels(&mut self) {
         let labels: Vec<(u32, dropterm::core::tabs::TabLabel)> = self
             .tabs
@@ -462,19 +453,20 @@ impl Shell {
         }
     }
 
-    /// The plugin scope of the tab `id`, resolved from the live config
-    /// at the call: the per-tab lookup every shell-side filter reads.
-    /// `None` (no active tab) is every plugin. Nothing is baked at
-    /// spawn, so a profile edit holds from the next dispatch.
+    /// The plugin scope of the tab `id`, resolved from the live
+    /// config at the call: the per-tab lookup every shell-side
+    /// filter reads. `None` (no active tab) is every plugin.
+    /// Nothing is baked at spawn, so a profile edit holds from
+    /// the next dispatch.
     pub(super) fn tab_scope(&self, id: Option<TabId>) -> PluginScope {
         let profile = id.and_then(|id| self.tabs.profile_id_of(id));
         plugin_scope(&self.config.profiles, profile)
     }
 
-    /// Each tab's plugin rows for its own right-click menu
-    /// (plugin-tab-menu spec), composed under that tab's own scope:
-    /// a tab whose profile leaves every declaring plugin out stands
-    /// in no entry, and its menu shows no `Plugins` entry.
+    /// Each tab's plugin rows for its own right-click menu,
+    /// composed under that tab's own scope: a tab whose profile
+    /// leaves every declaring plugin out stands in no entry, and
+    /// its menu shows no `Plugins` entry.
     pub(super) fn tab_plugin_rows(
         &self,
     ) -> HashMap<TabId, Vec<dropterm::core::context_menu::PluginTabMenuRow>> {
@@ -494,8 +486,9 @@ impl Shell {
 
     /// The scope map over the live tabs, the shape
     /// [`dropterm::core::lua_host::HostCommand::SetTabScopes`]
-    /// carries: a tab stands in it only under [`PluginScope::Only`],
-    /// since an absent tab runs every plugin.
+    /// carries: a tab stands in it only under
+    /// [`PluginScope::Only`], since an absent tab runs every
+    /// plugin.
     pub(super) fn tab_scopes(&self) -> TabScopes {
         self.tabs
             .records()
@@ -507,20 +500,20 @@ impl Shell {
             .collect()
     }
 
-    /// The scope map's push, [`Self::push_tabs_mirror`]'s shape: the
-    /// whole map crosses to the host whenever it differs from the
-    /// last one sent. The gate opens on the host's own initial state
-    /// (an empty map), so an unscoped fleet never pushes and never
-    /// spawns the host over it.
+    /// The scope map's push, [`Self::push_tabs_mirror`]'s shape:
+    /// the whole map crosses to the host whenever it differs
+    /// from the last one sent. The gate opens on the host's own
+    /// initial state (an empty map), so an unscoped fleet never
+    /// pushes and never spawns the host over it.
     ///
     /// A tab whose scope moved loses what the now-refused plugins
     /// left on it: its decoration clears and a provider-set title
     /// withdraws, under its rename. The shell cannot tell which
-    /// plugin holds a seat, so every changed tab clears and both ask
-    /// gates re-ask the whole list once, refilling the tabs an
-    /// allowed plugin still names. Tabs whose scope stood are not
-    /// touched, and a map change no live tab felt (a scoped tab
-    /// closed) re-asks nobody.
+    /// plugin holds a seat, so every changed tab clears and both
+    /// ask gates re-ask the whole list once, refilling the tabs
+    /// an allowed plugin still names. Tabs whose scope stood are
+    /// not touched, and a map change no live tab felt (a scoped
+    /// tab closed) re-asks nobody.
     pub(super) fn sync_tab_scopes(&mut self) {
         let scopes = self.tab_scopes();
         if scopes == self.tab_scopes_pushed {
@@ -551,12 +544,12 @@ impl Shell {
             .send(dropterm::core::lua_host::HostCommand::SetTabScopes { scopes });
     }
 
-    /// The Panel mirror's push (panel-verbs spec): the standing
-    /// Panels' ids in row order cross to the host whenever they
-    /// change, one passive command on the tick's apply point,
-    /// [`Self::push_tabs_mirror`]'s shape. Never at construction: the
-    /// host thread spawns on its first work item, and a push is not
-    /// what should spawn it in every session.
+    /// The Panel mirror's push: the standing Panels' ids in row
+    /// order cross to the host whenever they change, one passive
+    /// command on the tick's apply point,
+    /// [`Self::push_tabs_mirror`]'s shape. Never at construction:
+    /// the host thread spawns on its first work item, and a push
+    /// is not what should spawn it in every session.
     pub(super) fn push_panels_mirror(&mut self) {
         let ids: Vec<String> = self
             .panels
@@ -573,9 +566,9 @@ impl Shell {
         }
     }
 
-    /// The watcher's shell-side half (plugin-manifest): the scan
-    /// re-runs and the advertising rows re-merge, so a manifest edit
-    /// or removal lands on the rows at the same reload the host's
+    /// The watcher's shell-side half: the scan re-runs and the
+    /// advertising rows re-merge, so a manifest edit or removal
+    /// lands on the rows at the same reload the host's
     /// interpreter feels.
     pub(super) fn rescan_manifests(&mut self, cx: &mut Context<Self>) {
         let mut scan = dropterm::core::plugins_manifest::scan(self.lua_host.plugins_dir());
@@ -584,30 +577,30 @@ impl Shell {
             println!("dropterm: plugins: {line}");
         }
         self.plugin_manifests = scan.plugins;
-        // The clipboard watch follows the fresh scan (clipboard-signal
-        // spec): a plugin that stopped declaring `clipboard-watch`
-        // lets the watch go, and one that started stands it up.
+        // The clipboard watch follows the fresh scan: a plugin
+        // that stopped declaring `clipboard-watch` lets the watch
+        // go, and one that started stands it up.
         self.lua_host.clipboard_watch_permitted(
             &dropterm::core::plugins_manifest::clipboard_watchers(&self.plugin_manifests),
         );
-        // The bands follow the fresh scan (panel-bands): a band keeps
-        // its state across a plugin's reload.
+        // The bands follow the fresh scan: a band keeps its
+        // state across a plugin's reload.
         self.bands.redeclare(&self.plugin_manifests);
-        // The channels outlive the interpreter, never the plugin: a
-        // plugin the scan no longer sees takes its channels with it
-        // (output-channels spec).
+        // The channels outlive the interpreter, never the plugin:
+        // a plugin the scan no longer sees takes its channels
+        // with it.
         if let Some(line) = self.sweep_output_channels() {
             println!("{line}");
             cx.notify();
         }
-        // The Panels follow the fresh scan (panel-float): a declared
-        // Panel stands from its manifest alone.
+        // The Panels follow the fresh scan: a declared Panel
+        // stands from its manifest alone.
         if self.derive_panels() {
             cx.notify();
         }
-        // The manifest sheets feed the engine (style-engine SE3):
-        // the whole scan's rules, dir order — chrome restyles from
-        // launch and on every watcher reload, no interpreter.
+        // The manifest sheets feed the engine: the whole scan's
+        // rules, dir order, so chrome restyles from launch and on
+        // every watcher reload, no interpreter.
         let rules = self
             .plugin_manifests
             .iter()
@@ -618,10 +611,10 @@ impl Shell {
         self.note_menu_rows();
     }
 
-    /// The tab a `dropterm.tabs` verb names, when it still stands
-    /// (panel-bands decision 16): the mirror the verb was judged
-    /// against may be a fleet change behind, and a verb for a tab
-    /// that closed costs one line and nothing else.
+    /// The tab a `dropterm.tabs` verb names, when it still
+    /// stands: the mirror the verb was judged against may be a
+    /// fleet change behind, and a verb for a tab that closed
+    /// costs one line and nothing else.
     pub(super) fn standing_tab(&self, verb: &str, tab: u32) -> Option<TabId> {
         let id = TabId(tab);
         if self.tabs.records().iter().any(|record| record.id == id) {
@@ -632,10 +625,10 @@ impl Shell {
         }
     }
 
-    /// One `dropterm.tabs` verb, applied through the path the strip's
-    /// own callback takes, by the tab's id (panel-bands decision 16).
-    /// A refusal only the shell can know costs one line and nothing
-    /// else: a tab gone since the mirror's last push, a pinned tab's
+    /// One `dropterm.tabs` verb, applied through the path the
+    /// strip's own callback takes, by the tab's id. A refusal
+    /// only the shell can know costs one line and nothing else:
+    /// a tab gone since the mirror's last push, a pinned tab's
     /// move, or a profile name the config does not carry.
     pub(super) fn apply_plugin_tab_verb(&mut self, verb: TabVerb, cx: &mut Context<Self>) {
         // The reference bar's rule, as on every strip callback: a
@@ -645,8 +638,8 @@ impl Shell {
             TabVerb::New { profile } => match profile {
                 None => self.new_tab(cx),
                 Some(name) => {
-                    // The `+`'s dropdown names a profile by its index
-                    // into the config's list (py-5).
+                    // The `+`'s dropdown names a profile by its
+                    // index into the config's list.
                     match self
                         .config
                         .profiles
