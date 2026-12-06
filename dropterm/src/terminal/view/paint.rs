@@ -68,22 +68,21 @@ pub(super) fn paint_pane(
         let _ = terminal.update();
     }
 
-    // The scrollbar's ratios (terminal-scrollbar spec), read before
-    // the term guard below: the engine's `scrollbar` takes the term
-    // lock itself, and this frame's guard would deadlock it. The
-    // resize above has already settled the grid the ratios describe;
-    // the strip's absence makes this the paint's `None` too.
+    // The scrollbar's ratios, read before the term guard below, because the
+    // engine's `scrollbar` takes the term lock itself and this frame's
+    // guard would deadlock it. The resize above has already settled the
+    // grid the ratios describe; the strip's absence makes this the paint's
+    // `None` too.
     let scrollbar_ratios = if skin.scrollbar {
         terminal.scrollbar()
     } else {
         None
     };
 
-    // The overlays are the live rich pane's (suggest-overlay spec):
-    // the fact and the menu's bundle are read once per frame here,
-    // before the term guard below, because the gates take that lock
-    // themselves. `native`, and a rich pane that stands aside, paint
-    // neither the ghost nor the menu.
+    // The overlays are the live rich pane's: the fact and the menu's bundle
+    // are read once per frame here, before the term guard below, because
+    // the gates take that lock themselves. `native`, and a rich pane that
+    // stands aside, paint neither the ghost nor the menu.
     let overlays_live = terminal.overlays_live();
     let menu = suggest::MenuPaint::capture(&terminal, menu_chrome);
     // The walk's menu evidence row: the menu's shape, once per
@@ -329,11 +328,10 @@ pub(super) fn paint_pane(
         );
     }
 
-    // The scrollbar thumb (terminal-scrollbar spec): the viewport's
-    // place in the scrollback, painted in the strip the resize
-    // reserved — over the grid, under the overlays that follow.
-    // Expanded while hovered or dragged, the pill at rest; nothing
-    // while there is no scrollback to place.
+    // The scrollbar thumb: the viewport's place in the scrollback, painted
+    // in the strip the resize reserved, over the grid and under the
+    // overlays that follow. Expanded while hovered or dragged, the pill at
+    // rest; nothing while there is no scrollback to place.
     if let Some(geometry) = ScrollbarGeometry::resolve(
         bounds.size.width.as_f32() - SCROLLBAR_WIDTH,
         bounds.size.height.as_f32(),
@@ -357,13 +355,13 @@ pub(super) fn paint_pane(
         );
     }
 
-    // The ghost-text overlay (suggest-overlay spec): the showing's
-    // visible string as dim glyphs starting one cell past the cursor,
-    // on the cursor's display row. An overlay, never the grid and
-    // never the engine's own buffers, so selection, scrollback, and
-    // copy see nothing. The engine's clip already guaranteed the fit,
-    // and an empty visible (below the three-column draw threshold)
-    // fills nothing while the showing still accepts.
+    // The ghost-text overlay: the showing's visible string as dim glyphs
+    // starting one cell past the cursor, on the cursor's display row. An
+    // overlay, never the grid and never the engine's own buffers, so
+    // selection, scrollback, and copy see nothing. The engine's clip
+    // already guaranteed the fit, and an empty visible (below the
+    // three-column draw threshold) fills nothing while the showing still
+    // accepts.
     #[expect(
         clippy::cast_precision_loss,
         reason = "cell indices < 2^24, exact in f32"
@@ -482,11 +480,10 @@ fn shaped_width(
         .as_f32()
 }
 
-/// One overlay text line cut to its box (suggest-overlay SO-11): the
-/// engine's own truncation, which keeps whole characters and appends
-/// the marker while the result fits the width; the whole text when it
-/// already fits. `None` when even the marker alone overflows the box:
-/// a run never paints outside its box.
+/// One overlay text line cut to its box: the engine's own truncation, which
+/// keeps whole characters and appends the marker while the result fits the
+/// width; the whole text when it already fits. `None` when even the marker
+/// alone overflows the box, so a run never paints outside its box.
 pub(super) fn shape_overlay_line_fitting(
     text: &str,
     font: &gpui::Font,
@@ -910,11 +907,10 @@ pub(super) fn resize_px(
     cell_height: f32,
     reserved_width: f32,
 ) -> Option<(u32, u32)> {
-    // The scrollbar strip (terminal-scrollbar spec) is the
-    // reservation: the request's width minus what the pane keeps for
-    // the strip, floored at zero — the one-cell clamp below still
-    // holds the smallest pane, and a zero remainder is never a
-    // request.
+    // The scrollbar strip is the reservation: the request's width minus
+    // what the pane keeps for the strip, floored at zero. The one-cell
+    // clamp below still holds the smallest pane, and a zero remainder is
+    // never a request.
     let width = (bounds.size.width.as_f32() - reserved_width).max(0.);
     if width <= 0. {
         return None;
