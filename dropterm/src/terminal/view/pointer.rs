@@ -118,11 +118,11 @@ impl TerminalPane {
             .click
             .as_ref()
             .is_some_and(|(_, at)| at.elapsed() < std::time::Duration::from_millis(500));
-        // The link gesture (link-open spec), taken ahead of the
-        // reporting branch: a mouse-reporting program never sees the
-        // press and the latch never sets. The press holds the link
-        // for its release; a second inside the click window starts no
-        // gesture, so a double Ctrl+click opens once.
+        // The link gesture, taken ahead of the reporting branch, so a
+        // mouse-reporting program never sees the press and the latch never
+        // sets. The press holds the link for its release; a second inside
+        // the click window starts no gesture, so a double Ctrl+click opens
+        // once.
         if neutral == PointerButton::Left
             && modifier_held(LINK_MODIFIER, modifiers)
             && let Some(hit) = self.link_at(position)
@@ -161,12 +161,11 @@ impl TerminalPane {
         // the reporting branch above skips it — that path converts
         // once, inside `report_pointer`.
         let position = self.pane_local(position);
-        // The scrollbar strip's claim (terminal-scrollbar spec):
-        // while the strip stands, a press past the grid's width is
-        // its — thumb drag or track jump — and never the selection's,
-        // thumb or not. The strip is chrome, not text (the retired
-        // widget's in-bounds guard); a mouse-reporting child already
-        // left through the gate above, so reporting is untouched.
+        // The scrollbar strip's claim: while the strip stands, a press past
+        // the grid's width is its, thumb drag or track jump, and never the
+        // selection's, thumb or not. The strip is chrome, not text (the
+        // retired widget's in-bounds guard); a mouse-reporting child
+        // already left through the gate above, so reporting is untouched.
         if self.skin.scrollbar {
             #[expect(
                 clippy::cast_precision_loss,
@@ -216,13 +215,12 @@ impl TerminalPane {
         cx.notify();
     }
 
-    /// A left press on the standing strip (terminal-scrollbar spec):
-    /// on the thumb it arms the drag — the grab keeps its offset, the
-    /// retired widget's rule; on the track it jumps first
-    /// (`scroll_to` the press's ratio, the thumb centering on the
-    /// press) and arms the same drag from the jumped ratios. Without
-    /// scrollback the strip swallows the press and stands — chrome,
-    /// never text.
+    /// A left press on the standing strip: on the thumb it arms the drag,
+    /// the grab keeping its offset (the retired widget's rule); on the
+    /// track it jumps first (`scroll_to` the press's ratio, the thumb
+    /// centering on the press) and arms the same drag from the jumped
+    /// ratios. Without scrollback the strip swallows the press and stands,
+    /// chrome, never text.
     fn on_scrollbar_press(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let geometry = {
             let terminal = self.terminal.lock().expect("engine lock");
@@ -264,11 +262,10 @@ impl TerminalPane {
         cx.notify();
     }
 
-    /// The strip-hover flag against this motion's pane-local point
-    /// (terminal-scrollbar spec): the whole strip counts — the
-    /// retired widget's hover — and the flag only moves the frame
-    /// when it actually changes, so motion across the grid costs
-    /// nothing.
+    /// The strip-hover flag against this motion's pane-local point: the
+    /// whole strip counts, the retired widget's hover, and the flag only
+    /// moves the frame when it actually changes, so motion across the grid
+    /// costs nothing.
     fn refresh_scrollbar_hover(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         if !self.skin.scrollbar {
             return;
@@ -294,12 +291,11 @@ impl TerminalPane {
         }
     }
 
-    /// One motion of the scrollbar drag (terminal-scrollbar spec):
-    /// the pointer's y travels the ratios — the retired widget's
-    /// `(y − start_y) / view_height + start_scroll`, `scroll_to`
-    /// landing it. A scrollback flush mid-drag leaves the drag armed
-    /// on a geometry-less strip; the next release (or lost-release
-    /// motion) disarms it.
+    /// One motion of the scrollbar drag: the pointer's y travels the
+    /// ratios, the retired widget's `(y − start_y) / view_height +
+    /// start_scroll`, with `scroll_to` landing it. A scrollback flush
+    /// mid-drag leaves the drag armed on a geometry-less strip; the next
+    /// release (or lost-release motion) disarms it.
     fn drag_scrollbar(
         &mut self,
         position: gpui::Point<Pixels>,
@@ -470,12 +466,11 @@ impl TerminalPane {
         self.clear_hover(cx);
     }
 
-    /// The hover's tooltip ask: the address text and the window
-    /// point it anchors to (the pointer's x, the hovered row's
-    /// bottom edge) while a link stands hovered, `None` otherwise.
-    /// Pure on purpose — the canvas's prepaint closure forwards it
-    /// to the window each frame, so the decision is unit-testable
-    /// where the window's own tooltip is not (link-hover spec).
+    /// The hover's tooltip ask: the address text and the window point it
+    /// anchors to (the pointer's x, the hovered row's bottom edge) while a
+    /// link stands hovered, `None` otherwise. Pure on purpose, because the
+    /// canvas's prepaint closure forwards it to the window each frame, so
+    /// the decision is unit-testable where the window's own tooltip is not.
     pub(crate) fn tooltip_request(&self) -> Option<(String, gpui::Point<gpui::Pixels>)> {
         self.hovered
             .as_ref()
