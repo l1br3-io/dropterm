@@ -29,11 +29,10 @@ fn keybind_holder_label(holder: &str) -> String {
 }
 
 /// The keybind rows' binding chip — a Kit button in the accent custom
-/// variant, focusable with a visible ring and Enter/Space pressable,
-/// where a mouse-only div stood (the UI audit's keyboard pass:
-/// arming a capture was the one bindable action a keyboard could not
-/// reach). The keybind, script-command, and panel rows share it over
-/// their own ids and chords.
+/// variant, focusable with a visible ring and Enter/Space pressable, where
+/// a mouse-only div stood: arming a capture was the one bindable action a
+/// keyboard could not reach. The keybind, script-command, and panel rows
+/// share it over their own ids and chords.
 fn capture_chip(
     id: impl Into<gpui::ElementId>,
     chord: impl Into<gpui::SharedString>,
@@ -112,22 +111,20 @@ pub(crate) fn panel_keybind_rows(
 }
 
 impl SettingsWindow {
-    /// The Keybindings page: the search box, the grouped rows (a
-    /// row's binding text is the arm affordance; the Clear rides
-    /// beside it while the row has a chord, the Revert while a custom
-    /// entry exists), the armed hint, and
-    /// the conflict's inline error — core's registry rendering,
-    /// core's verdicts writing. Under the sidebar's query
-    /// (settings-search SS3) the page answers it with its own rows
-    /// and its own box hides for the duration.
+    /// The Keybindings page: the search box, the grouped rows (a row's
+    /// binding text is the arm affordance; the Clear rides beside it while
+    /// the row has a chord, the Revert while a custom entry exists), the
+    /// armed hint, and the conflict's inline error — core's registry
+    /// rendering, core's verdicts writing. Under the sidebar's query the
+    /// page answers it with its own rows and its own box hides for the
+    /// duration.
     pub(super) fn keybindings_page(&self, cx: &App) -> gpui::AnyElement {
         let shell = self.shell.read(cx);
         let custom = shell.config.custom_key_binds.clone();
-        // The query the page answers (settings-search SS3): the
-        // sidebar's query while it stands — the page's own box hides
-        // so the two never compete — else the page's own text. The
-        // own text survives the detour untouched and governs again on
-        // the global query's clear.
+        // The query the page answers: the sidebar's query while it stands —
+        // the page's own box hides so the two never compete — else the
+        // page's own text. The own text survives the detour untouched and
+        // governs again on the global query's clear.
         let global_search = shell.settings.search.clone();
         let searching_globally = !global_search.is_empty();
         let search = if searching_globally {
@@ -174,9 +171,9 @@ impl SettingsWindow {
                     .child(format!("That chord is held by {holder_label} ({id})")),
             );
         }
-        // The Global group (global-toggle-guidance spec) above the
-        // in-app groups, answering the page's search like every row.
-        // The summon key's road is a Linux-session shape (windows-build, W8).
+        // The Global group above the in-app groups, answering the page's
+        // search like every row. The summon key's road is a Linux-session
+        // shape.
         #[cfg(target_os = "linux")]
         if search.is_empty() || "toggle the overlay".contains(&search.to_lowercase()) {
             page = page.child(self.summon_group(cx));
@@ -186,8 +183,8 @@ impl SettingsWindow {
             if !dropterm::core::keybinds::row_matches_search(row, &search) {
                 continue;
             }
-            // The row's hook (settings-search SS3): the test
-            // platform reads the page's filtered rows through it.
+            // The row's hook: the test platform reads the page's filtered
+            // rows through it.
             let row_hook = format!("settings-keybind-row-{}", row.id);
             page = page.child(gpui::div().debug_selector(move || row_hook.clone()).child(
                 self.keybind_row(
@@ -201,11 +198,11 @@ impl SettingsWindow {
             ));
             row_ix += 1;
         }
-        // The runtime section (script-commands spec): one row per live
-        // command, beside the builtins — the capture flow serves it
-        // exactly as the builtin rows (a command ships unbound, so
-        // only a custom entry can hold its chord). The search matches
-        // a command's name or description, the builtin rows' own rule.
+        // The runtime section: one row per live command, beside the
+        // builtins — the capture flow serves it exactly as the builtin rows
+        // (a command ships unbound, so only a custom entry can hold its
+        // chord). The search matches a command's name or description, the
+        // builtin rows' own rule.
         let commands = shell.script_commands.clone();
         let query = search.to_lowercase();
         let matches = |command: &dropterm::core::keybinds::CommandRow| {
@@ -265,10 +262,10 @@ impl SettingsWindow {
         Some(section.into_any_element())
     }
 
-    /// A keybind row's Clear (keybind-clear KC3, KD2): the Kit's small
-    /// secondary button, Revert's own style, ahead of Revert on the row.
-    /// Every row builder adds it under its own predicate, so the three
-    /// row kinds offer one button and the shell's one verb.
+    /// A keybind row's Clear: the Kit's small secondary button, Revert's
+    /// own style, ahead of Revert on the row. Every row builder adds it
+    /// under its own predicate, so the three row kinds offer one button and
+    /// the shell's one verb.
     fn keybind_clear_button(&self, id: &str, row_ix: usize) -> Button {
         let target = self.shell.clone();
         let press_id = id.to_owned();
@@ -339,11 +336,10 @@ impl SettingsWindow {
         element
     }
 
-    /// One script-command row (script-commands spec): the command's
-    /// slug and its description stacked in the label column, the
-    /// binding chip beside it, with the capture, clear, and revert
-    /// affordances identical to [`Self::keybind_row`]'s, over the
-    /// owned `script/<name>` id.
+    /// One script-command row: the command's slug and its description
+    /// stacked in the label column, the binding chip beside it, with the
+    /// capture, clear, and revert affordances identical to
+    /// [`Self::keybind_row`]'s, over the owned `script/<name>` id.
     fn command_row(
         &self,
         command: &dropterm::core::keybinds::CommandRow,
@@ -411,12 +407,12 @@ impl SettingsWindow {
         element
     }
 
-    /// The Global group: the summon key's row — the custom map's
-    /// own-stem toggle chords read-only (`None` while unbound), the
-    /// environment's walk beneath, and on COSMIC the keyboard page's
-    /// deep link. The writer module's capture replaces the read-only
-    /// chip with the arm affordance (global-toggle-cosmic-writer).
-    // The summon key's road is a Linux-session shape (windows-build, W8).
+    /// The Global group: the summon key's row — the custom map's own-stem
+    /// toggle chords read-only (`None` while unbound), the environment's
+    /// walk beneath, and on COSMIC the keyboard page's deep link. The
+    /// writer module's capture replaces the read-only chip with the arm
+    /// affordance.
+    // The summon key's road is a Linux-session shape.
     #[cfg(target_os = "linux")]
     fn summon_group(&self, cx: &App) -> gpui::AnyElement {
         let summon = &self.shell.read(cx).settings.summon;
@@ -487,16 +483,13 @@ impl SettingsWindow {
         if summon.marker {
             group = group.child(self.summon_revert_button());
         }
-        // The summon page alone (onboarding-wizard spec, R11):
-        // "Set up the summon key…" opens the wizard's summon page from
-        // the settings panel, with a Close button and no forward
-        // button. Closing from this origin persists nothing. The
-        // dropdown leaves first (the summon-onboarding spec's
-        // assumption 8): the wizard opens as a popup over the standing
-        // Settings (onboarding-popup spec, R5) — nothing is left to
-        // dismiss, and a commit or a "Check again" there refreshes the
-        // Global group's chord through the snapshot this popup already
-        // reads.
+        // The summon page alone: "Set up the summon key…" opens the
+        // wizard's summon page from the settings panel, with a Close button
+        // and no forward button. Closing from this origin persists nothing.
+        // The dropdown leaves first: the wizard opens as a popup over the
+        // standing Settings — nothing is left to dismiss, and a commit or a
+        // "Check again" there refreshes the Global group's chord through
+        // the snapshot this popup already reads.
         let shell = self.shell.clone();
         group = group.child(standalone_button(
             "summon-open-onboarding",
@@ -515,11 +508,10 @@ impl SettingsWindow {
         group.into_any_element()
     }
 
-    /// The revert verb (global-toggle-cosmic-writer spec): offered
-    /// only while the writer's own marker entry exists; it removes
-    /// exactly that entry through the seam and refreshes this row's
-    /// read in the same pass.
-    // The summon key's road is a Linux-session shape (windows-build, W8).
+    /// The revert verb: offered only while the writer's own marker entry
+    /// exists; it removes exactly that entry through the seam and refreshes
+    /// this row's read in the same pass.
+    // The summon key's road is a Linux-session shape.
     #[cfg(target_os = "linux")]
     fn summon_revert_button(&self) -> gpui::AnyElement {
         let shell = self.shell.clone();
@@ -553,11 +545,10 @@ impl SettingsWindow {
         .into_any_element()
     }
 
-    /// One keybindings row: the action's label in a filling,
-    /// truncating column, the binding chip (the arm affordance) at
-    /// the right edge, the Clear ahead of the Revert while the row has
-    /// a chord (keybind-clear), the Revert while a custom entry
-    /// exists, the armed hint while it captures.
+    /// One keybindings row: the action's label in a filling, truncating
+    /// column, the binding chip (the arm affordance) at the right edge, the
+    /// Clear ahead of the Revert while the row has a chord, the Revert
+    /// while a custom entry exists, the armed hint while it captures.
     fn keybind_row(
         &self,
         row: &dropterm::core::keybinds::BindingRow,
