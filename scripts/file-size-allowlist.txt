@@ -8,5 +8,5 @@
 # dropterm/src/tab_bar/tests.rs had no row. Every number below now equals
 # its file's length. That resync is the one exception; from here the rule
 # holds: a pin may not grow, and a file over the cap is split.
-dropterm/src/app_shell.rs 12099
+dropterm/src/app_shell.rs 11564
 
