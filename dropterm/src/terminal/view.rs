@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The terminal pane view (gpui-terminal Task 1): the render entity
-//! that owns the engine's [`Terminal`], drives it on the same paths
-//! the libcosmic widget drives (resize on view-size change,
-//! `update()` on wakeup, `set_focused` for the caret) and paints
-//! projected grid rows through GPUI's shaper — one shaped line per
-//! row, its width forced to the cell grid, its runs carrying the
+//! The terminal pane view: the render entity that owns the engine's
+//! [`Terminal`], drives it on the same paths the libcosmic widget drives
+//! (resize on view-size change, `update()` on wakeup, `set_focused` for the
+//! caret) and paints projected grid rows through GPUI's shaper, one shaped
+//! line per row, its width forced to the cell grid, its runs carrying the
 //! scheme's colors and the cell attributes.
 //!
-//! Damage discipline (the chunk's planning ruling): frames are
-//! demanded by content, not by a clock — the event pump notifies on
-//! the engine's wakeups (PTY output) and on the view's own state
-//! changes, and an idle pane paints nothing new. Within a frame the
-//! per-row shaping rides GPUI's layout cache, so unchanged rows
-//! re-shape as cache hits.
+//! Damage discipline (a planning ruling): frames are demanded by content,
+//! not by a clock. The event pump notifies on the engine's wakeups (PTY
+//! output) and on the view's own state changes, and an idle pane paints
+//! nothing new. Within a frame the per-row shaping rides GPUI's layout
+//! cache, so unchanged rows re-shape as cache hits.
 //!
-//! The paint closures cannot hold `&mut` pane state (GPUI elements
-//! are `'static`), so the walk's evidence dedup lives in a shared
-//! [`WalkLog`] the closures own a handle to.
+//! The paint closures cannot hold `&mut` pane state (GPUI elements are
+//! `'static`), so the walk's evidence dedup lives in a shared [`WalkLog`]
+//! the closures own a handle to.
 
 use std::sync::{Arc, Mutex};
 
@@ -64,18 +62,17 @@ mod pointer;
 
 gpui::actions!(dropterm_gpui, [TerminalTab, TerminalBackTab]);
 
-/// The pane's Tab claim (key-delivery B3): the Kit Root registers a
-/// global-path `"tab"`/`"shift-tab"` focus-traversal binding in its
-/// own Root context (gpui-base `root.rs:44`), and a consumed binding
-/// returns before any key listener runs — so a pane that claims
-/// nothing never sees bare Tab, whatever the compositor delivered
-/// (A1's ten silent presses). The pane is a text surface over a
-/// shell: it answers by binding the same keystrokes in its own
-/// deeper "Terminal" context and forwarding them into
-/// [`TerminalPane::on_key`] — the exact path letters take, so the
-/// suggest menu's Accept-first routing, the chord table, and every
-/// other rule apply unchanged, while non-terminal surfaces (settings
-/// inputs, dialogs) keep the Root's traversal.
+/// The pane's Tab claim: the Kit Root registers a global-path
+/// `"tab"`/`"shift-tab"` focus-traversal binding in its own Root context
+/// (gpui-base `root.rs:44`), and a consumed binding returns before any key
+/// listener runs, so a pane that claims nothing never sees bare Tab,
+/// whatever the compositor delivered (A1's ten silent presses). The pane is
+/// a text surface over a shell: it answers by binding the same keystrokes
+/// in its own deeper "Terminal" context and forwarding them into
+/// [`TerminalPane::on_key`], the exact path letters take, so the suggest
+/// menu's Accept-first routing, the chord table, and every other rule apply
+/// unchanged, while non-terminal surfaces (settings inputs, dialogs) keep
+/// the Root's traversal.
 pub(crate) fn bind_pane_keys(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("tab", TerminalTab, Some("Terminal")),
@@ -153,16 +150,14 @@ pub(crate) enum PaneSignal {
     /// image path's, so the shell drops whatever veil stands over
     /// the band — no ledger row, the text itself leaves none.
     TextPasted,
-    /// The hovered link changed (link-hover spec): `Some` is the new
-    /// hit, `None` the pointer left the last link. The tab rides the
-    /// signal because the shell drains one shared channel for every
-    /// pane; telling plugins about the hover is link-hooks, so the
-    /// shell only logs for now.
+    /// The hovered link changed: `Some` is the new hit, `None` the pointer
+    /// left the last link. The tab rides the signal because the shell
+    /// drains one shared channel for every pane; telling plugins about the
+    /// hover is link-hooks' work, so the shell only logs for now.
     LinkHover(TabId, Option<LinkHit>),
-    /// A link was opened from the pane (link-open spec): the Ctrl+
-    /// click's release on the link its press took. The tab rides for
-    /// `LinkHover`'s reason; the shell asks the plugins, then the
-    /// core rules.
+    /// A link was opened from the pane: the Ctrl+click's release on the
+    /// link its press took. The tab rides for `LinkHover`'s reason; the
+    /// shell asks the plugins, then the core rules.
     OpenLink(TabId, LinkHit),
 }
 
@@ -253,9 +248,8 @@ pub(crate) struct TerminalPane {
     /// the tab chrome slices land).
     title: Option<String>,
     walk_log: Arc<Mutex<WalkLog>>,
-    /// The inline-image pixels-to-handles cache (gpui-parity Task 2):
-    /// one `RenderImage` per engine image id, shared into the paint
-    /// closure like the walk log.
+    /// The inline-image pixels-to-handles cache: one `RenderImage` per
+    /// engine image id, shared into the paint closure like the walk log.
     image_cache: Arc<Mutex<super::images::ImageCache>>,
     /// The pane's window-space origin the last frame painted — the
     /// pointer handlers' window→pane conversion input. GPUI's mouse
@@ -294,14 +288,13 @@ pub(crate) struct TerminalPane {
     /// the child a release it never saw).
     reporting_gesture: bool,
     /// The link a press with the link modifier took, held until its
-    /// release (link-open spec): `Some` for exactly one press-to-
-    /// release, and the release opens it only where it resolves to
-    /// this same link.
+    /// release: `Some` for exactly one press-to-release, and the release
+    /// opens it only where it resolves to this same link.
     link_gesture: Option<LinkHit>,
-    /// The link under the pointer, with its tooltip anchor (`None`
-    /// when no link sits under it). Set on a hit change only — one
-    /// lookup per motion, and the work (repaint, pane signal)
-    /// happens only when the hit changed (link-hover spec).
+    /// The link under the pointer, with its tooltip anchor (`None` when no
+    /// link sits under it). Set on a hit change only: one lookup per
+    /// motion, and the work (repaint, pane signal) happens only when the
+    /// hit changed.
     hovered: Option<Hover>,
     /// Whether the pointer stands inside the pane's frame: the
     /// render's recompute gate (a scrolled or rewritten screen
@@ -312,11 +305,10 @@ pub(crate) struct TerminalPane {
     /// fleet (`None` in the standalone walk harness — the Hide
     /// action only logs there).
     shell_signals: Option<std::sync::mpsc::Sender<PaneSignal>>,
-    /// The Lua bus inlet (event-hooks spec), handed by the shell only
-    /// when the plugins dir stood at boot. `None` — the no-plugins
-    /// norm — means the pane's engine events never reach the channel
-    /// at all: engine events arrive constantly, and nobody drains a
-    /// channel whose host never spawned.
+    /// The Lua bus inlet, handed by the shell only when the plugins dir
+    /// stood at boot. `None`, the no-plugins norm, means the pane's engine
+    /// events never reach the channel at all: engine events arrive
+    /// constantly, and nobody drains a channel whose host never spawned.
     lua_bus: Option<dropterm::core::lua_host::LuaHostHandle>,
     /// The owning shell, weak — the keyboard's shell verbs (tabs,
     /// settings, images, the band) update it from the key handler's
@@ -330,10 +322,9 @@ pub(crate) struct TerminalPane {
     /// The latched attention signals since the shell's last poll —
     /// the tab markers' input.
     attention: AttentionFlags,
-    /// Whether a suggest-reveal timer sleeps in the task queue
-    /// (suggest-delay spec, the libcosmic `reveal_armed` shape): one
-    /// at a time; the fire drives one update and re-syncs against
-    /// then-current truth.
+    /// Whether a suggest-reveal timer sleeps in the task queue (the
+    /// libcosmic `reveal_armed` shape): one at a time; the fire drives one
+    /// update and re-syncs against then-current truth.
     reveal_armed: bool,
     /// The focus/activation subscriptions and the window they stand
     /// on, wired on a render (they need a window): the engine's
@@ -344,18 +335,16 @@ pub(crate) struct TerminalPane {
     /// show opens a new one — so the wiring follows the pane into
     /// each window it renders into ([`Self::wire_focus`]).
     focus_wiring: Option<(gpui::AnyWindowHandle, [gpui::Subscription; 3])>,
-    /// The standing scrollbar drag (terminal-scrollbar spec): the
-    /// press's y and the ratios it started from, the retired
-    /// widget's `Dragging::Scrollbar` shape. `None` whenever no drag
-    /// is armed; a press on the strip is the only armer.
+    /// The standing scrollbar drag: the press's y and the ratios it started
+    /// from, the retired widget's `Dragging::Scrollbar` shape. `None`
+    /// whenever no drag is armed; a press on the strip is the only armer.
     scrollbar_drag: Option<(f32, (f32, f32))>,
     /// Whether the pointer hovers the scrollbar strip (the thumb's
     /// widened draw), updated on every motion over the pane — the
     /// paint reads it beside the drag to pick the thumb's width.
     scrollbar_hovered: bool,
-    /// Whether that hover sits on the thumb's own band rather than
-    /// the track (terminal-scrollbar spec): the cursor's grab, and
-    /// nothing else, reads it.
+    /// Whether that hover sits on the thumb's own band rather than the
+    /// track: the cursor's grab, and nothing else, reads it.
     scrollbar_thumb_hovered: bool,
 }
 
@@ -399,11 +388,10 @@ impl TerminalPane {
         self.terminal.lock().expect("engine lock").visible_rows()
     }
 
-    /// What a context-menu open learns about the click
-    /// (context-menu-rows spec): the word under the cell the pointer
-    /// is on, the standing selection as Copy takes it, and the pane's
-    /// working directory — the site the shell freezes into each plugin
-    /// row's pick. `position` is the pointer's window point.
+    /// What a context-menu open learns about the click: the word under the
+    /// cell the pointer is on, the standing selection as Copy takes it, and
+    /// the pane's working directory, the site the shell freezes into each
+    /// plugin row's pick. `position` is the pointer's window point.
     pub(crate) fn menu_site(&self, position: gpui::Point<Pixels>) -> MenuSite {
         let position = self.pane_local(position);
         let terminal = self.terminal.lock().expect("engine lock");
@@ -586,10 +574,10 @@ impl TerminalPane {
                 cx.notify();
             }
             TermEvent::Title(title) => {
-                // Change-gated onto the bus (event-hooks spec): title
-                // reports fire on every prompt, and the tap speaks
-                // only when the latched title actually moves — a
-                // repeat of the standing report forwards nothing.
+                // Change-gated onto the bus: title reports fire on every
+                // prompt, and the tap speaks only when the latched title
+                // actually moves, because a repeat of the standing report
+                // forwards nothing.
                 if self.title.as_deref() != Some(title.as_str()) {
                     forward_to_lua(
                         self.lua_bus.as_ref(),
@@ -648,11 +636,11 @@ impl TerminalPane {
                 }
             }
             TermEvent::ClipboardLoad(kind, format) => {
-                // OSC 52 load: a program asking for the clipboard —
-                // the reply applies the engine's format closure to
-                // the loaded text and lands in the asking PTY. An
-                // empty clipboard still answers, formatted, never
-                // silence (the clipboard-ownership spec's row).
+                // OSC 52 load: a program asking for the clipboard. The
+                // reply applies the engine's format closure to the loaded
+                // text and lands in the asking PTY. An empty clipboard
+                // still answers, formatted, never silence (the
+                // clipboard-ownership spec's row).
                 let primary = kind == alacritty_terminal::term::ClipboardType::Selection;
                 println!("dropterm: osc52 load (primary={primary})");
                 self.load_clipboard_reply(primary, format, cx);
@@ -705,10 +693,10 @@ impl TerminalPane {
                     .lock()
                     .expect("engine lock")
                     .note_prompt_exit(code);
-                // OSC 133;D onto the bus (event-hooks spec): the
-                // command-finished report — the fork's arm carries
-                // its code unconditionally (`PromptExit(u32)`,
-                // verified against the carried fork at plan).
+                // OSC 133;D onto the bus: the command-finished report. The
+                // fork's arm carries its code unconditionally
+                // (`PromptExit(u32)`, verified against the carried fork at
+                // plan).
                 forward_to_lua(
                     self.lua_bus.as_ref(),
                     self.id,
@@ -1174,12 +1162,12 @@ impl gpui::Render for TerminalPane {
                 pane.update(cx, |pane, cx| pane.on_kit_inspector(window, cx));
             }
         });
-        // The Tab claim's landing (key-delivery B3): the Root's
-        // traversal binding never yields once matched, so the pane
-        // answers the keystrokes in its own deeper "Terminal" context
-        // (depth precedence) and forwards them into on_key as the
-        // keystrokes the platform would have delivered — every
-        // downstream rule then applies exactly as it does for letters.
+        // The Tab claim's landing: the Root's traversal binding never
+        // yields once matched, so the pane answers the keystrokes in its
+        // own deeper "Terminal" context (depth precedence) and forwards
+        // them into on_key as the keystrokes the platform would have
+        // delivered, and every downstream rule then applies exactly as it
+        // does for letters.
         let frame = frame
             .on_action({
                 let pane = pane.clone();
@@ -1195,11 +1183,9 @@ impl gpui::Render for TerminalPane {
                     pane.update(cx, |pane, cx| pane.on_key(&tab_keystroke(true), window, cx));
                 }
             });
-        // The grid is the pane's one child in both modes
-        // (suggest-overlay spec): the shell's line is the input, and
-        // the overlays paint over its prompt row.
-        // The menu chrome's toggles (suggest-overlay spec, the keys
-        // rich-input RI-1 built), folded once per frame for the paint.
+        // The grid is the pane's one child in both modes: the shell's line
+        // is the input, and the overlays paint over its prompt row. The
+        // menu chrome's toggles, folded once per frame for the paint.
         let menu_chrome = suggest::MenuChrome {
             descriptions: self.options.input_descriptions,
             badges: self.options.input_badges,
@@ -1207,8 +1193,8 @@ impl gpui::Render for TerminalPane {
             argument_hint: self.options.input_argument_hint,
             compact_rows: self.options.input_compact_rows,
         };
-        // The thumb's width for this frame (terminal-scrollbar spec):
-        // hovered or dragged expands it, the rest draws the pill.
+        // The thumb's width for this frame: hovered or dragged expands it,
+        // the rest draws the pill.
         let scrollbar_expanded = self.scrollbar_drag.is_some() || self.scrollbar_hovered;
         // The hover's look, this frame's decision captured at render
         // (every hover change already asked for the frame): the
@@ -1221,8 +1207,8 @@ impl gpui::Render for TerminalPane {
         let pane_cursor = if !self.pointer_inside {
             None
         } else if self.scrollbar_drag.is_some() {
-            // The held grab (terminal-scrollbar spec): the pointer may
-            // leave the thumb's band mid-drag, the hand stays closed.
+            // The held grab: the pointer may leave the thumb's band
+            // mid-drag, and the hand stays closed.
             Some(gpui::CursorStyle::ClosedHand)
         } else if self.scrollbar_thumb_hovered {
             // The open hand over the thumb, the platform's `grab`.
@@ -1270,10 +1256,9 @@ impl gpui::Render for TerminalPane {
     }
 }
 
-/// The scrollbar strip's width in px (terminal-scrollbar spec): the
-/// pane's reserved right edge while the setting stands. The grid
-/// renders narrower by it, so text never hides under the thumb and
-/// the thumb's presses never fight the grid.
+/// The scrollbar strip's width in px: the pane's reserved right edge while
+/// the setting stands. The grid renders narrower by it, so text never hides
+/// under the thumb and the thumb's presses never fight the grid.
 pub(crate) const SCROLLBAR_WIDTH: f32 = 8.0;
 
 /// The scrollbar's pane-local geometry for one frame (the
@@ -1349,10 +1334,9 @@ impl ScrollbarGeometry {
     }
 }
 
-/// The thumb's color (terminal-scrollbar spec): the scheme's dim set
-/// (`BrightBlack` — the same color the Kit token
-/// `scrollbar.thumb.background` maps in `theme_gen.rs`), full alpha
-/// while hovered or dragged, 0.7 at rest (the retired widget's base).
+/// The thumb's color: the scheme's dim set (`BrightBlack`, the same color
+/// the Kit token `scrollbar.thumb.background` maps in `theme_gen.rs`), full
+/// alpha while hovered or dragged, 0.7 at rest (the retired widget's base).
 fn scrollbar_thumb_color(colors: &Colors, active: bool) -> gpui::Hsla {
     let mut thumb = grid::hsla(grid::resolve_color(
         colors,
@@ -1381,7 +1365,6 @@ pub(crate) fn boot_colors(
     dropterm::core::theme_glue::effective_colors(config, None, is_dark, user_schemes)
 }
 
-// --- the test-only pane-pump hand-off (pty-gate-harness spec) ---
 //
 // The production pump's `recv().await` registers a tokio waker on the
 // gpui executor, and the engine's senders live on foreign threads (the
@@ -1491,10 +1474,9 @@ pub(crate) struct PaneAppearance {
 pub(crate) struct PaneRequest {
     pub program: String,
     pub args: Vec<String>,
-    /// The directory the PTY execs in (`None` inherits this
-    /// process's — the session restore's validated cwd rides here).
-    /// A WSL row answers `None`: its folder rides the line's `--cd`,
-    /// never the PTY (windows-wsl, P61).
+    /// The directory the PTY execs in (`None` inherits this process's, and
+    /// the session restore's validated cwd rides here). A WSL row answers
+    /// `None`: its folder rides the line's `--cd`, never the PTY.
     pub cwd: Option<std::path::PathBuf>,
     /// The env map merged over the inherited environment at exec
     /// (empty = inherit untouched).
@@ -1505,24 +1487,22 @@ pub(crate) struct PaneRequest {
     /// The profile id this spawn runs under, `None` on every plain
     /// and degraded arm.
     pub profile_id: Option<String>,
-    /// The distribution's seed facts, when the spawn named WSL and
-    /// the reads answered (windows-wsl, P62) — the engine's history
-    /// seed reads through them.
+    /// The distribution's seed facts, when the spawn named WSL and the
+    /// reads answered: the engine's history seed reads through them.
     pub spawn_wsl: Option<dropterm::core::wsl::WslTab>,
     pub appearance: PaneAppearance,
 }
 
 impl PaneRequest {
-    /// Resolves a [`SpawnCommand`] against the config into the pane's
-    /// boot shape: core's `spawn_parts` (the one resolution both
-    /// frontends share) plus the appearance seams re-resolving the
-    /// profile id (the libcosmic `spawn_terminal`'s own chain — the
-    /// preset's overrides, else the global picks; the plain arm is
-    /// literally [`boot_colors`], the gm-2 one-chain pin). The
-    /// injection decision reads the same profile's `shell_integration`
-    /// override, else the global. The folder rides the decision
-    /// (windows-wsl, P61): a WSL row's `--cd` carries it on the line
-    /// and the PTY gets none.
+    /// Resolves a [`SpawnCommand`] against the config into the pane's boot
+    /// shape: core's `spawn_parts` (the one resolution both frontends
+    /// share) plus the appearance seams re-resolving the profile id (the
+    /// libcosmic `spawn_terminal`'s own chain: the preset's overrides, else
+    /// the global picks; the plain arm is literally [`boot_colors`], the
+    /// gm-2 one-chain pin). The injection decision reads the same profile's
+    /// `shell_integration` override, else the global. The folder rides the
+    /// decision: a WSL row's `--cd` carries it on the line and the PTY gets
+    /// none.
     pub(crate) fn for_command(
         command: &dropterm::core::spawn::SpawnCommand,
         cwd: Option<std::path::PathBuf>,
@@ -1694,9 +1674,9 @@ pub(crate) fn boot_pane(
     );
     pane.update(cx, |pane, cx| {
         pane.set_opacity(request.appearance.opacity, cx);
-        // The strip's bake (terminal-scrollbar spec) rides the same
-        // block: the config's flag lands before the first frame
-        // through the live arm, so a fresh tab opens at the setting.
+        // The strip's bake rides the same block: the config's flag lands
+        // before the first frame through the live arm, so a fresh tab opens
+        // at the setting.
         pane.set_scrollbar(config.scrollbar_visible, cx);
         pane.set_font_family(&family, cx);
         // The backdrop lands beside the opacity, before the first
