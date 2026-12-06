@@ -16,4 +16,4 @@ dropterm/src/core/terminal/suggest.rs 3180
 dropterm/src/settings.rs 5052
 dropterm/src/terminal/view.rs 4472
 
-dropterm/src/app_shell/tests.rs 19419
+dropterm/src/app_shell/tests.rs 14883

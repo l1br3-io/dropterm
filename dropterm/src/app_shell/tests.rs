@@ -1,4 +1,6 @@
 use super::*;
+use dropterm::core::palette::{Command, Section, Verb};
+use dropterm::core::plugins_manifest::{CHIPS_BAND_ID, DeclaredEdge, SHELL_BAND_ID};
 
 /// One section painter, two callers (panel-float spec): the rail's
 /// view painter is a `Shell` method and its channel painter a
@@ -2394,312 +2396,6 @@ fn a_config_echo_leaves_the_layer_shells_slide_armed(cx: &mut gpui::TestAppConte
     assert!(slide_after_a_config_echo(cx, Verdict::LayerShell));
 }
 
-// --- the served placement (gnome-extension Task 3) ---
-
-/// What the served-state mirror's placement cell holds after each
-/// of the shell's two publish points: the hand-over of the cell,
-/// and a config echo that moves the placement.
-#[gpui::test]
-fn a_shell_publishes_its_placement_at_the_hand_over_and_at_every_config_echo(
-    cx: &mut gpui::TestAppContext,
-) {
-    let ((shell, _verbs, _tray, _phase), cx) =
-        shell_with_verb_wire_in_mode(cx, sliding_test_config(), Verdict::PlainWindow);
-    let served = Arc::new(Mutex::new(Placement {
-        edge: Edge::Bottom,
-        h_align: dropterm::core::config::HAlign::Right,
-        slide_animation: false,
-    }));
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| shell.serve_placement(&served));
-    });
-
-    // The hand-over publishes the placement the shell booted with,
-    // over whatever the cell held before — the slide pinned off by
-    // the window-mode shell (owner ruling, 2026-11-29), the
-    // configuration opting in explicitly (the slide ships off by
-    // default, `033d0d2`).
-    assert_eq!(
-        *served.lock().expect("served placement lock"),
-        Placement {
-            slide_animation: false,
-            ..Placement::default()
-        }
-    );
-
-    let moved = DropTermConfig {
-        edge: Edge::Bottom,
-        h_align: dropterm::core::config::HAlign::Left,
-        slide_animation_enabled: false,
-        ..window_test_config()
-    };
-    let store = ScratchDir::new("placement-config-echo");
-    dropterm::core::config::store::save_atomic(
-        &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
-        &moved,
-    )
-    .expect("the fixture writes the moved section");
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| {
-            let mut actions = Vec::new();
-            shell.apply_config_reload(&store.0, &mut actions);
-        });
-    });
-
-    // The echo publishes the config it just applied.
-    assert_eq!(
-        *served.lock().expect("served placement lock"),
-        Placement::from_config(&moved)
-    );
-}
-
-/// The served pin is the window mode's, not the property's: a
-/// layer-shell shell serves the configuration's toggle as it
-/// stands, and both window verdicts serve `false` even when the
-/// configuration asks for the slide (owner ruling, 2026-11-29).
-/// The configuration opts in explicitly — the slide ships off by
-/// default (`033d0d2`), and the point is the config's choice
-/// served through.
-#[gpui::test]
-fn a_window_mode_shell_serves_the_slide_off_and_a_layer_shell_shell_serves_the_config(
-    cx: &mut gpui::TestAppContext,
-) {
-    let config = DropTermConfig {
-        slide_animation_enabled: true,
-        ..window_test_config()
-    };
-    for (mode, expected) in [
-        (Verdict::LayerShell, true),
-        (Verdict::PlainWindow, false),
-        (Verdict::X11Window, false),
-    ] {
-        let ((shell, _verbs, _tray, _phase), cx) =
-            shell_with_verb_wire_in_mode(cx, config.clone(), mode);
-        let served = Arc::new(Mutex::new(Placement::default()));
-        cx.update(|_window, cx| {
-            shell.update(cx, |shell, _| shell.serve_placement(&served));
-        });
-        assert_eq!(
-            served
-                .lock()
-                .expect("served placement lock")
-                .slide_animation,
-            expected,
-            "{mode:?}: the served slide toggle"
-        );
-    }
-}
-
-/// What [`boot_seed`] observed on one shell.
-#[derive(Debug, PartialEq, Eq)]
-struct BootSeed {
-    /// The seed's own result.
-    seeded: Result<(), NoDisplay>,
-    /// The output the machine retains afterwards.
-    retained: Option<(u32, u32)>,
-    /// The display the seed could read.
-    display: Option<(u32, u32)>,
-}
-
-/// The boot's retained-output seed, run on a fresh `mode` shell.
-fn boot_seed(cx: &mut gpui::TestAppContext, mode: Verdict) -> BootSeed {
-    let ((shell, _verbs, _tray, _phase), cx) =
-        shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
-    cx.update(|_window, cx| {
-        let display = primary_output(cx);
-        let seeded = seed_window_mode_output(cx, &shell, mode);
-        let retained = shell.read(cx).machine.output_size;
-        BootSeed {
-            seeded,
-            retained,
-            display,
-        }
-    })
-}
-
-fn window_mode_boot_seeds_the_retained_output(cx: &mut gpui::TestAppContext, mode: Verdict) {
-    // Window mode has no measuring pass. The boot seeds the
-    // machine's retained output from display metadata, and every
-    // show after that is the direct open. Without the seed a show
-    // asks the executor for a `Measure`, which the plain
-    // translation answers with nothing, so no window would open.
-    let BootSeed {
-        seeded,
-        retained,
-        display,
-    } = boot_seed(cx, mode);
-    let display = display.expect("the test session advertises a display");
-    assert_eq!(seeded, Ok(()), "{mode:?}: the boot goes on");
-    assert_eq!(
-        retained,
-        Some(display),
-        "{mode:?}: the machine retains the display's size"
-    );
-}
-
-#[gpui::test]
-fn a_plain_window_boot_seeds_the_retained_output_from_the_display(cx: &mut gpui::TestAppContext) {
-    window_mode_boot_seeds_the_retained_output(cx, Verdict::PlainWindow);
-}
-
-#[gpui::test]
-fn an_x11_window_boot_seeds_the_retained_output_from_the_display(cx: &mut gpui::TestAppContext) {
-    window_mode_boot_seeds_the_retained_output(cx, Verdict::X11Window);
-}
-
-#[gpui::test]
-fn a_layer_shell_boot_retains_no_output(cx: &mut gpui::TestAppContext) {
-    // The layer path never reads display metadata: its measuring
-    // pass is the fractional-safe read. The seed leaves it alone
-    // and the boot goes on.
-    let BootSeed {
-        seeded,
-        retained,
-        display: _,
-    } = boot_seed(cx, Verdict::LayerShell);
-    assert_eq!(seeded, Ok(()));
-    assert_eq!(retained, None);
-}
-
-/// A dispatched `show` under one window-mode verdict, from the
-/// boot's own seed: the verb alone takes the machine to a shown
-/// window. One pump is the whole show: a measuring pass would
-/// leave the machine in its `Measuring` state with no window.
-fn dispatched_show_opens_a_window_without_a_measuring_pass(
-    cx: &mut gpui::TestAppContext,
-    mode: Verdict,
-) {
-    let ((shell, verbs, _tray, phase), cx) =
-        shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| shell.pending_startup = None);
-        seed_window_mode_output(cx, &shell, mode).expect("the test session advertises a display");
-    });
-    verbs.send(cli::Action::Show).expect("the show verb queues");
-    pump_and_apply(&shell, cx);
-
-    let state = cx.update(|_window, cx| shell.read(cx).machine.state);
-    let SurfaceState::Shown(handle) = state else {
-        panic!("{mode:?}: a dispatched show opens the window outright, got {state:?}");
-    };
-    assert!(
-        cx.update(|_window, cx| shell.read(cx).executor.is_live(handle)),
-        "{mode:?}: the show's open landed in the executor's registry"
-    );
-    assert_eq!(
-        *phase.lock().expect("the phase lock"),
-        SurfacePhase::Shown,
-        "{mode:?}: --is-visible derives shown"
-    );
-}
-
-#[gpui::test]
-fn a_dispatched_show_opens_a_plain_window_without_a_measuring_pass(cx: &mut gpui::TestAppContext) {
-    dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::PlainWindow);
-}
-
-#[gpui::test]
-fn a_dispatched_show_opens_an_x11_window_without_a_measuring_pass(cx: &mut gpui::TestAppContext) {
-    dispatched_show_opens_a_window_without_a_measuring_pass(cx, Verdict::X11Window);
-}
-
-/// The live reload's law (`docs/docs/configuration.md`, "How edits
-/// apply"): a section file that does not parse right now changes
-/// nothing while the app runs. The last good values stay in
-/// effect, the file stays where the editor left it, and nothing
-/// is moved aside: the startup read's quarantine is the startup
-/// read's alone.
-#[gpui::test]
-fn a_live_reload_keeps_the_last_good_config_over_a_file_that_does_not_parse(
-    cx: &mut gpui::TestAppContext,
-) {
-    let config = DropTermConfig {
-        panel_rail_enabled: true,
-        ..DropTermConfig::default()
-    };
-    let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, config);
-    let store = ScratchDir::new("live-reload-broken");
-    let section = store.0.join("config.ron");
-    std::fs::write(&section, "((").expect("the fixture writes the broken file");
-
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| {
-            let mut actions = Vec::new();
-            shell.apply_config_reload(&store.0, &mut actions);
-        });
-    });
-
-    let rail_stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
-    assert!(rail_stands, "the last good values stay in effect");
-    let on_disk = std::fs::read_to_string(&section).expect("the file is still there");
-    assert_eq!(on_disk, "((", "the file stays where the editor left it");
-    assert!(
-        !store.0.join("config.ron.bak").exists(),
-        "nothing is moved aside while the app runs"
-    );
-}
-
-/// The same law for a deleted file: nothing changes until the
-/// next start, and the reload writes nothing back.
-#[gpui::test]
-fn a_live_reload_keeps_the_last_good_config_over_a_deleted_file(cx: &mut gpui::TestAppContext) {
-    let config = DropTermConfig {
-        panel_rail_enabled: true,
-        ..DropTermConfig::default()
-    };
-    let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, config);
-    let store = ScratchDir::new("live-reload-deleted");
-
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| {
-            let mut actions = Vec::new();
-            shell.apply_config_reload(&store.0, &mut actions);
-        });
-    });
-
-    let rail_stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
-    assert!(rail_stands, "the last good values stay in effect");
-    assert!(
-        !store.0.join("config.ron").exists(),
-        "the reload writes nothing back"
-    );
-}
-
-/// The other half of the law: the hold ends the moment the file
-/// parses again, and the corrected values apply.
-#[gpui::test]
-fn a_live_reload_applies_the_file_once_it_parses_again(cx: &mut gpui::TestAppContext) {
-    let config = DropTermConfig {
-        panel_rail_enabled: true,
-        ..DropTermConfig::default()
-    };
-    let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, config);
-    let store = ScratchDir::new("live-reload-corrected");
-    let section = store.0.join("config.ron");
-    std::fs::write(&section, "((").expect("the fixture writes the broken file");
-
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| {
-            let mut actions = Vec::new();
-            shell.apply_config_reload(&store.0, &mut actions);
-        });
-    });
-    let held = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
-    assert!(held, "held while the file does not parse");
-
-    dropterm::core::config::store::save_atomic(&section, &DropTermConfig::default())
-        .expect("the editor saves a file that parses");
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| {
-            let mut actions = Vec::new();
-            shell.apply_config_reload(&store.0, &mut actions);
-        });
-    });
-
-    let rail_stands = cx.update(|_window, cx| shell.read(cx).config.panel_rail_enabled);
-    assert!(!rail_stands, "the corrected file's values apply");
-}
-
 // --- the page's second list (left-rail spec) ---
 
 /// The page carries the left rail's list below the right's cards
@@ -2968,6 +2664,748 @@ fn the_side_panel_page_says_so_when_no_section_stands(cx: &mut gpui::TestAppCont
     page.debug_bounds("settings-rail-empty")
         .expect("the empty line");
     assert_no_hook(&mut page, &["settings-rail-list"], "no card without a row");
+}
+
+// --- the left rail's two gap lines (left-rail spec) ---
+
+/// Nothing is said for the left rail before the registry's first
+/// report (left-rail spec): the left memo latches on the report
+/// the right's does, and a set left list is silent until then.
+#[gpui::test]
+fn nothing_is_said_for_the_left_rail_before_the_registry_reports(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_over_views_on_each_rail(cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_sections = Some(section_list(&["ghost"]));
+            assert!(
+                shell.panel_views.is_empty(),
+                "the registry has not reported"
+            );
+            assert!(
+                shell.note_left_rail_sections().is_empty(),
+                "no line before the registry's first report"
+            );
+        });
+    });
+    assert!(
+        drain_until(cx, &shell, sentinel_stands),
+        "the channel's events land once the load ran"
+    );
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            shell.panel_views.iter().any(|view| view.id == "notes")
+        }),
+        "the registry's report lands"
+    );
+    cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "the report latched, and the gaps are news"
+                );
+            });
+        });
+}
+
+/// A listed left id nothing stands behind costs the left line once,
+/// and a standing left view the list leaves out costs its line
+/// beside it (left-rail spec): both on the first evaluation, in
+/// that order, and neither again.
+#[gpui::test]
+fn a_listed_left_id_nothing_stands_behind_costs_the_left_line_once(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "the not standing line, then the not listed line"
+                );
+                assert!(
+                    shell.note_left_rail_sections().is_empty(),
+                    "the next evaluation is quiet"
+                );
+            });
+        });
+}
+
+/// The two rails' lines name their own sections (left-rail spec):
+/// with both lists set, each rail's lines name its own views and
+/// channels alone, and the right's are RS3's, byte-identical.
+#[gpui::test]
+fn the_two_rails_lines_name_their_own_sections(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.panel_rail_sections =
+                    Some(section_list(&["toolkit/build", "ghost-right"]));
+                shell.config.left_rail_sections = Some(section_list(&["ghost-left"]));
+                assert_eq!(
+                    shell.note_rail_sections(),
+                    [
+                        "dropterm: plugins: rail sections configured but not standing: [\"ghost-right\"]",
+                        "dropterm: plugins: rail sections standing but not listed: [\"tasks\", \"toolkit/zz-sentinel\"]",
+                    ],
+                    "the right's lines: its view, its channels, its ghost, and never the left view"
+                );
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost-left\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "the left's lines: its view and its ghost, and never a right view or a channel"
+                );
+            });
+        });
+}
+
+/// The left lines are said whatever the left gate says (left-rail
+/// spec): the gate off and a set left list still say the lines once.
+#[gpui::test]
+fn the_left_lines_are_said_whatever_the_left_gate_says(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                assert!(!shell.config.left_rail_enabled, "the gate stands off");
+                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
+                assert_eq!(
+                    shell.note_left_rail_sections(),
+                    [
+                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
+                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
+                    ],
+                    "said with the gate off"
+                );
+                assert!(
+                    shell.note_left_rail_sections().is_empty(),
+                    "and once"
+                );
+            });
+        });
+}
+
+// --- the left rail stands (left-rail spec) ---
+
+/// Each rail lays at exactly its container's width: with the right
+/// rail alone the column is the root's width less 280, and with the
+/// left rail on the rail is 280 px from the root's left edge and
+/// the column takes the rest. Both are `flex_none()`, so the flex
+/// row shrinks neither under the width the docs promise. The
+/// measurement of the width finding, read first on the right rail,
+/// the one that laid narrower.
+#[gpui::test]
+fn each_rail_lays_at_its_container_s_width(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+    let mut visual = draw_rail_probe(&shell, cx);
+    let root = visual
+        .debug_bounds("probe-root")
+        .expect("the probe painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    assert_eq!(
+        column.origin.x, root.origin.x,
+        "no left rail: the column begins at the root's left edge: {column:?}"
+    );
+    assert_eq!(
+        column.size.width,
+        root.size.width - px(280.),
+        "with the right rail alone the column is the root's width less 280: {column:?} in {root:?}"
+    );
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.panel_rail_enabled = false;
+            shell.config.left_rail_enabled = true;
+        });
+    });
+    draw_a_frame(&mut visual);
+    let left = visual
+        .debug_bounds("panel-rail-left")
+        .expect("the left rail painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    assert_eq!(
+        left.origin.x, root.origin.x,
+        "the left rail begins at the root's left edge: {left:?} in {root:?}"
+    );
+    assert_eq!(
+        left.size.width,
+        px(280.),
+        "the left rail lays at its container's width: {left:?}"
+    );
+    assert_eq!(
+        column.origin.x,
+        root.origin.x + px(280.),
+        "the column begins at the standing left rail's width: {column:?}"
+    );
+    assert_eq!(
+        column.size.width,
+        root.size.width - px(280.),
+        "and takes the rest: {column:?}"
+    );
+}
+
+/// With the left rail on and the right gate off, the column stands
+/// right of the rail, the left view paints inside it, and no
+/// channel paints there.
+#[gpui::test]
+fn with_the_left_rail_on_the_column_stands_right_of_the_rail(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+    let mut visual = draw_rail_probe(&shell, cx);
+    let root = visual
+        .debug_bounds("probe-root")
+        .expect("the probe painted");
+    let left = visual
+        .debug_bounds("panel-rail-left")
+        .expect("the left rail painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    assert_eq!(
+        left.origin.x, root.origin.x,
+        "the rail at the root's left edge"
+    );
+    assert_eq!(left.size.width, px(280.), "280 px wide: {left:?}");
+    assert_eq!(
+        column.origin.x,
+        root.origin.x + px(280.),
+        "the column begins 280 px into the root: {column:?}"
+    );
+    assert_eq!(
+        column.size.width,
+        root.size.width - px(280.),
+        "and is the root's width less 280: {column:?}"
+    );
+    let notes = visual
+        .debug_bounds("panel-view-notes")
+        .expect("the left view painted");
+    assert!(
+        inside(notes, left),
+        "the left view paints inside the left rail: {notes:?} in {left:?}"
+    );
+    assert!(
+        visual.debug_bounds("panel-view-tasks").is_none(),
+        "the right gate is off: the right view paints nowhere"
+    );
+    for selector in ["output-channel-build", "output-channel-zz-sentinel"] {
+        assert!(
+            visual.debug_bounds(selector).is_none(),
+            "no channel paints on the left rail: {selector}"
+        );
+    }
+}
+
+/// With both gates on, both rails stand and the column sits between
+/// them: `notes` left of it, `tasks` and its channel right of it.
+#[gpui::test]
+fn with_both_rails_on_the_column_stands_between_them(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_enabled = true;
+            shell.config.panel_rail_enabled = true;
+        });
+    });
+    let mut visual = draw_rail_probe(&shell, cx);
+    let root = visual
+        .debug_bounds("probe-root")
+        .expect("the probe painted");
+    let left = visual
+        .debug_bounds("panel-rail-left")
+        .expect("the left rail painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    assert_eq!(left.size.width, px(280.), "the left rail: {left:?}");
+    assert_eq!(
+        column.origin.x,
+        root.origin.x + px(280.),
+        "the column begins after the left rail: {column:?}"
+    );
+    assert_eq!(
+        column.size.width,
+        root.size.width - px(560.),
+        "the root's width less 280 at each end: {column:?}"
+    );
+    let column_right = column.origin.x + column.size.width;
+    assert_eq!(
+        root.origin.x + root.size.width - column_right,
+        px(280.),
+        "the right rail lays at 280 too"
+    );
+    let notes = visual
+        .debug_bounds("panel-view-notes")
+        .expect("the left view painted");
+    let tasks = visual
+        .debug_bounds("panel-view-tasks")
+        .expect("the right view painted");
+    let build = visual
+        .debug_bounds("output-channel-build")
+        .expect("the channel painted");
+    assert!(
+        notes.origin.x + notes.size.width <= column.origin.x,
+        "notes stands left of the column: {notes:?} {column:?}"
+    );
+    for (selector, bounds) in [("panel-view-tasks", tasks), ("output-channel-build", build)] {
+        assert!(
+            bounds.origin.x >= column_right,
+            "{selector} stands right of the column: {bounds:?} {column:?}"
+        );
+    }
+}
+
+/// With the right rail alone the tree is what it was before the
+/// left rail: the column at the root's left edge, both sections
+/// right of it and the channel below the view, and the left view
+/// nowhere. The regression guard.
+#[gpui::test]
+fn with_the_right_rail_alone_the_tree_is_today_s(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+    let mut visual = draw_rail_probe(&shell, cx);
+    let root = visual
+        .debug_bounds("probe-root")
+        .expect("the probe painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    let view = visual
+        .debug_bounds("panel-view-tasks")
+        .expect("the view section painted");
+    let channel = visual
+        .debug_bounds("output-channel-build")
+        .expect("the channel section painted");
+    assert_eq!(column.origin.x, root.origin.x, "no rail left of the column");
+    assert!(
+        column.size.width < root.size.width,
+        "the rail takes its width from the column: {column:?} inside {root:?}"
+    );
+    let rail_left = column.origin.x + column.size.width;
+    assert!(
+        view.origin.x >= rail_left && channel.origin.x >= rail_left,
+        "both sections stand in the rail, right of the column: {view:?} {channel:?} {column:?}"
+    );
+    assert!(
+        channel.origin.y >= view.origin.y + view.size.height,
+        "the channel section lays out below the view section: {channel:?} under {view:?}"
+    );
+    assert!(
+        visual.debug_bounds("panel-rail-left").is_none(),
+        "the left gate is off: no left rail"
+    );
+    assert!(
+        visual.debug_bounds("panel-view-notes").is_none(),
+        "the left view paints nowhere"
+    );
+}
+
+/// With the left gate off a left view paints nowhere while its
+/// seat, its content, and its place in the ask stand; the gate
+/// back on paints it again.
+#[gpui::test]
+fn with_the_left_gate_off_a_left_view_paints_nowhere_and_keeps_its_seat(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    let mut visual = draw_rail_probe(&shell, cx);
+    assert!(
+        visual.debug_bounds("panel-view-notes").is_none(),
+        "the gate off: the left view paints nowhere"
+    );
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(
+            shell.panel_views.iter().any(|view| view.id == "notes"),
+            "its seat stands: {:?}",
+            shell.panel_views
+        );
+        assert!(
+            shell
+                .panel_rail
+                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                .iter()
+                .any(|section| section.id == "notes"),
+            "its content stands"
+        );
+        assert!(
+            shell.panel_rail.due_views().contains(&"notes".to_owned()),
+            "the ask still names it"
+        );
+    });
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+    draw_a_frame(&mut visual);
+    assert!(
+        visual.debug_bounds("panel-view-notes").is_some(),
+        "the gate back on paints it again"
+    );
+}
+
+/// With the left gate off, the left list changes nothing in the
+/// composition: a set list under the gate off is the gate-off tree.
+#[gpui::test]
+fn with_the_left_gate_off_the_left_list_changes_nothing(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    let mut visual = draw_rail_probe(&shell, cx);
+    let root = visual
+        .debug_bounds("probe-root")
+        .expect("the probe painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    assert_eq!(column, root, "gate off: the column is the whole root");
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_sections = Some(vec!["ghost".to_owned()]);
+        });
+    });
+    draw_a_frame(&mut visual);
+    assert_eq!(
+        visual.debug_bounds("probe-column"),
+        Some(column),
+        "the list under the gate off moves nothing"
+    );
+    assert!(
+        visual.debug_bounds("panel-rail-left").is_none(),
+        "no left rail"
+    );
+    assert!(
+        visual.debug_bounds("panel-view-notes").is_none(),
+        "and no left view"
+    );
+}
+
+/// A field on the left rail paints there and loses the keyboard
+/// with its gate: CTL4's rule one rail over. The field's selector
+/// resolves inside the left rail's bounds; the gate switched off
+/// between frames leaves no field holding the keyboard; back on,
+/// the field and its text return.
+#[gpui::test]
+fn a_field_on_the_left_rail_paints_and_loses_the_keyboard_with_the_gate(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_seated_view(cx, "left-rail", ASKING_VIEW);
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+    let mut visual = draw_rail_probe_rooted(&shell, cx);
+    let key = field_key();
+    let left = visual
+        .debug_bounds("panel-rail-left")
+        .expect("the left rail painted");
+    let frame = visual
+        .debug_bounds("panel-input-search-q")
+        .expect("the field painted");
+    assert!(
+        inside(frame, left),
+        "the field paints inside the left rail: {frame:?} in {left:?}"
+    );
+    click_the_field(&mut visual);
+    visual.simulate_input("bra");
+    visual.run_until_parked();
+    assert_eq!(
+        holder(&mut visual, &shell),
+        "q",
+        "the click gives the field the keyboard"
+    );
+
+    // The gate off between frames: the left rail leaves.
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
+    draw_a_frame(&mut visual);
+    assert!(
+        visual.debug_bounds("panel-view-search").is_none(),
+        "the left rail left"
+    );
+    assert_eq!(
+        holder(&mut visual, &shell),
+        "none",
+        "the keyboard went with the rail"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
+    draw_a_frame(&mut visual);
+    assert!(section_paints(&mut visual), "the left rail is back");
+    cx.update(|cx| {
+        assert_eq!(
+            field_text(shell.read(cx), cx, &key),
+            Some("bra".to_owned()),
+            "with its text"
+        );
+    });
+}
+
+/// A view paints exactly when its rail's gate is on and that
+/// rail's order names it: each rail's gate and list are its own.
+#[gpui::test]
+fn view_paints_reads_each_rail_s_gate_and_list(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    let paints = |cx: &mut gpui::TestAppContext, view: &str| {
+        cx.update(|cx| shell.read(cx).view_paints(view))
+    };
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_enabled = true;
+            shell.config.panel_rail_enabled = true;
+        });
+    });
+    assert!(
+        paints(cx, "notes") && paints(cx, "tasks"),
+        "both gates on: both paint"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
+    assert!(!paints(cx, "notes"), "the left gate off: notes does not");
+    assert!(paints(cx, "tasks"), "and tasks does");
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_enabled = true;
+            shell.config.left_rail_sections = Some(Vec::new());
+        });
+    });
+    assert!(!paints(cx, "notes"), "the left list empty: notes does not");
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_sections = None;
+            shell.config.panel_rail_sections = Some(Vec::new());
+        });
+    });
+    assert!(!paints(cx, "tasks"), "the right list empty: tasks does not");
+    assert!(paints(cx, "notes"), "and notes does");
+}
+
+/// A Panel standing on the left rail alone reads as paintable
+/// behind the left gate (panel-float, the both-rails note): its
+/// reveal flashes its member instead of falling back to a float,
+/// though the right gate is off.
+#[gpui::test]
+fn a_summon_reads_a_left_rail_panel_as_paintable_behind_its_own_gate(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_enabled = true;
+            shell.config.panel_rail_enabled = false;
+        });
+    });
+    let decision = cx.update(|cx| {
+        let shell = shell.read(cx);
+        let panel = shell
+            .panels
+            .row("toolkit")
+            .expect("the auto-Panel stands")
+            .clone();
+        shell.summon_decision(&panel)
+    });
+    assert_eq!(
+        decision,
+        Summon::Flash(vec!["notes".to_owned()]),
+        "the left member would paint, so the reveal flashes it"
+    );
+}
+
+/// A floating window gathers the left rail's members as it does
+/// the right's (panel-float, the both-rails note): once the Panel
+/// floats, its left view paints in the window and no longer in
+/// the left rail.
+#[gpui::test]
+fn a_floating_window_gathers_the_left_rail_s_members(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.config.left_rail_enabled = true;
+            shell.config.panel_rail_enabled = true;
+            shell.pop_out("toolkit", cx);
+        });
+    });
+    let mut visual = draw_float_probe(&shell, cx);
+    let left = visual
+        .debug_bounds("panel-rail-left")
+        .expect("the left rail painted");
+    let notes = visual
+        .debug_bounds("panel-view-notes")
+        .expect("the left member paints in the window");
+    assert!(
+        !inside(notes, left),
+        "and no longer in the left rail: {notes:?} in {left:?}"
+    );
+    assert!(
+        visual.debug_bounds("panel-view-tasks").is_some(),
+        "the right member paints in the window, as before"
+    );
+}
+
+/// The reveal's scroll answers the rail (panel-float, the
+/// both-rails note): the first member among the rails' painted
+/// children names its rail, the left read first; a rail whose gate
+/// is off contributes nothing.
+#[gpui::test]
+fn reveal_scroll_index_names_the_rail_it_scrolls(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.left_rail_enabled = true;
+            shell.config.panel_rail_enabled = true;
+        });
+    });
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).reveal_scroll_index("toolkit")),
+        Some((PanelSeat::LeftRail, 0)),
+        "both gates on: the left rail's first member"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).reveal_scroll_index("toolkit")),
+        Some((PanelSeat::RightRail, 0)),
+        "the left gate off: the right rail's"
+    );
+}
+
+/// The surface pin (output-channels spec): with the gate on, one
+/// registered view and one channel, the channel's section lays
+/// out below the view's, both in the rail beside the column.
+#[gpui::test]
+fn the_channel_section_lays_out_below_the_view_section(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_and_a_channel(cx);
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+    let mut visual = draw_rail_probe(&shell, cx);
+    let root = visual
+        .debug_bounds("probe-root")
+        .expect("the probe painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    let view = visual
+        .debug_bounds("panel-view-tasks")
+        .expect("the view section painted");
+    let channel = visual
+        .debug_bounds("output-channel-build")
+        .expect("the channel section painted");
+    assert!(
+        column.size.width < root.size.width,
+        "the rail takes its width from the column: {column:?} inside {root:?}"
+    );
+    let rail_left = column.origin.x + column.size.width;
+    assert!(
+        view.origin.x >= rail_left && channel.origin.x >= rail_left,
+        "both sections stand in the rail, right of the column: {view:?} {channel:?} {column:?}"
+    );
+    assert!(
+        channel.origin.y >= view.origin.y + view.size.height,
+        "the channel section lays out below the view section: {channel:?} under {view:?}"
+    );
+}
+
+/// Each line is one row of plain wrapping text, in order, inside
+/// its section: a line longer than the rail is wide wraps to a
+/// taller row instead of running past the rail.
+#[gpui::test]
+fn a_channel_line_wraps_inside_the_rail(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (shell, _plugins) = shell_over_output_plugins(
+        &[(
+            "toolkit",
+            "local wide = d.output('wide')\n\
+                 wide:line('short')\n\
+                 wide:line(string.rep('w', 300))\n\
+                 d.output('zz-sentinel')",
+        )],
+        cx,
+    );
+    assert!(
+        drain_until(cx, &shell, sentinel_stands),
+        "the channel's events land once the load ran"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+    let mut visual = draw_rail_probe(&shell, cx);
+    let section = visual
+        .debug_bounds("output-channel-wide")
+        .expect("the section painted");
+    let short = visual
+        .debug_bounds("output-line-wide-0")
+        .expect("the first line painted");
+    let long = visual
+        .debug_bounds("output-line-wide-1")
+        .expect("the second line painted");
+    assert!(
+        long.origin.y >= short.origin.y + short.size.height,
+        "the lines lay out in order, one row each: {long:?} under {short:?}"
+    );
+    assert!(
+        long.size.height > short.size.height,
+        "a line past the rail's width wraps to a taller row: {long:?} vs {short:?}"
+    );
+    for row in [short, long] {
+        assert!(
+            row.origin.x >= section.origin.x
+                && row.origin.x + row.size.width <= section.origin.x + section.size.width,
+            "a row stays inside its section: {row:?} in {section:?}"
+        );
+    }
+}
+
+/// With the gate off (output-channels spec), `rail_column`
+/// returns the column unchanged — the early return — so no
+/// section paints, while the channels keep accumulating
+/// host-side.
+#[gpui::test]
+fn with_the_rail_off_the_column_passes_through_unchanged(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_and_a_channel(cx);
+    let mut visual = draw_rail_probe(&shell, cx);
+    let root = visual
+        .debug_bounds("probe-root")
+        .expect("the probe painted");
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    assert_eq!(
+        column, root,
+        "gate off: the column comes back as the whole root"
+    );
+    assert!(
+        visual.debug_bounds("panel-view-tasks").is_none(),
+        "no view section paints"
+    );
+    assert!(
+        visual.debug_bounds("output-channel-build").is_none(),
+        "no channel section paints"
+    );
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(!shell.config.panel_rail_enabled, "the gate stands off");
+        assert_eq!(
+            output_lines(shell, "toolkit", "build"),
+            Some(vec![
+                "compile started".to_owned(),
+                "compile done in 12.4s".to_owned()
+            ]),
+            "the lines accumulated host-side anyway"
+        );
+    });
 }
 
 // --- the sidebar search (settings-search SS2) ---
@@ -4538,137 +4976,6 @@ fn a_band_seated_view_is_still_asked_and_is_never_the_rails(cx: &mut gpui::TestA
     });
 }
 
-// --- the left rail's two gap lines (left-rail spec) ---
-
-/// Nothing is said for the left rail before the registry's first
-/// report (left-rail spec): the left memo latches on the report
-/// the right's does, and a set left list is silent until then.
-#[gpui::test]
-fn nothing_is_said_for_the_left_rail_before_the_registry_reports(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_over_views_on_each_rail(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_sections = Some(section_list(&["ghost"]));
-            assert!(
-                shell.panel_views.is_empty(),
-                "the registry has not reported"
-            );
-            assert!(
-                shell.note_left_rail_sections().is_empty(),
-                "no line before the registry's first report"
-            );
-        });
-    });
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the channel's events land once the load ran"
-    );
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            shell.panel_views.iter().any(|view| view.id == "notes")
-        }),
-        "the registry's report lands"
-    );
-    cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                assert_eq!(
-                    shell.note_left_rail_sections(),
-                    [
-                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
-                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
-                    ],
-                    "the report latched, and the gaps are news"
-                );
-            });
-        });
-}
-
-/// A listed left id nothing stands behind costs the left line once,
-/// and a standing left view the list leaves out costs its line
-/// beside it (left-rail spec): both on the first evaluation, in
-/// that order, and neither again.
-#[gpui::test]
-fn a_listed_left_id_nothing_stands_behind_costs_the_left_line_once(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
-                assert_eq!(
-                    shell.note_left_rail_sections(),
-                    [
-                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
-                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
-                    ],
-                    "the not standing line, then the not listed line"
-                );
-                assert!(
-                    shell.note_left_rail_sections().is_empty(),
-                    "the next evaluation is quiet"
-                );
-            });
-        });
-}
-
-/// The two rails' lines name their own sections (left-rail spec):
-/// with both lists set, each rail's lines name its own views and
-/// channels alone, and the right's are RS3's, byte-identical.
-#[gpui::test]
-fn the_two_rails_lines_name_their_own_sections(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                shell.config.panel_rail_sections =
-                    Some(section_list(&["toolkit/build", "ghost-right"]));
-                shell.config.left_rail_sections = Some(section_list(&["ghost-left"]));
-                assert_eq!(
-                    shell.note_rail_sections(),
-                    [
-                        "dropterm: plugins: rail sections configured but not standing: [\"ghost-right\"]",
-                        "dropterm: plugins: rail sections standing but not listed: [\"tasks\", \"toolkit/zz-sentinel\"]",
-                    ],
-                    "the right's lines: its view, its channels, its ghost, and never the left view"
-                );
-                assert_eq!(
-                    shell.note_left_rail_sections(),
-                    [
-                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost-left\"]",
-                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
-                    ],
-                    "the left's lines: its view and its ghost, and never a right view or a channel"
-                );
-            });
-        });
-}
-
-/// The left lines are said whatever the left gate says (left-rail
-/// spec): the gate off and a set left list still say the lines once.
-#[gpui::test]
-fn the_left_lines_are_said_whatever_the_left_gate_says(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                assert!(!shell.config.left_rail_enabled, "the gate stands off");
-                shell.config.left_rail_sections = Some(section_list(&["ghost"]));
-                assert_eq!(
-                    shell.note_left_rail_sections(),
-                    [
-                        "dropterm: plugins: left rail sections configured but not standing: [\"ghost\"]",
-                        "dropterm: plugins: left rail sections standing but not listed: [\"notes\"]",
-                    ],
-                    "said with the gate off"
-                );
-                assert!(
-                    shell.note_left_rail_sections().is_empty(),
-                    "and once"
-                );
-            });
-        });
-}
-
 // --- a profile scopes its plugins: the scope map (profile-plugin-scope P2) ---
 
 use dropterm::core::profile::Profile;
@@ -5305,164 +5612,6 @@ fn the_plugin_toggle_flips_the_draft_pick(cx: &mut gpui::TestAppContext) {
         draft_plugins(&shell, cx),
         None,
         "with no draft open, none opens"
-    );
-}
-
-// --- a profile's font and opacity: the editor (per-profile
-// settings, profile-appearance F4) ---
-
-/// The open draft's font-family pick, `None` when unset or no
-/// draft stands.
-fn draft_font_name(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<String> {
-    cx.update(|cx| {
-        shell
-            .read(cx)
-            .settings
-            .profile_draft
-            .as_ref()
-            .and_then(|draft| draft.font_name.clone())
-    })
-}
-
-/// The open draft's opacity override, `None` when unset or no
-/// draft stands.
-fn draft_opacity(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Option<u8> {
-    cx.update(|cx| {
-        shell
-            .read(cx)
-            .settings
-            .profile_draft
-            .as_ref()
-            .and_then(|draft| draft.opacity)
-    })
-}
-
-fn no_draft_open(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> bool {
-    cx.update(|cx| shell.read(cx).settings.profile_draft.is_none())
-}
-
-/// One pick on the font-family dropdown moves the draft's family
-/// through the one pure rule, read against the list the dropdown
-/// was built from: a family row writes its name, the leading row
-/// the unset field, a stale row nothing. With no draft open,
-/// nothing moves and none opens.
-#[gpui::test]
-fn the_font_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
-    let shell = shell_over_two_plugins(cx, "font-pick");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            // The list the dropdown showed: the drawer's scan,
-            // held by the shell.
-            shell.settings.font_families = vec!["Mono".to_string(), "Noto Sans Mono".to_string()];
-        });
-    });
-    assert_eq!(draft_font_name(&shell, cx), None, "no draft stands");
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.profile_draft_font_name(1, cx));
-    });
-    assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
-        });
-    });
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.profile_draft_font_name(1, cx));
-    });
-    assert_eq!(
-        draft_font_name(&shell, cx),
-        Some("Mono".to_string()),
-        "a family row writes its name"
-    );
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.profile_draft_font_name(3, cx));
-    });
-    assert_eq!(
-        draft_font_name(&shell, cx),
-        Some("Mono".to_string()),
-        "a stale row writes nothing"
-    );
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.profile_draft_font_name(0, cx));
-    });
-    assert_eq!(
-        draft_font_name(&shell, cx),
-        None,
-        "the leading row writes the unset field"
-    );
-}
-
-/// The opacity control's two halves write the one draft field: the
-/// slider's figure with the toggle on, `None` with it off, and the
-/// pick retires the field's stale error. With no draft open,
-/// nothing moves and none opens.
-#[gpui::test]
-fn the_opacity_toggle_and_slider_write_the_draft_field(cx: &mut gpui::TestAppContext) {
-    let shell = shell_over_two_plugins(cx, "opacity-pick");
-    assert_eq!(draft_opacity(&shell, cx), None, "no draft stands");
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.profile_draft_opacity(true, 80, cx));
-    });
-    assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft {
-                errors: vec![(
-                    dropterm::core::settings::ProfileField::Opacity,
-                    dropterm::core::settings::ProfileFieldError::OpacityOutOfRange,
-                )],
-                ..dropterm::core::settings::ProfileDraft::add()
-            });
-        });
-    });
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.profile_draft_opacity(true, 80, cx));
-    });
-    assert_eq!(
-        draft_opacity(&shell, cx),
-        Some(80),
-        "the toggle on writes the slider's figure"
-    );
-    let errors = cx.update(|cx| {
-        shell
-            .read(cx)
-            .settings
-            .profile_draft
-            .as_ref()
-            .expect("the open draft")
-            .errors
-            .clone()
-    });
-    assert!(errors.is_empty(), "not empty: {errors:?}");
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.profile_draft_opacity(false, 80, cx));
-    });
-    assert_eq!(
-        draft_opacity(&shell, cx),
-        None,
-        "the toggle off writes the unset field"
-    );
-}
-
-/// The profile form renders the pick list and a press reaches the
-/// handler: with the draft unset every installed plugin's box is
-/// checked, and pressing `git`'s unchecks it in the draft.
-#[gpui::test]
-fn a_plugin_checkbox_press_flips_the_draft_pick_through_the_form(cx: &mut gpui::TestAppContext) {
-    let shell = shell_over_two_plugins(cx, "pick-press");
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
-            cx.notify();
-        });
-    });
-    let mut settings =
-        settings_rig_over(&shell, cx, dropterm::core::settings::SettingsPage::Profiles);
-    click_selector(&mut settings, "profile-plugin-git");
-    assert_eq!(
-        draft_plugins(&shell, cx),
-        Some(vec!["core-chips".to_owned()]),
-        "the press reached the draft through the form"
     );
 }
 
@@ -7024,6 +7173,879 @@ fn a_later_tab_chips_answer_clears_a_left_out_tab_and_a_refused_entry(
     }
 }
 
+// --- the hover forward (link-hooks Task 4) ---
+
+/// The tagged hit the hover tests carry.
+fn a_tagged_hit(url: &str) -> dropterm::core::links::LinkHit {
+    dropterm::core::links::LinkHit {
+        kind: dropterm::core::links::LinkKind::Tagged,
+        url: url.to_owned(),
+        text: url.to_owned(),
+        path: None,
+        line: None,
+        col: None,
+    }
+}
+
+/// Apply one pane signal through the shell's own arm, the way the
+/// pump's drain does.
+fn apply_hover(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, signal: view::PaneSignal) {
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            let mut actions = Vec::new();
+            let mut exited = Vec::new();
+            shell.apply_pane_signal(signal, cx, &mut actions, &mut exited);
+        });
+    });
+}
+
+/// The host's log lines, drained off the shell's own host with a
+/// deadline: the thread works off its own clock.
+fn host_log_lines(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut lines = Vec::new();
+    while Instant::now() < deadline {
+        let more = cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                let mut more = Vec::new();
+                while let Some(event) = shell.lua_host.try_event() {
+                    if let dropterm::core::lua_host::HostEvent::Log(line) = event {
+                        more.push(line);
+                    }
+                }
+                more
+            })
+        });
+        let saw_hover = more.iter().any(|line| line.contains("hover saw"));
+        lines.extend(more);
+        if saw_hover {
+            return lines;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    lines
+}
+
+#[gpui::test]
+fn the_shell_forwards_a_hover_only_when_a_plugin_watches_links(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let dir = ScratchDir::new("link-hover-forward");
+    let plugins = dir.0.join("plugins");
+    keep_scratch(dir);
+    std::fs::create_dir_all(plugins.join("watcher")).expect("plugin dir");
+    std::fs::write(
+        plugins.join("watcher").join("plugin.json"),
+        r#"{ "permissions": ["link-watch"], "activation": ["on_startup"] }"#,
+    )
+    .expect("fixture manifest");
+    std::fs::write(
+        plugins.join("watcher").join("plugin.lua"),
+        "local d = require('dropterm')\n\
+             d.on('link-hover', function(p) print('hover saw', p.url, p.tab) end)",
+    )
+    .expect("fixture script");
+    let shell = shell_over_plugins(plugins, cx);
+    apply_hover(
+        &shell,
+        cx,
+        view::PaneSignal::LinkHover(TabId(3), Some(a_tagged_hit("https://example.org"))),
+    );
+    let lines = host_log_lines(&shell, cx);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("hover saw\thttps://example.org\t3")),
+        "the declarer's handler heard the forwarded hover: {lines:?}"
+    );
+}
+
+#[gpui::test]
+fn a_hover_without_a_watcher_leaves_a_dormant_host_asleep(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let dir = ScratchDir::new("link-hover-dormant");
+    let plugins = dir.0.join("plugins");
+    keep_scratch(dir);
+    let shell = shell_over_plugins(plugins, cx);
+    // A hit hover, then a leave: neither may wake the host or log.
+    apply_hover(
+        &shell,
+        cx,
+        view::PaneSignal::LinkHover(TabId(9), Some(a_tagged_hit("https://example.org"))),
+    );
+    apply_hover(&shell, cx, view::PaneSignal::LinkHover(TabId(9), None));
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            assert!(
+                !shell.lua_host.spawned(),
+                "a hover over a no-watcher session spawns nothing"
+            );
+            assert!(
+                shell.lua_host.try_event().is_none(),
+                "a hover over a no-watcher session logs nothing"
+            );
+        });
+    });
+}
+/// The nav's page hooks (settings-window SW5): lowercase,
+/// hyphenated — the static forms the debug-bounds lookups take,
+/// one per page in page order.
+const NAV_PAGE_HOOKS: [&str; 11] = [
+    "settings-nav-appearance",
+    "settings-nav-window",
+    "settings-nav-tabs",
+    "settings-nav-side-panel",
+    "settings-nav-dropdown",
+    "settings-nav-terminal",
+    "settings-nav-auto-complete",
+    "settings-nav-general",
+    "settings-nav-profiles",
+    "settings-nav-keybindings",
+    "settings-nav-plugins",
+];
+
+/// The three chips the pins click: a copy, an action, and a
+/// plain press.
+const THREE_CHIPS: &str = "    { chip = 'cwd', text = '~/src', copy = '/home/u/src', tip = 'Click to copy the path' },\n    \
+         { chip = 'jump', text = '↑ 12', action = 'scroll_to_bottom' },\n    \
+         { chip = 'state', text = 'idle', tip = 'Click to tell the plugin' },";
+
+/// The hooks' rows stand top to bottom: each starts at or below
+/// the end of the one before it.
+fn assert_stacked_in_order(
+    page: &mut gpui::VisualTestContext,
+    hooks: &[&'static str],
+    because: &str,
+) {
+    let mut end = None;
+    for hook in hooks {
+        let bounds = page
+            .debug_bounds(hook)
+            .unwrap_or_else(|| panic!("{hook} rendered nothing: {because}"));
+        if let Some(end) = end {
+            assert!(
+                bounds.origin.y >= end,
+                "{hook} stands above the row before it: {because}"
+            );
+        }
+        end = Some(bounds.origin.y + bounds.size.height);
+    }
+}
+
+/// A scratch dir with a state dir in it, and the band state
+/// file's path under that.
+fn band_state_scratch(tag: &str) -> (ScratchDir, std::path::PathBuf) {
+    let dir = ScratchDir::new(tag);
+    let state = dir.0.join("state").join("panels.ron");
+    std::fs::create_dir_all(state.parent().expect("the state dir")).expect("the state dir");
+    (dir, state)
+}
+
+/// A painted selector's bounds.
+fn bounds_of(
+    visual: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) -> gpui::Bounds<gpui::Pixels> {
+    visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} painted"))
+}
+
+/// Whether `inner` lays inside `band` and clear of the lane the
+/// frame keeps for its handle at the pane-facing edge: under the
+/// lane for a band below the pane, above it for a band above.
+fn clear_of_the_lane(
+    band: gpui::Bounds<gpui::Pixels>,
+    inner: gpui::Bounds<gpui::Pixels>,
+    edge: crate::panels::BandEdge,
+) -> bool {
+    let lane = px(crate::band::HANDLE_ROOM);
+    let (top, bottom) = (band.origin.y, band.origin.y + band.size.height);
+    let (inner_top, inner_bottom) = (inner.origin.y, inner.origin.y + inner.size.height);
+    match edge {
+        crate::panels::BandEdge::Bottom => inner_top >= top + lane && inner_bottom <= bottom,
+        crate::panels::BandEdge::Top => inner_top >= top && inner_bottom <= bottom - lane,
+    }
+}
+
+/// Click a painted element's center.
+fn click_selector(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} painted"));
+    visual.simulate_click(bounds.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+}
+
+/// Close a probe window over a shell's bands, so the next one
+/// over the same shell is the only one: two at once fight over a
+/// recorder cell and repaint without end.
+fn close_probe(mut visual: gpui::VisualTestContext) {
+    visual.update(|window, _cx| window.remove_window());
+}
+
+/// The column's height as the shell last saw it: the resize
+/// clamp's cap is half of it.
+fn column_height(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, height: f32) {
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.last_bounds = Some(gpui::Bounds {
+                origin: gpui::Point::default(),
+                size: gpui::size(px(800.), px(height)),
+            });
+        });
+    });
+}
+
+/// Open a band probe over the shell and paint two frames: the
+/// first records each band's laid width, the second fits against it.
+fn draw_band_probe(
+    shell: &Entity<Shell>,
+    column: Option<f32>,
+    cx: &mut gpui::TestAppContext,
+) -> gpui::VisualTestContext {
+    let probe = cx.update(|cx| {
+        cx.new(|_| BandProbe {
+            shell: shell.clone(),
+            column,
+        })
+    });
+    let window = cx.update(|cx| {
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(px(800.), px(80.)),
+                })),
+                ..Default::default()
+            },
+            |_window, _cx| probe.clone(),
+        )
+        .expect("the window opens")
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    draw_a_frame(&mut visual);
+    draw_a_frame(&mut visual);
+    visual
+}
+
+/// Whether `handle` holds the keyboard in the popup's window.
+fn holds_the_keyboard(settings: &mut gpui::VisualTestContext, handle: &gpui::FocusHandle) -> bool {
+    settings.update(|window, _| handle.is_focused(window))
+}
+
+/// A band's height and edge as the shell lays it, read through
+/// the shell's own stand rule: `None` when it stands no row.
+fn laid_band(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+    id: &str,
+) -> Option<(crate::panels::BandEdge, u32)> {
+    cx.update(|cx| {
+        standing_bands(shell.read(cx), Edge::Top)
+            .into_iter()
+            .find(|(band, _, _)| band == id)
+            .map(|(_, edge, height)| (edge, height))
+    })
+}
+
+/// The file's last modification, nanoseconds since the epoch.
+fn modified(state: &std::path::Path) -> u128 {
+    std::fs::metadata(state)
+        .expect("the file stands")
+        .modified()
+        .expect("a modification time")
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_nanos()
+}
+
+/// One painted frame, as a repaint after a focus change would be.
+fn paint_settings(settings: &mut gpui::VisualTestContext) {
+    settings.run_until_parked();
+    settings.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// Paint frames until the pane's rows carry `text`, a few seconds
+/// at most; a timeout names the rows, so a keystroke that never
+/// landed cannot pass for one that did.
+fn pane_shows(
+    settings: &mut gpui::VisualTestContext,
+    terminal: &Mutex<dropterm::core::terminal::Terminal>,
+    text: &str,
+) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        paint_settings(settings);
+        if terminal
+            .lock()
+            .expect("engine lock")
+            .visible_rows()
+            .iter()
+            .any(|row| row.contains(text))
+        {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// One pump whose returned window actions apply at the tick's
+/// App-level point — the test-side twin of the production tick's
+/// apply loop, so intent execution sees the live-surface
+/// registry it guards.
+fn pump_and_apply(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) {
+    let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
+    let actions = pumped.actions;
+    cx.update(|_, cx| {
+        for action in actions {
+            apply_action(cx, shell, action);
+        }
+    });
+}
+
+/// The tick's apply point for the band state file.
+fn pump_panels(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| shell.update(cx, |shell, _| shell.pump_panels_save()));
+}
+
+/// The chips band as the shell holds it: `(edge, hidden, height)`.
+/// Read through the set's one accessor by id, which is the
+/// mutable one: nothing in the app reads a band by id alone.
+fn read_chips_band(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+) -> (DeclaredEdge, bool, u32) {
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            let band = shell.bands.get_mut("chips").expect("the band");
+            (band.edge, band.hidden, band.height_px)
+        })
+    })
+}
+
+/// The plugin's `go` event over the real host.
+fn run_go(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::Emit {
+                    event: "go".to_owned(),
+                    payload: serde_json::json!({}),
+                });
+        });
+    });
+}
+
+/// [`settings_rig_over`] on the signal-wire shell: the shell and
+/// its window, Settings open on `page`.
+fn settings_rig(
+    cx: &mut gpui::TestAppContext,
+    page: dropterm::core::settings::SettingsPage,
+) -> (Entity<Shell>, gpui::VisualTestContext) {
+    let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
+    let settings = settings_rig_over(&shell, cx, page);
+    (shell, settings)
+}
+
+/// Host `shell` in a test window under the Kit Root, the app's own
+/// hosting, with Settings open on `page` (settings-popup spec,
+/// PSP11): the rig every settings, search, nav, and escape test
+/// reads through. At the old window's size, so the layouts the
+/// tests knew stand.
+fn settings_rig_over(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+    page: dropterm::core::settings::SettingsPage,
+) -> gpui::VisualTestContext {
+    settings_rig_sized(shell, cx, page, 960., 720.)
+}
+
+/// A live pane under the signal-wire shell's one tab, through
+/// [`boot_a_live_pane`]: the seat's keyboard rig, with the pane's
+/// engine returned too, for reading what reached it.
+fn settings_rig_with_a_pane(
+    cx: &mut gpui::TestAppContext,
+    page: dropterm::core::settings::SettingsPage,
+) -> (
+    Entity<Shell>,
+    gpui::Entity<view::TerminalPane>,
+    std::sync::Arc<Mutex<dropterm::core::terminal::Terminal>>,
+    gpui::VisualTestContext,
+) {
+    let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let (live_pane, terminal) = boot_a_live_pane(&shell, cx);
+    let settings = settings_rig_over(&shell, cx, page);
+    (shell, live_pane, terminal, settings)
+}
+
+fn shell_over_a_chipped_band(cx: &mut gpui::TestAppContext, rows: &str) -> Entity<Shell> {
+    shell_over_a_chipped_band_at(cx, rows, &absent_panels_state())
+}
+
+/// A Shell over one plugin that declares the band `chips` and
+/// seats in it the view `chips`, whose answer's rows are `rows`
+/// and a text row naming the chip presses its handler has seen;
+/// beside the `neighbor`, which names every `slot-event` it
+/// hears. Drained until the view's answer lands, the surface
+/// shown.
+/// `shell_over_a_chipped_band` over a chosen band state file.
+fn shell_over_a_chipped_band_at(
+    cx: &mut gpui::TestAppContext,
+    rows: &str,
+    state: &std::path::Path,
+) -> Entity<Shell> {
+    let dir = ScratchDir::new("chipped-band");
+    let plugin = dir.0.join("plugins").join("toolkit");
+    std::fs::create_dir_all(&plugin).expect("the plugin dir");
+    std::fs::write(
+        plugin.join("plugin.json"),
+        r#"{ "bands": [{ "id": "chips" }], "activation": ["on_startup"] }"#,
+    )
+    .expect("the manifest");
+    let script = [
+        "local d = require('dropterm')",
+        "local seen = {}",
+        "d.on('slot-event', function(p)",
+        "  if p.kind == 'chip:press' then seen[#seen + 1] = p.element_id end",
+        "end)",
+        "d.on('wake', function(p) d.output('woke-' .. tostring(p.n)) end)",
+        "d.panel_view('chips', { container = 'chips', title = 'Chips' }, function()",
+        "  return { rows = {",
+        rows,
+        "    { text = 'saw ' .. table.concat(seen, ',') },",
+        "  } }",
+        "end)",
+    ]
+    .join("\n")
+        + &format!("\nd.output('{OUTPUT_SENTINEL}')");
+    std::fs::write(plugin.join("plugin.lua"), script).expect("the script");
+    let neighbor = dir.0.join("plugins").join("neighbor");
+    std::fs::create_dir_all(&neighbor).expect("the neighbor dir");
+    std::fs::write(
+        neighbor.join("plugin.lua"),
+        concat!(
+            "local d = require('dropterm')\n",
+            "d.on('slot-event', function(p)\n",
+            "  d.output('neighbor-saw-' .. string.gsub(p.kind, ':', '-'))\n",
+            "end)"
+        ),
+    )
+    .expect("the neighbor");
+    let shell = shell_over_plugins_with_state(dir.0.join("plugins"), state, cx);
+    keep_scratch(dir);
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::Emit {
+                    event: "wake".to_owned(),
+                    payload: serde_json::json!({}),
+                });
+        });
+    });
+    assert!(
+        drain_until(cx, &shell, sentinel_stands),
+        "the load ran: the sentinel channel stands"
+    );
+    assert!(
+        drain_until(cx, &shell, |shell| !shell.panel_views.is_empty()),
+        "the registry's report lands"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+    assert!(
+        drain_until(cx, &shell, |shell| shell.panel_rail.has_content("chips")),
+        "the view's answer lands"
+    );
+    show_the_surface(&shell, cx);
+    shell
+}
+
+/// A paneless Shell over no plugin, with `tabs` tab records: the
+/// strip band's own stand rule with nothing docked in it, and no
+/// other band to stand.
+fn shell_with_tabs(cx: &mut gpui::TestAppContext, tag: &str, tabs: usize) -> Entity<Shell> {
+    let dir = ScratchDir::new(tag);
+    std::fs::create_dir_all(dir.0.join("plugins")).expect("the plugins dir");
+    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+    keep_scratch(dir);
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            for _ in 0..tabs {
+                shell.tabs.spawn(false);
+            }
+        });
+    });
+    shell
+}
+
+/// The drop-down shown, the way the tick finds a real show: the
+/// machine reads Shown and the show detector runs, which arms one
+/// ask (panel-bands).
+fn show_the_surface(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.machine.state =
+                SurfaceState::Shown(dropterm::core::intent::SurfaceHandle::next());
+            shell.clear_activity_on_show(cx);
+        });
+    });
+}
+
+/// The Side panel page of Settings over `shell`, drawn once: the
+/// rail rows' render pins.
+fn side_panel_page_over(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+) -> gpui::VisualTestContext {
+    let mut page = settings_rig_over(shell, cx, dropterm::core::settings::SettingsPage::SidePanel);
+    draw_a_frame(&mut page);
+    page
+}
+
+/// A view's last text row, as `last_text_row` reads the `search`
+/// view's.
+fn view_text(shell: &Shell, view: &str) -> Option<String> {
+    let laid = shell
+        .panel_rail
+        .sections_laid(&dropterm::core::style_engine::StyleSet::default());
+    let section = laid.iter().find(|section| section.id == view)?;
+    Some(laid_text_row(section.rows.last()?).runs[0].text.clone())
+}
+
+/// Whether the written entry satisfies `check`; `false` with no
+/// file.
+fn written(state: &std::path::Path, check: impl FnOnce(&crate::panels::BandState) -> bool) -> bool {
+    written_chips(state).is_some_and(|entry| check(&entry))
+}
+
+/// The strip band's written entry, `None` while no file stands.
+fn written_strip(state: &std::path::Path) -> Option<crate::panels::BandState> {
+    let text = std::fs::read_to_string(state).ok()?;
+    let mut file = crate::panels::PanelsFile::parse(&text).expect("the file parses");
+    file.bands.remove(SHELL_BAND_ID)
+}
+
+/// [`settings_rig_over`] in a window of the given size, for the
+/// layout pins: the width picks the page list's shape, and the
+/// height decides whether the content scrolls.
+fn settings_rig_sized(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+    page: dropterm::core::settings::SettingsPage,
+    width: f32,
+    height: f32,
+) -> gpui::VisualTestContext {
+    let window = cx.update(|cx| {
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(gpui::px(width), gpui::px(height)),
+                })),
+                ..Default::default()
+            },
+            |window, cx| {
+                cx.new(|cx| KitRoot::new(shell.clone(), window, cx).bg(gpui::transparent_black()))
+            },
+        )
+        .expect("the window opens")
+    });
+    let mut settings = gpui::VisualTestContext::from_window(window.into(), cx);
+    settings.update(|_, cx| Shell::open_settings(shell, page, cx));
+    settings.run_until_parked();
+    settings
+}
+
+/// The chips band's entry as the state file holds it; `None`
+/// when no file stands.
+fn written_chips(state: &std::path::Path) -> Option<crate::panels::BandState> {
+    let text = std::fs::read_to_string(state).ok()?;
+    let mut file = crate::panels::PanelsFile::parse(&text).expect("the file parses");
+    file.bands.remove("chips")
+}
+
+/// A window root that composes the column around marker rows on
+/// every render: elements are laid once, so a host that kept them
+/// would paint a frame of nothing after the first.
+struct ColumnHost {
+    rows: crate::panels::ColumnRows,
+}
+
+/// The shell's standing bands painted as a root, in a column of
+/// an optional fixed width: the headless render proof for a band,
+/// since the real column needs a live pane.
+struct BandProbe {
+    shell: Entity<Shell>,
+    column: Option<f32>,
+}
+
+/// The press, the moves, and the release of a header drag on
+/// `selector`'s window: the press `press_in` from its origin, each
+/// move a step of `travel`, the release at the last. The frames
+/// between are painted.
+fn drag_window(
+    visual: &mut gpui::VisualTestContext,
+    selector: &'static str,
+    press_in: gpui::Point<gpui::Pixels>,
+    travel: &[(f32, f32)],
+) {
+    let (x, y, _, _) = xywh(visual, selector);
+    let press = gpui::point(x + press_in.x, y + press_in.y);
+    left_down(visual, press);
+    let mut at = press;
+    for (dx, dy) in travel {
+        at = gpui::point(at.x + px(*dx), at.y + px(*dy));
+        left_move(visual, at);
+    }
+    left_up(visual, at);
+}
+
+/// Whether `panel` floats, read off the shell.
+fn floats(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, panel: &str) -> bool {
+    cx.update(|cx| shell.read(cx).floating.floats(panel))
+}
+
+/// Whether `inner` lies whole inside `outer`.
+fn inside(inner: gpui::Bounds<gpui::Pixels>, outer: gpui::Bounds<gpui::Pixels>) -> bool {
+    inner.origin.x >= outer.origin.x
+        && inner.origin.y >= outer.origin.y
+        && inner.origin.x + inner.size.width <= outer.origin.x + outer.size.width
+        && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height
+}
+
+/// The plugins dir of `shell_with_a_panel`, for the pins that
+/// build their Shell over a chosen state file.
+fn panel_plugins(tag: &str) -> (ScratchDir, std::path::PathBuf) {
+    let dir = ScratchDir::new(tag);
+    let root = dir.0.join("plugins");
+    let walk = format!(
+        "local d = require('dropterm')\n\
+             d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks', panel = 'review' }}, function()\n\
+             return {{ rows = {{ {{ text = 'ship the review' }} }} }}\n\
+             end)\n\
+             d.panel_view('notes', {{ container = 'right-rail', title = 'Notes', panel = 'review' }}, function()\n\
+             return {{ rows = {{ {{ text = 'a note' }} }} }}\n\
+             end)\n\
+             d.panel_view('loose', {{ container = 'right-rail', title = 'Loose' }}, function()\n\
+             return {{ rows = {{ {{ text = 'loose row' }} }} }}\n\
+             end)\n\
+             d.output('{OUTPUT_SENTINEL}')"
+    );
+    let neighbor = "local d = require('dropterm')\n\
+                         d.on('slot-event', function(p)\n\
+                         if p.kind == 'press' then d.output('saw-press-' .. p.element_id) end\n\
+                         end)\n\
+                         d.on('wake', function(p)\n\
+                         if p.n then d.output('woke-' .. tostring(p.n)) end\n\
+                         end)";
+    for (id, script) in [("neighbor", neighbor), ("walk", &walk)] {
+        let plugin = root.join(id);
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(plugin.join("plugin.lua"), script).expect("the fixture writes");
+    }
+    // `walk` declares its own Panel `float` (the loose view joins
+    // it, its auto-Panel's id being the plugin's) and a command,
+    // so the palette lists a script row before the Panel rows.
+    std::fs::write(
+        root.join("walk").join("plugin.json"),
+        r#"{
+                "activation": ["on_startup"],
+                "commands": [{ "id": "greet", "description": "Greet" }],
+                "panels": [{ "id": "walk", "title": "Walk", "on_summon": "float" }]
+            }"#,
+    )
+    .expect("the manifest writes");
+    (dir, root)
+}
+
+/// The Panel the reveal seat names, when one is set.
+fn reveal_seat(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Option<String> {
+    cx.update(|cx| {
+        shell
+            .read(cx)
+            .reveal_flash
+            .as_ref()
+            .map(|(panel, _)| panel.clone())
+    })
+}
+
+/// The `walk` and `neighbor` plugins' Shell over a chosen state
+/// file, drained until every answer lands, the rail's gate on.
+fn shell_over_panel_plugins(
+    root: &std::path::Path,
+    state: &std::path::Path,
+    cx: &mut gpui::TestAppContext,
+) -> Entity<Shell> {
+    let shell = shell_over_plugins_with_state(root.to_path_buf(), state, cx);
+    // The boot's wake carries nothing, as the output plugins'
+    // helper's does: the listener names a wake only by its `n`.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::Emit {
+                    event: "wake".to_owned(),
+                    payload: serde_json::json!({}),
+                });
+        });
+    });
+    assert!(
+        drain_until(cx, &shell, sentinel_stands),
+        "the load ran: the sentinel channel stands"
+    );
+    assert!(
+        drain_until(cx, &shell, |shell| shell.panel_views.len() == 3),
+        "the registry's report lands"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            ["tasks", "notes", "loose"]
+                .iter()
+                .all(|view| shell.panel_rail.has_content(view))
+        }),
+        "the views' answers land"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+    shell
+}
+
+/// [`shell_over_a_sleeping_declarer`] over a plugins dir the pin
+/// added to (panel-verbs): the same drains, the caller's load
+/// riding the boot's.
+fn shell_over_wake_plugins(root: &std::path::Path, cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+    let shell = shell_over_plugins(root.to_path_buf(), cx);
+    wake_the_host(&shell, cx, 0);
+    assert!(
+        drain_until(cx, &shell, sentinel_stands),
+        "the boot's load ran: the sentinel channel stands"
+    );
+    // The host is serial: once the marker's channel stands, the
+    // boot's views report has landed too.
+    wake_the_host(&shell, cx, 1);
+    assert!(
+        drain_until(cx, &shell, |shell| channel_stands(
+            shell, "neighbor", "woke-1"
+        )),
+        "the boot's report landed behind the wake marker"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        let inbox = shell
+            .panels
+            .row("inbox")
+            .expect("the declared Panel stands");
+        assert!(
+            inbox.declared && inbox.members.is_empty(),
+            "memberless: {inbox:?}"
+        );
+        assert!(
+            shell.panel_views.is_empty(),
+            "its plugin is asleep: no view is registered"
+        );
+    });
+    shell
+}
+
+/// Summon `panel` through its row's door; the line it cost, if any.
+fn summon(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, panel: &str) -> Option<String> {
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.summon_panel(panel, cx)))
+}
+
+/// A plugins dir holding three: the eager `boot`, whose sentinel
+/// channel says its load ran; the `neighbor` wake marker; and the
+/// lazy `inbox`, declaring the Panel `inbox` and seating one view
+/// in it, which loads only once woken.
+fn wake_plugins(tag: &str) -> (ScratchDir, std::path::PathBuf) {
+    let dir = ScratchDir::new(tag);
+    let root = dir.0.join("plugins");
+    let write = |id: &str, file: &str, text: &str| {
+        let plugin = root.join(id);
+        std::fs::create_dir_all(&plugin).expect("the plugin dir");
+        std::fs::write(plugin.join(file), text).expect("the fixture writes");
+    };
+    write(
+        "boot",
+        "plugin.lua",
+        "local d = require('dropterm')\nd.output('zz-sentinel')",
+    );
+    write(
+        "neighbor",
+        "plugin.lua",
+        "local d = require('dropterm')\nd.on('wake', function(p)\nif p.n then d.output('woke-' .. tostring(p.n)) end\nend)",
+    );
+    write(
+        "inbox",
+        "plugin.json",
+        r#"{ "panels": [{ "id": "inbox", "title": "Inbox" }] }"#,
+    );
+    write(
+        "inbox",
+        "plugin.lua",
+        "local d = require('dropterm')\n\
+             d.panel_view('mail', { container = 'right-rail', title = 'Mail', panel = 'inbox' }, function()\n\
+             return { rows = { { text = 'a letter' } } }\n\
+             end)",
+    );
+    (dir, root)
+}
+
+/// The state file as it stands, parsed.
+fn written_file(state: &std::path::Path) -> crate::panels::PanelsFile {
+    let text = std::fs::read_to_string(state).expect("the file stands");
+    crate::panels::PanelsFile::parse(&text).expect("the file parses")
+}
+
+/// A window's painted bounds as `(x, y, w, h)`.
+fn xywh(
+    visual: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) -> (gpui::Pixels, gpui::Pixels, gpui::Pixels, gpui::Pixels) {
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} painted"));
+    (
+        bounds.origin.x,
+        bounds.origin.y,
+        bounds.size.width,
+        bounds.size.height,
+    )
+}
+
+/// The pointer's press on a left button, and a frame.
+fn left_down(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    visual.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    draw_a_frame(visual);
+}
+
+/// The pressed pointer's move to `to`, and a frame.
+fn left_move(visual: &mut gpui::VisualTestContext, to: gpui::Point<gpui::Pixels>) {
+    visual.simulate_mouse_move(
+        to,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    draw_a_frame(visual);
+}
+
+/// The pointer's release at `at`, and a frame.
+fn left_up(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    draw_a_frame(visual);
+}
+
+mod panel_bands;
+mod rail_settings;
+mod tab_drag_preview;
 // --- the sources list's arrival rules (tab-chips-compose; SC 8) ---
 
 /// A second `dropterm.tab_chips` source beside the fixture's, the
@@ -8559,6 +9581,105 @@ fn a_settings_push_reaches_the_next_dispatch_ctx(cx: &mut gpui::TestAppContext) 
     assert_eq!(title, "prefix=saved", "the push reached the ctx");
 }
 
+// --- the Plugins page's write path (plugin-manifest PM5) ---
+
+#[gpui::test]
+fn a_valid_plugin_setting_write_persists_and_pushes(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let dir = ScratchDir::new("pm-write");
+    std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
+    std::fs::write(
+        dir.0.join("plugins").join("p").join("plugin.json"),
+        r#"{ "settings": [
+                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
+                ] }"#,
+    )
+    .expect("write manifest");
+    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.plugin_setting_write("p", "enabled", serde_json::json!(true), cx);
+            assert!(shell.plugin_setting_error("p", "enabled").is_none());
+            assert_eq!(
+                shell.plugin_settings_values["p"]["enabled"],
+                serde_json::json!(true)
+            );
+        });
+    });
+    // The store file holds the write, atomically.
+    let path = dir.0.join("plugins-settings.json");
+    let (values, _) = dropterm::core::plugins_manifest::read_store(&path);
+    assert_eq!(values["p"]["enabled"], serde_json::json!(true));
+}
+
+#[gpui::test]
+fn a_wrong_typed_plugin_setting_write_keeps_the_prior_value_with_an_error(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let dir = ScratchDir::new("pm-wrong");
+    std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
+    std::fs::write(
+        dir.0.join("plugins").join("p").join("plugin.json"),
+        r#"{ "settings": [
+                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
+                ] }"#,
+    )
+    .expect("write manifest");
+    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            // The prior value lands first.
+            shell.plugin_setting_write("p", "enabled", serde_json::json!(true), cx);
+            // The wrong-typed write: the error sets, the prior stands.
+            shell.plugin_setting_write("p", "enabled", serde_json::json!("yes"), cx);
+            let error = shell
+                .plugin_setting_error("p", "enabled")
+                .expect("the inline error")
+                .clone();
+            assert!(error.contains("boolean"), "{error}");
+            assert_eq!(
+                shell.plugin_settings_values["p"]["enabled"],
+                serde_json::json!(true),
+                "the prior value stands"
+            );
+        });
+    });
+    let (values, _) =
+        dropterm::core::plugins_manifest::read_store(&dir.0.join("plugins-settings.json"));
+    assert_eq!(values["p"]["enabled"], serde_json::json!(true));
+}
+
+#[gpui::test]
+fn an_unknown_plugin_setting_row_writes_nothing(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let dir = ScratchDir::new("pm-unknown");
+    std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
+    std::fs::write(
+        dir.0.join("plugins").join("p").join("plugin.json"),
+        r#"{ "settings": [
+                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
+                ] }"#,
+    )
+    .expect("write manifest");
+    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.plugin_setting_write("p", "ghost", serde_json::json!(true), cx);
+            assert!(
+                shell
+                    .plugin_setting_error("p", "ghost")
+                    .is_some_and(|e| e.contains("no declared row"))
+            );
+            assert!(shell.plugin_settings_values.is_empty());
+        });
+    });
+    assert!(
+        !dir.0.join("plugins-settings.json").exists(),
+        "no store file without an accepted write"
+    );
+}
+
 // --- the dialog's outcomes through the shell (input-slot, IS2) ---
 
 /// The slot-event listener fixture: the handler opens a dialog
@@ -9164,1731 +10285,6 @@ fn a_focus_escape_on_a_button_dialog_reaches_the_bus_as_dismiss(cx: &mut gpui::T
     );
 }
 
-// --- the Plugins page's write path (plugin-manifest PM5) ---
-
-#[gpui::test]
-fn a_valid_plugin_setting_write_persists_and_pushes(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let dir = ScratchDir::new("pm-write");
-    std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
-    std::fs::write(
-        dir.0.join("plugins").join("p").join("plugin.json"),
-        r#"{ "settings": [
-                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
-                ] }"#,
-    )
-    .expect("write manifest");
-    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.plugin_setting_write("p", "enabled", serde_json::json!(true), cx);
-            assert!(shell.plugin_setting_error("p", "enabled").is_none());
-            assert_eq!(
-                shell.plugin_settings_values["p"]["enabled"],
-                serde_json::json!(true)
-            );
-        });
-    });
-    // The store file holds the write, atomically.
-    let path = dir.0.join("plugins-settings.json");
-    let (values, _) = dropterm::core::plugins_manifest::read_store(&path);
-    assert_eq!(values["p"]["enabled"], serde_json::json!(true));
-}
-
-#[gpui::test]
-fn a_wrong_typed_plugin_setting_write_keeps_the_prior_value_with_an_error(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let dir = ScratchDir::new("pm-wrong");
-    std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
-    std::fs::write(
-        dir.0.join("plugins").join("p").join("plugin.json"),
-        r#"{ "settings": [
-                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
-                ] }"#,
-    )
-    .expect("write manifest");
-    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            // The prior value lands first.
-            shell.plugin_setting_write("p", "enabled", serde_json::json!(true), cx);
-            // The wrong-typed write: the error sets, the prior stands.
-            shell.plugin_setting_write("p", "enabled", serde_json::json!("yes"), cx);
-            let error = shell
-                .plugin_setting_error("p", "enabled")
-                .expect("the inline error")
-                .clone();
-            assert!(error.contains("boolean"), "{error}");
-            assert_eq!(
-                shell.plugin_settings_values["p"]["enabled"],
-                serde_json::json!(true),
-                "the prior value stands"
-            );
-        });
-    });
-    let (values, _) =
-        dropterm::core::plugins_manifest::read_store(&dir.0.join("plugins-settings.json"));
-    assert_eq!(values["p"]["enabled"], serde_json::json!(true));
-}
-
-#[gpui::test]
-fn an_unknown_plugin_setting_row_writes_nothing(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let dir = ScratchDir::new("pm-unknown");
-    std::fs::create_dir_all(dir.0.join("plugins").join("p")).expect("plugin dir");
-    std::fs::write(
-        dir.0.join("plugins").join("p").join("plugin.json"),
-        r#"{ "settings": [
-                    { "key": "enabled", "type": "boolean", "label": "E", "default": false }
-                ] }"#,
-    )
-    .expect("write manifest");
-    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.plugin_setting_write("p", "ghost", serde_json::json!(true), cx);
-            assert!(
-                shell
-                    .plugin_setting_error("p", "ghost")
-                    .is_some_and(|e| e.contains("no declared row"))
-            );
-            assert!(shell.plugin_settings_values.is_empty());
-        });
-    });
-    assert!(
-        !dir.0.join("plugins-settings.json").exists(),
-        "no store file without an accepted write"
-    );
-}
-
-// --- the one-time ask about the GNOME Shell extension (gnome-extension Task 8) ---
-
-use dropterm::core::shell_extension::Seen;
-
-/// The held-look gate's ends: the signal the look fires once run,
-/// and the facts the test answers it with.
-type HeldLookEnds = (
-    std::sync::mpsc::Sender<()>,
-    std::sync::mpsc::Receiver<(Seen, Option<bool>)>,
-);
-
-/// A shell whose two calls for the page are doubles, and whose
-/// settings writes land in a directory of the test's own: the look
-/// answers `seen`, and the switch-on records its uuids.
-struct AskRig {
-    shell: Entity<Shell>,
-    store: ScratchDir,
-    switched_on: Arc<Mutex<Vec<String>>>,
-    /// The held-look gate's look-side ends, moved into `held` by
-    /// [`AskRig::hold_the_next_look`]: the shell's next look then
-    /// signals and waits for the facts the test chooses.
-    held_ends: Mutex<Option<HeldLookEnds>>,
-    /// Fires, once, when the shell ran a held look.
-    look_started: std::sync::mpsc::Receiver<()>,
-    /// Releases a held look with the facts it answers.
-    answer_the_held: std::sync::mpsc::Sender<(Seen, Option<bool>)>,
-    /// The gate the seam consults, `None` while no hold is armed.
-    held: Arc<Mutex<Option<HeldLookEnds>>>,
-}
-
-impl AskRig {
-    /// What the store says about the key: `None` while nothing was
-    /// written to it.
-    fn asked_in_the_store(&self) -> Option<bool> {
-        let path = self
-            .store
-            .0
-            .join(dropterm::core::config::store::SETTINGS_FILE);
-        dropterm::core::config::store::load::<DropTermConfig>(&path)
-            .map(|config| config.gnome_extension_asked)
-    }
-
-    /// Releases a held look with the facts it answers.
-    fn release_the_held_look(&self, facts: (Seen, Option<bool>)) {
-        self.answer_the_held
-            .send(facts)
-            .expect("the held look waits");
-    }
-
-    /// Arms the gate: the shell's next look is held mid-flight —
-    /// it fires [`Self::started_look`] and then waits for
-    /// [`Self::release_the_held_look`].
-    fn hold_the_next_look(&self) {
-        let ends = self
-            .held_ends
-            .lock()
-            .expect("held-ends lock")
-            .take()
-            .expect("the hold is armed once");
-        *self.held.lock().expect("held-look lock") = Some(ends);
-    }
-
-    /// Fires, bounded, once the shell ran the held look: an error
-    /// here is a look the open never started.
-    fn started_look(&self, bounded: Duration) -> Result<(), std::sync::mpsc::RecvTimeoutError> {
-        self.look_started.recv_timeout(bounded)
-    }
-
-    /// The uuids the switch-on was asked for.
-    fn switched_on(&self) -> Vec<String> {
-        self.switched_on.lock().expect("switched-on lock").clone()
-    }
-
-    /// What one tick of the pump queues about the extension: the
-    /// page's offer (the old ask is gone).
-    fn queued_extension_action(&self, cx: &mut gpui::VisualTestContext) -> Option<Action> {
-        let pumped = cx.update(|_window, cx| self.shell.update(cx, Shell::pump));
-        pumped
-            .actions
-            .into_iter()
-            .find(|action| matches!(action, Action::OfferExtensionPage))
-    }
-
-    /// Whether one tick of the pump queues the page's offer.
-    fn queues_the_offer(&self, cx: &mut gpui::VisualTestContext) -> bool {
-        self.queued_extension_action(cx).is_some()
-    }
-
-    /// The next consultation, as the boot and the replay open see
-    /// it: `Some` while the purpose still needs the Shell.
-    fn next_look(
-        &self,
-        cx: &mut gpui::VisualTestContext,
-        purpose: LookPurpose,
-    ) -> Option<impl FnOnce() + Send + use<>> {
-        cx.update(|_window, cx| {
-            self.shell
-                .update(cx, |shell, _| shell.shell_extension_look_to_run(purpose))
-        })
-    }
-}
-
-fn ask_rig(
-    cx: &mut gpui::TestAppContext,
-    mode: Verdict,
-    asked: bool,
-    summon_settled: bool,
-    seen: Seen,
-    version_matches: Option<bool>,
-) -> (AskRig, &mut gpui::VisualTestContext) {
-    let config = DropTermConfig {
-        session_persistence_enabled: false,
-        gnome_extension_asked: asked,
-        onboarding_dismissed: summon_settled,
-        ..DropTermConfig::default()
-    };
-    let ((shell, _verbs, _tray, _phase), cx) = shell_with_verb_wire_in_mode(cx, config, mode);
-    let store = ScratchDir::new("extension-ask");
-    let switched_on = Arc::new(Mutex::new(Vec::new()));
-    let recording = Arc::clone(&switched_on);
-    let store_dir = store.0.clone();
-    let (started_tx, look_started) = std::sync::mpsc::channel();
-    let (answer_the_held, answer_rx) = std::sync::mpsc::channel::<(Seen, Option<bool>)>();
-    let held: Arc<Mutex<Option<HeldLookEnds>>> = Arc::new(Mutex::new(None));
-    let held_for_seam = Arc::clone(&held);
-    cx.update(|_window, cx| {
-        shell.update(cx, |shell, _| {
-            shell.settings_dir = Some(store_dir);
-            shell.extension_page = ShellExtensionSeams {
-                look: Arc::new(move || {
-                    // The held-look gate: when a test armed it, the
-                    // look signals and waits for the facts the test
-                    // chose, so the look's own thread is pinned,
-                    // not raced.
-                    if let Some((started, answer)) =
-                        held_for_seam.lock().expect("held-look lock").take()
-                    {
-                        let _ = started.send(());
-                        let facts = answer.recv().expect("the test answers the held look");
-                        return facts;
-                    }
-                    (seen, version_matches)
-                }),
-                switch_on: Arc::new(move |uuid| {
-                    recording
-                        .lock()
-                        .expect("switched-on lock")
-                        .push(uuid.to_string());
-                }),
-            };
-        });
-    });
-    (
-        AskRig {
-            shell,
-            store,
-            switched_on,
-            held_ends: Mutex::new(Some((started_tx, answer_rx))),
-            look_started,
-            answer_the_held,
-            held,
-        },
-        cx,
-    )
-}
-
-/// A shell whose settings writes land in a directory of the test's
-/// own: the wizard's write-path pin and the Setup card's own
-/// scaffold (the ask rig's shape).
-struct WizardRig {
-    shell: Entity<Shell>,
-    store: ScratchDir,
-}
-
-impl WizardRig {
-    /// What the store says about the wizard's flag: `None` while
-    /// nothing was written to it.
-    fn dismissed_in_the_store(&self) -> Option<bool> {
-        self.flag_in_the_store(|config| config.onboarding_dismissed)
-    }
-
-    /// The same read for the plugins page's flag
-    /// (onboarding-plugins R5).
-    fn plugins_settled_in_the_store(&self) -> Option<bool> {
-        self.flag_in_the_store(|config| config.onboarding_plugins_settled)
-    }
-
-    /// The store's settings file loaded whole, reduced to one flag:
-    /// `None` while nothing was written to it.
-    fn flag_in_the_store(&self, flag: impl Fn(&DropTermConfig) -> bool) -> Option<bool> {
-        let path = self
-            .store
-            .0
-            .join(dropterm::core::config::store::SETTINGS_FILE);
-        dropterm::core::config::store::load::<DropTermConfig>(&path).map(|config| flag(&config))
-    }
-}
-
-fn wizard_rig(
-    cx: &mut gpui::TestAppContext,
-    config: DropTermConfig,
-) -> (WizardRig, &mut gpui::VisualTestContext) {
-    let ((shell, _verbs, _tray, _phase), cx) =
-        shell_with_verb_wire_in_mode(cx, config, Verdict::PlainWindow);
-    let store = ScratchDir::new("wizard");
-    cx.update(|_, cx| {
-        shell.update(cx, |shell, _| {
-            shell.settings_dir = Some(store.0.clone());
-        });
-    });
-    (WizardRig { shell, store }, cx)
-}
-
-/// The terminal's window (onboarding-popup spec, POP7): the shell
-/// hosted under the Kit Root, the app's own hosting, with nothing
-/// open over it — the settings rig's window before its Settings
-/// opens. The wizard tests click their `onboarding-*` selectors in
-/// it and read the shell's state, as the settings tests do.
-fn terminal_window(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-) -> gpui::VisualTestContext {
-    let window = cx.update(|cx| {
-        cx.open_window(
-            gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                    origin: gpui::Point::default(),
-                    size: gpui::size(gpui::px(960.), gpui::px(720.)),
-                })),
-                ..Default::default()
-            },
-            |window, cx| {
-                cx.new(|cx| KitRoot::new(shell.clone(), window, cx).bg(gpui::transparent_black()))
-            },
-        )
-        .expect("the window opens")
-    });
-    let terminal = gpui::VisualTestContext::from_window(window.into(), cx);
-    terminal.run_until_parked();
-    terminal
-}
-
-/// The standing wizard's keyboard handle, read off the shell's
-/// record: the handle the top-popup rules answer while it shows.
-fn wizard_focus(shell: &Entity<Shell>, cx: &App) -> gpui::FocusHandle {
-    shell
-        .read(cx)
-        .wizard_view()
-        .expect("the wizard stands")
-        .read(cx)
-        .focus_handle()
-}
-
-/// Whether the scratch store at `dir` holds nothing: no settings
-/// file was written to it.
-fn nothing_written(dir: &std::path::Path) -> bool {
-    dropterm::core::config::store::load::<DropTermConfig>(
-        &dir.join(dropterm::core::config::store::SETTINGS_FILE),
-    )
-    .is_none()
-}
-
-/// The wizard covers the terminal whole, over the terminal and
-/// over an open Settings (onboarding-popup spec, R1, R5): the top
-/// layer, whether or not Settings stands beneath it, and it stays
-/// when Settings closes under it.
-#[gpui::test]
-fn the_wizard_renders_over_the_terminal_and_over_settings(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (shell, mut terminal) =
-        settings_rig(cx, dropterm::core::settings::SettingsPage::Appearance);
-    let store = ScratchDir::new("wizard-cover");
-    terminal.update(|_, cx| {
-        shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
-        crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
-    });
-    terminal.run_until_parked();
-    let covers = |terminal: &mut gpui::VisualTestContext, over: &str| {
-        let bounds = terminal.update(|window, _| window.bounds());
-        assert_eq!(
-            terminal.debug_bounds("onboarding-root"),
-            Some(bounds),
-            "the wizard covers the terminal whole over {over}"
-        );
-    };
-    terminal.update(|_, cx| assert!(shell.read(cx).settings.open, "arranged: Settings shows"));
-    covers(&mut terminal, "the open Settings");
-    assert!(
-        terminal.debug_bounds("onboarding-header-close").is_some(),
-        "the wizard's header lays over Settings"
-    );
-    // Settings closes beneath it: the wizard stays, still covering
-    // the terminal.
-    terminal.update(|_, cx| shell.update(cx, Shell::close_settings));
-    terminal.run_until_parked();
-    terminal.update(|_, cx| {
-        assert!(!shell.read(cx).settings.open, "arranged: Settings closed");
-        assert!(
-            shell.read(cx).wizard_view().is_some(),
-            "the wizard stays over the terminal"
-        );
-    });
-    covers(&mut terminal, "the terminal");
-}
-
-/// A wizard close route under test: its name, the origin that
-/// offers it, and the press that closes.
-type CloseRoute<'a> = (
-    &'a str,
-    crate::onboarding::Origin,
-    fn(&mut gpui::VisualTestContext),
-);
-
-/// Closing returns the keyboard (onboarding-popup spec, criterion
-/// 3, keyboard rule 3): the header's close, Escape, and the
-/// footer's Close each drop the wizard and write nothing, and the
-/// keyboard returns to Settings' handle when Settings is showing,
-/// to the active pane's otherwise.
-#[gpui::test]
-fn closing_the_wizard_returns_the_keyboard_to_settings_else_the_pane(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let (shell, pane, _terminal_engine, mut terminal) =
-        settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
-    let store = ScratchDir::new("wizard-close");
-    let settings = terminal.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
-    let pane_focus = terminal.update(|_, cx| pane.read(cx).focus_handle().clone());
-    let routes: [CloseRoute<'_>; 3] = [
-        (
-            "the header's close",
-            crate::onboarding::Origin::FirstRun,
-            |window| click_selector(window, "onboarding-header-close"),
-        ),
-        ("Escape", crate::onboarding::Origin::FirstRun, |window| {
-            window.simulate_keystrokes("escape");
-        }),
-        (
-            "the footer's Close",
-            crate::onboarding::Origin::Replay,
-            |window| click_selector(window, "onboarding-close"),
-        ),
-    ];
-    for (route, origin, close) in routes {
-        for settings_showing in [true, false] {
-            terminal.update(|_, cx| {
-                shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
-                if settings_showing {
-                    Shell::open_settings(
-                        &shell,
-                        dropterm::core::settings::SettingsPage::Appearance,
-                        cx,
-                    );
-                } else {
-                    shell.update(cx, Shell::close_settings);
-                }
-                crate::onboarding::open_onboarding(cx, &shell, origin);
-            });
-            paint_settings(&mut terminal);
-            let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
-            assert!(
-                holds_the_keyboard(&mut terminal, &wizard),
-                "{route}, Settings {settings_showing}: arranged, the wizard holds the keyboard"
-            );
-            close(&mut terminal);
-            terminal.update(|_, cx| {
-                assert_eq!(
-                    shell.read(cx).settings.open,
-                    settings_showing,
-                    "{route}: the close leaves Settings as it was"
-                );
-                assert!(
-                    shell.read(cx).wizard_view().is_none(),
-                    "{route}, Settings {settings_showing}: the shell holds no wizard"
-                );
-            });
-            assert!(
-                nothing_written(&store.0),
-                "{route}: the close writes nothing"
-            );
-            paint_settings(&mut terminal);
-            let (back, not_back) = if settings_showing {
-                (&settings, &pane_focus)
-            } else {
-                (&pane_focus, &settings)
-            };
-            assert!(
-                holds_the_keyboard(&mut terminal, back),
-                "{route}, Settings {settings_showing}: the keyboard returned to {}",
-                if settings_showing {
-                    "Settings"
-                } else {
-                    "the pane"
-                }
-            );
-            assert!(
-                !holds_the_keyboard(&mut terminal, not_back),
-                "{route}, Settings {settings_showing}: the keyboard is nowhere else"
-            );
-        }
-    }
-}
-
-/// Settings beneath the wizard never claims the keyboard
-/// (onboarding-popup spec, the keyboard rules): the top popup's
-/// claim answers the wizard first (POP3), so Settings' handle,
-/// focused by hand, loses the keyboard on the next render.
-#[gpui::test]
-fn settings_under_the_wizard_never_takes_the_keyboard(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (shell, _pane, _terminal_engine, mut terminal) =
-        settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
-    let store = ScratchDir::new("wizard-top");
-    terminal.update(|_, cx| {
-        shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
-        crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::SummonKey);
-    });
-    paint_settings(&mut terminal);
-    let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
-    let settings = terminal.update(|_, cx| shell.read(cx).settings_capture_focus.clone());
-    assert!(
-        holds_the_keyboard(&mut terminal, &wizard),
-        "the wizard, the top popup, holds the keyboard over Settings"
-    );
-    terminal.update(|window, cx| {
-        settings.focus(window, cx);
-        assert!(
-            settings.is_focused(window),
-            "arranged: Settings' handle holds the keyboard by hand"
-        );
-    });
-    paint_settings(&mut terminal);
-    assert!(
-        holds_the_keyboard(&mut terminal, &wizard),
-        "the next render gives the wizard the keyboard back"
-    );
-    assert!(
-        !holds_the_keyboard(&mut terminal, &settings),
-        "and Settings beneath it never holds it"
-    );
-}
-
-/// While the wizard shows no keystroke reaches the pane beneath it
-/// (onboarding-popup spec, criterion 6): typed over the wizard, the
-/// letters never show in the pane's rows; typed once the wizard is
-/// gone, they do, which is the control that makes the first half
-/// mean something. The Settings seat's own pin, over the wizard.
-#[gpui::test]
-fn a_keystroke_over_the_wizard_never_reaches_the_pane(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (shell, _pane, terminal_engine, mut terminal) =
-        settings_rig_with_a_pane(cx, dropterm::core::settings::SettingsPage::Appearance);
-    let store = ScratchDir::new("wizard-keystrokes");
-    terminal.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.settings_dir = Some(store.0.clone());
-            shell.close_settings(cx);
-        });
-        crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
-    });
-    paint_settings(&mut terminal);
-    let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
-    assert!(
-        holds_the_keyboard(&mut terminal, &wizard),
-        "arranged: the wizard holds the keyboard over the pane"
-    );
-    for key in ["q", "z"] {
-        terminal.simulate_keystrokes(key);
-    }
-    for _ in 0..20 {
-        paint_settings(&mut terminal);
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    assert!(
-        !terminal_engine
-            .lock()
-            .expect("engine lock")
-            .visible_rows()
-            .iter()
-            .any(|row| row.contains("qz")),
-        "the keystrokes reached the pane under the wizard:\n{:?}",
-        terminal_engine.lock().expect("engine lock").visible_rows()
-    );
-    // The control: the wizard leaves by its header's close, and the
-    // same keys land.
-    click_selector(&mut terminal, "onboarding-header-close");
-    paint_settings(&mut terminal);
-    for key in ["l", "t"] {
-        terminal.simulate_keystrokes(key);
-    }
-    assert!(
-        pane_shows(&mut terminal, &terminal_engine, "lt"),
-        "the control: with the wizard gone the keystrokes land"
-    );
-}
-
-/// A hide and a show return the wizard as it was (onboarding-popup
-/// spec, criterion 6; the keyboard rules): the hotkey hides the
-/// whole terminal, wizard and all, and the next show returns it on
-/// its page with the keyboard. The scaffold boots hidden, so the
-/// walk is show, hide, show, and it reads the record at each step
-/// (the Settings seat's own walk). The keyboard is read in the
-/// terminal's window after the reset every show runs, since the
-/// walk's shown window is the measuring probe's; the shown
-/// window's own first frame is the owner's OP-w4.
-#[gpui::test]
-fn a_hide_and_show_returns_the_wizard_on_its_page_with_the_keyboard(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let ((shell, verbs, _signals, _phase), cx) = shell_with_signal_wire(cx);
-    let store = ScratchDir::new("wizard-show");
-    cx.update(|_, cx| {
-        shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
-        crate::onboarding::open_onboarding(cx, &shell, crate::onboarding::Origin::FirstRun);
-    });
-    cx.update(|_window, cx| shell.update(cx, Shell::pump));
-    cx.update(|_, cx| {
-        assert!(
-            matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
-            "the scaffold's surface stands hidden before the walk"
-        );
-    });
-    let standing = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, cx| {
-            let view = shell.read(cx).wizard_view().expect("the wizard stands");
-            assert_eq!(
-                view.read(cx).current_page(),
-                Some(dropterm::core::onboarding::Page::SummonKey),
-                "on its page"
-            );
-        });
-    };
-    let debounce =
-        dropterm::core::surface_lifecycle::TOGGLE_DEBOUNCE + std::time::Duration::from_millis(10);
-    // The hotkey: the show, the terminal with the wizard on it.
-    std::thread::sleep(debounce);
-    verbs.send(cli::Action::Toggle).expect("the show queues");
-    pump_and_apply(&shell, cx);
-    cx.update(|_, cx| {
-        assert!(
-            matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
-            "the hotkey showed the terminal"
-        );
-    });
-    standing(cx);
-    // The hotkey again: the hide, the surface gone, the wizard
-    // staying as it is.
-    std::thread::sleep(debounce);
-    verbs.send(cli::Action::Toggle).expect("the hide queues");
-    pump_and_apply(&shell, cx);
-    cx.update(|_, cx| {
-        assert!(
-            matches!(shell.read(cx).machine.state, SurfaceState::Hidden),
-            "the hotkey hid the terminal"
-        );
-    });
-    standing(cx);
-    // And once more: the show.
-    std::thread::sleep(debounce);
-    verbs
-        .send(cli::Action::Toggle)
-        .expect("the show queues again");
-    pump_and_apply(&shell, cx);
-    cx.update(|_, cx| {
-        assert!(
-            matches!(shell.read(cx).machine.state, SurfaceState::Measuring(_)),
-            "the hotkey showed the terminal again"
-        );
-    });
-    standing(cx);
-    // The keyboard: the reset every show runs spares the wizard,
-    // and the frame after it leaves the keyboard on the wizard.
-    let mut terminal = terminal_window(&shell, cx);
-    terminal.update(|_window, cx| reset_show_watch(cx, &shell));
-    paint_settings(&mut terminal);
-    terminal.update(|_, cx| {
-        assert!(
-            shell.read(cx).wizard_view().is_some(),
-            "the show's reset spares the wizard"
-        );
-    });
-    let wizard = terminal.update(|_, cx| wizard_focus(&shell, cx));
-    assert!(
-        holds_the_keyboard(&mut terminal, &wizard),
-        "and the frame after the reset leaves the keyboard on the wizard"
-    );
-}
-
-/// The show reset spares the wizard (onboarding-popup spec, the
-/// keyboard rules): `reset_show_watch` runs at every show, and the
-/// wizard's record rides in the shell untouched, so the shown
-/// window mounts it again on its page. A tripwire on the source,
-/// the Settings popup's own.
-#[test]
-fn the_show_reset_spares_the_wizard() {
-    let source = include_str!("../app_shell.rs");
-    let start = source
-        .find("fn reset_show_watch(")
-        .expect("the show reset beside its doc");
-    let body = &source[start
-        ..source[start..]
-            .find("\n}\n")
-            .map(|at| start + at)
-            .expect("the function's close")];
-    assert!(
-        !body.contains("wizard"),
-        "the show reset must leave the wizard's record alone:\n{body}"
-    );
-}
-
-/// The Global group's verbs hug their labels (global-toggle-guidance
-/// spec): "Open keyboard settings", the revert, and "Set up the
-/// summon key…" stand as wide as their words, like the keybind
-/// rows' chips. The regression: a Kit Button under a `v_flex`
-/// stretches, and a bare verb once laid the whole group wide.
-#[gpui::test]
-#[cfg(target_os = "linux")]
-fn the_summon_group_s_verbs_hug_their_labels(cx: &mut gpui::TestAppContext) {
-    use dropterm::core::global_shortcut::Environment;
-    cx.update(gpui_component::init);
-    let (rig, _) = wizard_rig(cx, DropTermConfig::default());
-    cx.update(|cx| {
-        rig.shell.update(cx, |shell, _| {
-            shell.settings.summon.environment = Environment::Cosmic;
-            shell.settings.summon.marker = true;
-        });
-    });
-    let mut settings = settings_rig_over(
-        &rig.shell,
-        cx,
-        dropterm::core::settings::SettingsPage::Keybindings,
-    );
-    let page = settings
-        .debug_bounds("settings-keybind-search")
-        .expect("the keybindings page laid");
-    for hook in [
-        "summon-open-keyboard",
-        "summon-remove-marker",
-        "summon-open-onboarding",
-    ] {
-        let bounds = settings
-            .debug_bounds(hook)
-            .unwrap_or_else(|| panic!("{hook} painted no button"));
-        assert!(
-            bounds.size.width < page.size.width,
-            "{hook} fills the page's width ({}) instead of hugging its label",
-            bounds.size.width
-        );
-    }
-}
-
-/// "Set up the summon key…" opens the summon page alone over
-/// Settings (onboarding-popup spec, criterion 5, R5): pressed in
-/// the Global group with Settings open, it shows the wizard over
-/// Settings, covering it whole, with **Close** and no forward
-/// button and no indicator; closing it returns to Settings on the
-/// page it was left on.
-#[gpui::test]
-fn the_summon_key_button_opens_the_summon_page_alone_over_settings(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (rig, _) = wizard_rig(cx, DropTermConfig::default());
-    let mut settings = settings_rig_over(
-        &rig.shell,
-        cx,
-        dropterm::core::settings::SettingsPage::Keybindings,
-    );
-    click_selector(&mut settings, "summon-open-onboarding");
-    let bounds = settings.update(|window, _| window.bounds());
-    assert_eq!(
-        settings.debug_bounds("onboarding-root"),
-        Some(bounds),
-        "the wizard covers Settings whole"
-    );
-    settings.update(|_, cx| {
-        let read = rig.shell.read(cx);
-        assert!(read.settings.open, "Settings stays open beneath the wizard");
-        assert_eq!(
-            read.settings.page,
-            dropterm::core::settings::SettingsPage::Keybindings,
-            "on the page it was left on"
-        );
-        let view = read.wizard_view().expect("the opener recorded the wizard");
-        assert_eq!(
-            view.read(cx).current_page(),
-            Some(dropterm::core::onboarding::Page::SummonKey),
-            "on the summon page alone"
-        );
-    });
-    for (part, renders) in [
-        ("onboarding-close", true),
-        ("onboarding-forward", false),
-        ("onboarding-indicator", false),
-    ] {
-        assert_eq!(
-            settings.debug_bounds(part).is_some(),
-            renders,
-            "{part}, on the summon page alone"
-        );
-    }
-    click_selector(&mut settings, "onboarding-close");
-    settings.update(|_, cx| {
-        let read = rig.shell.read(cx);
-        assert!(read.wizard_view().is_none(), "the wizard is gone");
-        assert!(read.settings.open, "and Settings is back");
-        assert_eq!(
-            read.settings.page,
-            dropterm::core::settings::SettingsPage::Keybindings,
-            "on the page it was left on"
-        );
-    });
-}
-
-#[gpui::test]
-fn a_first_run_onboarding_skip_persists_the_flag_through_the_shell(cx: &mut gpui::TestAppContext) {
-    // The end-to-end pin task 3 deferred (PW2): a real shell, a
-    // real wizard, Skip, and the flag in a store of the test's
-    // own. The production report maps the press's write through
-    // `Shell::write_settings` into `settings_dir`.
-    let (rig, _) = wizard_rig(cx, DropTermConfig::default());
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun);
-    });
-    terminal.run_until_parked();
-    click_selector(&mut terminal, "onboarding-forward");
-    assert_eq!(
-        rig.dismissed_in_the_store(),
-        Some(true),
-        "Skip's write landed in the store"
-    );
-}
-
-#[gpui::test]
-fn the_plugins_page_receives_the_shells_plugins_dir_and_skip_persists_the_flag(
-    cx: &mut gpui::TestAppContext,
-) {
-    // onboarding-plugins R7, criterion 7 (2026-12-01; POPL3): the
-    // production opener's wiring, end to end through
-    // `open_onboarding` — the shell reads the running host's
-    // plugins folder, shortens the home folder, and hands the page
-    // the result. Skip then persists the flag through the one write
-    // path, as the summon page's Skip does. The guide button is
-    // never pressed here: this opener is the real one.
-    let config = DropTermConfig {
-        onboarding_dismissed: true,
-        onboarding_autocomplete_settled: true,
-        ..DropTermConfig::default()
-    };
-    let (rig, _) = wizard_rig(cx, config);
-    // The rig's host carries an empty folder, over which the folder
-    // assertion below would compare two empty strings: the shell
-    // gets a real one, under the real home, so the printed line is
-    // read against a path the shortening shows on.
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let folder = home
-        .clone()
-        .unwrap_or_default()
-        .join(".cache/dropterm-wizard-pin/plugins");
-    cx.update(|cx| {
-        rig.shell.update(cx, |shell, _| {
-            shell.lua_host = dropterm::core::lua_host::LuaHost::new(folder.clone());
-        });
-    });
-    let mut terminal = terminal_window(&rig.shell, cx);
-    let view = terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
-    });
-    terminal.run_until_parked();
-    assert!(
-        nothing_written(&rig.store.0),
-        "opening the wizard writes nothing"
-    );
-    let printed = terminal.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).current_page(),
-            Some(dropterm::core::onboarding::Page::Plugins),
-            "the walk lands on the plugins page"
-        );
-        view.read(cx).plugins_dir().to_string()
-    });
-    // Under an absolute home the line shortens to `~`; with no
-    // absolute home to shorten against, it prints the folder whole.
-    let expected = if home
-        .as_deref()
-        .is_some_and(|home| std::path::Path::new(home).is_absolute())
-    {
-        "~/.cache/dropterm-wizard-pin/plugins".to_string()
-    } else {
-        folder.display().to_string()
-    };
-    assert_eq!(
-        printed, expected,
-        "the page prints the host's folder, the home folder shortened"
-    );
-    assert!(
-        terminal.debug_bounds("onboarding-plugins-guide").is_some(),
-        "the page renders in the terminal's window"
-    );
-    click_selector(&mut terminal, "onboarding-forward");
-    assert_eq!(
-        rig.plugins_settled_in_the_store(),
-        Some(true),
-        "Skip's write landed in the store"
-    );
-}
-
-#[gpui::test]
-fn the_advanced_page_offers_run_setup_again_on_no_other_page(cx: &mut gpui::TestAppContext) {
-    let (rig, _) = wizard_rig(cx, DropTermConfig::default());
-    let mut settings = settings_rig_over(
-        &rig.shell,
-        cx,
-        dropterm::core::settings::SettingsPage::Advanced,
-    );
-    assert!(
-        settings.debug_bounds("settings-run-setup-again").is_some(),
-        "the Advanced page carries the Run setup again button"
-    );
-    settings.update(|_, cx| {
-        Shell::open_settings(
-            &rig.shell,
-            dropterm::core::settings::SettingsPage::Appearance,
-            cx,
-        );
-    });
-    settings.run_until_parked();
-    assert!(
-        settings.debug_bounds("settings-run-setup-again").is_none(),
-        "no other page carries the card"
-    );
-}
-
-#[gpui::test]
-fn the_general_page_carries_the_general_information_block(cx: &mut gpui::TestAppContext) {
-    // settings-general spec: the page the strip names General
-    // opens on the General information card — the version, the
-    // project link, the Open config file button, and the About
-    // button — above the Advanced section; no other page hosts
-    // the block.
-    let (rig, _) = wizard_rig(cx, DropTermConfig::default());
-    let mut settings = settings_rig_over(
-        &rig.shell,
-        cx,
-        dropterm::core::settings::SettingsPage::Advanced,
-    );
-    for hook in [
-        "settings-general-version",
-        "settings-general-link",
-        "settings-open-config",
-        "settings-open-about",
-    ] {
-        assert!(
-            settings.debug_bounds(hook).is_some(),
-            "{hook} rendered no row"
-        );
-    }
-    settings.update(|_, cx| {
-        Shell::open_settings(
-            &rig.shell,
-            dropterm::core::settings::SettingsPage::Appearance,
-            cx,
-        );
-    });
-    settings.run_until_parked();
-    for hook in [
-        "settings-general-version",
-        "settings-general-link",
-        "settings-open-config",
-        "settings-open-about",
-    ] {
-        assert!(
-            settings.debug_bounds(hook).is_none(),
-            "{hook} renders on no other page"
-        );
-    }
-}
-
-#[gpui::test]
-fn the_general_block_s_about_button_opens_the_about_card(cx: &mut gpui::TestAppContext) {
-    let (rig, _) = wizard_rig(cx, DropTermConfig::default());
-    let mut settings = settings_rig_over(
-        &rig.shell,
-        cx,
-        dropterm::core::settings::SettingsPage::Advanced,
-    );
-    settings.update(|_, cx| {
-        assert!(rig.shell.read(cx).about.is_none(), "the card starts closed");
-    });
-    click_selector(&mut settings, "settings-open-about");
-    settings.update(|_, cx| {
-        assert!(
-            rig.shell.read(cx).about.is_some(),
-            "the press opened the About card"
-        );
-        assert!(
-            rig.shell.read(cx).settings.open,
-            "Settings stays open beneath the card"
-        );
-    });
-}
-
-#[gpui::test]
-fn run_setup_again_opens_the_wizard_with_back_next_and_close_over_a_settled_page(
-    cx: &mut gpui::TestAppContext,
-) {
-    // R11 over a settled summon page: every askable page, settled
-    // or not, with Back, Next, and Close — Back absent on the
-    // first page, and the summon page's answer button standing.
-    // The opener stacks the wizard over the Settings it was
-    // pressed in (onboarding-popup spec, R5).
-    let config = DropTermConfig {
-        onboarding_dismissed: true,
-        ..DropTermConfig::default()
-    };
-    let (rig, _) = wizard_rig(cx, config);
-    let mut settings = settings_rig_over(
-        &rig.shell,
-        cx,
-        dropterm::core::settings::SettingsPage::Advanced,
-    );
-    click_selector(&mut settings, "settings-run-setup-again");
-    settings.update(|_, cx| {
-        let read = rig.shell.read(cx);
-        assert!(read.settings.open, "Settings stays open beneath the wizard");
-        assert!(
-            read.wizard_view().is_some(),
-            "the opener recorded the wizard over Settings"
-        );
-    });
-    for (part, renders) in [
-        ("onboarding-close", true),
-        ("onboarding-forward", true),
-        ("onboarding-back", false),
-        ("onboarding-set-key", true),
-    ] {
-        assert_eq!(
-            settings.debug_bounds(part).is_some(),
-            renders,
-            "{part}, over the settled page"
-        );
-    }
-}
-
-/// The boot's consultation under cheap facts that settle it: no
-/// look for a thread to run, no window action, nothing written.
-fn assert_boot_settled_without_a_look(cx: &mut gpui::TestAppContext, mode: Verdict, asked: bool) {
-    let (rig, cx) = ask_rig(cx, mode, asked, false, Seen::State(2), Some(true));
-    assert!(
-        rig.next_look(cx, LookPurpose::Boot).is_none(),
-        "the cheap facts settle the boot"
-    );
-
-    cx.update(|_window, cx| start_shell_extension_look(cx, &rig.shell, LookPurpose::Boot));
-
-    assert!(!rig.queues_the_offer(cx), "no offer is queued");
-    assert_eq!(rig.asked_in_the_store(), None, "nothing is written");
-}
-
-#[gpui::test]
-fn extension_ask_an_x11_boot_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
-    assert_boot_settled_without_a_look(cx, Verdict::X11Window, false);
-}
-
-#[gpui::test]
-fn extension_ask_a_layer_shell_boot_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
-    assert_boot_settled_without_a_look(cx, Verdict::LayerShell, false);
-}
-
-#[gpui::test]
-fn extension_ask_an_asked_key_never_looks_at_the_shell(cx: &mut gpui::TestAppContext) {
-    assert_boot_settled_without_a_look(cx, Verdict::PlainWindow, true);
-}
-
-#[gpui::test]
-fn extension_page_an_unanswered_summon_page_still_looks_at_the_shell(
-    cx: &mut gpui::TestAppContext,
-) {
-    // The guide gate is gone (onboarding-extension R3): the summon
-    // page's flag no longer decides whether the Shell is asked.
-    let (rig, cx) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    assert!(
-        rig.next_look(cx, LookPurpose::Boot).is_some(),
-        "an unanswered summon page still consults the Shell"
-    );
-}
-
-#[gpui::test]
-fn extension_page_no_boot_opens_a_standalone_ask(cx: &mut gpui::TestAppContext) {
-    // R1: the wizard is the only surface that asks. The boot's
-    // offer, with no wizard standing, is the page's offer — the
-    // action opens the wizard on it, never a second ask of its
-    // own.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    rig.next_look(&mut terminal, LookPurpose::Boot)
-        .expect("the boot needs the Shell's answer")();
-
-    let action = rig
-        .queued_extension_action(&mut terminal)
-        .expect("the boot queues the page's offer");
-    assert!(
-        matches!(action, Action::OfferExtensionPage),
-        "the boot offers the page, never the old ask"
-    );
-
-    terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
-    terminal.run_until_parked();
-    terminal.update(|_, cx| {
-        assert!(
-            rig.shell.read(cx).wizard_view().is_some(),
-            "the offer opens the wizard, the one surface that asks"
-        );
-    });
-    assert_eq!(rig.asked_in_the_store(), None, "the offer writes nothing");
-    assert_eq!(rig.switched_on(), Vec::<String>::new());
-}
-
-#[gpui::test]
-fn extension_ask_a_shell_that_did_not_answer_skips_the_ask(cx: &mut gpui::TestAppContext) {
-    let (rig, cx) = ask_rig(cx, Verdict::PlainWindow, false, false, Seen::Absent, None);
-    rig.next_look(cx, LookPurpose::Boot)
-        .expect("the boot asks the Shell")();
-
-    assert!(!rig.queues_the_offer(cx), "no Shell, no offer");
-    assert_eq!(rig.asked_in_the_store(), None, "and nothing is set");
-}
-
-#[gpui::test]
-fn extension_ask_an_unscanned_extension_skips_the_offer(cx: &mut gpui::TestAppContext) {
-    let (rig, cx) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::Unscanned,
-        None,
-    );
-    rig.next_look(cx, LookPurpose::Boot)
-        .expect("the boot asks the Shell")();
-
-    assert!(
-        !rig.queues_the_offer(cx),
-        "an unscanned extension offers no page"
-    );
-    assert_eq!(rig.asked_in_the_store(), None, "and nothing is set");
-}
-
-#[gpui::test]
-fn extension_ask_an_active_extension_retires_the_key_without_asking(cx: &mut gpui::TestAppContext) {
-    let (rig, cx) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(1),
-        Some(true),
-    );
-    rig.next_look(cx, LookPurpose::Boot)
-        .expect("the boot asks the Shell")();
-
-    assert!(
-        !rig.queues_the_offer(cx),
-        "an extension that is on is not offered the page"
-    );
-    assert_eq!(rig.asked_in_the_store(), Some(true), "but the key is set");
-}
-
-#[gpui::test]
-fn extension_page_the_action_opens_the_wizard_at_app_level(cx: &mut gpui::TestAppContext) {
-    // The boot's open arm (R6): the summon page settled on an
-    // earlier run, so the extension page is the landing. The flow
-    // is the production one — the look runs, the drain records the
-    // Shell's word and queues the action, the tick applies it.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        true,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    rig.next_look(&mut terminal, LookPurpose::Boot)
-        .expect("the boot needs the Shell's answer")();
-    let action = rig
-        .queued_extension_action(&mut terminal)
-        .expect("the boot queues the page's offer");
-
-    terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
-    terminal.run_until_parked();
-
-    terminal.update(|_, cx| {
-        assert!(
-            rig.shell.read(cx).wizard_view().is_some(),
-            "the action opens the wizard at App level"
-        );
-    });
-    assert!(
-        terminal
-            .debug_bounds("onboarding-extension-turn-on")
-            .is_some(),
-        "the wizard opened on the extension page"
-    );
-}
-
-#[gpui::test]
-fn extension_page_run_setup_again_starts_a_look_and_its_offer_joins_the_wizard(
-    cx: &mut gpui::TestAppContext,
-) {
-    // R7: the replay open starts a look of its own. The pin holds
-    // that look mid-flight and reads its purpose off the answer it
-    // lands, so the auto-start itself is pinned — not a look the
-    // test armed by hand. The flag is set here and the Shell says
-    // off (PE1), and the offer joins the standing wizard under the
-    // cursor rule (behind the summon page, where the cursor
-    // stands).
-    const LOOK_TEST_TIMEOUT: Duration = Duration::from_secs(30);
-    let (rig, cx) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        true,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    rig.hold_the_next_look();
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
-        assert!(
-            rig.shell.read(cx).wizard_view().is_some(),
-            "the wizard opens over the shell"
-        );
-    });
-
-    rig.started_look(LOOK_TEST_TIMEOUT)
-        .expect("the replay open started a look");
-    rig.release_the_held_look((Seen::State(2), Some(true)));
-    // The decision lands on the shell's own channel; reading it
-    // here, bounded, is deterministic where pumping would race the
-    // look's thread. The drain's (replay, wizard standing) →
-    // offer mapping pumps for real in the sibling pin
-    // (`…_run_setup_again_shows_the_page_after_a_skip`).
-    let (purpose, _decision) = terminal.update(|_window, cx| {
-        rig.shell.update(cx, |shell, _| {
-            shell
-                .extension_page_decisions
-                .recv_timeout(LOOK_TEST_TIMEOUT)
-                .expect("the held look's answer landed")
-        })
-    });
-    assert_eq!(purpose, LookPurpose::Replay);
-
-    terminal.update(|_window, cx| apply_action(cx, &rig.shell, Action::OfferExtensionPage));
-    terminal.run_until_parked();
-
-    // The page joined behind the cursor; Skip brings the wizard to
-    // it.
-    click_selector(&mut terminal, "onboarding-forward");
-    assert!(
-        terminal
-            .debug_bounds("onboarding-extension-turn-on")
-            .is_some(),
-        "the joined page stands after the summon page"
-    );
-    assert_eq!(rig.switched_on(), Vec::<String>::new());
-}
-
-#[gpui::test]
-fn extension_page_the_summon_only_opener_starts_no_look(cx: &mut gpui::TestAppContext) {
-    // R7's other half: "Set up the summon key…" never consults the
-    // Shell. No look is started at the open, so nothing ever
-    // signals.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        true,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::SummonKey);
-        assert!(
-            rig.shell.read(cx).wizard_view().is_some(),
-            "the summon page alone opens over the shell"
-        );
-    });
-    terminal.run_until_parked();
-
-    assert!(
-        rig.started_look(Duration::from_secs(1)).is_err(),
-        "the summon-only open starts no look"
-    );
-}
-
-#[gpui::test]
-fn a_replay_look_whose_wizard_is_gone_opens_nothing(cx: &mut gpui::TestAppContext) {
-    // R6, assumption 2: a closed wizard does not reopen by itself.
-    // Only the boot's look may open one. Gone is the shell's own
-    // read: it holds no wizard.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        true,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
-    });
-    terminal.run_until_parked();
-    click_selector(&mut terminal, "onboarding-close");
-    terminal.update(|_, cx| {
-        assert!(
-            rig.shell.read(cx).wizard_view().is_none(),
-            "arranged: the wizard is gone, the shell holds no wizard"
-        );
-    });
-
-    rig.next_look(&mut terminal, LookPurpose::Replay)
-        .expect("the replay look is armed")();
-    assert!(
-        rig.queued_extension_action(&mut terminal).is_none(),
-        "the replay look's answer queues nothing for a wizard that is gone"
-    );
-    terminal.update(|_, cx| {
-        assert!(
-            rig.shell.read(cx).wizard_view().is_none(),
-            "nothing opens: the shell still holds no wizard"
-        );
-    });
-}
-
-#[gpui::test]
-fn extension_page_run_setup_again_shows_the_page_after_a_skip(cx: &mut gpui::TestAppContext) {
-    // OE-w2, headless: the flag is true and the Shell says off, so
-    // the replay look runs (PE1) and its offer joins the page as
-    // settled — Skip on the summon page meets it, and Turn on
-    // renders there.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        true,
-        true,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
-        assert!(
-            rig.shell.read(cx).wizard_view().is_some(),
-            "the wizard opens over the shell"
-        );
-    });
-
-    rig.next_look(&mut terminal, LookPurpose::Replay)
-        .expect("the replay look consults the Shell despite the flag")();
-    let action = rig
-        .queued_extension_action(&mut terminal)
-        .expect("the offer is queued for the standing wizard");
-    terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
-    terminal.run_until_parked();
-
-    click_selector(&mut terminal, "onboarding-forward");
-    assert!(
-        terminal
-            .debug_bounds("onboarding-extension-turn-on")
-            .is_some(),
-        "the page shows as settled after a Skip"
-    );
-    // Settled earlier: skipping it writes nothing — an open page's
-    // Skip would write the flag, so an untouched store is the
-    // settled join's evidence.
-    click_selector(&mut terminal, "onboarding-forward");
-    assert_eq!(
-        rig.asked_in_the_store(),
-        None,
-        "the page joined settled, so its Skip wrote nothing"
-    );
-}
-
-#[gpui::test]
-fn extension_page_a_replay_look_retires_as_the_boots_does(cx: &mut gpui::TestAppContext) {
-    // The Shell says the extension is already on: the replay look's
-    // Retire writes the flag as the boot's does (R5).
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(1),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay);
-        assert!(
-            rig.shell.read(cx).wizard_view().is_some(),
-            "the wizard opens over the shell"
-        );
-    });
-    terminal.run_until_parked();
-
-    rig.next_look(&mut terminal, LookPurpose::Replay)
-        .expect("the replay look consults the Shell")();
-    terminal.update(|_window, cx| rig.shell.update(cx, Shell::pump));
-    terminal.run_until_parked();
-
-    assert_eq!(
-        rig.asked_in_the_store(),
-        Some(true),
-        "the replay look's retire wrote the key"
-    );
-}
-
-#[gpui::test]
-fn an_offer_reaches_a_standing_wizard_and_the_page_joins_in_place(cx: &mut gpui::TestAppContext) {
-    // R6: the answer that lands while the wizard stands joins the
-    // page into that session and opens no second wizard: the
-    // record still names the same view. The wizard stands on the
-    // final page, so the joined page shows — from the summon page
-    // the same offer joins ahead of the cursor without moving it
-    // (the model's pin).
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun);
-    });
-    terminal.run_until_parked();
-    // Skip through the walk's three question pages, so the wizard
-    // stands on the final page when the answer lands: once a later
-    // question page is current the offer inserts nothing (the
-    // model's pin), and the page would wait for a later cold start.
-    for _ in 0..3 {
-        click_selector(&mut terminal, "onboarding-forward");
-    }
-    let before = terminal.update(|_, cx| standing_wizard_id(&rig.shell, cx));
-
-    rig.next_look(&mut terminal, LookPurpose::Boot)
-        .expect("the boot needs the Shell's answer")();
-    let action = rig
-        .queued_extension_action(&mut terminal)
-        .expect("the offer is queued for the standing wizard");
-    terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
-    terminal.run_until_parked();
-
-    assert_eq!(
-        terminal.update(|_, cx| standing_wizard_id(&rig.shell, cx)),
-        before,
-        "no second wizard opens: the same one stands"
-    );
-    assert!(
-        terminal
-            .debug_bounds("onboarding-extension-turn-on")
-            .is_some(),
-        "the extension page shows in the standing wizard"
-    );
-}
-
-/// The standing wizard's entity id, `None` while none stands: the
-/// one-wizard pins compare ids.
-fn standing_wizard_id(shell: &Entity<Shell>, cx: &App) -> Option<gpui::EntityId> {
-    shell.read(cx).wizard_view().map(|view| view.entity_id())
-}
-
-/// Every Rust source under `dir`, recursively, in a stable order.
-fn rust_sources_under(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-    for entry in std::fs::read_dir(dir).expect("the source tree reads") {
-        let path = entry.expect("a source entry").path();
-        if path.is_dir() {
-            rust_sources_under(&path, found);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            found.push(path);
-        }
-    }
-    found.sort();
-}
-
-/// No window-close watcher remains (onboarding-popup spec, POP8):
-/// the wizard was the last view the shell tracked that owned a
-/// window, and it is a popup now, so nothing registers the App's
-/// single-subscriber close slot. A tripwire on the whole source
-/// tree, the `the_nav_click_writes_nothing` shape. The two names
-/// are spelled in two parts here, so the gate never finds itself.
-#[test]
-fn the_app_has_no_window_close_watcher() {
-    let names = [
-        ["on_window_", "closed"].concat(),
-        ["register_settings_close_", "watcher"].concat(),
-    ];
-    let mut sources = Vec::new();
-    rust_sources_under(
-        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
-        &mut sources,
-    );
-    let naming: Vec<String> = sources
-        .iter()
-        .filter_map(|path| {
-            let text = std::fs::read_to_string(path).ok()?;
-            let hits: Vec<&str> = names
-                .iter()
-                .filter(|name| text.contains(*name))
-                .map(String::as_str)
-                .collect();
-            (!hits.is_empty()).then(|| format!("{} names {}", path.display(), hits.join(" and ")))
-        })
-        .collect();
-    assert!(
-        naming.is_empty(),
-        "dropterm/src must register no window-close watcher:\n{}",
-        naming.join("\n")
-    );
-}
-
-#[gpui::test]
-fn one_wizard_stands_a_settings_opener_replaces_the_standing_one(cx: &mut gpui::TestAppContext) {
-    // PE2: a second opener closes the standing wizard before
-    // opening its own; one wizard stands, and the record names it.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    let first = terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
-    });
-    terminal.run_until_parked();
-    let second = terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::Replay)
-    });
-    terminal.run_until_parked();
-
-    assert_ne!(
-        first.entity_id(),
-        second.entity_id(),
-        "the second opener opens its own"
-    );
-    terminal.update(|_, cx| {
-        assert_eq!(
-            standing_wizard_id(&rig.shell, cx),
-            Some(second.entity_id()),
-            "one wizard stands, and the record names the standing one"
-        );
-    });
-}
-
-#[gpui::test]
-fn closing_the_wizard_clears_the_record(cx: &mut gpui::TestAppContext) {
-    // PE2: the record clears through the one close, so the drain
-    // never offers to a wizard that is gone.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
-    });
-    terminal.run_until_parked();
-    terminal.update(|_, cx| {
-        assert!(
-            rig.shell.read(cx).wizard_view().is_some(),
-            "the wizard stands"
-        );
-    });
-
-    click_selector(&mut terminal, "onboarding-header-close");
-    terminal.run_until_parked();
-
-    terminal.update(|_, cx| {
-        assert!(
-            rig.shell.read(cx).wizard_view().is_none(),
-            "the record cleared"
-        );
-    });
-}
-
-/// Opens the wizard on the summon page, skips the summon,
-/// suggestions, and plugins pages, and joins the extension page
-/// into the standing wizard the way a Shell answer lands: the
-/// answer lands on the final page, which joins the page before it
-/// and shows it (extension criterion 7's first sentence; once a
-/// later question page is current the offer inserts nothing — the
-/// model's pin — so the walk must stand at the tail when it
-/// lands). The wizard stands on the extension page in `terminal`'s
-/// window when this answers.
-fn wizard_with_the_extension_page(rig: &AskRig, terminal: &mut gpui::VisualTestContext) {
-    terminal.update(|_, cx| {
-        crate::onboarding::open_onboarding(cx, &rig.shell, crate::onboarding::Origin::FirstRun)
-    });
-    terminal.run_until_parked();
-    for _ in 0..3 {
-        click_selector(terminal, "onboarding-forward");
-    }
-    rig.next_look(terminal, LookPurpose::Boot)
-        .expect("the boot needs the Shell's answer")();
-    let action = rig
-        .queued_extension_action(terminal)
-        .expect("the offer is queued for the standing wizard");
-    terminal.update(|_window, cx| apply_action(cx, &rig.shell, action));
-    terminal.run_until_parked();
-    // The wizard stands on the final page, so the joined page
-    // shows.
-    assert!(
-        terminal
-            .debug_bounds("onboarding-extension-turn-on")
-            .is_some(),
-        "the extension page stands"
-    );
-}
-
-#[gpui::test]
-fn extension_page_turn_on_writes_the_key_and_switches_the_extension_on(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    wizard_with_the_extension_page(&rig, &mut terminal);
-
-    click_selector(&mut terminal, "onboarding-extension-turn-on");
-
-    assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
-    assert_eq!(
-        rig.switched_on(),
-        vec![dropterm::core::shell_extension::uuid().to_string()],
-        "the switch-on ran once, with the uuid"
-    );
-}
-
-#[gpui::test]
-fn extension_page_skip_writes_the_key_and_switches_nothing_on(cx: &mut gpui::TestAppContext) {
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    wizard_with_the_extension_page(&rig, &mut terminal);
-
-    // Skip on the extension page: the footer's forward press
-    // settles it and calls nothing.
-    click_selector(&mut terminal, "onboarding-forward");
-
-    assert_eq!(rig.asked_in_the_store(), Some(true), "the key is true");
-    assert_eq!(
-        rig.switched_on(),
-        Vec::<String>::new(),
-        "nothing is switched on"
-    );
-}
-
-#[gpui::test]
-fn extension_page_the_headers_close_sets_nothing(cx: &mut gpui::TestAppContext) {
-    // The header's close is the leave door the compositor's close
-    // gesture was for the wizard's window (onboarding-popup spec,
-    // R2, R3): the page stays owed, so the close writes no key and
-    // switches nothing on — the store's false, if any, is the
-    // summon Skip's whole-config write.
-    let (rig, _) = ask_rig(
-        cx,
-        Verdict::PlainWindow,
-        false,
-        false,
-        Seen::State(2),
-        Some(true),
-    );
-    let mut terminal = terminal_window(&rig.shell, cx);
-    wizard_with_the_extension_page(&rig, &mut terminal);
-
-    click_selector(&mut terminal, "onboarding-header-close");
-
-    assert_ne!(
-        rig.asked_in_the_store(),
-        Some(true),
-        "the close writes no key — the store's false, if any, is the summon Skip's whole-config write"
-    );
-    assert_eq!(
-        rig.switched_on(),
-        Vec::<String>::new(),
-        "nothing is switched on"
-    );
-}
-
 // --- the output channels through the shell (output-channels, OC2) ---
 
 /// The seats the shell's channel store holds, in creation order.
@@ -10958,6 +10354,411 @@ fn shell_over_output_plugins(
         });
     });
     (shell, root)
+}
+
+// --- the rail's channel sections (output-channels, OC3) ---
+
+/// A window root that paints one Shell's rail column around an
+/// empty column — the rail's headless render proof, since a real
+/// Shell render needs a live pane and every pane carries a PTY
+/// reader thread. The root and the column carry the selectors the
+/// pins read the column's bounds from.
+struct RailProbe {
+    shell: Entity<Shell>,
+    /// Whether the floating Panels paint over the rail, the way
+    /// `Shell::render` composes them (panel-float).
+    floating: bool,
+}
+
+impl gpui::Render for RailProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let column = div()
+            .size_full()
+            .debug_selector(|| "probe-column".to_string());
+        let bounds = window.bounds();
+        let with_floating = self.floating;
+        let rail_column = self.shell.update(cx, |shell, cx| {
+            // The shell's own head step (panel-controls): the
+            // fields follow the content before the rail paints.
+            shell.mount_panel_fields(window, cx);
+            let column = shell.rail_column(column, cx);
+            if !with_floating {
+                return column;
+            }
+            // `Shell::render` stamps the surface before its tail
+            // composes; the probe stamps it the same way.
+            shell.last_bounds = Some(bounds);
+            shell.floating_overlay(column, cx)
+        });
+        div()
+            .size_full()
+            .debug_selector(|| "probe-root".to_string())
+            .child(rail_column)
+    }
+}
+
+/// Paint the probe window once, so the selectors' bounds are the
+/// frame's.
+fn draw_a_frame(visual: &mut gpui::VisualTestContext) {
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// Open a probe window over the shell and paint one frame.
+fn draw_rail_probe(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+) -> gpui::VisualTestContext {
+    draw_probe(shell, cx, false)
+}
+
+/// The rail's probe with the floating Panels over it (panel-float).
+fn draw_float_probe(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+) -> gpui::VisualTestContext {
+    draw_probe(shell, cx, true)
+}
+
+fn draw_probe(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+    floating: bool,
+) -> gpui::VisualTestContext {
+    let probe = cx.update(|cx| {
+        cx.new(|_| RailProbe {
+            shell: shell.clone(),
+            floating,
+        })
+    });
+    let window = cx.update(|cx| {
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                    origin: gpui::Point::default(),
+                    size: gpui::size(px(1000.), px(800.)),
+                })),
+                ..Default::default()
+            },
+            |_window, _cx| probe.clone(),
+        )
+        .expect("the window opens")
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    draw_a_frame(&mut visual);
+    visual
+}
+
+/// A Shell over one plugin that docks a view and opens a channel
+/// of two lines, drained until both stand — the rail's two tenants
+/// for the render pins.
+fn shell_with_a_view_and_a_channel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+    let (shell, _plugins) = shell_over_output_plugins(
+        &[(
+            "toolkit",
+            "d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
+                 return { rows = { { text = 'ship the review' } } }\n\
+                 end)\n\
+                 local build = d.output('build')\n\
+                 build:line('compile started')\n\
+                 build:line('compile done in 12.4s')\n\
+                 d.output('zz-sentinel')",
+        )],
+        cx,
+    );
+    assert!(
+        drain_until(cx, &shell, sentinel_stands),
+        "the channel's events land once the load ran"
+    );
+    // The view's content comes from the host's ask, which the
+    // paneless shell has no pump to send: the registry's report
+    // arms the boot ask, and this is the tick that sends it.
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            shell.panel_views.iter().any(|view| view.id == "tasks")
+        }),
+        "the registry's report lands"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            shell
+                .panel_rail
+                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                .iter()
+                .any(|section| section.id == "tasks")
+        }),
+        "the view's answer lands"
+    );
+    shell
+}
+
+/// A Shell over one plugin that docks a view on each rail and
+/// opens two channels, nothing drained: the registry's report has
+/// not reached the shell yet (left-rail spec).
+fn shell_over_views_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+    let (shell, _plugins) = shell_over_output_plugins(
+        &[(
+            "toolkit",
+            "d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
+                 return { rows = { { text = 'ship the review' } } }\n\
+                 end)\n\
+                 d.panel_view('notes', { container = 'left-rail', title = 'Notes' }, function()\n\
+                 return { rows = { { text = 'water the plant' } } }\n\
+                 end)\n\
+                 local build = d.output('build')\n\
+                 build:line('compile started')\n\
+                 d.output('zz-sentinel')",
+        )],
+        cx,
+    );
+    shell
+}
+
+/// The same shell, drained until all stand - the registry carrying
+/// both rails for the render pins (left-rail spec).
+fn shell_with_a_view_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
+    let shell = shell_over_views_on_each_rail(cx);
+    assert!(
+        drain_until(cx, &shell, sentinel_stands),
+        "the channel's events land once the load ran"
+    );
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            shell.panel_views.iter().any(|view| view.id == "notes")
+        }),
+        "the registry's report lands, the left view on it"
+    );
+    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            shell
+                .panel_rail
+                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                .iter()
+                .any(|section| section.id == "notes")
+        }),
+        "the left view's answer lands"
+    );
+    shell
+}
+
+/// A left-seated view lays nothing on the right rail (left-rail
+/// spec): with the right gate on, the right rail paints its own
+/// view and its channels alone, right of the column, while the
+/// left view keeps its seat and its content.
+#[gpui::test]
+fn a_left_seated_view_lays_nothing_on_the_right_rail(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_view_on_each_rail(cx);
+    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
+    let mut visual = draw_rail_probe(&shell, cx);
+    let column = visual
+        .debug_bounds("probe-column")
+        .expect("the column painted");
+    let rail_left = column.origin.x + column.size.width;
+    for selector in ["panel-view-tasks", "output-channel-build"] {
+        let section = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted in the right rail"));
+        assert!(
+            section.origin.x >= rail_left,
+            "{selector} stands in the right rail: {section:?} {column:?}"
+        );
+    }
+    assert!(
+        visual.debug_bounds("panel-view-notes").is_none(),
+        "the left view paints nowhere on the right rail"
+    );
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(
+            shell
+                .panel_views
+                .iter()
+                .any(|view| view.id == "notes" && view.container == "left-rail"),
+            "the left view keeps its seat: {:?}",
+            shell.panel_views
+        );
+        assert!(
+            shell
+                .panel_rail
+                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
+                .iter()
+                .any(|section| section.id == "notes"),
+            "the left view keeps its content"
+        );
+    });
+}
+
+// --- the walk fixture, verified headlessly (output-channels) ---
+
+/// The owner's walk fixture: one plugin, `walk`, that activates at
+/// startup (a manifest's empty `activation` is lazy, and the
+/// channel must open at launch), opens `build` as it loads, writes
+/// two lines, and registers the commands `deploy` (opens `deploy`,
+/// writes a line) and `reset` (clears `deploy`).
+const OUTPUT_WALK_MANIFEST: &str = r#"{ "name": "Output walk",
+  "commands": [
+    { "id": "deploy", "description": "Output walk: deploy" },
+    { "id": "reset", "description": "Output walk: reset" }
+  ],
+  "activation": ["on_startup"] }"#;
+
+const OUTPUT_WALK_SCRIPT: &str = "local d = require('dropterm')\n\
+local build = d.output('build')\n\
+build:line('compile started')\n\
+build:line('compile done in 12.4s')\n\
+d.command('deploy', 'Output walk: deploy', function()\n\
+  local log = d.output('deploy')\n\
+  log:line('deploying')\n\
+end)\n\
+d.command('reset', 'Output walk: reset', function()\n\
+  d.output('deploy'):clear()\n\
+end)";
+
+/// A Shell over the walk fixture, its load under way on the host's
+/// own thread.
+fn shell_over_output_walk(cx: &mut gpui::TestAppContext) -> (Entity<Shell>, std::path::PathBuf) {
+    let dir = ScratchDir::new("output-walk");
+    let plugins = dir.0.join("plugins");
+    let plugin = plugins.join("walk");
+    std::fs::create_dir_all(&plugin).expect("the plugin dir");
+    std::fs::write(plugin.join("plugin.json"), OUTPUT_WALK_MANIFEST).expect("the manifest writes");
+    std::fs::write(plugin.join("plugin.lua"), OUTPUT_WALK_SCRIPT).expect("the script writes");
+    keep_scratch(dir);
+    let shell = shell_over_plugins(plugins.clone(), cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::Emit {
+                    event: "wake".to_owned(),
+                    payload: serde_json::json!({}),
+                });
+        });
+    });
+    (shell, plugins)
+}
+
+/// The walk fixture's load-time lines, as the store holds them.
+fn build_lines(shell: &Shell) -> Option<Vec<String>> {
+    output_lines(shell, "walk", "build")
+}
+
+/// Press one of the walk fixture's commands.
+fn press_output_command(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, name: &str) {
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::RunCommand {
+                    name: name.to_owned(),
+                    tab: 1,
+                });
+        });
+    });
+}
+
+/// Lines written before a hot reload are still there after it (the
+/// spec's success criterion 3). The reload re-creates the
+/// interpreter and the script runs again as it loads, so its
+/// load-time lines append below the ones that survived; the rescan
+/// that rides a watcher reload sweeps nothing, the plugin standing.
+#[gpui::test]
+fn channel_lines_survive_an_interpreter_reload(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (shell, _plugins) = shell_over_output_walk(cx);
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            build_lines(shell).is_some_and(|lines| lines.len() == 2)
+        }),
+        "the load writes its two lines"
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            build_lines(shell.read(cx)),
+            Some(vec![
+                "compile started".to_owned(),
+                "compile done in 12.4s".to_owned()
+            ])
+        );
+    });
+    // The watcher's reload, both halves: the host re-creates the
+    // interpreter, the shell rescans.
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::Reload);
+            shell.rescan_manifests(cx);
+        });
+    });
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            build_lines(shell).is_some_and(|lines| lines.len() == 4)
+        }),
+        "the reloaded script's lines land"
+    );
+    cx.update(|cx| {
+        let lines = build_lines(shell.read(cx)).expect("the channel stands");
+        assert_eq!(
+            lines,
+            vec![
+                "compile started".to_owned(),
+                "compile done in 12.4s".to_owned(),
+                "compile started".to_owned(),
+                "compile done in 12.4s".to_owned()
+            ],
+            "the first two never left; the reloaded script's own two follow them"
+        );
+    });
+}
+
+/// A channel opened inside a command handler reaches the store as
+/// its own section, and a later handler's `clear()` empties it
+/// without closing it (the handler's half of the spec's success
+/// criterion 2, and the walk's second row).
+#[gpui::test]
+fn a_handlers_channel_reaches_the_store_and_a_handler_clears_it(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (shell, _plugins) = shell_over_output_walk(cx);
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            build_lines(shell).is_some_and(|lines| lines.len() == 2)
+        }),
+        "the load lands"
+    );
+    assert!(
+        cx.update(|cx| output_lines(shell.read(cx), "walk", "deploy").is_none()),
+        "no deploy channel before the command runs"
+    );
+    press_output_command(&shell, cx, "deploy");
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            output_lines(shell, "walk", "deploy").is_some_and(|lines| lines == ["deploying"])
+        }),
+        "the handler's channel opens with its line"
+    );
+    press_output_command(&shell, cx, "reset");
+    assert!(
+        drain_until(cx, &shell, |shell| {
+            output_lines(shell, "walk", "deploy").is_some_and(|lines| lines.is_empty())
+        }),
+        "the handler's clear empties the channel"
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            output_seats(shell.read(cx)),
+            vec![
+                ("walk".to_owned(), "build".to_owned()),
+                ("walk".to_owned(), "deploy".to_owned())
+            ],
+            "a clear is not a close"
+        );
+    });
 }
 
 // --- plugin rows in the terminal's menu (context-menu-rows, CM4) ---
@@ -11509,854 +11310,6 @@ fn lines_and_clears_reach_the_channel_store_through_the_drain(cx: &mut gpui::Tes
         assert!(
             !shell.config.panel_rail_enabled,
             "the rail's gate stands off: the lines accumulate host-side anyway"
-        );
-    });
-}
-
-// --- the rail's channel sections (output-channels, OC3) ---
-
-/// A window root that paints one Shell's rail column around an
-/// empty column — the rail's headless render proof, since a real
-/// Shell render needs a live pane and every pane carries a PTY
-/// reader thread. The root and the column carry the selectors the
-/// pins read the column's bounds from.
-struct RailProbe {
-    shell: Entity<Shell>,
-    /// Whether the floating Panels paint over the rail, the way
-    /// `Shell::render` composes them (panel-float).
-    floating: bool,
-}
-
-impl gpui::Render for RailProbe {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let column = div()
-            .size_full()
-            .debug_selector(|| "probe-column".to_string());
-        let bounds = window.bounds();
-        let with_floating = self.floating;
-        let rail_column = self.shell.update(cx, |shell, cx| {
-            // The shell's own head step (panel-controls): the
-            // fields follow the content before the rail paints.
-            shell.mount_panel_fields(window, cx);
-            let column = shell.rail_column(column, cx);
-            if !with_floating {
-                return column;
-            }
-            // `Shell::render` stamps the surface before its tail
-            // composes; the probe stamps it the same way.
-            shell.last_bounds = Some(bounds);
-            shell.floating_overlay(column, cx)
-        });
-        div()
-            .size_full()
-            .debug_selector(|| "probe-root".to_string())
-            .child(rail_column)
-    }
-}
-
-/// Paint the probe window once, so the selectors' bounds are the
-/// frame's.
-fn draw_a_frame(visual: &mut gpui::VisualTestContext) {
-    visual.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
-}
-
-/// Open a probe window over the shell and paint one frame.
-fn draw_rail_probe(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-) -> gpui::VisualTestContext {
-    draw_probe(shell, cx, false)
-}
-
-/// The rail's probe with the floating Panels over it (panel-float).
-fn draw_float_probe(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-) -> gpui::VisualTestContext {
-    draw_probe(shell, cx, true)
-}
-
-fn draw_probe(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-    floating: bool,
-) -> gpui::VisualTestContext {
-    let probe = cx.update(|cx| {
-        cx.new(|_| RailProbe {
-            shell: shell.clone(),
-            floating,
-        })
-    });
-    let window = cx.update(|cx| {
-        cx.open_window(
-            gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                    origin: gpui::Point::default(),
-                    size: gpui::size(px(1000.), px(800.)),
-                })),
-                ..Default::default()
-            },
-            |_window, _cx| probe.clone(),
-        )
-        .expect("the window opens")
-    });
-    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-    draw_a_frame(&mut visual);
-    visual
-}
-
-/// A Shell over one plugin that docks a view and opens a channel
-/// of two lines, drained until both stand — the rail's two tenants
-/// for the render pins.
-fn shell_with_a_view_and_a_channel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-    let (shell, _plugins) = shell_over_output_plugins(
-        &[(
-            "toolkit",
-            "d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
-                 return { rows = { { text = 'ship the review' } } }\n\
-                 end)\n\
-                 local build = d.output('build')\n\
-                 build:line('compile started')\n\
-                 build:line('compile done in 12.4s')\n\
-                 d.output('zz-sentinel')",
-        )],
-        cx,
-    );
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the channel's events land once the load ran"
-    );
-    // The view's content comes from the host's ask, which the
-    // paneless shell has no pump to send: the registry's report
-    // arms the boot ask, and this is the tick that sends it.
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            shell.panel_views.iter().any(|view| view.id == "tasks")
-        }),
-        "the registry's report lands"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            shell
-                .panel_rail
-                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
-                .iter()
-                .any(|section| section.id == "tasks")
-        }),
-        "the view's answer lands"
-    );
-    shell
-}
-
-/// A Shell over one plugin that docks a view on each rail and
-/// opens two channels, nothing drained: the registry's report has
-/// not reached the shell yet (left-rail spec).
-fn shell_over_views_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-    let (shell, _plugins) = shell_over_output_plugins(
-        &[(
-            "toolkit",
-            "d.panel_view('tasks', { container = 'right-rail', title = 'Tasks' }, function()\n\
-                 return { rows = { { text = 'ship the review' } } }\n\
-                 end)\n\
-                 d.panel_view('notes', { container = 'left-rail', title = 'Notes' }, function()\n\
-                 return { rows = { { text = 'water the plant' } } }\n\
-                 end)\n\
-                 local build = d.output('build')\n\
-                 build:line('compile started')\n\
-                 d.output('zz-sentinel')",
-        )],
-        cx,
-    );
-    shell
-}
-
-/// The same shell, drained until all stand - the registry carrying
-/// both rails for the render pins (left-rail spec).
-fn shell_with_a_view_on_each_rail(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-    let shell = shell_over_views_on_each_rail(cx);
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the channel's events land once the load ran"
-    );
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            shell.panel_views.iter().any(|view| view.id == "notes")
-        }),
-        "the registry's report lands, the left view on it"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            shell
-                .panel_rail
-                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
-                .iter()
-                .any(|section| section.id == "notes")
-        }),
-        "the left view's answer lands"
-    );
-    shell
-}
-
-/// A left-seated view lays nothing on the right rail (left-rail
-/// spec): with the right gate on, the right rail paints its own
-/// view and its channels alone, right of the column, while the
-/// left view keeps its seat and its content.
-#[gpui::test]
-fn a_left_seated_view_lays_nothing_on_the_right_rail(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    let mut visual = draw_rail_probe(&shell, cx);
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    let rail_left = column.origin.x + column.size.width;
-    for selector in ["panel-view-tasks", "output-channel-build"] {
-        let section = visual
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} painted in the right rail"));
-        assert!(
-            section.origin.x >= rail_left,
-            "{selector} stands in the right rail: {section:?} {column:?}"
-        );
-    }
-    assert!(
-        visual.debug_bounds("panel-view-notes").is_none(),
-        "the left view paints nowhere on the right rail"
-    );
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert!(
-            shell
-                .panel_views
-                .iter()
-                .any(|view| view.id == "notes" && view.container == "left-rail"),
-            "the left view keeps its seat: {:?}",
-            shell.panel_views
-        );
-        assert!(
-            shell
-                .panel_rail
-                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
-                .iter()
-                .any(|section| section.id == "notes"),
-            "the left view keeps its content"
-        );
-    });
-}
-
-// --- the left rail stands (left-rail spec) ---
-
-/// Each rail lays at exactly its container's width: with the right
-/// rail alone the column is the root's width less 280, and with the
-/// left rail on the rail is 280 px from the root's left edge and
-/// the column takes the rest. Both are `flex_none()`, so the flex
-/// row shrinks neither under the width the docs promise. The
-/// measurement of the width finding, read first on the right rail,
-/// the one that laid narrower.
-#[gpui::test]
-fn each_rail_lays_at_its_container_s_width(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    let mut visual = draw_rail_probe(&shell, cx);
-    let root = visual
-        .debug_bounds("probe-root")
-        .expect("the probe painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    assert_eq!(
-        column.origin.x, root.origin.x,
-        "no left rail: the column begins at the root's left edge: {column:?}"
-    );
-    assert_eq!(
-        column.size.width,
-        root.size.width - px(280.),
-        "with the right rail alone the column is the root's width less 280: {column:?} in {root:?}"
-    );
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.panel_rail_enabled = false;
-            shell.config.left_rail_enabled = true;
-        });
-    });
-    draw_a_frame(&mut visual);
-    let left = visual
-        .debug_bounds("panel-rail-left")
-        .expect("the left rail painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    assert_eq!(
-        left.origin.x, root.origin.x,
-        "the left rail begins at the root's left edge: {left:?} in {root:?}"
-    );
-    assert_eq!(
-        left.size.width,
-        px(280.),
-        "the left rail lays at its container's width: {left:?}"
-    );
-    assert_eq!(
-        column.origin.x,
-        root.origin.x + px(280.),
-        "the column begins at the standing left rail's width: {column:?}"
-    );
-    assert_eq!(
-        column.size.width,
-        root.size.width - px(280.),
-        "and takes the rest: {column:?}"
-    );
-}
-
-/// With the left rail on and the right gate off, the column stands
-/// right of the rail, the left view paints inside it, and no
-/// channel paints there.
-#[gpui::test]
-fn with_the_left_rail_on_the_column_stands_right_of_the_rail(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
-    let mut visual = draw_rail_probe(&shell, cx);
-    let root = visual
-        .debug_bounds("probe-root")
-        .expect("the probe painted");
-    let left = visual
-        .debug_bounds("panel-rail-left")
-        .expect("the left rail painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    assert_eq!(
-        left.origin.x, root.origin.x,
-        "the rail at the root's left edge"
-    );
-    assert_eq!(left.size.width, px(280.), "280 px wide: {left:?}");
-    assert_eq!(
-        column.origin.x,
-        root.origin.x + px(280.),
-        "the column begins 280 px into the root: {column:?}"
-    );
-    assert_eq!(
-        column.size.width,
-        root.size.width - px(280.),
-        "and is the root's width less 280: {column:?}"
-    );
-    let notes = visual
-        .debug_bounds("panel-view-notes")
-        .expect("the left view painted");
-    assert!(
-        inside(notes, left),
-        "the left view paints inside the left rail: {notes:?} in {left:?}"
-    );
-    assert!(
-        visual.debug_bounds("panel-view-tasks").is_none(),
-        "the right gate is off: the right view paints nowhere"
-    );
-    for selector in ["output-channel-build", "output-channel-zz-sentinel"] {
-        assert!(
-            visual.debug_bounds(selector).is_none(),
-            "no channel paints on the left rail: {selector}"
-        );
-    }
-}
-
-/// With both gates on, both rails stand and the column sits between
-/// them: `notes` left of it, `tasks` and its channel right of it.
-#[gpui::test]
-fn with_both_rails_on_the_column_stands_between_them(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_enabled = true;
-            shell.config.panel_rail_enabled = true;
-        });
-    });
-    let mut visual = draw_rail_probe(&shell, cx);
-    let root = visual
-        .debug_bounds("probe-root")
-        .expect("the probe painted");
-    let left = visual
-        .debug_bounds("panel-rail-left")
-        .expect("the left rail painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    assert_eq!(left.size.width, px(280.), "the left rail: {left:?}");
-    assert_eq!(
-        column.origin.x,
-        root.origin.x + px(280.),
-        "the column begins after the left rail: {column:?}"
-    );
-    assert_eq!(
-        column.size.width,
-        root.size.width - px(560.),
-        "the root's width less 280 at each end: {column:?}"
-    );
-    let column_right = column.origin.x + column.size.width;
-    assert_eq!(
-        root.origin.x + root.size.width - column_right,
-        px(280.),
-        "the right rail lays at 280 too"
-    );
-    let notes = visual
-        .debug_bounds("panel-view-notes")
-        .expect("the left view painted");
-    let tasks = visual
-        .debug_bounds("panel-view-tasks")
-        .expect("the right view painted");
-    let build = visual
-        .debug_bounds("output-channel-build")
-        .expect("the channel painted");
-    assert!(
-        notes.origin.x + notes.size.width <= column.origin.x,
-        "notes stands left of the column: {notes:?} {column:?}"
-    );
-    for (selector, bounds) in [("panel-view-tasks", tasks), ("output-channel-build", build)] {
-        assert!(
-            bounds.origin.x >= column_right,
-            "{selector} stands right of the column: {bounds:?} {column:?}"
-        );
-    }
-}
-
-/// With the right rail alone the tree is what it was before the
-/// left rail: the column at the root's left edge, both sections
-/// right of it and the channel below the view, and the left view
-/// nowhere. The regression guard.
-#[gpui::test]
-fn with_the_right_rail_alone_the_tree_is_today_s(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    let mut visual = draw_rail_probe(&shell, cx);
-    let root = visual
-        .debug_bounds("probe-root")
-        .expect("the probe painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    let view = visual
-        .debug_bounds("panel-view-tasks")
-        .expect("the view section painted");
-    let channel = visual
-        .debug_bounds("output-channel-build")
-        .expect("the channel section painted");
-    assert_eq!(column.origin.x, root.origin.x, "no rail left of the column");
-    assert!(
-        column.size.width < root.size.width,
-        "the rail takes its width from the column: {column:?} inside {root:?}"
-    );
-    let rail_left = column.origin.x + column.size.width;
-    assert!(
-        view.origin.x >= rail_left && channel.origin.x >= rail_left,
-        "both sections stand in the rail, right of the column: {view:?} {channel:?} {column:?}"
-    );
-    assert!(
-        channel.origin.y >= view.origin.y + view.size.height,
-        "the channel section lays out below the view section: {channel:?} under {view:?}"
-    );
-    assert!(
-        visual.debug_bounds("panel-rail-left").is_none(),
-        "the left gate is off: no left rail"
-    );
-    assert!(
-        visual.debug_bounds("panel-view-notes").is_none(),
-        "the left view paints nowhere"
-    );
-}
-
-/// With the left gate off a left view paints nowhere while its
-/// seat, its content, and its place in the ask stand; the gate
-/// back on paints it again.
-#[gpui::test]
-fn with_the_left_gate_off_a_left_view_paints_nowhere_and_keeps_its_seat(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    let mut visual = draw_rail_probe(&shell, cx);
-    assert!(
-        visual.debug_bounds("panel-view-notes").is_none(),
-        "the gate off: the left view paints nowhere"
-    );
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert!(
-            shell.panel_views.iter().any(|view| view.id == "notes"),
-            "its seat stands: {:?}",
-            shell.panel_views
-        );
-        assert!(
-            shell
-                .panel_rail
-                .sections_laid(&dropterm::core::style_engine::StyleSet::default())
-                .iter()
-                .any(|section| section.id == "notes"),
-            "its content stands"
-        );
-        assert!(
-            shell.panel_rail.due_views().contains(&"notes".to_owned()),
-            "the ask still names it"
-        );
-    });
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
-    draw_a_frame(&mut visual);
-    assert!(
-        visual.debug_bounds("panel-view-notes").is_some(),
-        "the gate back on paints it again"
-    );
-}
-
-/// With the left gate off, the left list changes nothing in the
-/// composition: a set list under the gate off is the gate-off tree.
-#[gpui::test]
-fn with_the_left_gate_off_the_left_list_changes_nothing(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    let mut visual = draw_rail_probe(&shell, cx);
-    let root = visual
-        .debug_bounds("probe-root")
-        .expect("the probe painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    assert_eq!(column, root, "gate off: the column is the whole root");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_sections = Some(vec!["ghost".to_owned()]);
-        });
-    });
-    draw_a_frame(&mut visual);
-    assert_eq!(
-        visual.debug_bounds("probe-column"),
-        Some(column),
-        "the list under the gate off moves nothing"
-    );
-    assert!(
-        visual.debug_bounds("panel-rail-left").is_none(),
-        "no left rail"
-    );
-    assert!(
-        visual.debug_bounds("panel-view-notes").is_none(),
-        "and no left view"
-    );
-}
-
-/// A field on the left rail paints there and loses the keyboard
-/// with its gate: CTL4's rule one rail over. The field's selector
-/// resolves inside the left rail's bounds; the gate switched off
-/// between frames leaves no field holding the keyboard; back on,
-/// the field and its text return.
-#[gpui::test]
-fn a_field_on_the_left_rail_paints_and_loses_the_keyboard_with_the_gate(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_seated_view(cx, "left-rail", ASKING_VIEW);
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
-    let mut visual = draw_rail_probe_rooted(&shell, cx);
-    let key = field_key();
-    let left = visual
-        .debug_bounds("panel-rail-left")
-        .expect("the left rail painted");
-    let frame = visual
-        .debug_bounds("panel-input-search-q")
-        .expect("the field painted");
-    assert!(
-        inside(frame, left),
-        "the field paints inside the left rail: {frame:?} in {left:?}"
-    );
-    click_the_field(&mut visual);
-    visual.simulate_input("bra");
-    visual.run_until_parked();
-    assert_eq!(
-        holder(&mut visual, &shell),
-        "q",
-        "the click gives the field the keyboard"
-    );
-
-    // The gate off between frames: the left rail leaves.
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
-    draw_a_frame(&mut visual);
-    assert!(
-        visual.debug_bounds("panel-view-search").is_none(),
-        "the left rail left"
-    );
-    assert_eq!(
-        holder(&mut visual, &shell),
-        "none",
-        "the keyboard went with the rail"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = true));
-    draw_a_frame(&mut visual);
-    assert!(section_paints(&mut visual), "the left rail is back");
-    cx.update(|cx| {
-        assert_eq!(
-            field_text(shell.read(cx), cx, &key),
-            Some("bra".to_owned()),
-            "with its text"
-        );
-    });
-}
-
-/// A view paints exactly when its rail's gate is on and that
-/// rail's order names it: each rail's gate and list are its own.
-#[gpui::test]
-fn view_paints_reads_each_rail_s_gate_and_list(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    let paints = |cx: &mut gpui::TestAppContext, view: &str| {
-        cx.update(|cx| shell.read(cx).view_paints(view))
-    };
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_enabled = true;
-            shell.config.panel_rail_enabled = true;
-        });
-    });
-    assert!(
-        paints(cx, "notes") && paints(cx, "tasks"),
-        "both gates on: both paint"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
-    assert!(!paints(cx, "notes"), "the left gate off: notes does not");
-    assert!(paints(cx, "tasks"), "and tasks does");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_enabled = true;
-            shell.config.left_rail_sections = Some(Vec::new());
-        });
-    });
-    assert!(!paints(cx, "notes"), "the left list empty: notes does not");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_sections = None;
-            shell.config.panel_rail_sections = Some(Vec::new());
-        });
-    });
-    assert!(!paints(cx, "tasks"), "the right list empty: tasks does not");
-    assert!(paints(cx, "notes"), "and notes does");
-}
-
-/// A Panel standing on the left rail alone reads as paintable
-/// behind the left gate (panel-float, the both-rails note): its
-/// reveal flashes its member instead of falling back to a float,
-/// though the right gate is off.
-#[gpui::test]
-fn a_summon_reads_a_left_rail_panel_as_paintable_behind_its_own_gate(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_enabled = true;
-            shell.config.panel_rail_enabled = false;
-        });
-    });
-    let decision = cx.update(|cx| {
-        let shell = shell.read(cx);
-        let panel = shell
-            .panels
-            .row("toolkit")
-            .expect("the auto-Panel stands")
-            .clone();
-        shell.summon_decision(&panel)
-    });
-    assert_eq!(
-        decision,
-        Summon::Flash(vec!["notes".to_owned()]),
-        "the left member would paint, so the reveal flashes it"
-    );
-}
-
-/// A floating window gathers the left rail's members as it does
-/// the right's (panel-float, the both-rails note): once the Panel
-/// floats, its left view paints in the window and no longer in
-/// the left rail.
-#[gpui::test]
-fn a_floating_window_gathers_the_left_rail_s_members(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.config.left_rail_enabled = true;
-            shell.config.panel_rail_enabled = true;
-            shell.pop_out("toolkit", cx);
-        });
-    });
-    let mut visual = draw_float_probe(&shell, cx);
-    let left = visual
-        .debug_bounds("panel-rail-left")
-        .expect("the left rail painted");
-    let notes = visual
-        .debug_bounds("panel-view-notes")
-        .expect("the left member paints in the window");
-    assert!(
-        !inside(notes, left),
-        "and no longer in the left rail: {notes:?} in {left:?}"
-    );
-    assert!(
-        visual.debug_bounds("panel-view-tasks").is_some(),
-        "the right member paints in the window, as before"
-    );
-}
-
-/// The reveal's scroll answers the rail (panel-float, the
-/// both-rails note): the first member among the rails' painted
-/// children names its rail, the left read first; a rail whose gate
-/// is off contributes nothing.
-#[gpui::test]
-fn reveal_scroll_index_names_the_rail_it_scrolls(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_on_each_rail(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.left_rail_enabled = true;
-            shell.config.panel_rail_enabled = true;
-        });
-    });
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).reveal_scroll_index("toolkit")),
-        Some((PanelSeat::LeftRail, 0)),
-        "both gates on: the left rail's first member"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.left_rail_enabled = false));
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).reveal_scroll_index("toolkit")),
-        Some((PanelSeat::RightRail, 0)),
-        "the left gate off: the right rail's"
-    );
-}
-
-/// The surface pin (output-channels spec): with the gate on, one
-/// registered view and one channel, the channel's section lays
-/// out below the view's, both in the rail beside the column.
-#[gpui::test]
-fn the_channel_section_lays_out_below_the_view_section(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_and_a_channel(cx);
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    let mut visual = draw_rail_probe(&shell, cx);
-    let root = visual
-        .debug_bounds("probe-root")
-        .expect("the probe painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    let view = visual
-        .debug_bounds("panel-view-tasks")
-        .expect("the view section painted");
-    let channel = visual
-        .debug_bounds("output-channel-build")
-        .expect("the channel section painted");
-    assert!(
-        column.size.width < root.size.width,
-        "the rail takes its width from the column: {column:?} inside {root:?}"
-    );
-    let rail_left = column.origin.x + column.size.width;
-    assert!(
-        view.origin.x >= rail_left && channel.origin.x >= rail_left,
-        "both sections stand in the rail, right of the column: {view:?} {channel:?} {column:?}"
-    );
-    assert!(
-        channel.origin.y >= view.origin.y + view.size.height,
-        "the channel section lays out below the view section: {channel:?} under {view:?}"
-    );
-}
-
-/// Each line is one row of plain wrapping text, in order, inside
-/// its section: a line longer than the rail is wide wraps to a
-/// taller row instead of running past the rail.
-#[gpui::test]
-fn a_channel_line_wraps_inside_the_rail(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (shell, _plugins) = shell_over_output_plugins(
-        &[(
-            "toolkit",
-            "local wide = d.output('wide')\n\
-                 wide:line('short')\n\
-                 wide:line(string.rep('w', 300))\n\
-                 d.output('zz-sentinel')",
-        )],
-        cx,
-    );
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the channel's events land once the load ran"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    let mut visual = draw_rail_probe(&shell, cx);
-    let section = visual
-        .debug_bounds("output-channel-wide")
-        .expect("the section painted");
-    let short = visual
-        .debug_bounds("output-line-wide-0")
-        .expect("the first line painted");
-    let long = visual
-        .debug_bounds("output-line-wide-1")
-        .expect("the second line painted");
-    assert!(
-        long.origin.y >= short.origin.y + short.size.height,
-        "the lines lay out in order, one row each: {long:?} under {short:?}"
-    );
-    assert!(
-        long.size.height > short.size.height,
-        "a line past the rail's width wraps to a taller row: {long:?} vs {short:?}"
-    );
-    for row in [short, long] {
-        assert!(
-            row.origin.x >= section.origin.x
-                && row.origin.x + row.size.width <= section.origin.x + section.size.width,
-            "a row stays inside its section: {row:?} in {section:?}"
-        );
-    }
-}
-
-/// With the gate off (output-channels spec), `rail_column`
-/// returns the column unchanged — the early return — so no
-/// section paints, while the channels keep accumulating
-/// host-side.
-#[gpui::test]
-fn with_the_rail_off_the_column_passes_through_unchanged(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_view_and_a_channel(cx);
-    let mut visual = draw_rail_probe(&shell, cx);
-    let root = visual
-        .debug_bounds("probe-root")
-        .expect("the probe painted");
-    let column = visual
-        .debug_bounds("probe-column")
-        .expect("the column painted");
-    assert_eq!(
-        column, root,
-        "gate off: the column comes back as the whole root"
-    );
-    assert!(
-        visual.debug_bounds("panel-view-tasks").is_none(),
-        "no view section paints"
-    );
-    assert!(
-        visual.debug_bounds("output-channel-build").is_none(),
-        "no channel section paints"
-    );
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert!(!shell.config.panel_rail_enabled, "the gate stands off");
-        assert_eq!(
-            output_lines(shell, "toolkit", "build"),
-            Some(vec![
-                "compile started".to_owned(),
-                "compile done in 12.4s".to_owned()
-            ]),
-            "the lines accumulated host-side anyway"
         );
     });
 }
@@ -14348,174 +13301,6 @@ fn a_rescan_sweeps_the_channels_of_a_plugin_that_left(cx: &mut gpui::TestAppCont
     });
 }
 
-// --- the walk fixture, verified headlessly (output-channels) ---
-
-/// The owner's walk fixture: one plugin, `walk`, that activates at
-/// startup (a manifest's empty `activation` is lazy, and the
-/// channel must open at launch), opens `build` as it loads, writes
-/// two lines, and registers the commands `deploy` (opens `deploy`,
-/// writes a line) and `reset` (clears `deploy`).
-const OUTPUT_WALK_MANIFEST: &str = r#"{ "name": "Output walk",
-  "commands": [
-    { "id": "deploy", "description": "Output walk: deploy" },
-    { "id": "reset", "description": "Output walk: reset" }
-  ],
-  "activation": ["on_startup"] }"#;
-
-const OUTPUT_WALK_SCRIPT: &str = "local d = require('dropterm')\n\
-local build = d.output('build')\n\
-build:line('compile started')\n\
-build:line('compile done in 12.4s')\n\
-d.command('deploy', 'Output walk: deploy', function()\n\
-  local log = d.output('deploy')\n\
-  log:line('deploying')\n\
-end)\n\
-d.command('reset', 'Output walk: reset', function()\n\
-  d.output('deploy'):clear()\n\
-end)";
-
-/// A Shell over the walk fixture, its load under way on the host's
-/// own thread.
-fn shell_over_output_walk(cx: &mut gpui::TestAppContext) -> (Entity<Shell>, std::path::PathBuf) {
-    let dir = ScratchDir::new("output-walk");
-    let plugins = dir.0.join("plugins");
-    let plugin = plugins.join("walk");
-    std::fs::create_dir_all(&plugin).expect("the plugin dir");
-    std::fs::write(plugin.join("plugin.json"), OUTPUT_WALK_MANIFEST).expect("the manifest writes");
-    std::fs::write(plugin.join("plugin.lua"), OUTPUT_WALK_SCRIPT).expect("the script writes");
-    keep_scratch(dir);
-    let shell = shell_over_plugins(plugins.clone(), cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Emit {
-                    event: "wake".to_owned(),
-                    payload: serde_json::json!({}),
-                });
-        });
-    });
-    (shell, plugins)
-}
-
-/// The walk fixture's load-time lines, as the store holds them.
-fn build_lines(shell: &Shell) -> Option<Vec<String>> {
-    output_lines(shell, "walk", "build")
-}
-
-/// Press one of the walk fixture's commands.
-fn press_output_command(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, name: &str) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::RunCommand {
-                    name: name.to_owned(),
-                    tab: 1,
-                });
-        });
-    });
-}
-
-/// Lines written before a hot reload are still there after it (the
-/// spec's success criterion 3). The reload re-creates the
-/// interpreter and the script runs again as it loads, so its
-/// load-time lines append below the ones that survived; the rescan
-/// that rides a watcher reload sweeps nothing, the plugin standing.
-#[gpui::test]
-fn channel_lines_survive_an_interpreter_reload(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (shell, _plugins) = shell_over_output_walk(cx);
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            build_lines(shell).is_some_and(|lines| lines.len() == 2)
-        }),
-        "the load writes its two lines"
-    );
-    cx.update(|cx| {
-        assert_eq!(
-            build_lines(shell.read(cx)),
-            Some(vec![
-                "compile started".to_owned(),
-                "compile done in 12.4s".to_owned()
-            ])
-        );
-    });
-    // The watcher's reload, both halves: the host re-creates the
-    // interpreter, the shell rescans.
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Reload);
-            shell.rescan_manifests(cx);
-        });
-    });
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            build_lines(shell).is_some_and(|lines| lines.len() == 4)
-        }),
-        "the reloaded script's lines land"
-    );
-    cx.update(|cx| {
-        let lines = build_lines(shell.read(cx)).expect("the channel stands");
-        assert_eq!(
-            lines,
-            vec![
-                "compile started".to_owned(),
-                "compile done in 12.4s".to_owned(),
-                "compile started".to_owned(),
-                "compile done in 12.4s".to_owned()
-            ],
-            "the first two never left; the reloaded script's own two follow them"
-        );
-    });
-}
-
-/// A channel opened inside a command handler reaches the store as
-/// its own section, and a later handler's `clear()` empties it
-/// without closing it (the handler's half of the spec's success
-/// criterion 2, and the walk's second row).
-#[gpui::test]
-fn a_handlers_channel_reaches_the_store_and_a_handler_clears_it(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (shell, _plugins) = shell_over_output_walk(cx);
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            build_lines(shell).is_some_and(|lines| lines.len() == 2)
-        }),
-        "the load lands"
-    );
-    assert!(
-        cx.update(|cx| output_lines(shell.read(cx), "walk", "deploy").is_none()),
-        "no deploy channel before the command runs"
-    );
-    press_output_command(&shell, cx, "deploy");
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            output_lines(shell, "walk", "deploy").is_some_and(|lines| lines == ["deploying"])
-        }),
-        "the handler's channel opens with its line"
-    );
-    press_output_command(&shell, cx, "reset");
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            output_lines(shell, "walk", "deploy").is_some_and(|lines| lines.is_empty())
-        }),
-        "the handler's clear empties the channel"
-    );
-    cx.update(|cx| {
-        assert_eq!(
-            output_seats(shell.read(cx)),
-            vec![
-                ("walk".to_owned(), "build".to_owned()),
-                ("walk".to_owned(), "deploy".to_owned())
-            ],
-            "a clear is not a close"
-        );
-    });
-}
-
 // --- the offered profiles on the Plugins page (profile-contrib PR3) ---
 
 /// The docs' example manifest (docs/docs/plugins.md, "Profiles"):
@@ -15142,1567 +13927,6 @@ fn the_boot_scan_and_the_rescan_feed_the_clipboard_permitted_set(cx: &mut gpui::
     write_manifest(&plugins, "clip", watcher);
     rescan(&plain_shell, cx);
     assert_eq!(permitted(&plain_shell, cx).len(), 1);
-}
-
-// --- floating Panels (panel-float, PF4) ---
-
-/// A Shell over the `toolkit` plugin, whose `search` view carries
-/// the one field `q` and names the Panel `review`; drained until
-/// the answer lands, the rail's gate on.
-fn shell_with_a_field_in_a_panel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-    let script = format!(
-        "d.panel_view('search', {{ container = 'right-rail', title = 'Search', panel = 'review' }}, function()\n\
-             return {{ rows = {{ {{ field = 'q', placeholder = 'Filter…' }} }} }}\n\
-             end)\n\
-             d.output('{OUTPUT_SENTINEL}')"
-    );
-    let (shell, _plugins) = shell_over_output_plugins(&[("toolkit", &script)], cx);
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the load ran: the sentinel channel stands"
-    );
-    assert!(
-        drain_until(cx, &shell, |shell| shell
-            .panel_views
-            .iter()
-            .any(|view| view.id == "search")),
-        "the registry's report lands"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
-    assert!(
-        drain_until(cx, &shell, |shell| shell
-            .panel_rail
-            .sections_laid(&dropterm::core::style_engine::StyleSet::default())
-            .iter()
-            .any(|section| section.id == "search")),
-        "the view's answer lands"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    shell
-}
-
-/// The rail's three sections' bounds in the last frame.
-fn three_sections(visual: &mut gpui::VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
-    ["panel-view-tasks", "panel-view-notes", "panel-view-loose"]
-        .map(|selector| {
-            visual
-                .debug_bounds(selector)
-                .unwrap_or_else(|| panic!("{selector} painted"))
-        })
-        .to_vec()
-}
-
-/// Whether `inner` lies whole inside `outer`.
-fn inside(inner: gpui::Bounds<gpui::Pixels>, outer: gpui::Bounds<gpui::Pixels>) -> bool {
-    inner.origin.x >= outer.origin.x
-        && inner.origin.y >= outer.origin.y
-        && inner.origin.x + inner.size.width <= outer.origin.x + outer.size.width
-        && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height
-}
-
-/// Move the pointer onto `selector`'s center, and paint what
-/// follows: two frames, since the hover's notify repaints.
-fn hover(visual: &mut gpui::VisualTestContext, selector: &'static str) {
-    let bounds = visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} painted"));
-    visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
-    visual.run_until_parked();
-    draw_a_frame(visual);
-    draw_a_frame(visual);
-}
-
-/// Whether `panel` floats, read off the shell.
-fn floats(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, panel: &str) -> bool {
-    cx.update(|cx| shell.read(cx).floating.floats(panel))
-}
-
-/// Every Panel is docked at construction (ruling 10), the Panels
-/// that stand are the declared one and the loose view's auto-Panel,
-/// and the rail shows every view with no icon until a hover.
-#[gpui::test]
-fn nothing_floats_at_construction_and_the_rail_shows_every_view(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        let ids: Vec<&str> = shell
-            .panels
-            .rows()
-            .iter()
-            .map(|row| row.id.as_str())
-            .collect();
-        assert_eq!(
-            ids,
-            vec!["review", "walk"],
-            "the declared, and the auto-Panel"
-        );
-        let review = shell.panels.row("review").expect("review stands");
-        assert_eq!(review.title, "review", "a bare Panel, titled by its id");
-        assert_eq!(review.members.len(), 2, "tasks and notes");
-        assert!(shell.floating.is_empty(), "every Panel is docked");
-    });
-    let mut visual = draw_float_probe(&shell, cx);
-    for selector in ["panel-view-tasks", "panel-view-notes", "panel-view-loose"] {
-        assert!(
-            visual.debug_bounds(selector).is_some(),
-            "{selector} paints in the rail"
-        );
-    }
-    assert!(visual.debug_bounds("panel-float-review").is_none());
-    assert!(
-        visual.debug_bounds("panel-pop-out-tasks").is_none(),
-        "no pointer over the section, no icon"
-    );
-}
-
-/// The pop-out icon stands on its section's title row while the
-/// pointer is over that section alone, and takes no space (the
-/// spec's open question 10).
-#[gpui::test]
-fn the_pop_out_icon_paints_only_while_its_section_is_hovered_and_nothing_moves(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    let mut visual = draw_float_probe(&shell, cx);
-    let before = three_sections(&mut visual);
-    hover(&mut visual, "panel-view-tasks");
-    let icon = visual
-        .debug_bounds("panel-pop-out-tasks")
-        .expect("the icon paints under the pointer");
-    let after = three_sections(&mut visual);
-    assert_eq!(before, after, "no section's bounds move");
-    assert!(
-        inside(icon, after[0]),
-        "the icon stands on its section: {icon:?} in {:?}",
-        after[0]
-    );
-    assert!(
-        visual.debug_bounds("panel-pop-out-notes").is_none(),
-        "and on no other section"
-    );
-    hover(&mut visual, "probe-column");
-    assert!(
-        visual.debug_bounds("panel-pop-out-tasks").is_none(),
-        "the icon leaves with the pointer"
-    );
-}
-
-/// The icon's press floats the whole Panel: its members leave the
-/// rail while the rail's state keeps their content and the ask
-/// still names them, the loose view stays, and a window paints at
-/// the anchor with the two in order and the dock button, whose
-/// press returns both where they stood.
-#[gpui::test]
-fn the_icon_s_press_floats_the_panel_and_the_dock_button_returns_it(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    let mut visual = draw_float_probe(&shell, cx);
-    let before = three_sections(&mut visual);
-    hover(&mut visual, "panel-view-tasks");
-    click_selector(&mut visual, "panel-pop-out-tasks");
-    draw_a_frame(&mut visual);
-    draw_a_frame(&mut visual);
-    assert!(floats(cx, &shell, "review"), "the press floats the Panel");
-
-    let window = visual
-        .debug_bounds("panel-float-review")
-        .expect("the window paints");
-    assert_eq!(
-        (
-            window.origin.x,
-            window.origin.y,
-            window.size.width,
-            window.size.height
-        ),
-        (px(504.), px(48.), px(480.), px(320.)),
-        "at the anchor, 16 in from the right of the 1000-wide window and 48 down: {window:?}"
-    );
-    let loose = visual
-        .debug_bounds("panel-view-loose")
-        .expect("the loose view still paints in the rail");
-    assert_eq!(
-        loose.origin.y, before[0].origin.y,
-        "the two members take no room in the rail: the loose view lays where the first did: {loose:?}"
-    );
-    let tasks = visual
-        .debug_bounds("panel-view-tasks")
-        .expect("tasks paints in the window");
-    let notes = visual
-        .debug_bounds("panel-view-notes")
-        .expect("notes paints in the window");
-    assert!(
-        inside(tasks, window) && inside(notes, window),
-        "both members inside the window: {tasks:?} {notes:?} in {window:?}"
-    );
-    assert!(
-        notes.origin.y >= tasks.origin.y + tasks.size.height,
-        "Tasks above Notes: {tasks:?} {notes:?}"
-    );
-    let dock = visual
-        .debug_bounds("panel-float-dock-review")
-        .expect("the dock button paints");
-    assert!(
-        inside(dock, window),
-        "the dock button inside the window: {dock:?}"
-    );
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert!(
-            shell.panel_rail.has_content("tasks") && shell.panel_rail.has_content("notes"),
-            "the rail's state keeps their content"
-        );
-        let asked = shell.panel_rail.due_views();
-        assert!(
-            asked.iter().any(|view| view == "tasks") && asked.iter().any(|view| view == "notes"),
-            "and the ask still names them: {asked:?}"
-        );
-    });
-
-    click_selector(&mut visual, "panel-float-dock-review");
-    draw_a_frame(&mut visual);
-    draw_a_frame(&mut visual);
-    assert!(
-        cx.update(|cx| shell.read(cx).floating.is_empty()),
-        "the dock button docks it"
-    );
-    assert_eq!(
-        three_sections(&mut visual),
-        before,
-        "both sections stand in the rail where they stood"
-    );
-}
-
-/// A row press inside the window reaches the owner as the rail's
-/// own does: the `slot-event` is unchanged.
-#[gpui::test]
-fn a_row_press_inside_the_window_reaches_the_owner_as_the_rail_s_does(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    let mut visual = draw_float_probe(&shell, cx);
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
-    draw_a_frame(&mut visual);
-    assert!(
-        visual.debug_bounds("panel-float-review").is_some(),
-        "the window paints"
-    );
-    // A row carries an element id and no debug selector (the
-    // standing pins reach the owner through `panel_row_pressed`);
-    // the row is its section's last child, so a point just above
-    // the section's bottom edge lands on it.
-    let tasks = visual
-        .debug_bounds("panel-view-tasks")
-        .expect("tasks paints in the window");
-    visual.simulate_click(
-        gpui::point(
-            tasks.origin.x + tasks.size.width / 2.,
-            tasks.origin.y + tasks.size.height - px(4.),
-        ),
-        gpui::Modifiers::default(),
-    );
-    visual.run_until_parked();
-    wake_the_host(&shell, cx, 1);
-    assert!(
-        drain_until(&mut visual, &shell, |shell| channel_stands(
-            shell, "neighbor", "woke-1"
-        )),
-        "the wake behind the click is served"
-    );
-    let heard: Vec<String> = cx.update(|cx| {
-        output_seats(shell.read(cx))
-            .into_iter()
-            .map(|(_, name)| name)
-            .filter(|name| name.starts_with("saw-press"))
-            .collect()
-    });
-    assert_eq!(
-        heard,
-        vec!["saw-press-0".to_owned()],
-        "the row's press carries its element id, the rail's own event"
-    );
-}
-
-/// The two gap lines and the Side panel page's rows are the same
-/// with a member floating as with it docked (decision 11, success
-/// criterion 13): both read the unfiltered order.
-#[gpui::test]
-fn the_gap_lines_and_the_side_panel_page_do_not_change_when_a_panel_floats(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.panel_rail_sections = Some(section_list(&["loose", "ghost"]));
-        });
-    });
-    let gap_lines = |shell: &Shell| {
-        let mut lines = Vec::new();
-        with_rail_order(shell, |order| {
-            let mut notices = RailSectionNotices::default();
-            notices.note_registry_report();
-            lines = notices.note(order);
-        });
-        lines
-    };
-    let (docked, rows_docked) = cx.update(|cx| {
-        let shell_ref = shell.read(cx);
-        (
-            gap_lines(shell_ref),
-            shell_ref.rail_setting_rows(PanelSeat::RightRail),
-        )
-    });
-    assert_eq!(docked.len(), 2, "a gap line each: {docked:?}");
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
-    let (floating, rows_floating) = cx.update(|cx| {
-        let shell_ref = shell.read(cx);
-        (
-            gap_lines(shell_ref),
-            shell_ref.rail_setting_rows(PanelSeat::RightRail),
-        )
-    });
-    assert_eq!(docked, floating, "the two gap lines do not change");
-    assert_eq!(
-        rows_docked, rows_floating,
-        "the Side panel page's rows are the same"
-    );
-}
-
-/// A focused field whose view floats keeps the keyboard (the
-/// window claims no focus, decision 12), and one whose view
-/// neither floats nor paints hands it on.
-#[gpui::test]
-fn a_focused_field_whose_view_floats_keeps_the_keyboard_and_one_that_paints_nowhere_hands_it_on(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_field_in_a_panel(cx);
-    let mut visual = float_on_rooted(&shell, cx);
-    click_the_field(&mut visual);
-    assert_eq!(holder(&mut visual, &shell), "q");
-
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
-    draw_a_frame(&mut visual);
-    assert!(
-        visual.debug_bounds("panel-float-review").is_some(),
-        "the view paints in the window"
-    );
-    assert_eq!(
-        holder(&mut visual, &shell),
-        "q",
-        "a focused field whose view floats keeps the keyboard"
-    );
-
-    // Docked while the rail's gate is off, the view paints nowhere.
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.dock_panel("review", cx)));
-    draw_a_frame(&mut visual);
-    assert!(
-        visual.debug_bounds("panel-view-search").is_none(),
-        "the view paints nowhere"
-    );
-    assert_eq!(
-        holder(&mut visual, &shell),
-        "none",
-        "and hands the keyboard on"
-    );
-}
-
-/// The floating layer is its own `if` between the band and the
-/// dialog (decision 11), so the palette and every dialog cover it,
-/// and it stands outside the palette's `else if` chain: a Panel
-/// stays under a palette the way the rail does.
-#[test]
-fn the_floating_layer_sits_between_the_band_and_the_dialog() {
-    let source = include_str!("../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
-    let render = production
-        .split("impl gpui::Render for Shell {\n")
-        .nth(1)
-        .expect("the Shell's render")
-        .split("\nimpl Shell {\n")
-        .next()
-        .expect("the render's own");
-    let band = render
-        .find("        band = self.slide(band);\n")
-        .expect("the slid band");
-    let floating = render
-        .find("            band = self.floating_overlay(band, cx);\n")
-        .expect("the floating layer stands");
-    let dialog = render
-        .find("            band = self.dialog_overlay(band);\n")
-        .expect("the dialog layer");
-    let palette = render
-        .find("            band = self.palette_overlay(band);\n")
-        .expect("the palette layer");
-    assert!(
-        band < floating && floating < dialog && dialog < palette,
-        "band, then the floating layer, then the dialog, then the palette"
-    );
-    assert_eq!(
-        render[band..floating].trim(),
-        "band = self.slide(band);\n        if !self.floating.is_empty() {",
-        "the floating layer is its own `if`, on the slid band, on anything floating"
-    );
-    assert_eq!(
-        render[floating..dialog].trim(),
-        "band = self.floating_overlay(band, cx);\n        }\n        if self.dialog.is_some() {",
-        "and it closes before the dialog's `if`: not in the palette's `else if` chain"
-    );
-}
-
-/// A views report that brings the views back leaves the Panel
-/// floating (decision 5); a report, or a sweep, that takes its
-/// last member removes it (ruling 9); `reset_show_watch` leaves it
-/// floating (ruling 22).
-#[gpui::test]
-fn a_floating_panel_stays_through_a_report_that_keeps_a_member_and_leaves_with_the_last(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    let rows = cx.update(|cx| shell.read(cx).panel_views.clone());
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.pop_out("review", cx);
-            shell.note_panel_views(rows, cx);
-        });
-    });
-    assert!(
-        floats(cx, &shell, "review"),
-        "the same rows again leave it floating"
-    );
-    cx.update(|cx| reset_show_watch(cx, &shell));
-    assert!(
-        floats(cx, &shell, "review"),
-        "and so does the drop-down's hide and show"
-    );
-
-    // A sweep alone takes no member while the views stand.
-    cx.update(|cx| shell.update(cx, |shell, _| shell.sweep_output_channels()));
-    assert!(floats(cx, &shell, "review"));
-    // The report that takes the last member.
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.note_panel_views(Vec::new(), cx)));
-    assert!(
-        !floats(cx, &shell, "review"),
-        "it leaves with its last member"
-    );
-
-    // A channel's Panel, floated, leaves with the sweep that takes it.
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.open_output_channel("walk", "log", Some("review".to_owned()));
-            shell.pop_out("review", cx);
-        });
-    });
-    assert!(
-        floats(cx, &shell, "review"),
-        "the channel keeps it standing"
-    );
-    // The plugin leaves the scan, as a rescan sees: the sweep
-    // that drops its channel drops the Panel.
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.plugin_manifests.retain(|plugin| plugin.id != "walk");
-            shell.sweep_output_channels();
-        });
-    });
-    assert!(
-        !floats(cx, &shell, "review"),
-        "and the sweep that drops the channel drops the Panel"
-    );
-}
-
-/// A declared Panel with no member, floated, shows the Kit's empty
-/// state and its line (decision 10, the spec's open question 12).
-#[gpui::test]
-fn a_declared_memberless_panel_floated_shows_the_empty_state(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let dir = ScratchDir::new("panel-float-empty");
-    let root = dir.0.join("plugins");
-    let inbox = root.join("inbox");
-    std::fs::create_dir_all(&inbox).expect("the plugin dir");
-    std::fs::write(
-        inbox.join("plugin.json"),
-        r#"{ "activation": ["on_startup"], "panels": [{ "id": "inbox", "title": "Inbox" }] }"#,
-    )
-    .expect("the manifest writes");
-    std::fs::write(inbox.join("plugin.lua"), "local d = require('dropterm')")
-        .expect("the script writes");
-    keep_scratch(dir);
-    let shell = shell_over_plugins(root, cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Emit {
-                    event: "wake".to_owned(),
-                    payload: serde_json::json!({}),
-                });
-        });
-    });
-    assert!(
-        drain_until(cx, &shell, |shell| shell
-            .panels
-            .row("inbox")
-            .is_some_and(|row| row.declared && row.members.is_empty())),
-        "the declared Panel stands from its manifest, with no member"
-    );
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("inbox", cx)));
-    let mut visual = draw_float_probe(&shell, cx);
-    let window = visual
-        .debug_bounds("panel-float-inbox")
-        .expect("the window paints");
-    assert!(
-        visual.debug_bounds("panel-float-content-inbox").is_some()
-            && visual
-                .debug_bounds("panel-float-empty-inbox")
-                .is_some_and(|empty| inside(empty, window)),
-        "the content area shows the empty state inside the window"
-    );
-}
-// --- a floating window drags, resizes, raises, and is remembered
-// (panel-float, PF5) ---
-
-/// The plugins dir of `shell_with_a_panel`, for the pins that
-/// build their Shell over a chosen state file.
-fn panel_plugins(tag: &str) -> (ScratchDir, std::path::PathBuf) {
-    let dir = ScratchDir::new(tag);
-    let root = dir.0.join("plugins");
-    let walk = format!(
-        "local d = require('dropterm')\n\
-             d.panel_view('tasks', {{ container = 'right-rail', title = 'Tasks', panel = 'review' }}, function()\n\
-             return {{ rows = {{ {{ text = 'ship the review' }} }} }}\n\
-             end)\n\
-             d.panel_view('notes', {{ container = 'right-rail', title = 'Notes', panel = 'review' }}, function()\n\
-             return {{ rows = {{ {{ text = 'a note' }} }} }}\n\
-             end)\n\
-             d.panel_view('loose', {{ container = 'right-rail', title = 'Loose' }}, function()\n\
-             return {{ rows = {{ {{ text = 'loose row' }} }} }}\n\
-             end)\n\
-             d.output('{OUTPUT_SENTINEL}')"
-    );
-    let neighbor = "local d = require('dropterm')\n\
-                         d.on('slot-event', function(p)\n\
-                         if p.kind == 'press' then d.output('saw-press-' .. p.element_id) end\n\
-                         end)\n\
-                         d.on('wake', function(p)\n\
-                         if p.n then d.output('woke-' .. tostring(p.n)) end\n\
-                         end)";
-    for (id, script) in [("neighbor", neighbor), ("walk", &walk)] {
-        let plugin = root.join(id);
-        std::fs::create_dir_all(&plugin).expect("the plugin dir");
-        std::fs::write(plugin.join("plugin.lua"), script).expect("the fixture writes");
-    }
-    // `walk` declares its own Panel `float` (the loose view joins
-    // it, its auto-Panel's id being the plugin's) and a command,
-    // so the palette lists a script row before the Panel rows.
-    std::fs::write(
-        root.join("walk").join("plugin.json"),
-        r#"{
-                "activation": ["on_startup"],
-                "commands": [{ "id": "greet", "description": "Greet" }],
-                "panels": [{ "id": "walk", "title": "Walk", "on_summon": "float" }]
-            }"#,
-    )
-    .expect("the manifest writes");
-    (dir, root)
-}
-
-/// The `walk` and `neighbor` plugins' Shell over a chosen state
-/// file, drained until every answer lands, the rail's gate on.
-fn shell_over_panel_plugins(
-    root: &std::path::Path,
-    state: &std::path::Path,
-    cx: &mut gpui::TestAppContext,
-) -> Entity<Shell> {
-    let shell = shell_over_plugins_with_state(root.to_path_buf(), state, cx);
-    // The boot's wake carries nothing, as the output plugins'
-    // helper's does: the listener names a wake only by its `n`.
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Emit {
-                    event: "wake".to_owned(),
-                    payload: serde_json::json!({}),
-                });
-        });
-    });
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the load ran: the sentinel channel stands"
-    );
-    assert!(
-        drain_until(cx, &shell, |shell| shell.panel_views.len() == 3),
-        "the registry's report lands"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            ["tasks", "notes", "loose"]
-                .iter()
-                .all(|view| shell.panel_rail.has_content(view))
-        }),
-        "the views' answers land"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    shell
-}
-
-/// A Shell over the `walk` and `neighbor` plugins and no state
-/// file.
-fn shell_with_a_panel(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-    let (dir, root) = panel_plugins("panel-float");
-    keep_scratch(dir);
-    shell_over_panel_plugins(&root, &absent_panels_state(), cx)
-}
-
-/// The pointer's press on a left button, and a frame.
-fn left_down(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
-    visual.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
-    draw_a_frame(visual);
-}
-
-/// The pressed pointer's move to `to`, and a frame.
-fn left_move(visual: &mut gpui::VisualTestContext, to: gpui::Point<gpui::Pixels>) {
-    visual.simulate_mouse_move(
-        to,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::default(),
-    );
-    draw_a_frame(visual);
-}
-
-/// The pointer's release at `at`, and a frame.
-fn left_up(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
-    visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::default());
-    draw_a_frame(visual);
-}
-
-/// A window's painted bounds as `(x, y, w, h)`.
-fn xywh(
-    visual: &mut gpui::VisualTestContext,
-    selector: &'static str,
-) -> (gpui::Pixels, gpui::Pixels, gpui::Pixels, gpui::Pixels) {
-    let bounds = visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} painted"));
-    (
-        bounds.origin.x,
-        bounds.origin.y,
-        bounds.size.width,
-        bounds.size.height,
-    )
-}
-
-/// Whether a header drag is armed.
-fn drag_armed(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> bool {
-    cx.update(|cx| shell.read(cx).floating.drag().is_some())
-}
-
-/// The state file as it stands, parsed.
-fn written_file(state: &std::path::Path) -> crate::panels::PanelsFile {
-    let text = std::fs::read_to_string(state).expect("the file stands");
-    crate::panels::PanelsFile::parse(&text).expect("the file parses")
-}
-
-/// The press, the moves, and the release of a header drag on
-/// `selector`'s window: the press `press_in` from its origin, each
-/// move a step of `travel`, the release at the last. The frames
-/// between are painted.
-fn drag_window(
-    visual: &mut gpui::VisualTestContext,
-    selector: &'static str,
-    press_in: gpui::Point<gpui::Pixels>,
-    travel: &[(f32, f32)],
-) {
-    let (x, y, _, _) = xywh(visual, selector);
-    let press = gpui::point(x + press_in.x, y + press_in.y);
-    left_down(visual, press);
-    let mut at = press;
-    for (dx, dy) in travel {
-        at = gpui::point(at.x + px(*dx), at.y + px(*dy));
-        left_move(visual, at);
-    }
-    left_up(visual, at);
-}
-
-/// A header press, moves, and a release move the window by the
-/// pointer's travel; the release writes `panels.ron` once, with
-/// the entry and the bands; the other window never moves.
-#[gpui::test]
-fn a_header_drag_moves_the_window_and_its_release_writes_the_file_once(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let (_dir, state) = band_state_scratch("panel-float-drag");
-    let (dir, root) = panel_plugins("panel-float-drag");
-    keep_scratch(dir);
-    let shell = shell_over_panel_plugins(&root, &state, cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.pop_out("review", cx);
-            shell.pop_out("walk", cx);
-        });
-    });
-    let mut visual = draw_float_probe(&shell, cx);
-    let review = xywh(&mut visual, "panel-float-review");
-    let walk = xywh(&mut visual, "panel-float-walk");
-    assert_eq!(
-        (walk.0, walk.1),
-        (px(480.), px(72.)),
-        "the second first float, one cascade step in"
-    );
-
-    let press = gpui::point(walk.0 + px(100.), walk.1 + px(10.));
-    left_down(&mut visual, press);
-    assert!(drag_armed(cx, &shell), "the header's press arms the drag");
-    let mid = gpui::point(press.x + px(30.), press.y + px(40.));
-    left_move(&mut visual, mid);
-    assert_eq!(
-        (
-            xywh(&mut visual, "panel-float-walk").0,
-            xywh(&mut visual, "panel-float-walk").1
-        ),
-        (walk.0 + px(30.), walk.1 + px(40.)),
-        "moves with no release move the window by the pointer's travel"
-    );
-    assert_eq!(
-        xywh(&mut visual, "panel-float-review"),
-        review,
-        "one window's drag never moves another"
-    );
-    assert!(!state.exists(), "and write nothing");
-
-    left_up(&mut visual, mid);
-    assert!(!drag_armed(cx, &shell), "the release ends the drag");
-    assert!(
-        !state.exists(),
-        "the release queues the write; the tick performs it"
-    );
-    pump_panels(&shell, cx);
-    let written = written_file(&state);
-    assert_eq!(
-        written.panels.get("walk").copied(),
-        Some(crate::panels::PanelBounds {
-            x: 510.,
-            y: 112.,
-            w: 480.,
-            h: 320.
-        }),
-        "the entry, as the window stands"
-    );
-    assert_eq!(
-        written.panels.len(),
-        1,
-        "the window that did not move is not written"
-    );
-    assert!(
-        !written.bands.is_empty(),
-        "and the bands ride the same file: {:?}",
-        written.bands
-    );
-    let first = modified(&state);
-    pump_panels(&shell, cx);
-    assert_eq!(
-        modified(&state),
-        first,
-        "nothing pending after it: no second write"
-    );
-}
-
-/// A press on the dock button arms no drag: the Kit's Button stops
-/// the press, and a press that slides off it is no click either.
-#[gpui::test]
-fn a_press_on_the_dock_button_arms_no_drag(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("walk", cx)));
-    let mut visual = draw_float_probe(&shell, cx);
-    let before = xywh(&mut visual, "panel-float-walk");
-    let dock = visual
-        .debug_bounds("panel-float-dock-walk")
-        .expect("the dock button paints");
-    let press = dock.center();
-    left_down(&mut visual, press);
-    assert!(!drag_armed(cx, &shell), "the button's press arms nothing");
-    let away = gpui::point(press.x - px(80.), press.y + px(60.));
-    left_move(&mut visual, away);
-    left_up(&mut visual, away);
-    assert_eq!(
-        xywh(&mut visual, "panel-float-walk"),
-        before,
-        "the window did not move"
-    );
-    assert!(
-        floats(cx, &shell, "walk"),
-        "and a press that slid off the button is no dock"
-    );
-}
-
-/// The right edge's handle grows the width alone and the bottom
-/// edge's the height alone, each clamped to the window's edge, and
-/// each written at its release.
-#[gpui::test]
-fn the_right_edge_resizes_the_width_alone_and_the_bottom_edge_the_height_alone(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let (_dir, state) = band_state_scratch("panel-float-resize");
-    let (dir, root) = panel_plugins("panel-float-resize");
-    keep_scratch(dir);
-    let shell = shell_over_panel_plugins(&root, &state, cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.pop_out("review", cx);
-            shell.pop_out("walk", cx);
-        });
-    });
-    let mut visual = draw_float_probe(&shell, cx);
-    // One cascade step in, `walk` has the anchor's 16 px and its
-    // own step of room to the right; at the anchor, the 16 alone.
-    let (x, y, w, h) = xywh(&mut visual, "panel-float-walk");
-    assert_eq!((x, y, w, h), (px(480.), px(72.), px(480.), px(320.)));
-
-    // The right edge: the first move begins the drag where the
-    // pointer stands; the next ones travel from there.
-    let press = gpui::point(x + w - px(2.), y + px(100.));
-    left_down(&mut visual, press);
-    assert!(
-        !drag_armed(cx, &shell),
-        "a handle's press is no header drag"
-    );
-    left_move(&mut visual, gpui::point(press.x + px(10.), press.y));
-    left_move(&mut visual, gpui::point(press.x + px(40.), press.y));
-    assert_eq!(
-        xywh(&mut visual, "panel-float-walk"),
-        (x, y, w + px(30.), h),
-        "the width alone, by the travel past the move that began the drag"
-    );
-    left_move(&mut visual, gpui::point(press.x + px(300.), press.y));
-    assert_eq!(
-        xywh(&mut visual, "panel-float-walk"),
-        (x, y, px(520.), h),
-        "and never past the drop-down's right edge: 1000 less the 480 it stands at"
-    );
-    assert!(!state.exists(), "a resize's moves write nothing");
-    left_up(&mut visual, gpui::point(press.x + px(300.), press.y));
-    pump_panels(&shell, cx);
-    assert_eq!(
-        written_file(&state).panels.get("walk").copied(),
-        Some(crate::panels::PanelBounds {
-            x: 480.,
-            y: 72.,
-            w: 520.,
-            h: 320.
-        }),
-        "written at its release"
-    );
-
-    // The bottom edge, from the window as it now stands.
-    let (x, y, w, h) = xywh(&mut visual, "panel-float-walk");
-    let press = gpui::point(x + px(100.), y + h - px(2.));
-    left_down(&mut visual, press);
-    left_move(&mut visual, gpui::point(press.x, press.y + px(10.)));
-    left_move(&mut visual, gpui::point(press.x, press.y + px(60.)));
-    assert_eq!(
-        xywh(&mut visual, "panel-float-walk"),
-        (x, y, w, h + px(50.)),
-        "the height alone"
-    );
-    left_move(&mut visual, gpui::point(press.x, press.y - px(900.)));
-    assert_eq!(
-        xywh(&mut visual, "panel-float-walk"),
-        (x, y, w, px(160.)),
-        "and never under 160 tall"
-    );
-    left_up(&mut visual, gpui::point(press.x, press.y - px(900.)));
-    pump_panels(&shell, cx);
-    assert_eq!(
-        written_file(&state).panels.get("walk").copied(),
-        Some(crate::panels::PanelBounds {
-            x: 480.,
-            y: 72.,
-            w: 520.,
-            h: 160.
-        }),
-        "written at its release"
-    );
-}
-
-/// A press on the window behind brings it to the front, and still
-/// reaches the row under the pointer.
-#[gpui::test]
-fn a_press_on_the_window_behind_brings_it_to_the_front_and_reaches_the_row(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.pop_out("review", cx);
-            shell.pop_out("walk", cx);
-        });
-    });
-    let mut visual = draw_float_probe(&shell, cx);
-    let front = |cx: &mut gpui::TestAppContext| {
-        cx.update(|cx| shell.read(cx).floating.floating().last().cloned())
-    };
-    assert_eq!(
-        front(cx).as_deref(),
-        Some("walk"),
-        "the last floated stands in front"
-    );
-    // `review` stands at the anchor; `walk`, one step in, covers
-    // all but its top and right strips. A press on `review`'s row
-    // through the right strip reaches the window behind.
-    let tasks = visual
-        .debug_bounds("panel-view-tasks")
-        .expect("review's tasks section paints");
-    let walk = visual
-        .debug_bounds("panel-float-walk")
-        .expect("walk paints");
-    let press = gpui::point(
-        tasks.origin.x + tasks.size.width - px(12.),
-        tasks.origin.y + tasks.size.height - px(4.),
-    );
-    assert!(
-        press.x >= walk.origin.x + walk.size.width,
-        "the press stands clear of the front window: {press:?} against {walk:?}"
-    );
-    left_down(&mut visual, press);
-    left_up(&mut visual, press);
-    assert_eq!(
-        front(cx).as_deref(),
-        Some("review"),
-        "the press brought it to the front"
-    );
-    wake_the_host(&shell, cx, 1);
-    assert!(drain_until(&mut visual, &shell, |shell| channel_stands(
-        shell, "neighbor", "woke-1"
-    )));
-    let heard: Vec<String> = cx.update(|cx| {
-        output_seats(shell.read(cx))
-            .into_iter()
-            .map(|(_, name)| name)
-            .filter(|name| name.starts_with("saw-press"))
-            .collect()
-    });
-    assert_eq!(
-        heard,
-        vec!["saw-press-0".to_owned()],
-        "and reached the row under the pointer"
-    );
-}
-
-/// A Shell built over a file with a stored entry floats that Panel
-/// at the stored bounds, and floats nothing at construction.
-#[gpui::test]
-fn a_shell_over_a_file_with_a_stored_entry_floats_that_panel_at_the_stored_bounds(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let (_dir, state) = band_state_scratch("panel-float-stored");
-    let stored = crate::panels::PanelBounds {
-        x: 100.,
-        y: 120.,
-        w: 400.,
-        h: 300.,
-    };
-    let file = crate::panels::PanelsFile {
-        version: crate::panels::PANELS_VERSION,
-        bands: std::collections::BTreeMap::new(),
-        panels: std::collections::BTreeMap::from([("review".to_owned(), stored)]),
-    };
-    std::fs::write(&state, file.encode()).expect("the file writes");
-    let (dir, root) = panel_plugins("panel-float-stored");
-    keep_scratch(dir);
-    let shell = shell_over_panel_plugins(&root, &state, cx);
-    assert!(
-        cx.update(|cx| shell.read(cx).floating.is_empty()),
-        "every Panel is docked at construction, whatever the file remembers"
-    );
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
-    let mut visual = draw_float_probe(&shell, cx);
-    assert_eq!(
-        xywh(&mut visual, "panel-float-review"),
-        (px(100.), px(120.), px(400.), px(300.)),
-        "at the stored bounds"
-    );
-}
-
-/// A drag moves no focus and no drawer geometry: the active pane's
-/// focus handle and the drop-down's inputs are the same before and
-/// after, and the drawer's own drag never arms.
-#[gpui::test]
-fn a_drag_moves_no_focus_and_no_drawer_geometry(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("walk", cx)));
-    let mut visual = draw_float_probe(&shell, cx);
-    let before = cx.update(|cx| {
-        let shell = shell.read(cx);
-        (
-            shell.active_pane().map(|pane| pane.read(cx).focus_handle()),
-            shell.inputs.geometry,
-            shell
-                .floating
-                .live("walk", crate::panels::PanelSize { w: 1000., h: 800. }),
-        )
-    });
-    drag_window(
-        &mut visual,
-        "panel-float-walk",
-        gpui::point(px(100.), px(10.)),
-        &[(60., 40.)],
-    );
-    let after = cx.update(|cx| {
-        let shell = shell.read(cx);
-        (
-            shell.active_pane().map(|pane| pane.read(cx).focus_handle()),
-            shell.inputs.geometry,
-            shell
-                .floating
-                .live("walk", crate::panels::PanelSize { w: 1000., h: 800. }),
-            shell.machine.drag.is_none(),
-        )
-    });
-    assert_eq!(before.0, after.0, "the active pane's focus handle");
-    assert_eq!(before.1, after.1, "the drawer's own geometry");
-    assert_ne!(before.2, after.2, "while the window did move");
-    assert!(after.3, "and the drawer's own drag never armed");
-}
-// --- the Panel rows, their chords, and the summon (panel-float, PF6) ---
-
-/// The Panel rows of the shell's catalog, in catalog order.
-fn catalog_panel_rows(
-    cx: &mut gpui::TestAppContext,
-    shell: &Entity<Shell>,
-) -> Vec<dropterm::core::palette::Command> {
-    cx.update(|cx| {
-        shell
-            .read(cx)
-            .palette_catalog()
-            .into_iter()
-            .filter(|command| command.section == dropterm::core::palette::Section::PluginPanels)
-            .collect()
-    })
-}
-
-/// The Panel the reveal seat names, when one is set.
-fn reveal_seat(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Option<String> {
-    cx.update(|cx| {
-        shell
-            .read(cx)
-            .reveal_flash
-            .as_ref()
-            .map(|(panel, _)| panel.clone())
-    })
-}
-
-/// Whether `view`'s section wears the reveal ring, as the painters
-/// read it.
-fn wears(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, view: &str) -> bool {
-    cx.update(|cx| shell.read(cx).section_flashes(view))
-}
-
-/// Summon `panel` through its row's door; the line it cost, if any.
-fn summon(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, panel: &str) -> Option<String> {
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.summon_panel(panel, cx)))
-}
-
-/// The catalog lists one row per standing Panel under `Plugin
-/// panels`, titled with the Panel's title, unbound until bound, and
-/// standing right after the script commands.
-#[gpui::test]
-fn the_catalog_lists_the_panel_rows_under_plugin_panels_after_the_script_commands(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    let rows = catalog_panel_rows(cx, &shell);
-    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-    let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
-    assert_eq!(ids, vec!["panel/review", "panel/walk"], "by Panel id");
-    assert_eq!(
-        labels,
-        vec!["review", "Walk"],
-        "the bare Panel by its id, the declared by its title"
-    );
-    assert!(
-        rows.iter().all(|row| row.chord.is_none()),
-        "unbound until the user binds one: {rows:?}"
-    );
-    for (row, panel) in rows.iter().zip(["review", "walk"]) {
-        assert_eq!(
-            row.verb,
-            dropterm::core::palette::Verb::PanelSummon(panel.to_owned()),
-            "the verb carries the Panel's own id"
-        );
-    }
-    let catalog = cx.update(|cx| shell.read(cx).palette_catalog());
-    let last_script = catalog
-        .iter()
-        .rposition(|command| command.section == dropterm::core::palette::Section::ScriptCommands)
-        .expect("the script command stands");
-    let first_panel = catalog
-        .iter()
-        .position(|command| command.section == dropterm::core::palette::Section::PluginPanels)
-        .expect("the Panel rows stand");
-    assert_eq!(
-        first_panel,
-        last_script + 1,
-        "right after the script commands"
-    );
-}
-
-/// A chord the user bound on `panel/<id>` shows on the row.
-#[gpui::test]
-fn a_bound_panel_row_shows_its_chord(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.custom_key_binds.insert(
-                "panel/review".to_owned(),
-                dropterm::core::keybinds::Binding {
-                    modifiers: vec![
-                        dropterm::core::keybinds::ModifierName::Ctrl,
-                        dropterm::core::keybinds::ModifierName::Alt,
-                    ],
-                    key: "R".to_owned(),
-                },
-            );
-        });
-    });
-    let rows = catalog_panel_rows(cx, &shell);
-    assert_eq!(rows[0].chord.as_deref(), Some("Ctrl + Alt + R"));
-    assert_eq!(rows[1].chord, None, "the other row stays unbound");
-}
-
-/// A `reveal` pick with the rail on flashes the Panel's members
-/// alone, in the resolver's order, and no section's bounds move;
-/// the rail scrolls the first flashing member into view.
-#[gpui::test]
-fn a_reveal_pick_with_the_rail_on_flashes_the_members_alone_and_nothing_moves(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.panel_rail_sections = Some(section_list(&["loose", "notes", "tasks"]));
-        });
-    });
-    let mut visual = draw_float_probe(&shell, cx);
-    let before = three_sections(&mut visual);
-    assert_eq!(
-        summon(cx, &shell, "review"),
-        None,
-        "a standing Panel costs no line"
-    );
-    assert_eq!(reveal_seat(cx, &shell).as_deref(), Some("review"));
-    assert!(
-        !floats(cx, &shell, "review"),
-        "the rail could show it, so it floats not"
-    );
-    assert!(
-        wears(cx, &shell, "tasks") && wears(cx, &shell, "notes"),
-        "the members wear the ring"
-    );
-    assert!(!wears(cx, &shell, "loose"), "and no other section does");
-    draw_a_frame(&mut visual);
-    assert_eq!(
-        three_sections(&mut visual),
-        before,
-        "no section's bounds move"
-    );
-    // The painted children are `loose`, `notes`, `tasks`; the
-    // first flashing member is `notes`, the second child, in the
-    // right rail.
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).reveal_scroll_index("review")),
-        Some((PanelSeat::RightRail, 1)),
-        "the rail scrolls the first member into view"
-    );
-}
-
-/// The ring is gone once the instant passes: the tick clears the
-/// seat with the rest of its flashes.
-#[gpui::test]
-fn the_ring_is_gone_once_the_instant_passes(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    summon(cx, &shell, "review");
-    assert!(wears(cx, &shell, "tasks"));
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            let until = &mut shell.reveal_flash.as_mut().expect("the seat stands").1;
-            *until = Instant::now()
-                .checked_sub(Duration::from_secs(1))
-                .expect("now is more than a second past the epoch's clocks");
-        });
-    });
-    cx.update(|cx| shell.update(cx, Shell::refresh_reveal_flash));
-    assert_eq!(reveal_seat(cx, &shell), None, "the seat clears");
-    assert!(!wears(cx, &shell, "tasks"), "and the ring with it");
-}
-
-/// With the rail off, a `reveal` pick floats the Panel and the
-/// config is unchanged, field for field (ruling 24).
-#[gpui::test]
-fn with_the_rail_off_a_reveal_pick_floats_the_panel_and_the_config_is_unchanged(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    let before = cx.update(|cx| shell.read(cx).config.clone());
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
-    let gated = cx.update(|cx| shell.read(cx).config.clone());
-    summon(cx, &shell, "review");
-    assert!(
-        floats(cx, &shell, "review"),
-        "nothing could show it, so it floats"
-    );
-    assert_eq!(reveal_seat(cx, &shell), None, "and nothing flashes");
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).config.clone()),
-        gated,
-        "the config is unchanged, field for field"
-    );
-    assert_ne!(gated, before, "the fixture did turn the gate off");
-}
-
-/// The row toggles: a floating Panel's pick docks it, whatever its
-/// act; a `float` Panel's pick floats it, the rail on or off.
-#[gpui::test]
-fn a_floating_panel_s_pick_docks_it_and_a_float_panel_s_pick_floats_it(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.pop_out("review", cx)));
-    summon(cx, &shell, "review");
-    assert!(
-        !floats(cx, &shell, "review"),
-        "the pick docks a floating Panel"
-    );
-    assert_eq!(reveal_seat(cx, &shell), None, "and flashes nothing");
-
-    summon(cx, &shell, "walk");
-    assert!(
-        floats(cx, &shell, "walk"),
-        "a `float` Panel floats, the rail on"
-    );
-    summon(cx, &shell, "walk");
-    assert!(!floats(cx, &shell, "walk"), "and its pick docks it again");
-
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = false));
-    summon(cx, &shell, "walk");
-    assert!(
-        floats(cx, &shell, "walk"),
-        "the rail off, it floats the same"
-    );
-}
-
-/// A row whose Panel is gone costs one line and moves nothing.
-#[gpui::test]
-fn a_row_whose_panel_is_gone_costs_one_line_and_moves_nothing(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    assert_eq!(
-        summon(cx, &shell, "gone").as_deref(),
-        Some("dropterm: panels: no panel 'gone' stands")
-    );
-    assert!(cx.update(|cx| shell.read(cx).floating.is_empty()));
-    assert_eq!(reveal_seat(cx, &shell), None);
-}
-
-/// The chord's road: a `PanelSummon` the keyboard hands up lands in
-/// `shell_verb`, whose arm is the summon, the funnel the pick rides
-/// too (`palette::route` pins the pick's half).
-#[gpui::test]
-fn a_panel_summon_verb_reaches_the_summon_through_the_shell_verb_funnel(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    let mut visual = draw_float_probe(&shell, cx);
-    visual.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.shell_verb(
-                &crate::terminal::input::TermAction::PanelSummon("review".to_owned()),
-                TabId(1),
-                window,
-                cx,
-            );
-        });
-    });
-    assert_eq!(
-        reveal_seat(cx, &shell).as_deref(),
-        Some("review"),
-        "the verb reached the summon"
-    );
-}
-
-/// The numbered seat activates its own tab: seat 1 is the first
-/// tab — 1-based, the registry labels' and the docs' contract —
-/// and seat 3 the third. The dispatch once fed the 1-based slot
-/// to the 0-based keybind helper, so every seat landed one tab
-/// right of its own (the press the fold let through made it
-/// visible).
-#[gpui::test]
-fn the_numbered_seat_activates_its_one_based_tab(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_tabs(cx, "seat-one-based", 3);
-    let mut visual = draw_float_probe(&shell, cx);
-    visual.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.shell_verb(
-                &crate::terminal::input::TermAction::ActivateTab(1),
-                TabId(0),
-                window,
-                cx,
-            );
-        });
-    });
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).tabs.active_index()),
-        0,
-        "seat 1 activates the first tab"
-    );
-    visual.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.shell_verb(
-                &crate::terminal::input::TermAction::ActivateTab(3),
-                TabId(0),
-                window,
-                cx,
-            );
-        });
-    });
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).tabs.active_index()),
-        2,
-        "seat 3 activates the third tab"
-    );
-}
-
-// --- the wake (panel-float, PF8) ---
-
-/// A plugins dir holding three: the eager `boot`, whose sentinel
-/// channel says its load ran; the `neighbor` wake marker; and the
-/// lazy `inbox`, declaring the Panel `inbox` and seating one view
-/// in it, which loads only once woken.
-fn wake_plugins(tag: &str) -> (ScratchDir, std::path::PathBuf) {
-    let dir = ScratchDir::new(tag);
-    let root = dir.0.join("plugins");
-    let write = |id: &str, file: &str, text: &str| {
-        let plugin = root.join(id);
-        std::fs::create_dir_all(&plugin).expect("the plugin dir");
-        std::fs::write(plugin.join(file), text).expect("the fixture writes");
-    };
-    write(
-        "boot",
-        "plugin.lua",
-        "local d = require('dropterm')\nd.output('zz-sentinel')",
-    );
-    write(
-        "neighbor",
-        "plugin.lua",
-        "local d = require('dropterm')\nd.on('wake', function(p)\nif p.n then d.output('woke-' .. tostring(p.n)) end\nend)",
-    );
-    write(
-        "inbox",
-        "plugin.json",
-        r#"{ "panels": [{ "id": "inbox", "title": "Inbox" }] }"#,
-    );
-    write(
-        "inbox",
-        "plugin.lua",
-        "local d = require('dropterm')\n\
-             d.panel_view('mail', { container = 'right-rail', title = 'Mail', panel = 'inbox' }, function()\n\
-             return { rows = { { text = 'a letter' } } }\n\
-             end)",
-    );
-    (dir, root)
-}
-
-/// A Shell over `wake_plugins`, drained past its boot report:
-/// `inbox` stands declared and memberless, its plugin asleep, the
-/// rail's gate on.
-fn shell_over_a_sleeping_declarer(cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-    let (dir, root) = wake_plugins("panel-float-wake");
-    keep_scratch(dir);
-    shell_over_wake_plugins(&root, cx)
-}
-
-/// [`shell_over_a_sleeping_declarer`] over a plugins dir the pin
-/// added to (panel-verbs): the same drains, the caller's load
-/// riding the boot's.
-fn shell_over_wake_plugins(root: &std::path::Path, cx: &mut gpui::TestAppContext) -> Entity<Shell> {
-    let shell = shell_over_plugins(root.to_path_buf(), cx);
-    wake_the_host(&shell, cx, 0);
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the boot's load ran: the sentinel channel stands"
-    );
-    // The host is serial: once the marker's channel stands, the
-    // boot's views report has landed too.
-    wake_the_host(&shell, cx, 1);
-    assert!(
-        drain_until(cx, &shell, |shell| channel_stands(
-            shell, "neighbor", "woke-1"
-        )),
-        "the boot's report landed behind the wake marker"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.config.panel_rail_enabled = true));
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        let inbox = shell
-            .panels
-            .row("inbox")
-            .expect("the declared Panel stands");
-        assert!(
-            inbox.declared && inbox.members.is_empty(),
-            "memberless: {inbox:?}"
-        );
-        assert!(
-            shell.panel_views.is_empty(),
-            "its plugin is asleep: no view is registered"
-        );
-    });
-    shell
-}
-
-/// The ids parked on a wake, read off the shell.
-fn parked(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Vec<String> {
-    cx.update(|cx| shell.read(cx).pending_summons.keys().cloned().collect())
-}
-
-/// Hand the shell a views report carrying the rows it already
-/// holds: a bare report's shape.
-fn bare_report(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            let views = shell.panel_views.clone();
-            shell.note_panel_views(views, cx);
-        });
-    });
-}
-
-/// The summon of a declared, memberless Panel parks and wakes its
-/// declarer; the report that follows performs the summon once, with
-/// the view the declarer seated, and the report after performs
-/// nothing.
-#[gpui::test]
-fn a_memberless_panel_s_summon_wakes_its_declarer_and_performs_once_at_the_report(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(gpui_component::init);
-    let shell = shell_over_a_sleeping_declarer(cx);
-    assert_eq!(
-        summon(cx, &shell, "inbox"),
-        None,
-        "a standing Panel costs no line"
-    );
-    assert_eq!(
-        parked(cx, &shell),
-        vec!["inbox".to_owned()],
-        "parked on the wake"
-    );
-    assert!(
-        !floats(cx, &shell, "inbox") && reveal_seat(cx, &shell).is_none(),
-        "and nothing moves before the report"
-    );
-    assert!(
-        drain_until(cx, &shell, |shell| shell.pending_summons.is_empty()),
-        "the report that follows the wake performs the parked summon"
-    );
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert_eq!(
-            shell.panels.row("inbox").map(|row| row.members.len()),
-            Some(1),
-            "the declarer's view joined the Panel"
-        );
-    });
-    // The view's content comes from the ask, which a paneless
-    // shell has no pump to send: nothing paints yet, so `reveal`
-    // falls back to floating (ruling 24). The float is the one
-    // performance; a second would dock it.
-    assert!(
-        floats(cx, &shell, "inbox"),
-        "performed once: floated, its one view still without content"
-    );
-    bare_report(cx, &shell);
-    assert!(
-        floats(cx, &shell, "inbox"),
-        "and not again at the report after: a second summon would have docked it"
-    );
-}
-
-/// A Panel with members summons at once and sends no wake.
-#[gpui::test]
-fn a_panel_with_members_sends_no_wake(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_panel(cx);
-    // The bare `review` and the declared `walk` alike: a declared
-    // Panel with a member wakes nobody.
-    summon(cx, &shell, "review");
-    summon(cx, &shell, "walk");
-    assert!(parked(cx, &shell).is_empty(), "nothing is parked");
-    assert_eq!(
-        reveal_seat(cx, &shell).as_deref(),
-        Some("review"),
-        "the first summoned at once"
-    );
-    assert!(
-        floats(cx, &shell, "walk"),
-        "and the second, a `float` Panel, floated at once"
-    );
-}
-
-/// A report that brings no member, then the real one, still
-/// performs one summon: the bare report floats the memberless Panel
-/// once onto its empty state, and the real report after it performs
-/// nothing more.
-#[gpui::test]
-fn a_panel_that_stays_memberless_floats_once_onto_its_empty_state(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let shell = shell_over_a_sleeping_declarer(cx);
-    summon(cx, &shell, "inbox");
-    assert_eq!(parked(cx, &shell), vec!["inbox".to_owned()]);
-    // The bare report: nothing to paint, so the reveal floats.
-    bare_report(cx, &shell);
-    assert!(
-        floats(cx, &shell, "inbox"),
-        "floated once onto its empty state"
-    );
-    assert!(parked(cx, &shell).is_empty(), "and the summon is spent");
-    assert!(reveal_seat(cx, &shell).is_none(), "floated, not flashed");
-    // The real report, behind the wake the summon sent: the view
-    // joins the floating Panel, and nothing performs a second time.
-    assert!(
-        drain_until(cx, &shell, |shell| {
-            shell
-                .panels
-                .row("inbox")
-                .is_some_and(|row| !row.members.is_empty())
-        }),
-        "the declarer's view joins"
-    );
-    assert!(floats(cx, &shell, "inbox"), "still the one float");
-    assert!(reveal_seat(cx, &shell).is_none(), "and no flash after it");
-    bare_report(cx, &shell);
-    assert!(floats(cx, &shell, "inbox") && reveal_seat(cx, &shell).is_none());
 }
 
 // --- the Panel calls through the shell (panel-verbs spec) ---
@@ -17654,1766 +14878,6 @@ fn a_panel_call_parked_float_carries_its_suggestion(cx: &mut gpui::TestAppContex
     );
 }
 
-// --- the pane's own profile on the options pass (per-profile
-// settings, profile-pane-options O3) ---
-
-/// A paneless Shell over one profile, `sh`, with three tabs: the
-/// first under it, the second plain, the third under `ghost`, a
-/// name the live config no longer carries (deleted, or
-/// hand-edited away).
-fn shell_with_a_profile_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
-    let shell = shell_with_tabs(cx, tag, 3);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.profiles = vec![sh_profile()];
-            // The extended completions tier stays off: the echo's
-            // reload reads the machine's installed table when it
-            // is on, and its first parse runs to seconds — the pin
-            // is the options pass, not the tier.
-            shell.config.autosuggestions_completions_extended = false;
-            let ids: [TabId; 3] = std::array::from_fn(|index| shell.tabs.records()[index].id);
-            shell
-                .tabs
-                .note_spawn_facts(ids[0], Some("sh".to_owned()), false);
-            shell
-                .tabs
-                .note_spawn_facts(ids[2], Some("ghost".to_owned()), false);
-        });
-    });
-    shell
-}
-
-/// A `shell_with_a_profile_tab` fleet's ids, strip order: the tab
-/// under `sh`, the plain tab, the tab under the dangling `ghost`.
-fn profile_tab_ids(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> [TabId; 3] {
-    cx.update(|cx| std::array::from_fn(|index| shell.read(cx).tabs.records()[index].id))
-}
-
-/// The echo's landed table: the tick's completion call, repeated
-/// until the reload the echo armed has landed and the pass has
-/// taken it. Bounded, because the load rides a real thread.
-fn landed_table(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> SpecsTable {
-    for _ in 0..2000 {
-        cx.update(|cx| shell.update(cx, Shell::drain_completions));
-        if let Some(table) = cx.update(|cx| shell.read(cx).specs.table.clone()) {
-            return table;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    panic!("the echo's reload never landed: ten seconds of the tick's call");
-}
-
-#[gpui::test]
-fn profile_of_tab_answers_none_for_a_plain_tab_and_a_dangling_id(cx: &mut gpui::TestAppContext) {
-    let shell = shell_with_a_profile_tab(cx, "profile-of-tab");
-    let [under, plain, dangling] = profile_tab_ids(&shell, cx);
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert_eq!(
-            shell
-                .profile_of_tab(under)
-                .map(|profile| profile.name.as_str()),
-            Some("sh"),
-            "a tab under a live profile answers the profile"
-        );
-        assert!(
-            shell.profile_of_tab(plain).is_none(),
-            "a plain tab answers no profile"
-        );
-        assert!(
-            shell.profile_of_tab(dangling).is_none(),
-            "a recorded id the list no longer carries answers no profile"
-        );
-    });
-}
-
-/// No pane boots here: a live PTY's reader thread cannot run in
-/// the suite (docs/docs/research/pty-test-gate.md). The pin is
-/// the options the pass hands each pane, through the pass's own
-/// call, once a real echo of a profile edit has landed.
-#[gpui::test]
-fn after_an_echo_a_profiles_pane_carries_its_overrides_and_a_plain_pane_the_global(
-    cx: &mut gpui::TestAppContext,
-) {
-    // The echo's source: the store's `sh` profile turns the ghost
-    // and the images off and sets a delay, each against a live
-    // config holding the global defaults.
-    let shell = shell_with_a_profile_tab(cx, "pane-options-echo");
-    let store = store_with_profiles(
-        "pane-options-echo-store",
-        vec![Profile {
-            input_ghost: Some(false),
-            images_enabled: Some(false),
-            autosuggestions_delay_ms: Some(300),
-            ..sh_profile()
-        }],
-    );
-    let [under, plain, _] = profile_tab_ids(&shell, cx);
-    let standing: SpecsTable = Arc::from(vec![]);
-    let before = cx.update(|cx| {
-        let shell = shell.read(cx);
-        (
-            shell.pane_options_for(under, &standing),
-            shell.pane_options_for(plain, &standing),
-        )
-    });
-    assert_eq!(
-        before.0, before.1,
-        "before the echo both tabs stand on the global set"
-    );
-    assert!(
-        cx.update(|cx| shell.read(cx).specs.table.is_none()),
-        "the fixture holds no landed table before the echo"
-    );
-
-    echo_the_store(&shell, &store, cx);
-
-    let table = landed_table(&shell, cx);
-    let (under_options, plain_options, global) = cx.update(|cx| {
-        let shell = shell.read(cx);
-        (
-            shell.pane_options_for(under, &table),
-            shell.pane_options_for(plain, &table),
-            crate::terminal::suggest::pane_options(&shell.config, Some(&table), None),
-        )
-    });
-    assert!(
-        !under_options.autosuggestions_enabled,
-        "the profile's pane carries its ghost override: {:?}",
-        under_options.autosuggestions_enabled
-    );
-    assert!(
-        !under_options.images_enabled,
-        "the profile's pane carries its images override"
-    );
-    assert_eq!(
-        under_options.autosuggestions_delay_ms, 300,
-        "the profile's pane carries its delay override"
-    );
-    assert_eq!(
-        plain_options, global,
-        "the plain pane keeps the global set: what a profile-less pass hands"
-    );
-}
-
-/// The echo's cadence, read off the source the way the boot-order
-/// pin reads the tick: an echo arms the completions reload, the
-/// tick's completion call drains it into the options pass, and
-/// the pass hands every pane its own tab's profile. A profile
-/// write only persists (`write_profile`), so this chain is what
-/// carries a profile edit to a live pane.
-#[test]
-fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
-    let source = include_str!("../app_shell.rs");
-    let reload = source
-            .split(
-                "    fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {",
-            )
-            .nth(1)
-            .expect("the echo's reload stands")
-            .split("\n    }\n")
-            .next()
-            .expect("the reload's body");
-    assert!(
-        reload.contains("self.specs.arm_reload(&config);"),
-        "the echo arms the completions reload:\n{reload}"
-    );
-    let tick = source
-        .split("let pumped = shell.update(cx, Shell::pump);")
-        .nth(1)
-        .expect("the tick pumps the shell")
-        .split("shell.update(cx, Shell::pump_session_save);")
-        .next()
-        .expect("the tick saves the session after the drain");
-    assert!(
-        tick.contains("shell.update(cx, Shell::drain_completions);"),
-        "the tick drains the landed table into the options pass:\n{tick}"
-    );
-    let pass = source
-        .split("    fn drain_completions(&mut self, cx: &mut Context<Self>) {")
-        .nth(1)
-        .expect("the completion pass stands")
-        .split("\n    }\n")
-        .next()
-        .expect("the pass's body");
-    assert!(
-        pass.contains("self.pane_options_for(*id, &table)"),
-        "the pass hands each pane its own tab's profile:\n{pass}"
-    );
-}
-
-// --- the behavior keys on the tab's own profile (per-profile
-// settings, profile-behavior B3) ---
-
-/// The wiring no paneless pin can run, read off the source the way
-/// the echo-cadence pin reads the tick: both close gates and the
-/// bell poll resolve the key through the tab's own resolver, never
-/// the global off the config.
-#[test]
-fn both_close_gates_and_the_bell_poll_read_the_tab_s_own_key() {
-    let source = include_str!("../app_shell.rs");
-    let gates = [
-        "    fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {",
-        "    fn request_close_windowless(&mut self, id: TabId, cx: &mut Context<Self>) {",
-    ];
-    for gate in gates {
-        let body = source
-            .split(gate)
-            .nth(1)
-            .unwrap_or_else(|| panic!("the close gate stands: {gate}"))
-            .split("\n    }\n")
-            .next()
-            .expect("the gate's body");
-        assert!(
-            body.contains("confirm_needed(self.close_confirmation_of_tab(id), running)"),
-            "the gate hands the confirm gate the tab's own key:\n{body}"
-        );
-    }
-    let poll = source
-        .split("    fn poll_tab_attention(&mut self, cx: &mut Context<Self>) {")
-        .nth(1)
-        .expect("the attention poll stands")
-        .split("\n    }\n")
-        .next()
-        .expect("the poll's body");
-    assert!(
-        poll.contains("should_notify(") && poll.contains("self.bell_notification_of_tab(id)"),
-        "the bell poll hands the notify gate the tab's own key:\n{poll}"
-    );
-}
-
-/// No pane boots in these pins: a live PTY's reader thread cannot
-/// run in the suite (docs/docs/research/pty-test-gate.md). The
-/// pins are the keys the gates read, through the gates' own
-/// resolvers; `running` and the hidden surface are handed to the
-/// pure gates as a pane with a foreground child and a hidden
-/// terminal would hand them.
-
-#[gpui::test]
-fn closing_a_tab_under_a_profile_with_the_override_off_does_not_ask(cx: &mut gpui::TestAppContext) {
-    // The override off under a global on leaves a running child's
-    // close unasked; a plain tab and a dangling id ask per the
-    // global.
-    let shell = shell_with_a_profile_tab(cx, "close-override-off");
-    let [under, plain, dangling] = profile_tab_ids(&shell, cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.profiles = vec![Profile {
-                close_confirmation_enabled: Some(false),
-                ..sh_profile()
-            }];
-        });
-        let shell = shell.read(cx);
-        assert!(
-            !tab_bar::confirm_needed(shell.close_confirmation_of_tab(under), true),
-            "a running child's close under the override-off profile does not ask"
-        );
-        assert!(
-            tab_bar::confirm_needed(shell.close_confirmation_of_tab(plain), true),
-            "a plain tab asks per the global"
-        );
-        assert!(
-            tab_bar::confirm_needed(shell.close_confirmation_of_tab(dangling), true),
-            "a dangling id asks per the global"
-        );
-    });
-}
-
-#[gpui::test]
-fn closing_a_tab_under_a_profile_with_the_override_on_asks_under_a_global_off(
-    cx: &mut gpui::TestAppContext,
-) {
-    // The override's other direction: on under a global off asks,
-    // and a plain tab follows the global off.
-    let shell = shell_with_a_profile_tab(cx, "close-override-on");
-    let [under, plain, _] = profile_tab_ids(&shell, cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.close_confirmation_enabled = false;
-            shell.config.profiles = vec![Profile {
-                close_confirmation_enabled: Some(true),
-                ..sh_profile()
-            }];
-        });
-        let shell = shell.read(cx);
-        assert!(
-            tab_bar::confirm_needed(shell.close_confirmation_of_tab(under), true),
-            "a running child's close under the override-on profile asks"
-        );
-        assert!(
-            !tab_bar::confirm_needed(shell.close_confirmation_of_tab(plain), true),
-            "a plain tab follows the global off"
-        );
-    });
-}
-
-#[gpui::test]
-fn a_bell_under_a_profile_with_the_override_off_does_not_notify(cx: &mut gpui::TestAppContext) {
-    // The override off under a global on leaves a hidden bell
-    // unnotified; a plain tab and a dangling id notify per the
-    // global.
-    let shell = shell_with_a_profile_tab(cx, "bell-override-off");
-    let [under, plain, dangling] = profile_tab_ids(&shell, cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.profiles = vec![Profile {
-                bell_notification_enabled: Some(false),
-                ..sh_profile()
-            }];
-        });
-        let shell = shell.read(cx);
-        assert!(
-            !crate::notify::should_notify(true, shell.bell_notification_of_tab(under), false),
-            "a hidden bell under the override-off profile does not notify"
-        );
-        assert!(
-            crate::notify::should_notify(true, shell.bell_notification_of_tab(plain), false),
-            "a plain tab notifies per the global"
-        );
-        assert!(
-            crate::notify::should_notify(true, shell.bell_notification_of_tab(dangling), false),
-            "a dangling id notifies per the global"
-        );
-    });
-}
-
-#[gpui::test]
-fn a_bell_under_a_profile_with_the_override_on_notifies_under_a_global_off(
-    cx: &mut gpui::TestAppContext,
-) {
-    // The override's other direction: on under a global off
-    // notifies, and a plain tab follows the global off.
-    let shell = shell_with_a_profile_tab(cx, "bell-override-on");
-    let [under, plain, _] = profile_tab_ids(&shell, cx);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.bell_notification_enabled = false;
-            shell.config.profiles = vec![Profile {
-                bell_notification_enabled: Some(true),
-                ..sh_profile()
-            }];
-        });
-        let shell = shell.read(cx);
-        assert!(
-            crate::notify::should_notify(true, shell.bell_notification_of_tab(under), false),
-            "a hidden bell under the override-on profile notifies"
-        );
-        assert!(
-            !crate::notify::should_notify(true, shell.bell_notification_of_tab(plain), false),
-            "a plain tab follows the global off"
-        );
-    });
-}
-
-// --- the pane-option picks: the editor (per-profile settings,
-// profile-pane-options O5) ---
-
-use dropterm::core::settings::ProfileField;
-
-/// The open draft's boolean pick for `field`, `None` when unset or
-/// no draft stands.
-fn draft_boolean_pick(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-    field: ProfileField,
-) -> Option<bool> {
-    cx.update(|cx| {
-        shell
-            .read(cx)
-            .settings
-            .profile_draft
-            .as_ref()
-            .and_then(|draft| draft.boolean_pick(field))
-    })
-}
-
-/// The open draft's mode pick, `None` when unset or no draft
-/// stands.
-fn draft_input_mode(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-) -> Option<dropterm::core::config::InputMode> {
-    cx.update(|cx| {
-        shell
-            .read(cx)
-            .settings
-            .profile_draft
-            .as_ref()
-            .and_then(|draft| draft.input_mode)
-    })
-}
-
-/// One confirmed dropdown row for `field`, the way the form's
-/// select hands it to the shell.
-fn confirm_pick(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-    field: ProfileField,
-    row: usize,
-) {
-    cx.update(|cx| shell.update(cx, |shell, cx| shell.profile_draft_pick(field, row, cx)));
-}
-
-/// One confirmed row of a boolean dropdown, through the one
-/// handler every dropdown of the section shares: "On" and "Off"
-/// write their explicit value under the row's own field alone,
-/// "Use the global setting" the unset field, a stale row nothing.
-/// With no draft open, nothing moves and none opens.
-#[gpui::test]
-fn a_boolean_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
-    let shell = shell_over_two_plugins(cx, "boolean-pick");
-    confirm_pick(&shell, cx, ProfileField::InputGhost, 1);
-    assert!(no_draft_open(&shell, cx), "with no draft open, none opens");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
-        });
-    });
-
-    confirm_pick(&shell, cx, ProfileField::InputGhost, 1);
-    assert_eq!(
-        draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
-        Some(true),
-        "the on row writes an explicit true"
-    );
-    confirm_pick(&shell, cx, ProfileField::InputGhost, 2);
-    assert_eq!(
-        draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
-        Some(false),
-        "the off row writes an explicit false"
-    );
-    assert_eq!(
-        draft_boolean_pick(&shell, cx, ProfileField::InputMenu),
-        None,
-        "a pick under one field leaves the others alone"
-    );
-
-    confirm_pick(&shell, cx, ProfileField::ImagesEnabled, 3);
-    assert_eq!(
-        draft_boolean_pick(&shell, cx, ProfileField::ImagesEnabled),
-        None,
-        "a stale row writes nothing"
-    );
-
-    confirm_pick(&shell, cx, ProfileField::InputGhost, 0);
-    assert_eq!(
-        draft_boolean_pick(&shell, cx, ProfileField::InputGhost),
-        None,
-        "the global row writes the unset field"
-    );
-}
-
-/// The behavior dropdowns share the handler (profile-behavior B4):
-/// a confirmed row under each of the three fields writes that
-/// field alone, on the same rows as every boolean dropdown.
-#[gpui::test]
-fn a_behavior_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
-    let shell = shell_over_two_plugins(cx, "behavior-pick");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
-        });
-    });
-    for field in [
-        ProfileField::ShellIntegration,
-        ProfileField::BellNotificationEnabled,
-        ProfileField::CloseConfirmationEnabled,
-    ] {
-        confirm_pick(&shell, cx, field, 1);
-        assert_eq!(
-            draft_boolean_pick(&shell, cx, field),
-            Some(true),
-            "the on row under {field:?}"
-        );
-        confirm_pick(&shell, cx, field, 2);
-        assert_eq!(
-            draft_boolean_pick(&shell, cx, field),
-            Some(false),
-            "the off row under {field:?}"
-        );
-        confirm_pick(&shell, cx, field, 3);
-        assert_eq!(
-            draft_boolean_pick(&shell, cx, field),
-            Some(false),
-            "a stale row under {field:?} writes nothing"
-        );
-        confirm_pick(&shell, cx, field, 0);
-        assert_eq!(
-            draft_boolean_pick(&shell, cx, field),
-            None,
-            "the global row under {field:?}"
-        );
-    }
-}
-
-/// The mode dropdown shares the handler: "Rich" and "Native" write
-/// their mode, the global row the unset field, a stale row nothing
-/// — and a row under a field that has no dropdown moves nothing.
-#[gpui::test]
-fn the_mode_pick_writes_the_draft_field(cx: &mut gpui::TestAppContext) {
-    use dropterm::core::config::InputMode;
-    let shell = shell_over_two_plugins(cx, "mode-pick");
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.settings.profile_draft = Some(dropterm::core::settings::ProfileDraft::add());
-        });
-    });
-
-    confirm_pick(&shell, cx, ProfileField::InputMode, 1);
-    assert_eq!(
-        draft_input_mode(&shell, cx),
-        Some(InputMode::Rich),
-        "the rich row writes the mode"
-    );
-    confirm_pick(&shell, cx, ProfileField::InputMode, 2);
-    assert_eq!(
-        draft_input_mode(&shell, cx),
-        Some(InputMode::Native),
-        "the native row writes the mode"
-    );
-    confirm_pick(&shell, cx, ProfileField::InputMode, 3);
-    assert_eq!(
-        draft_input_mode(&shell, cx),
-        Some(InputMode::Native),
-        "a stale row writes nothing"
-    );
-    confirm_pick(&shell, cx, ProfileField::InputMode, 0);
-    assert_eq!(
-        draft_input_mode(&shell, cx),
-        None,
-        "the global row writes the unset field"
-    );
-
-    // A field with no dropdown in the section: its row moves
-    // nothing — the font size keeps its text.
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            if let Some(draft) = shell.settings.profile_draft.as_mut() {
-                draft.font_size = "12".to_string();
-            }
-        });
-    });
-    confirm_pick(&shell, cx, ProfileField::FontSize, 1);
-    let font_size = cx.update(|cx| {
-        shell
-            .read(cx)
-            .settings
-            .profile_draft
-            .as_ref()
-            .map(|draft| draft.font_size.clone())
-    });
-    assert_eq!(
-        font_size.as_deref(),
-        Some("12"),
-        "a text input's field is no dropdown's to write"
-    );
-}
-
-// --- the echo's profile arm (per-profile settings,
-// profile-live-apply L1) ---
-
-/// What the tick's three apply points have staged: whether the
-/// theme pass is armed, and the opacity and font passes' staged
-/// globals.
-fn armed_appearance(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-) -> (bool, Option<u8>, Option<String>) {
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        (
-            shell.pending_theme,
-            shell.pending_opacity,
-            shell.pending_font_family.clone(),
-        )
-    })
-}
-
-/// The tick's three apply points, in the tick's own order: drains
-/// whatever an echo staged.
-fn drain_the_appearance_pass(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        shell.update(cx, Shell::apply_pending_theme);
-        shell.update(cx, Shell::apply_pending_opacity);
-        shell.update(cx, Shell::apply_pending_font);
-    });
-}
-
-/// No pane boots in these pins: a live PTY's reader thread cannot
-/// run in the suite (docs/docs/research/pty-test-gate.md). The
-/// pins are the staging a real echo off a scratch store arms, read
-/// off the shell and drained through the tick's own apply points.
-#[gpui::test]
-fn a_profile_edit_arms_the_appearance_pass(cx: &mut gpui::TestAppContext) {
-    // The echo's source: the store's `sh` profile gains a scheme,
-    // a size, a family, and an opacity, against a live config
-    // whose global keys the store leaves untouched (a store with
-    // no `config.ron` keeps the live settings).
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_profile_tab(cx, "profile-edit-arms");
-    let standing = store_with_profiles("profile-edit-arms-standing", vec![sh_profile()]);
-    let edited = store_with_profiles(
-        "profile-edit-arms-edited",
-        vec![Profile {
-            color_scheme: Some("Dracula".to_owned()),
-            font_size: Some(11),
-            font_name: Some("Dropterm Profile Face".to_owned()),
-            opacity: Some(40),
-            ..sh_profile()
-        }],
-    );
-    let global = cx.update(|cx| shell.read(cx).config.clone());
-    dropterm::core::system_mode::with_system_mode(true, || {
-        // The settling echo: the scaffold's placeholder theme
-        // identity gives way to the config's own, and the tick's
-        // apply points drain what it staged.
-        echo_the_store(&shell, &standing, cx);
-        drain_the_appearance_pass(&shell, cx);
-        echo_the_store(&shell, &edited, cx);
-    });
-    assert_eq!(
-        armed_appearance(&shell, cx),
-        (true, Some(global.opacity), Some(global.font_name.clone())),
-        "a profiles-only edit arms the theme, opacity, and font passes, \
-             the two value stages holding the untouched globals"
-    );
-}
-
-#[gpui::test]
-fn an_unchanged_echo_arms_nothing(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    // A fleet under one profile, echoed a store carrying that
-    // profile unchanged: nothing arms.
-    let shell = shell_with_a_profile_tab(cx, "unchanged-echo-profile");
-    let store = store_with_profiles("unchanged-echo-profile-store", vec![sh_profile()]);
-    dropterm::core::system_mode::with_system_mode(true, || {
-        echo_the_store(&shell, &store, cx);
-        drain_the_appearance_pass(&shell, cx);
-        echo_the_store(&shell, &store, cx);
-    });
-    assert_eq!(
-        armed_appearance(&shell, cx),
-        (false, None, None),
-        "an echo that changes nothing arms nothing"
-    );
-
-    // A plain fleet, no profiles, echoed a store carrying none:
-    // as today, nothing arms.
-    let shell = shell_with_tabs(cx, "unchanged-echo-plain", 3);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.autosuggestions_completions_extended = false;
-        });
-    });
-    let store = store_with_profiles("unchanged-echo-plain-store", Vec::new());
-    dropterm::core::system_mode::with_system_mode(true, || {
-        echo_the_store(&shell, &store, cx);
-        drain_the_appearance_pass(&shell, cx);
-        echo_the_store(&shell, &store, cx);
-    });
-    assert_eq!(
-        armed_appearance(&shell, cx),
-        (false, None, None),
-        "a plain fleet behaves as today: an unchanged echo arms nothing"
-    );
-}
-
-// --- the theme pass on each pane's own profile (per-profile
-// settings, profile-live-apply L2) ---
-
-use alacritty_terminal::term::color::Colors;
-use dropterm::core::palette::{Command, Section, Verb};
-use dropterm::core::plugins_manifest::{CHIPS_BAND_ID, DeclaredEdge, SHELL_BAND_ID};
-
-/// A `shell_with_a_profile_tab` fleet whose live `sh` profile
-/// pins Dracula.
-fn shell_with_a_schemed_profile_tab(cx: &mut gpui::TestAppContext, tag: &str) -> Entity<Shell> {
-    let shell = shell_with_a_profile_tab(cx, tag);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.profiles = vec![Profile {
-                color_scheme: Some("Dracula".to_owned()),
-                ..sh_profile()
-            }];
-        });
-    });
-    shell
-}
-
-/// The registry's palette for a built-in scheme name: the pins'
-/// oracle, independent of the chain under test.
-fn registry_scheme(name: &str) -> Colors {
-    dropterm::core::theme_source::by_name(name).expect("the registry holds the scheme")
-}
-
-/// What the theme pass hands the tab `id`'s pane holding
-/// `holding`, as the comparable palette: `None` when the pane is
-/// skipped.
-fn theme_pass_hands(
-    shell: &Shell,
-    id: TabId,
-    is_dark: bool,
-    holding: &Colors,
-) -> Option<ThemeColors> {
-    shell
-        .retheme_for(id, is_dark, holding)
-        .map(|colors| theme_colors(&colors))
-}
-
-/// No pane boots in these pins: a live PTY's reader thread cannot
-/// run in the suite (docs/docs/research/pty-test-gate.md). The
-/// pins are the colors the theme pass hands each pane, read
-/// through the pass's own per-tab call after a real echo off a
-/// scratch store, never pixels.
-#[gpui::test]
-fn a_profile_schemed_pane_rethemes_with_its_own_scheme_on_the_echo(cx: &mut gpui::TestAppContext) {
-    // The echo's source: the store's `sh` profile picks Dracula,
-    // against the default global pair.
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_profile_tab(cx, "profile-scheme-echo");
-    let store = store_with_profiles(
-        "profile-scheme-echo-store",
-        vec![Profile {
-            color_scheme: Some("Dracula".to_owned()),
-            ..sh_profile()
-        }],
-    );
-    let [under, plain, dangling] = profile_tab_ids(&shell, cx);
-    let before = cx.update(|cx| {
-        let shell = shell.read(cx);
-        (
-            shell.colors_of_tab(under, true),
-            shell.colors_of_tab(plain, true),
-        )
-    });
-    assert_eq!(
-        theme_colors(&before.0),
-        theme_colors(&before.1),
-        "before the echo both tabs stand on the global scheme"
-    );
-
-    dropterm::core::system_mode::with_system_mode(true, || {
-        echo_the_store(&shell, &store, cx);
-        assert!(
-            cx.update(|cx| shell.read(cx).pending_theme),
-            "the profile edit arms the theme pass"
-        );
-        cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
-    });
-
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert!(!shell.pending_theme, "the pass consumes its staging");
-        assert_eq!(
-            theme_colors(&shell.colors_of_tab(under, true)),
-            theme_colors(&registry_scheme("Dracula")),
-            "the profile's pane receives its own scheme's colors"
-        );
-        assert_eq!(
-            theme_colors(&shell.colors_of_tab(plain, true)),
-            theme_colors(&registry_scheme("GitHub Dark")),
-            "a plain pane receives the global's"
-        );
-        assert_eq!(
-            theme_colors(&shell.colors_of_tab(dangling, true)),
-            theme_colors(&registry_scheme("GitHub Dark")),
-            "a dangling id receives the global's"
-        );
-    });
-}
-
-#[gpui::test]
-fn a_global_scheme_edit_reaches_a_profile_schemed_pane_as_its_own_scheme(
-    cx: &mut gpui::TestAppContext,
-) {
-    // The bug this module closes: the live config holds the `sh`
-    // profile on Dracula, and the store carries it unchanged while
-    // editing the global dark scheme to Nord. The pass used to
-    // hand every pane the global's palette, so the profile's pane
-    // lost its scheme on the echo.
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_schemed_profile_tab(cx, "global-scheme-echo");
-    let store = store_with_profiles(
-        "global-scheme-echo-store",
-        vec![Profile {
-            color_scheme: Some("Dracula".to_owned()),
-            ..sh_profile()
-        }],
-    );
-    dropterm::core::config::store::save_atomic(
-        &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
-        &DropTermConfig {
-            color_scheme_dark: "Nord".to_owned(),
-            // The extended completions tier stays off: the echo's
-            // reload reads the machine's installed table when it
-            // is on.
-            autosuggestions_completions_extended: false,
-            ..DropTermConfig::default()
-        },
-    )
-    .expect("the editor saves the scheme");
-    let [under, plain, _] = profile_tab_ids(&shell, cx);
-
-    dropterm::core::system_mode::with_system_mode(true, || {
-        echo_the_store(&shell, &store, cx);
-        assert!(
-            cx.update(|cx| shell.read(cx).pending_theme),
-            "the global scheme edit arms the theme pass"
-        );
-        cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
-    });
-
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert_eq!(
-            shell.config.color_scheme_dark, "Nord",
-            "the echo landed the global edit"
-        );
-        assert_eq!(
-            theme_colors(&shell.colors_of_tab(plain, true)),
-            theme_colors(&registry_scheme("Nord")),
-            "a plain pane receives the global edit"
-        );
-        assert_eq!(
-            theme_colors(&shell.colors_of_tab(under, true)),
-            theme_colors(&registry_scheme("Dracula")),
-            "the profile's pane receives its own scheme, not the global edit"
-        );
-    });
-}
-
-#[gpui::test]
-fn a_pane_already_rendering_its_resolution_is_skipped(cx: &mut gpui::TestAppContext) {
-    let shell = shell_with_a_schemed_profile_tab(cx, "retheme-skip");
-    let [under, plain, _] = profile_tab_ids(&shell, cx);
-    let (dracula, dark, light) = (
-        registry_scheme("Dracula"),
-        registry_scheme("GitHub Dark"),
-        registry_scheme("GitHub Light"),
-    );
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert_eq!(
-            theme_pass_hands(shell, under, true, &dracula),
-            None,
-            "a profile's pane already in its own scheme is skipped"
-        );
-        assert_eq!(
-            theme_pass_hands(shell, under, true, &dark),
-            Some(theme_colors(&dracula)),
-            "the same pane still in the global scheme is re-skinned into its own"
-        );
-        assert_eq!(
-            theme_pass_hands(shell, plain, true, &dark),
-            None,
-            "a plain pane already in the global scheme is skipped"
-        );
-        assert_eq!(
-            theme_pass_hands(shell, plain, true, &dracula),
-            Some(theme_colors(&dark)),
-            "a plain pane in another scheme is re-skinned into the global"
-        );
-        // The OS dark/light flip rides the same pass under the
-        // other mode. A profile's scheme is mode-independent, so
-        // its pane is skipped again; a plain pane still in the
-        // dark global is re-skinned into the light one.
-        assert_eq!(
-            theme_pass_hands(shell, under, false, &dracula),
-            None,
-            "an OS flip skips a profile's pane already in its mode-independent scheme"
-        );
-        assert_eq!(
-            theme_pass_hands(shell, plain, false, &dark),
-            Some(theme_colors(&light)),
-            "an OS flip re-skins a plain pane into the other mode's global"
-        );
-    });
-}
-
-#[gpui::test]
-fn a_plain_fleet_is_unchanged(cx: &mut gpui::TestAppContext) {
-    // No profiles: every pane receives the global, the applied
-    // Kit theme's own palette, and a pane already there is
-    // skipped.
-    cx.update(gpui_component::init);
-    let shell = shell_with_tabs(cx, "plain-fleet-theme", 3);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.autosuggestions_completions_extended = false;
-        });
-    });
-    let store = store_with_profiles("plain-fleet-theme-store", Vec::new());
-
-    dropterm::core::system_mode::with_system_mode(true, || {
-        echo_the_store(&shell, &store, cx);
-        drain_the_appearance_pass(&shell, cx);
-        echo_the_store(&shell, &store, cx);
-        cx.update(|cx| {
-            let shell = shell.read(cx);
-            assert!(!shell.pending_theme, "an unchanged echo arms nothing");
-            let applied = resolve_theme(&shell.config, &shell.user_schemes);
-            assert!(applied.dark, "the pins hold the dark seam");
-            for tab in shell.tabs.records() {
-                assert_eq!(
-                    theme_colors(&shell.colors_of_tab(tab.id, applied.dark)),
-                    theme_colors(&applied.colors),
-                    "every pane receives the global, the applied theme's own palette"
-                );
-                assert_eq!(
-                    theme_pass_hands(shell, tab.id, applied.dark, &applied.colors),
-                    None,
-                    "a pane already in the global is skipped"
-                );
-            }
-        });
-    });
-}
-
-/// The loop no paneless pin can run, read off the source the way
-/// the echo-cadence pin reads the tick: the Kit's tokens still
-/// apply once from the global, and each pane's colors come through
-/// the pass's own per-tab call, never the global's palette.
-#[test]
-fn the_theme_pass_hands_each_pane_its_own_tab_s_colors() {
-    let source = include_str!("../app_shell.rs");
-    let pass = source
-        .split("    fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {")
-        .nth(1)
-        .expect("the theme apply point stands")
-        .split("\n    }\n")
-        .next()
-        .expect("the apply point's body");
-    assert!(
-        pass.contains("apply_resolved_theme(cx, &theme);"),
-        "the Kit's tokens apply once from the global:\n{pass}"
-    );
-    assert!(
-        pass.contains("self.retheme_for(*id, theme.dark, pane.read(cx).colors())"),
-        "each pane's colors resolve through its own tab:\n{pass}"
-    );
-    assert!(
-        !pass.contains("pane.retheme(&theme.colors"),
-        "no pane receives the global's palette:\n{pass}"
-    );
-}
-
-// --- the opacity and font passes on each pane's own profile
-// (per-profile settings, profile-live-apply L3) ---
-
-/// The opacity and the family the passes hand the tab `id`'s pane,
-/// through the passes' own per-tab calls.
-fn appearance_pair(shell: &Shell, id: TabId) -> (u8, String) {
-    (
-        shell.opacity_of_tab(id),
-        shell.font_name_of_tab(id).to_owned(),
-    )
-}
-
-/// The tick's opacity and font apply points, in the tick's own
-/// order.
-fn drain_the_fleet_retune(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        shell.update(cx, Shell::apply_pending_opacity);
-        shell.update(cx, Shell::apply_pending_font);
-    });
-}
-
-/// No pane boots in these pins: a live PTY's reader thread cannot
-/// run in the suite (docs/docs/research/pty-test-gate.md). The
-/// pins are the opacity and the family each pass hands a pane,
-/// read through the pass's own per-tab call after a real echo off
-/// a scratch store, never the retuned skin.
-#[gpui::test]
-fn a_profiles_pane_retunes_to_its_own_opacity_and_family(cx: &mut gpui::TestAppContext) {
-    // The echo's source: the store's `sh` profile fixes its own
-    // opacity and family, against the default globals.
-    cx.update(gpui_component::init);
-    let shell = shell_with_a_profile_tab(cx, "retune-profile");
-    let store = store_with_profiles(
-        "retune-profile-store",
-        vec![Profile {
-            font_name: Some("Dropterm Profile Face".to_owned()),
-            opacity: Some(40),
-            ..sh_profile()
-        }],
-    );
-    let [under, plain, dangling] = profile_tab_ids(&shell, cx);
-    let global = cx.update(|cx| {
-        let shell = shell.read(cx);
-        let global = appearance_pair(shell, plain);
-        assert_eq!(
-            appearance_pair(shell, under),
-            global,
-            "before the echo both tabs stand on the global pair"
-        );
-        global
-    });
-
-    echo_the_store(&shell, &store, cx);
-    drain_the_fleet_retune(&shell, cx);
-
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert_eq!(
-            appearance_pair(shell, under),
-            (40, "Dropterm Profile Face".to_owned()),
-            "the profile's pane retunes to its own opacity and family"
-        );
-        assert_eq!(
-            appearance_pair(shell, plain),
-            global,
-            "a plain pane retunes to the global pair"
-        );
-        assert_eq!(
-            appearance_pair(shell, dangling),
-            global,
-            "a dangling id retunes to the global pair"
-        );
-        assert_eq!(
-            (shell.rendered_opacity, shell.rendered_font_family.as_str()),
-            (global.0, global.1.as_str()),
-            "the stage-compare baselines hold the global pair, never a profile's"
-        );
-        assert_eq!(
-            shell.band_font.family.as_ref(),
-            crate::terminal::host::resolve_family(
-                cx.text_system(),
-                Some(dropterm::core::config::DEFAULT_FONT)
-            ),
-            "the band keeps the global's family, though a profile wears another"
-        );
-    });
-}
-
-#[gpui::test]
-fn a_plain_pane_retunes_to_the_global_pair(cx: &mut gpui::TestAppContext) {
-    // No profile anywhere: a hand edit of the global `opacity` and
-    // `font_name` reaches every pane as the global pair.
-    cx.update(gpui_component::init);
-    let shell = shell_with_tabs(cx, "retune-plain", 3);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.config.autosuggestions_completions_extended = false;
-        });
-    });
-    let store = ScratchDir::new("retune-plain-store");
-    dropterm::core::config::store::save_atomic(
-        &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
-        &DropTermConfig {
-            font_name: "Dropterm Edited Face".to_owned(),
-            opacity: 55,
-            autosuggestions_completions_extended: false,
-            ..DropTermConfig::default()
-        },
-    )
-    .expect("the hand edit saves the pair");
-
-    echo_the_store(&shell, &store, cx);
-    drain_the_fleet_retune(&shell, cx);
-
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        let edited = (55, "Dropterm Edited Face".to_owned());
-        for tab in shell.tabs.records() {
-            assert_eq!(
-                appearance_pair(shell, tab.id),
-                edited,
-                "every pane retunes to the edited global pair"
-            );
-        }
-        assert_eq!(
-            (shell.rendered_opacity, shell.rendered_font_family.as_str()),
-            (edited.0, edited.1.as_str()),
-            "the baselines follow the global edit"
-        );
-    });
-}
-
-/// The loops no paneless pin can run, read off the source the way
-/// the echo-cadence pin reads the tick: each pane takes its value
-/// through the pass's own per-tab call, each distinct family
-/// resolves once, and the band keeps the global's.
-#[test]
-fn the_opacity_and_font_passes_hand_each_pane_its_own_tab_s_pair() {
-    let source = include_str!("../app_shell.rs");
-    let opacity = source
-        .split("    fn apply_pending_opacity(&mut self, cx: &mut Context<Self>) {")
-        .nth(1)
-        .expect("the opacity apply point stands")
-        .split("\n    }\n")
-        .next()
-        .expect("the apply point's body");
-    assert!(
-        opacity.contains("let opacity = self.opacity_of_tab(*id);")
-            && opacity.contains("pane.set_opacity(opacity, cx)"),
-        "each pane's opacity resolves through its own tab:\n{opacity}"
-    );
-    let font = source
-        .split("    fn apply_pending_font(&mut self, cx: &mut Context<Self>) {")
-        .nth(1)
-        .expect("the font apply point stands")
-        .split("\n    }\n")
-        .next()
-        .expect("the apply point's body");
-    assert!(
-        font.contains(".entry(self.font_name_of_tab(*id))"),
-        "the panes group by their own tab's configured name:\n{font}"
-    );
-    assert!(
-        font.contains("let family = resolve(name);"),
-        "each distinct name resolves once, per group:\n{font}"
-    );
-    assert!(
-        font.contains("let global = resolve(&configured);")
-            && font.contains("self.band_font.family = global.into();"),
-        "the band keeps the global's family:\n{font}"
-    );
-}
-
-/// The scrollbar pass's loop, read off the source the same way
-/// (terminal-scrollbar spec): the fleet takes the config's flag
-/// (the key is global — no per-tab seam), and the tick carries
-/// the pass on the apply point beside the backdrop's.
-#[test]
-fn the_scrollbar_pass_hands_the_fleet_the_configs_flag() {
-    let source = include_str!("../app_shell.rs");
-    let pass = source
-        .split("    fn reconcile_scrollbars(&mut self, cx: &mut Context<Self>) {")
-        .nth(1)
-        .expect("the scrollbar apply point stands")
-        .split("\n    }\n")
-        .next()
-        .expect("the apply point's body");
-    assert!(
-        pass.contains("let visible = self.config.scrollbar_visible;")
-            && pass.contains("pane.set_scrollbar(visible, cx)"),
-        "every pane takes the config's flag:\n{pass}"
-    );
-    let tick = source
-        .split("shell.update(cx, Shell::reconcile_backdrops);")
-        .nth(1)
-        .expect("the tick carries the backdrop's reconcile");
-    let near: String = tick.lines().take(6).collect::<Vec<_>>().join("\n");
-    assert!(
-        near.contains("Shell::reconcile_scrollbars"),
-        "the pass rides the tick right beside the backdrop's: {near}"
-    );
-}
-
-// --- the hover forward (link-hooks Task 4) ---
-
-/// The tagged hit the hover tests carry.
-fn a_tagged_hit(url: &str) -> dropterm::core::links::LinkHit {
-    dropterm::core::links::LinkHit {
-        kind: dropterm::core::links::LinkKind::Tagged,
-        url: url.to_owned(),
-        text: url.to_owned(),
-        path: None,
-        line: None,
-        col: None,
-    }
-}
-
-/// Apply one pane signal through the shell's own arm, the way the
-/// pump's drain does.
-fn apply_hover(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, signal: view::PaneSignal) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            let mut actions = Vec::new();
-            let mut exited = Vec::new();
-            shell.apply_pane_signal(signal, cx, &mut actions, &mut exited);
-        });
-    });
-}
-
-/// The host's log lines, drained off the shell's own host with a
-/// deadline: the thread works off its own clock.
-fn host_log_lines(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut lines = Vec::new();
-    while Instant::now() < deadline {
-        let more = cx.update(|cx| {
-            shell.update(cx, |shell, _| {
-                let mut more = Vec::new();
-                while let Some(event) = shell.lua_host.try_event() {
-                    if let dropterm::core::lua_host::HostEvent::Log(line) = event {
-                        more.push(line);
-                    }
-                }
-                more
-            })
-        });
-        let saw_hover = more.iter().any(|line| line.contains("hover saw"));
-        lines.extend(more);
-        if saw_hover {
-            return lines;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    lines
-}
-
-#[gpui::test]
-fn the_shell_forwards_a_hover_only_when_a_plugin_watches_links(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let dir = ScratchDir::new("link-hover-forward");
-    let plugins = dir.0.join("plugins");
-    keep_scratch(dir);
-    std::fs::create_dir_all(plugins.join("watcher")).expect("plugin dir");
-    std::fs::write(
-        plugins.join("watcher").join("plugin.json"),
-        r#"{ "permissions": ["link-watch"], "activation": ["on_startup"] }"#,
-    )
-    .expect("fixture manifest");
-    std::fs::write(
-        plugins.join("watcher").join("plugin.lua"),
-        "local d = require('dropterm')\n\
-             d.on('link-hover', function(p) print('hover saw', p.url, p.tab) end)",
-    )
-    .expect("fixture script");
-    let shell = shell_over_plugins(plugins, cx);
-    apply_hover(
-        &shell,
-        cx,
-        view::PaneSignal::LinkHover(TabId(3), Some(a_tagged_hit("https://example.org"))),
-    );
-    let lines = host_log_lines(&shell, cx);
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("hover saw\thttps://example.org\t3")),
-        "the declarer's handler heard the forwarded hover: {lines:?}"
-    );
-}
-
-#[gpui::test]
-fn a_hover_without_a_watcher_leaves_a_dormant_host_asleep(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let dir = ScratchDir::new("link-hover-dormant");
-    let plugins = dir.0.join("plugins");
-    keep_scratch(dir);
-    let shell = shell_over_plugins(plugins, cx);
-    // A hit hover, then a leave: neither may wake the host or log.
-    apply_hover(
-        &shell,
-        cx,
-        view::PaneSignal::LinkHover(TabId(9), Some(a_tagged_hit("https://example.org"))),
-    );
-    apply_hover(&shell, cx, view::PaneSignal::LinkHover(TabId(9), None));
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            assert!(
-                !shell.lua_host.spawned(),
-                "a hover over a no-watcher session spawns nothing"
-            );
-            assert!(
-                shell.lua_host.try_event().is_none(),
-                "a hover over a no-watcher session logs nothing"
-            );
-        });
-    });
-}
-/// The nav's page hooks (settings-window SW5): lowercase,
-/// hyphenated — the static forms the debug-bounds lookups take,
-/// one per page in page order.
-const NAV_PAGE_HOOKS: [&str; 11] = [
-    "settings-nav-appearance",
-    "settings-nav-window",
-    "settings-nav-tabs",
-    "settings-nav-side-panel",
-    "settings-nav-dropdown",
-    "settings-nav-terminal",
-    "settings-nav-auto-complete",
-    "settings-nav-general",
-    "settings-nav-profiles",
-    "settings-nav-keybindings",
-    "settings-nav-plugins",
-];
-
-/// The three chips the pins click: a copy, an action, and a
-/// plain press.
-const THREE_CHIPS: &str = "    { chip = 'cwd', text = '~/src', copy = '/home/u/src', tip = 'Click to copy the path' },\n    \
-         { chip = 'jump', text = '↑ 12', action = 'scroll_to_bottom' },\n    \
-         { chip = 'state', text = 'idle', tip = 'Click to tell the plugin' },";
-
-/// The hooks' rows stand top to bottom: each starts at or below
-/// the end of the one before it.
-fn assert_stacked_in_order(
-    page: &mut gpui::VisualTestContext,
-    hooks: &[&'static str],
-    because: &str,
-) {
-    let mut end = None;
-    for hook in hooks {
-        let bounds = page
-            .debug_bounds(hook)
-            .unwrap_or_else(|| panic!("{hook} rendered nothing: {because}"));
-        if let Some(end) = end {
-            assert!(
-                bounds.origin.y >= end,
-                "{hook} stands above the row before it: {because}"
-            );
-        }
-        end = Some(bounds.origin.y + bounds.size.height);
-    }
-}
-
-/// A scratch dir with a state dir in it, and the band state
-/// file's path under that.
-fn band_state_scratch(tag: &str) -> (ScratchDir, std::path::PathBuf) {
-    let dir = ScratchDir::new(tag);
-    let state = dir.0.join("state").join("panels.ron");
-    std::fs::create_dir_all(state.parent().expect("the state dir")).expect("the state dir");
-    (dir, state)
-}
-
-/// A painted selector's bounds.
-fn bounds_of(
-    visual: &mut gpui::VisualTestContext,
-    selector: &'static str,
-) -> gpui::Bounds<gpui::Pixels> {
-    visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} painted"))
-}
-
-/// Whether `inner` lays inside `band` and clear of the lane the
-/// frame keeps for its handle at the pane-facing edge: under the
-/// lane for a band below the pane, above it for a band above.
-fn clear_of_the_lane(
-    band: gpui::Bounds<gpui::Pixels>,
-    inner: gpui::Bounds<gpui::Pixels>,
-    edge: crate::panels::BandEdge,
-) -> bool {
-    let lane = px(crate::band::HANDLE_ROOM);
-    let (top, bottom) = (band.origin.y, band.origin.y + band.size.height);
-    let (inner_top, inner_bottom) = (inner.origin.y, inner.origin.y + inner.size.height);
-    match edge {
-        crate::panels::BandEdge::Bottom => inner_top >= top + lane && inner_bottom <= bottom,
-        crate::panels::BandEdge::Top => inner_top >= top && inner_bottom <= bottom - lane,
-    }
-}
-
-/// Click a painted element's center.
-fn click_selector(visual: &mut gpui::VisualTestContext, selector: &'static str) {
-    let bounds = visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} painted"));
-    visual.simulate_click(bounds.center(), gpui::Modifiers::default());
-    visual.run_until_parked();
-}
-
-/// Close a probe window over a shell's bands, so the next one
-/// over the same shell is the only one: two at once fight over a
-/// recorder cell and repaint without end.
-fn close_probe(mut visual: gpui::VisualTestContext) {
-    visual.update(|window, _cx| window.remove_window());
-}
-
-/// The column's height as the shell last saw it: the resize
-/// clamp's cap is half of it.
-fn column_height(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, height: f32) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.last_bounds = Some(gpui::Bounds {
-                origin: gpui::Point::default(),
-                size: gpui::size(px(800.), px(height)),
-            });
-        });
-    });
-}
-
-/// Open a band probe over the shell and paint two frames: the
-/// first records each band's laid width, the second fits against it.
-fn draw_band_probe(
-    shell: &Entity<Shell>,
-    column: Option<f32>,
-    cx: &mut gpui::TestAppContext,
-) -> gpui::VisualTestContext {
-    let probe = cx.update(|cx| {
-        cx.new(|_| BandProbe {
-            shell: shell.clone(),
-            column,
-        })
-    });
-    let window = cx.update(|cx| {
-        cx.open_window(
-            gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                    origin: gpui::Point::default(),
-                    size: gpui::size(px(800.), px(80.)),
-                })),
-                ..Default::default()
-            },
-            |_window, _cx| probe.clone(),
-        )
-        .expect("the window opens")
-    });
-    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-    draw_a_frame(&mut visual);
-    draw_a_frame(&mut visual);
-    visual
-}
-
-/// Whether `handle` holds the keyboard in the popup's window.
-fn holds_the_keyboard(settings: &mut gpui::VisualTestContext, handle: &gpui::FocusHandle) -> bool {
-    settings.update(|window, _| handle.is_focused(window))
-}
-
-/// A band's height and edge as the shell lays it, read through
-/// the shell's own stand rule: `None` when it stands no row.
-fn laid_band(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-    id: &str,
-) -> Option<(crate::panels::BandEdge, u32)> {
-    cx.update(|cx| {
-        standing_bands(shell.read(cx), Edge::Top)
-            .into_iter()
-            .find(|(band, _, _)| band == id)
-            .map(|(_, edge, height)| (edge, height))
-    })
-}
-
-/// The file's last modification, nanoseconds since the epoch.
-fn modified(state: &std::path::Path) -> u128 {
-    std::fs::metadata(state)
-        .expect("the file stands")
-        .modified()
-        .expect("a modification time")
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_nanos()
-}
-
-/// One painted frame, as a repaint after a focus change would be.
-fn paint_settings(settings: &mut gpui::VisualTestContext) {
-    settings.run_until_parked();
-    settings.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
-}
-
-/// Paint frames until the pane's rows carry `text`, a few seconds
-/// at most; a timeout names the rows, so a keystroke that never
-/// landed cannot pass for one that did.
-fn pane_shows(
-    settings: &mut gpui::VisualTestContext,
-    terminal: &Mutex<dropterm::core::terminal::Terminal>,
-    text: &str,
-) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        paint_settings(settings);
-        if terminal
-            .lock()
-            .expect("engine lock")
-            .visible_rows()
-            .iter()
-            .any(|row| row.contains(text))
-        {
-            return true;
-        }
-        if std::time::Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-/// One pump whose returned window actions apply at the tick's
-/// App-level point — the test-side twin of the production tick's
-/// apply loop, so intent execution sees the live-surface
-/// registry it guards.
-fn pump_and_apply(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) {
-    let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
-    let actions = pumped.actions;
-    cx.update(|_, cx| {
-        for action in actions {
-            apply_action(cx, shell, action);
-        }
-    });
-}
-
-/// The tick's apply point for the band state file.
-fn pump_panels(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| shell.update(cx, |shell, _| shell.pump_panels_save()));
-}
-
-/// The chips band as the shell holds it: `(edge, hidden, height)`.
-/// Read through the set's one accessor by id, which is the
-/// mutable one: nothing in the app reads a band by id alone.
-fn read_chips_band(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-) -> (DeclaredEdge, bool, u32) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            let band = shell.bands.get_mut("chips").expect("the band");
-            (band.edge, band.hidden, band.height_px)
-        })
-    })
-}
-
-/// The plugin's `go` event over the real host.
-fn run_go(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Emit {
-                    event: "go".to_owned(),
-                    payload: serde_json::json!({}),
-                });
-        });
-    });
-}
-
-/// [`settings_rig_over`] on the signal-wire shell: the shell and
-/// its window, Settings open on `page`.
-fn settings_rig(
-    cx: &mut gpui::TestAppContext,
-    page: dropterm::core::settings::SettingsPage,
-) -> (Entity<Shell>, gpui::VisualTestContext) {
-    let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
-    let settings = settings_rig_over(&shell, cx, page);
-    (shell, settings)
-}
-
-/// Host `shell` in a test window under the Kit Root, the app's own
-/// hosting, with Settings open on `page` (settings-popup spec,
-/// PSP11): the rig every settings, search, nav, and escape test
-/// reads through. At the old window's size, so the layouts the
-/// tests knew stand.
-fn settings_rig_over(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-    page: dropterm::core::settings::SettingsPage,
-) -> gpui::VisualTestContext {
-    settings_rig_sized(shell, cx, page, 960., 720.)
-}
-
-/// A live pane under the signal-wire shell's one tab, through
-/// [`boot_a_live_pane`]: the seat's keyboard rig, with the pane's
-/// engine returned too, for reading what reached it.
-fn settings_rig_with_a_pane(
-    cx: &mut gpui::TestAppContext,
-    page: dropterm::core::settings::SettingsPage,
-) -> (
-    Entity<Shell>,
-    gpui::Entity<view::TerminalPane>,
-    std::sync::Arc<Mutex<dropterm::core::terminal::Terminal>>,
-    gpui::VisualTestContext,
-) {
-    let ((shell, _verbs, _signals, _phase), _) = shell_with_signal_wire(cx);
-    cx.update(|cx| cx.background_executor().allow_parking());
-    let (live_pane, terminal) = boot_a_live_pane(&shell, cx);
-    let settings = settings_rig_over(&shell, cx, page);
-    (shell, live_pane, terminal, settings)
-}
-
-fn shell_over_a_chipped_band(cx: &mut gpui::TestAppContext, rows: &str) -> Entity<Shell> {
-    shell_over_a_chipped_band_at(cx, rows, &absent_panels_state())
-}
-
-/// A Shell over one plugin that declares the band `chips` and
-/// seats in it the view `chips`, whose answer's rows are `rows`
-/// and a text row naming the chip presses its handler has seen;
-/// beside the `neighbor`, which names every `slot-event` it
-/// hears. Drained until the view's answer lands, the surface
-/// shown.
-/// `shell_over_a_chipped_band` over a chosen band state file.
-fn shell_over_a_chipped_band_at(
-    cx: &mut gpui::TestAppContext,
-    rows: &str,
-    state: &std::path::Path,
-) -> Entity<Shell> {
-    let dir = ScratchDir::new("chipped-band");
-    let plugin = dir.0.join("plugins").join("toolkit");
-    std::fs::create_dir_all(&plugin).expect("the plugin dir");
-    std::fs::write(
-        plugin.join("plugin.json"),
-        r#"{ "bands": [{ "id": "chips" }], "activation": ["on_startup"] }"#,
-    )
-    .expect("the manifest");
-    let script = [
-        "local d = require('dropterm')",
-        "local seen = {}",
-        "d.on('slot-event', function(p)",
-        "  if p.kind == 'chip:press' then seen[#seen + 1] = p.element_id end",
-        "end)",
-        "d.on('wake', function(p) d.output('woke-' .. tostring(p.n)) end)",
-        "d.panel_view('chips', { container = 'chips', title = 'Chips' }, function()",
-        "  return { rows = {",
-        rows,
-        "    { text = 'saw ' .. table.concat(seen, ',') },",
-        "  } }",
-        "end)",
-    ]
-    .join("\n")
-        + &format!("\nd.output('{OUTPUT_SENTINEL}')");
-    std::fs::write(plugin.join("plugin.lua"), script).expect("the script");
-    let neighbor = dir.0.join("plugins").join("neighbor");
-    std::fs::create_dir_all(&neighbor).expect("the neighbor dir");
-    std::fs::write(
-        neighbor.join("plugin.lua"),
-        concat!(
-            "local d = require('dropterm')\n",
-            "d.on('slot-event', function(p)\n",
-            "  d.output('neighbor-saw-' .. string.gsub(p.kind, ':', '-'))\n",
-            "end)"
-        ),
-    )
-    .expect("the neighbor");
-    let shell = shell_over_plugins_with_state(dir.0.join("plugins"), state, cx);
-    keep_scratch(dir);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Emit {
-                    event: "wake".to_owned(),
-                    payload: serde_json::json!({}),
-                });
-        });
-    });
-    assert!(
-        drain_until(cx, &shell, sentinel_stands),
-        "the load ran: the sentinel channel stands"
-    );
-    assert!(
-        drain_until(cx, &shell, |shell| !shell.panel_views.is_empty()),
-        "the registry's report lands"
-    );
-    cx.update(|cx| shell.update(cx, |shell, _| shell.panel_ask_tick()));
-    assert!(
-        drain_until(cx, &shell, |shell| shell.panel_rail.has_content("chips")),
-        "the view's answer lands"
-    );
-    show_the_surface(&shell, cx);
-    shell
-}
-
-/// A paneless Shell over no plugin, with `tabs` tab records: the
-/// strip band's own stand rule with nothing docked in it, and no
-/// other band to stand.
-fn shell_with_tabs(cx: &mut gpui::TestAppContext, tag: &str, tabs: usize) -> Entity<Shell> {
-    let dir = ScratchDir::new(tag);
-    std::fs::create_dir_all(dir.0.join("plugins")).expect("the plugins dir");
-    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
-    keep_scratch(dir);
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            for _ in 0..tabs {
-                shell.tabs.spawn(false);
-            }
-        });
-    });
-    shell
-}
-
-/// The drop-down shown, the way the tick finds a real show: the
-/// machine reads Shown and the show detector runs, which arms one
-/// ask (panel-bands).
-fn show_the_surface(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| {
-            shell.machine.state =
-                SurfaceState::Shown(dropterm::core::intent::SurfaceHandle::next());
-            shell.clear_activity_on_show(cx);
-        });
-    });
-}
-
-/// The Side panel page of Settings over `shell`, drawn once: the
-/// rail rows' render pins.
-fn side_panel_page_over(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-) -> gpui::VisualTestContext {
-    let mut page = settings_rig_over(shell, cx, dropterm::core::settings::SettingsPage::SidePanel);
-    draw_a_frame(&mut page);
-    page
-}
-
-/// A view's last text row, as `last_text_row` reads the `search`
-/// view's.
-fn view_text(shell: &Shell, view: &str) -> Option<String> {
-    let laid = shell
-        .panel_rail
-        .sections_laid(&dropterm::core::style_engine::StyleSet::default());
-    let section = laid.iter().find(|section| section.id == view)?;
-    Some(laid_text_row(section.rows.last()?).runs[0].text.clone())
-}
-
-/// Whether the written entry satisfies `check`; `false` with no
-/// file.
-fn written(state: &std::path::Path, check: impl FnOnce(&crate::panels::BandState) -> bool) -> bool {
-    written_chips(state).is_some_and(|entry| check(&entry))
-}
-
-/// The strip band's written entry, `None` while no file stands.
-fn written_strip(state: &std::path::Path) -> Option<crate::panels::BandState> {
-    let text = std::fs::read_to_string(state).ok()?;
-    let mut file = crate::panels::PanelsFile::parse(&text).expect("the file parses");
-    file.bands.remove(SHELL_BAND_ID)
-}
-
-/// [`settings_rig_over`] in a window of the given size, for the
-/// layout pins: the width picks the page list's shape, and the
-/// height decides whether the content scrolls.
-fn settings_rig_sized(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::TestAppContext,
-    page: dropterm::core::settings::SettingsPage,
-    width: f32,
-    height: f32,
-) -> gpui::VisualTestContext {
-    let window = cx.update(|cx| {
-        cx.open_window(
-            gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-                    origin: gpui::Point::default(),
-                    size: gpui::size(gpui::px(width), gpui::px(height)),
-                })),
-                ..Default::default()
-            },
-            |window, cx| {
-                cx.new(|cx| KitRoot::new(shell.clone(), window, cx).bg(gpui::transparent_black()))
-            },
-        )
-        .expect("the window opens")
-    });
-    let mut settings = gpui::VisualTestContext::from_window(window.into(), cx);
-    settings.update(|_, cx| Shell::open_settings(shell, page, cx));
-    settings.run_until_parked();
-    settings
-}
-
-/// The chips band's entry as the state file holds it; `None`
-/// when no file stands.
-fn written_chips(state: &std::path::Path) -> Option<crate::panels::BandState> {
-    let text = std::fs::read_to_string(state).ok()?;
-    let mut file = crate::panels::PanelsFile::parse(&text).expect("the file parses");
-    file.bands.remove("chips")
-}
-
-/// A window root that composes the column around marker rows on
-/// every render: elements are laid once, so a host that kept them
-/// would paint a frame of nothing after the first.
-struct ColumnHost {
-    rows: crate::panels::ColumnRows,
-}
-
-/// The shell's standing bands painted as a root, in a column of
-/// an optional fixed width: the headless render proof for a band,
-/// since the real column needs a live pane.
-struct BandProbe {
-    shell: Entity<Shell>,
-    column: Option<f32>,
-}
-
-mod panel_bands;
-mod rail_settings;
-mod tab_drag_preview;
+mod gnome_extension;
+mod panel_float;
+mod per_profile;
