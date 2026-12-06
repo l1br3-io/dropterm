@@ -204,13 +204,13 @@ pub(super) fn close_confirm_layer(
 }
 
 impl Shell {
-    /// The hide button's door (close-button spec, R1, 2026-11-30): one
-    /// press puts the terminal away through the pane-signal funnel
-    /// `Ctrl+Shift+Q` itself rides, decided at the tick's window point.
-    /// Never `queue_verb`: every verb passes the toggle debounce first,
-    /// which can drop a hide queued right after a show. The shell keeps
-    /// running; a tab, its scrollback, and its running program are
-    /// intact on the next show.
+    /// The hide button's door: one press puts the terminal away
+    /// through the pane-signal funnel `Ctrl+Shift+Q` itself rides,
+    /// decided at the tick's window point. Never `queue_verb`:
+    /// every verb passes the toggle debounce first, which can drop
+    /// a hide queued right after a show. The shell keeps running; a
+    /// tab, its scrollback, and its running program are intact on
+    /// the next show.
     pub(super) fn request_hide(&mut self) {
         println!(
             "dropterm: hide button pressed -> the hide funnel at +{}ms",
@@ -221,15 +221,15 @@ impl Shell {
         }
     }
 
-    /// The gated front door every user-initiated close rides — the
-    /// strip's `×` and middle-click, the menu's Close rows and sweeps
-    /// (the sweeps call it per target): a pinned tab refuses (warn
-    /// and no-op, no dialog); with the confirm toggle on and the
-    /// tab's foreground child running, the single-slot pending close
-    /// arms and the in-surface modal waits for a human decision;
-    /// otherwise the close runs now. The gate reads the config and
-    /// the pane at request time, so a mid-session toggle flip applies
-    /// to the very next close.
+    /// The gated front door every user-initiated close rides (the
+    /// strip's `×` and middle-click, the menu's Close rows and
+    /// sweeps, the sweeps calling it per target): a pinned tab
+    /// refuses (warn and no-op, no dialog); with the confirm toggle
+    /// on and the tab's foreground child running, the single-slot
+    /// pending close arms and the in-surface modal waits for a
+    /// human decision; otherwise the close runs now. The gate reads
+    /// the config and the pane at request time, so a mid-session
+    /// toggle flip applies to the very next close.
     pub(super) fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_open_rename(cx);
         let Some(tab) = self.tabs.records().iter().find(|tab| tab.id == id) else {
@@ -260,12 +260,13 @@ impl Shell {
         }
     }
 
-    /// The shared close tail every close path funnels into — the
-    /// gated front door's immediate arm, the modal's Close Tab, and a
-    /// shell exit (never the gate): the record closes through core's
-    /// decision, the pane tears down, a pending confirm naming the
-    /// tab retires (the stale guard — no later Close may act on it),
-    /// and the never-empty respawn answers a last-tab close.
+    /// The shared close tail every close path funnels into (the
+    /// gated front door's immediate arm, the modal's Close Tab, and
+    /// a shell exit, which never passes the gate): the record
+    /// closes through core's decision, the pane tears down, a
+    /// pending confirm naming the tab retires (the stale guard, so
+    /// no later Close may act on it), and the never-empty respawn
+    /// answers a last-tab close.
     pub(super) fn close_now(&mut self, id: TabId, cx: &mut Context<Self>) {
         if self.pending_close == Some(id) {
             self.pending_close = None;
@@ -277,7 +278,7 @@ impl Shell {
         self.panes.remove(&id);
         // The decoded-thumbnail cache follows the data: entries for
         // paths no live ledger holds are unreachable from the panel
-        // now, so they go with the tab (ra-2's retention bound).
+        // now, so they go with the tab.
         let pruned = Self::prune_orphaned_thumbs(&mut self.images_thumbs, &self.tabs);
         if pruned > 0 {
             println!("dropterm: {pruned} orphaned panel thumb(s) dropped with tab {id:?}");
@@ -303,13 +304,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// The decoded-thumbnail cache's lifetime bound (ra-2): the
-    /// images panel only ever shows ledgers that are still alive, so
-    /// a cached decode whose path sits in no open tab's ledger is
-    /// unreachable — it drops. The rule is the union of live ledgers
-    /// (a duplicate tab shares its source's paths, so a path held by
-    /// a second tab survives the first's close). Generic over the
-    /// cached value so the decision pins without a decoded image.
+    /// The decoded-thumbnail cache's lifetime bound: the images
+    /// panel only ever shows ledgers that are still alive, so a
+    /// cached decode whose path sits in no open tab's ledger is
+    /// unreachable, and it drops. The rule is the union of live
+    /// ledgers (a duplicate tab shares its source's paths, so a
+    /// path held by a second tab survives the first's close).
+    /// Generic over the cached value so the decision pins without
+    /// a decoded image.
     pub(super) fn prune_orphaned_thumbs<V>(
         thumbs: &mut HashMap<std::path::PathBuf, V>,
         tabs: &tab_bar::TabList,
@@ -323,11 +325,11 @@ impl Shell {
         before - thumbs.len()
     }
 
-    /// Cancels the pending close (the modal's Escape, scrim press, or
-    /// Cancel): the slot clears and the keyboard returns to the
-    /// active pane — the tab, its process, and its selection state
-    /// stay untouched (the render's focus repair hands the keyboard
-    /// back).
+    /// Cancels the pending close (the modal's Escape, scrim press,
+    /// or Cancel): the slot clears and the keyboard returns to the
+    /// active pane, while the tab, its process, and its selection
+    /// state stay untouched (the render's focus repair hands the
+    /// keyboard back).
     pub(super) fn cancel_pending_close(&mut self) {
         if let Some(id) = self.pending_close.take() {
             self.close_confirm_focused = None;
@@ -338,15 +340,15 @@ impl Shell {
         }
     }
 
-    /// Composes the pending close-confirmation over the band —
+    /// Composes the pending close-confirmation over the band,
     /// armed-only (no pending close passes the band through
-    /// untouched): a full-surface scrim whose press cancels, carrying
-    /// a centered card naming the tab by its title only — never the
-    /// process name — with the modal holding the keyboard (Escape
-    /// rides its dismissal action; Tab and Shift-Tab cycle and
-    /// Enter/Space press the verbs through the context's own
-    /// bindings, ahead of the Kit Root's traversal; every other key
-    /// matches no binding on the path). The layer itself is
+    /// untouched): a full-surface scrim whose press cancels,
+    /// carrying a centered card naming the tab by its title only,
+    /// never the process name, with the modal holding the keyboard
+    /// (Escape rides its dismissal action; Tab and Shift-Tab cycle
+    /// and Enter/Space press the verbs through the context's own
+    /// bindings, ahead of the Kit Root's traversal; every other
+    /// key matches no binding on the path). The layer itself is
     /// [`close_confirm_layer`]'s.
     pub(super) fn close_confirm_modal(
         &self,
