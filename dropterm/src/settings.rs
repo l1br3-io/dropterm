@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The settings window on GPUI (settings-window SW3): a plain
-//! toplevel hosted by the Kit's Root — the drop-down hides while it
-//! is open and returns when it closes, the exclusive pair. The pages,
-//! controls, and write contract are the drawer's (ported, not
-//! redesigned): every control maps to its config key through core's
-//! model, every commit is one write-through at its commit point —
-//! toggles and dropdowns on change, texts on submit, sliders on
-//! release, pickers on pick; never an Apply button, never a batch —
-//! and the config watcher's echo drives every apply, so window
-//! writes and hand edits remain one event stream. The view keeps its
-//! header and strip until SW5's nav column.
+//! The settings window on GPUI: a plain toplevel hosted by the Kit's Root —
+//! the drop-down hides while it is open and returns when it closes, the
+//! exclusive pair. The pages, controls, and write contract are the drawer's
+//! (ported, not redesigned): every control maps to its config key through
+//! core's model, every commit is one write-through at its commit point —
+//! toggles and dropdowns on change, texts on submit, sliders on release,
+//! pickers on pick; never an Apply button, never a batch — and the config
+//! watcher's echo drives every apply, so window writes and hand edits
+//! remain one event stream. The view keeps its header and strip until the
+//! nav column.
 //!
-//! The window's own state (the open page, the drafts buffer, the
-//! profile draft, the keybind capture) lives on the shell, the
-//! libcosmic app's own shape; this entity holds the Kit's stateful
-//! halves — the text inputs, sliders, and pickers, built once at
-//! open — and renders the open page from the shell's live state each
-//! frame. Their pages ride [`SettingsPage::ALL`] in the strip.
+//! The window's own state (the open page, the drafts buffer, the profile
+//! draft, the keybind capture) lives on the shell, the libcosmic app's own
+//! shape; this entity holds the Kit's stateful halves — the text inputs,
+//! sliders, and pickers, built once at open — and renders the open page
+//! from the shell's live state each frame. Their pages ride
+//! [`SettingsPage::ALL`] in the strip.
 
 use std::rc::Rc;
 
@@ -61,8 +60,6 @@ mod section_pages;
 #[cfg(test)]
 use controls::toggle_state;
 
-// --- the control map's rendering face ---
-
 /// Which Kit control a key renders — the dispatch the libcosmic view
 /// folded into its per-control builders, made one named table here so
 /// the section pages render every key through it and the map's
@@ -78,10 +75,9 @@ pub(crate) enum ControlKind {
     Dropdown,
     /// A text input, committed on submit.
     Text,
-    /// The font picker (Task 1's component).
+    /// The font picker.
     FontPicker,
-    /// A scheme picker (Task 1's component) — the dark or light
-    /// global control.
+    /// A scheme picker — the dark or light global control.
     SchemePicker,
     /// The shell picker: `/etc/shells` rows plus the custom-entry
     /// text input, one control (the libcosmic `shell_control`'s
@@ -89,12 +85,10 @@ pub(crate) enum ControlKind {
     ShellPicker,
 }
 
-/// The closed-list keys the window builds a `SelectState` for, in
-/// build order — the one list `build_dropdowns` draws from, pinned
-/// against `control_kind`'s Dropdown arm by test: a key the arm
-/// classifies but this list omits renders its row as a bare
-/// placeholder (the `AutoComplete` page's two input dropdowns did,
-/// until the pin forced them in).
+/// The closed-list keys the window builds a `SelectState` for, in build
+/// order — the one list `build_dropdowns` draws from, pinned against
+/// `control_kind`'s Dropdown arm by test: a key the arm classifies but this
+/// list omits renders its row as a bare placeholder.
 const DROPDOWN_KEYS: &[ConfigKey] = &[
     ConfigKey::HAlign,
     ConfigKey::Edge,
@@ -103,7 +97,7 @@ const DROPDOWN_KEYS: &[ConfigKey] = &[
     ConfigKey::KeyboardMode,
     ConfigKey::ThemePreference,
     ConfigKey::InputMode,
-    // The background fit (pane-background): the three-option table.
+    // The background fit: the three-option table.
     ConfigKey::BackgroundImageMode,
 ];
 
@@ -132,11 +126,10 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::ScrollbackLines
         | ConfigKey::CommandFinishNotificationAfterSecs
         | ConfigKey::AutosuggestionsDelayMs
-        // The background path's row (pane-background): the
-        // `default_cwd` text shape.
+        // The background path's row: the `default_cwd` text shape.
         | ConfigKey::BackgroundImage => ControlKind::Text,
-        // The summon hotkey's field (macos-hotkey mh-4, mac only):
-        // the parser-validated text row in the Dropdown section.
+        // The summon hotkey's field: the parser-validated text row in the
+        // Dropdown section.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
@@ -196,8 +189,6 @@ fn slider_value(key: ConfigKey, buffer: &SettingsBuffer, config: &DropTermConfig
     buffer.slider_value(key, config)
 }
 
-// --- the Kit-state bundle built once at open ---
-
 /// The text inputs (one per `TextField`, the six text keys' control).
 type InputMap = Vec<(TextField, Entity<InputState>)>;
 
@@ -213,13 +204,12 @@ struct ShellControl {
     _subscription: gpui::Subscription,
 }
 
-/// The global-summon snapshot (global-toggle-guidance spec): the
-/// environment, the custom map's own-stem toggle chords in their
-/// display form, and whether the writer's own marker entry is
-/// present (the Global row's revert affordance), loaded once at cold
-/// startup. The Global row reads it, the wizard's boot decision reads
+/// The global-summon snapshot: the environment, the custom map's own-stem
+/// toggle chords in their display form, and whether the writer's own marker
+/// entry is present (the Global row's revert affordance), loaded once at
+/// cold startup. The Global row reads it, the wizard's boot decision reads
 /// it, and the writer module's commits refresh it.
-// The summon key's road is a Linux-session shape (windows-build, W8).
+// The summon key's road is a Linux-session shape.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg(target_os = "linux")]
@@ -241,10 +231,9 @@ pub(crate) struct SettingsState {
     pub(crate) page: SettingsPage,
     pub(crate) buffer: SettingsBuffer,
     pub(crate) refreshing: bool,
-    /// Fields awaiting a blur-revert (the audit's F1): an invalid
-    /// blur'd edit's stored text. The input subscriber has no
-    /// `Window`, so the reseed rides the render path's echo pass —
-    /// the one place that already reseeds Kit states.
+    /// Fields awaiting a blur-revert: an invalid blur'd edit's stored text.
+    /// The input subscriber has no `Window`, so the reseed rides the render
+    /// path's echo pass — the one place that already reseeds Kit states.
     pub(crate) pending_reverts: Vec<(TextField, String)>,
     /// Bumped on every config reload the shell drains: the drawer's
     /// cue to re-seed its un-drafted Kit states from the new file —
@@ -270,23 +259,20 @@ pub(crate) struct SettingsState {
     pub(crate) keybind_search: String,
     pub(crate) keybind_capture: Option<String>,
     pub(crate) keybind_conflict: Option<(String, String)>,
-    /// The sidebar's search query (settings-search SS2) and the two
-    /// pages its selection rule needs: the page open when the query
-    /// started (`search_origin`) and the page the user chose while
-    /// searching (`search_picked`). Display only — never written,
-    /// never persisted — and dropped with the window.
+    /// The sidebar's search query and the two pages its selection rule
+    /// needs: the page open when the query started (`search_origin`) and
+    /// the page the user chose while searching (`search_picked`). Display
+    /// only — never written, never persisted — and dropped with the window.
     pub(crate) search: String,
     pub(crate) search_origin: SettingsPage,
     pub(crate) search_picked: Option<SettingsPage>,
-    /// The page list's shape at the popup's current width
-    /// (settings-popup spec, R2): the shell writes it every frame
-    /// from `nav_mode`, and the view lays the column or the header's
-    /// dropdown by it.
+    /// The page list's shape at the popup's current width: the shell writes
+    /// it every frame from `nav_mode`, and the view lays the column or the
+    /// header's dropdown by it.
     pub(crate) nav: dropterm::core::popup::NavMode,
-    /// The global-summon snapshot (global-toggle-guidance spec):
-    /// loaded at cold startup, read-only here — the writer module's
-    /// commits are the one future refresher.
-    // The summon key's road is a Linux-session shape (windows-build, W8).
+    /// The global-summon snapshot: loaded at cold startup, read-only here —
+    /// the writer module's commits are the one future refresher.
+    // The summon key's road is a Linux-session shape.
     #[cfg(target_os = "linux")]
     pub(crate) summon: SummonSnapshot,
 }
@@ -318,7 +304,7 @@ impl Default for SettingsState {
 }
 
 /// The profile form's "Input and suggestions" states (per-profile
-/// settings, profile-pane-options O5).
+/// settings).
 struct PickInputs {
     /// One dropdown per dropdown row of `PROFILE_PICK_ROWS`, in table
     /// order, each with its confirm subscription.
@@ -354,11 +340,10 @@ struct FormInputs {
 /// while no draft is open.
 type FormIdentity = Option<(String, usize)>;
 
-/// The drawer's Kit halves: the stateful controls, built once per
-/// open from the live config, seeded on the file's values (drafts
-/// are empty at open — the buffer's reopen-fresh rule).
-/// The page's class word (style-engine SE4): the addressable tree's
-/// `settings-page.<word>` — one word per page, kebab-case.
+/// The drawer's Kit halves: the stateful controls, built once per open from
+/// the live config, seeded on the file's values (drafts are empty at open —
+/// the buffer's reopen-fresh rule). The page's class word: the addressable
+/// tree's `settings-page.<word>` — one word per page, kebab-case.
 fn page_word(page: dropterm::core::settings::SettingsPage) -> &'static str {
     use dropterm::core::settings::SettingsPage;
     match page {
@@ -390,26 +375,24 @@ pub(crate) struct SettingsWindow {
     seen_epoch: u64,
     /// The Keybindings page's search box.
     keybind_search: Entity<InputState>,
-    /// The sidebar's search box (settings-search SS2) — the nav's
-    /// header slot's input, its text riding the shell's
-    /// display-only query state.
+    /// The sidebar's search box — the nav's header slot's input, its text
+    /// riding the shell's display-only query state.
     search_input: Entity<InputState>,
     /// The profile form's inputs, with the draft identity they were
     /// built for (mode/index hash and env-row count).
     form: (FormIdentity, Option<FormInputs>),
     /// The default-profile picker.
     default_picker: Entity<SelectState<Vec<SharedString>>>,
-    /// The Plugins page's text editors (string and number rows),
-    /// keyed `(plugin id, row key)` — built lazily per row on first
-    /// render, seeded from the row source (plugin-manifest PM5).
+    /// The Plugins page's text editors (string and number rows), keyed
+    /// `(plugin id, row key)` — built lazily per row on first render,
+    /// seeded from the row source.
     plugin_text_inputs: Vec<((String, String), Entity<InputState>)>,
     /// The Plugins page's JSON editors (array and object rows), the
     /// same keying.
     plugin_json_inputs: Vec<((String, String), Entity<TextareaState>)>,
     _default_subscription: gpui::Subscription,
-    /// The narrow layout's page dropdown (settings-popup spec, R2,
-    /// PSP7): one `Select` over the page titles, shown in the header
-    /// below the column's width.
+    /// The narrow layout's page dropdown: one `Select` over the page
+    /// titles, shown in the header below the column's width.
     page_select: Entity<SelectState<Vec<SharedString>>>,
     /// The items the page dropdown last carried, and the title it
     /// last asked the selection to be (the narrow layout): the state
@@ -492,9 +475,9 @@ impl SettingsWindow {
             .detach();
             state
         };
-        // The sidebar search box (settings-search SS2): a keystroke
-        // updates the shell's display-only query — nothing here
-        // writes, and the window's close drops the state.
+        // The sidebar search box: a keystroke updates the shell's
+        // display-only query — nothing here writes, and the window's close
+        // drops the state.
         let search_input = Self::build_search_box(&shell, window, cx);
         let default_target = shell.clone();
         let default_subscription = cx.subscribe(
@@ -545,10 +528,9 @@ impl SettingsWindow {
         })
     }
 
-    /// The narrow layout's page dropdown (settings-popup spec, R2,
-    /// PSP7): every page in order, the open page selected. Its confirm
-    /// is wired where the view is built, since the handler is the
-    /// view's.
+    /// The narrow layout's page dropdown: every page in order, the open
+    /// page selected. Its confirm is wired where the view is built, since
+    /// the handler is the view's.
     fn build_page_select(
         shell: &Entity<Shell>,
         window: &mut Window,
@@ -564,9 +546,9 @@ impl SettingsWindow {
 }
 
 impl SettingsWindow {
-    /// The standing palette (style-engine SE4): the scheme's words
-    /// the declarations resolve through, the band's own source —
-    /// built per render beside the resolves.
+    /// The standing palette: the scheme's words the declarations resolve
+    /// through, the band's own source — built per render beside the
+    /// resolves.
     fn style_palette(&self, cx: &App) -> crate::band::ScriptPalette {
         let shell = self.shell.read(cx);
         let colors = crate::app_shell::resolve_theme(&shell.config, &shell.user_schemes).colors;
@@ -581,9 +563,9 @@ impl SettingsWindow {
     /// read the file, exactly the per-frame re-render the libcosmic
     /// drawer's stateless controls get by construction.
     fn refresh_from_echo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The blur-revert pass (the audit's F1): the subscriber has
-        // no `Window`, so an invalid blur'd edit's stored text rides
-        // this pass — the same guarded reseed the echo uses.
+        // The blur-revert pass: the subscriber has no `Window`, so an
+        // invalid blur'd edit's stored text rides this pass — the same
+        // guarded reseed the echo uses.
         let reverts = self.shell.update(cx, |shell, _| {
             std::mem::take(&mut shell.settings.pending_reverts)
         });
@@ -651,12 +633,11 @@ impl Render for SettingsWindow {
         self.refresh_from_echo(window, cx);
         let shell = self.shell.clone();
         let page = self.shell.read(cx).settings.page;
-        // The sidebar search (settings-search SS2): while a query
-        // stands, the searchable rows build from the live config (a
-        // description can carry live state) and the filter decides
-        // both the nav's pages and the pane's page. An empty query
-        // skips the build — the unfiltered window renders from the
-        // nav's single source alone.
+        // The sidebar search: while a query stands, the searchable rows
+        // build from the live config (a description can carry live state)
+        // and the filter decides both the nav's pages and the pane's page.
+        // An empty query skips the build — the unfiltered window renders
+        // from the nav's single source alone.
         let search = self.shell.read(cx).settings.search.clone();
         let search_rows_all = if search.is_empty() {
             Vec::new()
@@ -669,17 +650,15 @@ impl Render for SettingsWindow {
         };
         let filter = (!search.is_empty()).then(|| search_filter(&search_rows_all, &search, page));
         let shown_page = filter.as_ref().map_or(page, |filter| filter.show);
-        // The nav column (settings-window SW5, the Obsidian shape):
-        // two headers with their pages in `NAV_GROUPS` order, the
-        // open page marked with the accent band — the tab strip's
-        // idiom, hand-composed because the Kit's `Sidebar` family
-        // takes its active colors from `sidebar_accent` tokens the
-        // scheme generator does not produce. A click swaps the page
-        // and writes nothing: navigation, never a write path. Below
-        // the column's width (settings-popup spec, R2) the column is
-        // gone and the header carries the page dropdown: its items
-        // follow the filter under a query, and the open page is its
-        // selection, applied only when either moves.
+        // The nav column (the Obsidian shape): two headers with their pages
+        // in `NAV_GROUPS` order, the open page marked with the accent band
+        // — the tab strip's idiom, hand-composed because the Kit's
+        // `Sidebar` family takes its active colors from `sidebar_accent`
+        // tokens the scheme generator does not produce. A click swaps the
+        // page and writes nothing: navigation, never a write path. Below
+        // the column's width the column is gone and the header carries the
+        // page dropdown: its items follow the filter under a query, and the
+        // open page is its selection, applied only when either moves.
         let nav = match self.shell.read(cx).settings.nav {
             dropterm::core::popup::NavMode::Column => {
                 Some(self.nav_column(shown_page, &search, &search_rows_all, cx))
@@ -691,9 +670,8 @@ impl Render for SettingsWindow {
         };
         let armed = self.shell.read(cx).settings.keybind_capture.is_some();
         let target = self.shell.clone();
-        // The window root's rules (style-engine SE4): `settings` —
-        // the window's background and color, unset leaving the
-        // theme's look.
+        // The window root's rules: `settings` — the window's background and
+        // color, unset leaving the theme's look.
         let palette = self.style_palette(cx);
         let engine = self.shell.read(cx).style_engine.borrow();
         let root = engine.resolve(&dropterm::core::style_engine::StyleNode {
@@ -730,11 +708,10 @@ impl Render for SettingsWindow {
                     .overflow_y_scroll()
                     .child(self.page_element(window, cx, shown_page, &search, &search_rows_all)),
             );
-        // The popup's root (settings-popup spec, R1): the header over
-        // that row, absolute against the shell's popup layer so it
-        // covers the terminal whole. The id and the context keep the
-        // window's names: the Escape binding and the per-open chord
-        // binding resolve by context.
+        // The popup's root: the header over that row, absolute against the
+        // shell's popup layer so it covers the terminal whole. The id and
+        // the context keep the window's names: the Escape binding and the
+        // per-open chord binding resolve by context.
         v_flex()
             .id("settings-window")
             .key_context("settings-window")
@@ -745,13 +722,12 @@ impl Render for SettingsWindow {
                 move |_: &crate::app_shell::DismissSettings,
                       _window: &mut gpui::Window,
                       cx: &mut gpui::App| {
-                    // Escape peels one layer at a time (settings-window
-                    // SW7; settings-search SS3, assumption 6; the
-                    // popup's R6). An armed keybind capture comes
-                    // first, then an open profile draft cancels — the
-                    // popup stands — then a non-empty query clears,
-                    // the popup standing with it, and only with neither
-                    // does Escape close, through the shell's one close.
+                    // Escape peels one layer at a time. An armed keybind
+                    // capture comes first, then an open profile draft
+                    // cancels — the popup stands — then a non-empty query
+                    // clears, the popup standing with it, and only with
+                    // neither does Escape close, through the shell's one
+                    // close.
                     target.update(cx, |shell, cx| {
                         if shell.settings.keybind_capture.is_some() {
                             // Escape peels the capture first: the
@@ -785,10 +761,10 @@ impl Render for SettingsWindow {
             .when(armed, gpui::Styled::border_1)
             .absolute()
             .inset_0()
-            // One thing over the terminal (settings-popup spec): the
-            // popup covers the terminal whole and stops the mouse, so
-            // nothing beneath it takes a press, a drag, or the band's
-            // right-click menu, the way every full-cover overlay does.
+            // One thing over the terminal: the popup covers the terminal
+            // whole and stops the mouse, so nothing beneath it takes a
+            // press, a drag, or the band's right-click menu, the way every
+            // full-cover overlay does.
             .occlude()
             .min_w_0()
             .bg(root_paint(root.background.as_ref()).unwrap_or(cx.theme().background))
@@ -798,9 +774,8 @@ impl Render for SettingsWindow {
     }
 }
 
-/// The narrow layout's dropdown items (settings-popup spec, R2,
-/// PSP7): every page's title in page order or, under a query, only
-/// the pages with a match, as the column lists them.
+/// The narrow layout's dropdown items: every page's title in page order or,
+/// under a query, only the pages with a match, as the column lists them.
 pub(crate) fn page_options(
     filter: Option<&dropterm::core::settings::SearchFilter>,
 ) -> Vec<SharedString> {
@@ -847,12 +822,11 @@ impl SettingsWindow {
             .expect("the field's input stands")
     }
 
-    /// The narrow layout keeps its dropdown true (settings-popup spec,
-    /// R2): the items follow the filter under a query, the open page is
-    /// the selection, and the state is rewritten only when either
-    /// moves, by what was last applied, so an open popover is not reset
-    /// every frame and a query nothing matches is not a rewrite a
-    /// frame.
+    /// The narrow layout keeps its dropdown true: the items follow the
+    /// filter under a query, the open page is the selection, and the state
+    /// is rewritten only when either moves, by what was last applied, so an
+    /// open popover is not reset every frame and a query nothing matches is
+    /// not a rewrite a frame.
     fn sync_page_select(
         &mut self,
         filter: Option<&dropterm::core::settings::SearchFilter>,
@@ -886,9 +860,8 @@ impl SettingsWindow {
         }
     }
 
-    /// The dropdown's confirm (settings-popup spec, R2): the picked
-    /// title names a page, and the page swap is the nav's own door,
-    /// which writes nothing.
+    /// The dropdown's confirm: the picked title names a page, and the page
+    /// swap is the nav's own door, which writes nothing.
     fn page_pick(&mut self, title: &SharedString, cx: &mut Context<Self>) {
         let Some(page) = SettingsPage::ALL
             .iter()
@@ -901,11 +874,11 @@ impl SettingsWindow {
             .update(cx, |shell, cx| shell.set_settings_page(page, cx));
     }
 
-    /// The popup's header (settings-popup spec, R2, R6): a bar across
-    /// the top, the title at its left and the close button at its
-    /// right end, in the images panel header's shape. Below the
-    /// column's width the title gives way to the search box and the
-    /// page dropdown. The button closes through the shell's one close.
+    /// The popup's header: a bar across the top, the title at its left and
+    /// the close button at its right end, in the images panel header's
+    /// shape. Below the column's width the title gives way to the search
+    /// box and the page dropdown. The button closes through the shell's one
+    /// close.
     fn header(&self, nav: dropterm::core::popup::NavMode) -> impl IntoElement {
         let target = self.shell.clone();
         let lead = match nav {
@@ -984,14 +957,13 @@ impl SettingsWindow {
             )
     }
 
-    /// The nav column: 240px of sidebar carrying the search box in
-    /// its header slot, then the two headers and their pages, the
-    /// open page marked with the accent band. Under a query
-    /// (settings-search SS2) only the pages with a match render, and
-    /// a header with no visible page hides. Rows carry the test hooks
-    /// `settings-nav-<slug>` and, on the open page,
-    /// `settings-nav-active` (the mark sits inside the row's own
-    /// bounds); the two headers carry `settings-nav-header-<group>`.
+    /// The nav column: 240px of sidebar carrying the search box in its
+    /// header slot, then the two headers and their pages, the open page
+    /// marked with the accent band. Under a query only the pages with a
+    /// match render, and a header with no visible page hides. Rows carry
+    /// the test hooks `settings-nav-<slug>` and, on the open page,
+    /// `settings-nav-active` (the mark sits inside the row's own bounds);
+    /// the two headers carry `settings-nav-header-<group>`.
     fn nav_column(
         &self,
         page: SettingsPage,
