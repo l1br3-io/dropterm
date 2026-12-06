@@ -2630,8 +2630,19 @@ fn the_settings_pairing_stays_out_of_the_source() {
 /// the view's source names no window opening at all.
 #[test]
 fn the_settings_view_opens_no_window() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
-        .expect("the settings source beside the crate root");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let mut files = vec![std::path::Path::new(&format!("{root}/settings.rs")).to_path_buf()];
+    let entries = std::fs::read_dir(format!("{root}/settings")).expect("the settings directory");
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "rs") && path.file_name().is_some_and(|n| n != "tests.rs") {
+            files.push(path);
+        }
+    }
+    let mut source = String::new();
+    for file in &files {
+        source.push_str(&std::fs::read_to_string(file).expect("the settings source"));
+    }
     assert!(
         !source.contains("open_window("),
         "the Settings view must open no window:\n{} window openings named",
