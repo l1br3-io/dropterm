@@ -6,8 +6,8 @@ use super::{
     ConfigKey, DropTermConfig, SettingsPage, drawer_description, keybinds, page_section, page_title,
 };
 
-/// The Profiles row's keywords (spec assumption 3): the page matches
-/// as a whole, by these words alone.
+/// The Profiles row's keywords: the page matches as a whole, by these words
+/// alone.
 const PROFILES_KEYWORDS: [&str; 4] = ["profile", "shell", "command", "environment"];
 
 /// The Global group's row title — the summon row's label the
@@ -108,10 +108,9 @@ pub fn command_search_rows(commands: &[keybinds::CommandRow]) -> Vec<SearchRow> 
         .collect()
 }
 
-/// Whether the row answers the query (spec assumption 2): every
-/// whitespace-separated word of the query appears in the title, the
-/// description, or a keyword, ignoring case — words may span the
-/// fields. A blank query is true for any row.
+/// Whether the row answers the query: every whitespace-separated word of
+/// the query appears in the title, the description, or a keyword, ignoring
+/// case; words may span the fields. A blank query is true for any row.
 pub fn row_matches(row: &SearchRow, query: &str) -> bool {
     let title = row.title.to_lowercase();
     let description = row.description.to_lowercase();
@@ -128,9 +127,9 @@ pub fn row_matches(row: &SearchRow, query: &str) -> bool {
 pub struct SearchFilter {
     /// The pages with at least one matching row, in page order.
     pub pages: Vec<SettingsPage>,
-    /// The page the content pane shows: the current page while it
-    /// has a match, else the first matching page; with no match, the
-    /// current page stands (spec assumption 4).
+    /// The page the content pane shows: the current page while it has a
+    /// match, else the first matching page; with no match, the current page
+    /// stands.
     pub show: SettingsPage,
 }
 
@@ -153,9 +152,8 @@ pub fn search_filter(rows: &[SearchRow], query: &str, current: SettingsPage) -> 
     SearchFilter { pages, show }
 }
 
-/// The page a cleared query lands on (spec assumption 4): the page
-/// the user picked while searching, else the page that was open
-/// before the query was typed.
+/// The page a cleared query lands on: the page the user picked while
+/// searching, else the page that was open before the query was typed.
 pub const fn page_after_clear(picked: Option<SettingsPage>, origin: SettingsPage) -> SettingsPage {
     match picked {
         Some(picked) => picked,
