@@ -1,6 +1,7 @@
 use super::resize::{DRAG_EDGE_CURSOR, DRAG_HELD_CURSOR, RAIL_DRAG_CURSOR};
 use super::tests::module_text;
 use super::*;
+use crate::panels::RailEdge;
 
 /// A per-test scratch dir standing in for the settings store,
 /// removed best-effort on drop: a drag's release persists its

@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::panels::order_rail_sections;
+
 /// A scratch dir with a state dir in it, and the band state
 /// file's path under that.
 pub(super) fn band_state_scratch(tag: &str) -> (ScratchDir, std::path::PathBuf) {

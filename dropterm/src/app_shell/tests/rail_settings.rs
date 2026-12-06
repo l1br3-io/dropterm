@@ -1,4 +1,6 @@
 use super::*;
+
+use crate::panels::{plan_rail_section_move, plan_rail_section_toggle};
 // --- a rail write lands at once (rail-settings RT2) ---
 
 /// A rail write lands on the running config at once (rail-settings
@@ -165,8 +167,11 @@ fn a_rail_write_persists_before_it_lands_on_the_running_config() {
 /// because a click writes through the real store.
 #[test]
 fn the_rail_presses_plan_against_the_live_rows_and_write_through_write_settings_alone() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/rail.rs"
+    ))
+    .expect("the rail beside the crate root");
     for method in ["fn rail_section_toggle(", "fn rail_section_move("] {
         let start = source
             .find(method)
@@ -206,8 +211,11 @@ fn the_rail_presses_plan_against_the_live_rows_and_write_through_write_settings_
 /// left press can never write the right list, nor the reverse.
 #[test]
 fn the_rail_presses_write_the_rail_they_plan_for() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/rail.rs"
+    ))
+    .expect("the rail beside the crate root");
     for method in ["fn rail_section_toggle(", "fn rail_section_move("] {
         let start = source
             .find(method)
@@ -272,14 +280,19 @@ fn the_side_panel_toggle_verb_reads_the_live_gate_and_writes_through_write_setti
         "the handoff routes the side panel's toggle to its funnel:\n{handoff}"
     );
 
-    let start = source
+    let rail = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/rail.rs"
+    ))
+    .expect("the rail beside the crate root");
+    let start = rail
         .find("fn toggle_panel_rail(")
         .expect("the funnel beside its doc");
     let end = start
-        + source[start..]
+        + rail[start..]
             .find("\n    }\n")
             .expect("the funnel's closing brace");
-    let body = &source[start..end];
+    let body = &rail[start..end];
     let gate_at = body
         .find("self.config.panel_rail_enabled")
         .unwrap_or_else(|| panic!("the funnel does not read the live gate:\n{body}"));
@@ -2311,8 +2324,11 @@ fn the_side_panel_page_paints_the_left_rail_switch_below_the_right_s(
 /// store; the verb's handoff arm is the palette entry's task.
 #[test]
 fn the_left_rail_toggle_funnel_reads_the_live_gate_and_writes_through_write_settings_alone() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/rail.rs"
+    ))
+    .expect("the rail beside the crate root");
     let start = source
         .find("fn toggle_left_rail_setting(")
         .expect("the funnel beside its doc");
