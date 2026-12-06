@@ -582,6 +582,24 @@ docs-check:
             sys.stderr.write(out.stdout + out.stderr)
             raise SystemExit(out.returncode)
 
+# rustdoc's warnings for the crate, as a diagnostic and never a gate: the
+# message line of each warning with the file it points at. A move can break
+# a doc link, and nothing else fails when it does. Prints nothing when
+# rustdoc is clean; V=1 passes cargo's whole output through.
+doc-links *args:
+    #!/usr/bin/env bash
+    if [ "${V:-0}" != "0" ]; then
+        exec cargo doc --no-deps --document-private-items --locked -p {{name}} {{args}}
+    fi
+    out="$(mktemp)"
+    if ! cargo doc --no-deps --document-private-items --locked -p {{name}} {{args}} >"$out" 2>&1; then
+        cat "$out"
+        rm -f "$out"
+        exit 1
+    fi
+    grep -E '^(warning|error)(:|\[)|^ *--> ' "$out" | grep -v 'generated [0-9]* warning' || true
+    rm -f "$out"
+
 # The file-length cap, rustc's own number: tidy enforces
 # `const LINES: usize = 3000` on the compiler tree, and this gate adopts it
 # for dropterm/ (carried/ is vendored third-party code and is not
