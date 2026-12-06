@@ -21,7 +21,7 @@
 
 use super::{
     AcceptKind, Color, Column, Dimensions, Duration, Flags, InputMode, Instant, NamedColor, Path,
-    PromptZone, Terminal, convert_color, suggest,
+    PromptZone, Terminal, buffer::convert_color, suggest,
 };
 
 /// The prompt truth the gates read (rich-input spec): the shell's
