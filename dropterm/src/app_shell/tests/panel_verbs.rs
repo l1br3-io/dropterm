@@ -468,10 +468,7 @@ fn a_panel_call_naming_a_lost_panel_costs_one_line_and_moves_nothing(
         cx.update(|cx| shell.read(cx).pending_summons.is_empty()),
         "a lost Panel wakes nobody"
     );
-    let production = include_str!("../../app_shell.rs")
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     assert!(
         production.contains("dropterm: panels: {} dropped: no panel '{id}' stands"),
         "the shell's one refusal is one line"

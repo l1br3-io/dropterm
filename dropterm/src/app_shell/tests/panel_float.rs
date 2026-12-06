@@ -359,11 +359,7 @@ fn a_focused_field_whose_view_floats_keeps_the_keyboard_and_one_that_paints_nowh
 /// stays under a palette the way the rail does.
 #[test]
 fn the_floating_layer_sits_between_the_band_and_the_dialog() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let render = production
         .split("impl gpui::Render for Shell {\n")
         .nth(1)

@@ -497,11 +497,7 @@ fn a_refused_open_url_costs_one_line(cx: &mut gpui::TestAppContext) {
     );
     // The refusal's line, pinned at the source: the drain names
     // the address and the error in one `dropterm:` line.
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let arm = production
         .split("HostEvent::OpenUrl { url, hide } =>")
         .nth(1)
