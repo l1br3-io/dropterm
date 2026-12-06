@@ -4,6 +4,7 @@ use dropterm::core::palette::{Command, Section, Verb};
 use dropterm::core::plugins_manifest::{CHIPS_BAND_ID, DeclaredEdge, SHELL_BAND_ID};
 use host::*;
 use probes::*;
+use scratch::*;
 use settings_rigs::*;
 use shell_rigs::*;
 
@@ -917,37 +918,6 @@ fn the_session_shape_detects_every_structural_change() {
     assert_ne!(session_shape(&cd), baseline, "a cwd move marks");
 }
 
-/// Pins `XDG_STATE_HOME` to `dir` for the guard's lifetime and
-/// restores the process's prior value on drop — the quit tests'
-/// session writes land inside `dir`, never the developer's own
-/// state (the TERM test's save/restore precedent; no parallel test
-/// of this crate reads the real state dir).
-struct XdgStateRedirect(Option<std::ffi::OsString>);
-
-impl XdgStateRedirect {
-    fn to(dir: &std::path::Path) -> Self {
-        // SAFETY: single-threaded within the owning test's
-        // critical section; restored in Drop below.
-        unsafe {
-            let prior = std::env::var_os("XDG_STATE_HOME");
-            std::env::set_var("XDG_STATE_HOME", dir);
-            Self(prior)
-        }
-    }
-}
-
-impl Drop for XdgStateRedirect {
-    fn drop(&mut self) {
-        // SAFETY: as above — restoring what the process carried.
-        unsafe {
-            match self.0.take() {
-                Some(value) => std::env::set_var("XDG_STATE_HOME", value),
-                None => std::env::remove_var("XDG_STATE_HOME"),
-            }
-        }
-    }
-}
-
 #[gpui::test]
 fn a_quit_verb_bypasses_the_debounce_persists_then_quits(cx: &mut gpui::TestAppContext) {
     // The quit decision layer (tray Task T2): a quit must not be
@@ -1488,40 +1458,6 @@ fn the_card_stacks_over_settings_and_closes_back_onto_it(cx: &mut gpui::TestAppC
     });
 }
 
-/// A per-test scratch dir under the system temp dir, removed
-/// best-effort on drop (the lua-host suite's own shape).
-struct ScratchDir(std::path::PathBuf);
-
-/// Hand a scratch dir to the keeper: it lives as long as the test.
-fn keep_scratch(dir: ScratchDir) {
-    KEPT_SCRATCH.with(|kept| kept.borrow_mut().push(dir));
-}
-
-thread_local! {
-    /// The scratch dirs the mount harnesses build their fixtures
-    /// in, kept for the test thread's own life. A `ScratchDir`
-    /// removes itself on drop, and the interpreter loads a plugin
-    /// on its own thread after the mount returns: a dir that was a
-    /// harness local was gone before the scan, and the host found
-    /// an empty plugins dir and no listener.
-    static KEPT_SCRATCH: std::cell::RefCell<Vec<ScratchDir>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-impl ScratchDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let unique = format!(
-            "dropterm-shell-segments-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        );
-        let path = std::env::temp_dir().join(unique);
-        std::fs::create_dir_all(&path).expect("create scratch dir");
-        Self(path)
-    }
-}
-
 mod bands;
 mod clipboard_signal;
 mod context_menu_rows;
@@ -1546,6 +1482,7 @@ mod profile_contrib;
 mod profile_plugin_scope;
 mod rail_sections;
 mod rail_settings;
+mod scratch;
 mod settings_rigs;
 mod settings_search;
 mod shell_rigs;

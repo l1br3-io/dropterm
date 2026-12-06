@@ -1,12 +1,6 @@
 use super::*;
 // --- the script-segment shell wiring (status-segments, SG2) ---
 
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
-
 /// The rail's painted width follows its memory (rail-resize
 /// spec): the seat box lays at the container's width, the scroll
 /// container fills it, and both rails' selectors read their
