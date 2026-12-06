@@ -13,20 +13,19 @@ use super::{
     Value, log, merge_decoration, plugins_manifest,
 };
 
-/// Deliver one event to every handler registered under it, on this
-/// thread, in registration order. An event nobody registered for
-/// dispatches to nobody, silently (the bus contract). A raising
-/// handler costs one log line and never stops its siblings — unless
-/// the raise is the hard cap's abort, which the hook already logged
-/// and which unwinds every nested dispatch: a scripted `emit` inside a
-/// handler shares the enclosing dispatch's frame, so the bounds
-/// measure the whole command's work, nested emits included. The
+/// Deliver one event to every handler registered under it, on this thread,
+/// in registration order. An event nobody registered for dispatches to
+/// nobody, silently. A raising handler costs one log line and never stops
+/// its siblings, unless the raise is the hard cap's abort, which the hook
+/// already logged and which unwinds every nested dispatch: a scripted
+/// `emit` inside a handler shares the enclosing dispatch's frame, so the
+/// bounds measure the whole command's work, nested emits included. The
 /// audience narrows who runs; it never reorders them.
-/// Who one dispatch reaches (panel-controls spec). The bus-wide
-/// callers pass [`Audience::Bus`]; a rail field's event passes the
-/// view's owner, so it reaches that plugin's handlers alone. An entry
-/// with no owner (a handler registered from inside a handler) is in
-/// no plugin list.
+///
+/// Who one dispatch reaches. The bus-wide callers pass [`Audience::Bus`]; a
+/// rail field's event passes the view's owner, so it reaches that plugin's
+/// handlers alone. An entry with no owner (a handler registered from inside
+/// a handler) is in no plugin list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Audience<'a> {
     /// Every handler registered for the event.
@@ -36,12 +35,11 @@ pub(super) enum Audience<'a> {
 }
 
 impl<'a> Audience<'a> {
-    /// Who a dispatch under the frame's ctx tab reaches
-    /// (plugin-audience): the tab's scope when the tab is scoped, the
-    /// bus otherwise. The host-driven `Emit` and a scripted `emit`
-    /// both resolve through here, which is what makes a nested emit
-    /// inherit its enclosing dispatch's scope: it never begins a unit,
-    /// so the ctx tab it reads is the enclosing dispatch's.
+    /// Who a dispatch under the frame's ctx tab reaches: the tab's scope
+    /// when the tab is scoped, the bus otherwise. The host-driven `Emit`
+    /// and a scripted `emit` both resolve through here, which is what makes
+    /// a nested emit inherit its enclosing dispatch's scope: it never
+    /// begins a unit, so the ctx tab it reads is the enclosing dispatch's.
     pub(super) fn under_ctx_tab(scopes: &'a TabScopes, frame: &TimeoutFrame) -> Self {
         match tab_audience(scopes, frame) {
             Some(allowed) => Self::Plugins(allowed),
@@ -50,10 +48,10 @@ impl<'a> Audience<'a> {
     }
 }
 
-/// The scope `tab` is under (plugin-audience): the plugins allowed to
-/// reach it, or `None` when the map does not list the tab and it stands
-/// on the bus. The one lookup: no dispatch site reads the map itself,
-/// so the rule cannot fork between them.
+/// The scope `tab` is under: the plugins allowed to reach it, or `None`
+/// when the map does not list the tab and it stands on the bus. The one
+/// lookup: no dispatch site reads the map itself, so the rule cannot fork
+/// between them.
 fn tab_scope(scopes: &TabScopes, tab: u32) -> Option<&BTreeSet<String>> {
     scopes.get(&tab)
 }
@@ -78,8 +76,8 @@ pub(super) fn scope_admits(scopes: &TabScopes, tab: u32, owner: Option<&str>) ->
     }
 }
 
-/// Who a command run of `name` would answer under (plugin-audience):
-/// the run gate's resolution, which has to tell three cases apart.
+/// Who a command run of `name` would answer under: the run gate's
+/// resolution, which has to tell three cases apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CommandOwner {
     /// A plugin: the registry entry's owner when an entry stands, else
@@ -93,8 +91,8 @@ pub(super) enum CommandOwner {
     Nobody,
 }
 
-/// The plugin a command run of `name` would run under (plugin-audience),
-/// as [`CommandOwner`] spells the three cases.
+/// The plugin a command run of `name` would run under, as [`CommandOwner`]
+/// spells the three cases.
 pub(super) fn command_owner(commands: &Table, state: &ActivationState, name: &str) -> CommandOwner {
     for slot in 1..=commands.raw_len() {
         let Ok(entry) = commands.get::<Table>(slot) else {
@@ -162,8 +160,8 @@ pub(super) fn dispatch(
         let settings_json = settings_object(owner.as_deref(), settings, manifests, events);
         let Ok(settings_value) = lua.to_value(&serde_json::json!({ "settings": settings_json }))
         else {
-            // Unreachable for JSON payloads; honest if it ever fires:
-            // the handler runs without the carry.
+            // Unreachable for JSON payloads; honest if it ever fires: the
+            // handler is skipped, with one line.
             log(
                 events,
                 format!("the settings carry for '{event}' would not convert"),
@@ -171,9 +169,9 @@ pub(super) fn dispatch(
             continue;
         };
         // The payload stays the handler's first argument exactly as
-        // documented; the settings ctx rides the second — an existing
-        // one-parameter handler ignores it, a settings-aware one
-        // reads it (plugin-manifest PM4).
+        // documented; the settings ctx rides the second, so an existing
+        // one-parameter handler ignores it and a settings-aware one reads
+        // it.
         let _stamp = frame.stamp_plugin(owner);
         if let Err(err) = handler.call::<()>((payload.clone(), settings_value)) {
             if frame.hard_tripped.get() {
@@ -186,18 +184,17 @@ pub(super) fn dispatch(
     }
 }
 
-/// Ask the `link-open` chain for one link (clickable-text spec,
-/// link-hooks Task 3), the walk its own beside [`dispatch`] because it
-/// needs the answers: the user handlers first in registration order,
-/// then the `core-links`-owned ones — the embedded plugins register
-/// before the user's, so the two passes restore the spec's order. The
-/// first decided answer wins and the handlers behind it never run; a
-/// chain nobody decides replies `Pass` at once. Only handlers whose
-/// owner the tab's scope admits are asked ([`scope_admits`], the rule
-/// every per-tab dispatch follows). A raising handler costs one line
-/// and passes — the hard cap's abort unwinds with no reply, as every
-/// ask's does — and exactly one [`HostEvent::LinkAnswer`] is sent, one
-/// per ask, stale-marked past the soft bound.
+/// Ask the `link-open` chain for one link, the walk its own beside
+/// [`dispatch`] because it needs the answers: the user handlers first in
+/// registration order, then the `core-links`-owned ones. The embedded
+/// plugins register before the user's, so the two passes keep the user's
+/// handlers first. The first decided answer wins and the handlers behind it
+/// never run; a chain nobody decides replies `Pass` at once. Only handlers
+/// whose owner the tab's scope admits are asked ([`scope_admits`], the rule
+/// every per-tab dispatch follows). A raising handler costs one line and
+/// passes; the hard cap's abort unwinds with no reply, as every ask's does.
+/// Exactly one [`HostEvent::LinkAnswer`] is sent, one per ask, stale-marked
+/// past the soft bound.
 pub(super) fn ask_link_open(
     generation: &Generation,
     token: u64,
@@ -218,7 +215,7 @@ pub(super) fn ask_link_open(
         }
     };
     // The payload builds once: the one shape every handler sees,
-    // `LinkHit::payload`'s keys and nothing else (link-hooks Task 2).
+    // `LinkHit::payload`'s keys and nothing else.
     let payload = match generation.lua.to_value(&link.payload(tab)) {
         Ok(payload) => payload,
         Err(err) => {
@@ -230,8 +227,8 @@ pub(super) fn ask_link_open(
         }
     };
     let Some(handlers) = handlers else {
-        // Nobody registered for the chain: the reply is immediate —
-        // the shell's floor takes it (link-open's safety net).
+        // Nobody registered for the chain: the reply is immediate, and the
+        // shell's floor takes it (link-open's safety net).
         reply_link_answer(events, token, LinkAnswer::Pass, frame);
         return;
     };
@@ -281,8 +278,8 @@ pub(super) fn ask_link_open(
                 .lua
                 .to_value(&serde_json::json!({ "settings": settings_json }))
             else {
-                // Unreachable for JSON payloads; honest if it ever
-                // fires: the handler runs without the carry.
+                // Unreachable for JSON payloads; honest if it ever fires:
+                // the handler is skipped, with one line.
                 log(
                     events,
                     format!("the settings carry for '{LINK_OPEN_EVENT}' would not convert"),
@@ -311,7 +308,8 @@ pub(super) fn ask_link_open(
                 Err(err) => {
                     if frame.hard_tripped.get() {
                         // The hook logged the reload line; the abort
-                        // unwinds — no reply, as every ask's hard cap.
+                        // unwinds with no reply, as every ask's hard cap
+                        // does.
                         return;
                     }
                     log(
@@ -325,8 +323,8 @@ pub(super) fn ask_link_open(
     reply_link_answer(events, token, answer, frame);
 }
 
-/// Send the chain's one reply: the answer as the walk left it, stale
-/// when the unit outlived the soft bound (link-hooks Task 3).
+/// Send the chain's one reply: the answer as the walk left it, stale when
+/// the unit outlived the soft bound.
 fn reply_link_answer(
     events: &Sender<HostEvent>,
     token: u64,
@@ -341,14 +339,12 @@ fn reply_link_answer(
     });
 }
 
-/// Read one handler's answer (link-hooks Task 3): `{ handled = true }`
-/// claims, `{ warn = 'text' }` refuses with its text, and every
-/// undecided shape — no return, nil, the empty table, `{ handled =
-/// false }` — passes without a line. A non-table answer, a table
-/// carrying a key the chain does not know, or a malformed
-/// `handled`/`warn` value costs one log line (the `Err`) and passes.
-/// Both keys present, the warn takes it: a refusal is the more
-/// specific intent.
+/// Read one handler's answer: `{ handled = true }` claims, `{ warn = 'text'
+/// }` refuses with its text, and every undecided shape (no return, nil, the
+/// empty table, `{ handled = false }`) passes without a line. A non-table
+/// answer, a table carrying a key the chain does not know, or a malformed
+/// `handled`/`warn` value costs one log line (the `Err`) and passes. Both
+/// keys present, the warn takes it: a refusal is the more specific intent.
 fn link_answer_of(value: &Value) -> Result<Option<LinkAnswer>, String> {
     // No return reads as nil: the undecided shapes' first member, a
     // silent pass like the empty table's.
@@ -402,9 +398,9 @@ fn answer_type_name(value: &Value) -> &'static str {
     }
 }
 
-/// Forward scripts' `print` to the host's log — the only channel a
-/// headless host has (spec OQ-4's ruling): one line per call,
-/// arguments tab-joined like Lua's own `print`.
+/// Forward scripts' `print` to the host's log, the only channel a headless
+/// host has: one line per call, arguments tab-joined like Lua's own
+/// `print`.
 pub(super) fn install_print(lua: &Lua, events: &Sender<HostEvent>) -> mlua::Result<()> {
     let print = lua.create_function({
         let events = events.clone();
@@ -435,9 +431,9 @@ pub(super) fn display_value(lua: &Lua, value: Value) -> String {
     }
 }
 
-/// The most one channel line carries, in bytes (output-channels
-/// spec): a longer line is cut there, on its character boundary.
-/// With the shell's line count this bounds what the rail lays out.
+/// The most one channel line carries, in bytes: a longer line is cut there,
+/// on its character boundary. With the shell's line count this bounds what
+/// the rail lays out.
 pub(super) const MAX_LINE_BYTES: usize = 4096;
 
 /// Cap one channel line at [`MAX_LINE_BYTES`] on its character
@@ -455,29 +451,26 @@ pub(super) fn cut_line(text: &str) -> (&str, bool) {
     (&text[..end], true)
 }
 
-/// Load the active set's scripts (plugin-manifest spec): the scan
-/// folds into `state` — its log lines land verbatim, the fresh
-/// `AtStartup` plugins join the previously-active survivors (a lazy
-/// plugin that activated stays active for the session; a plugin the
-/// fresh scan no longer sees drops) — and each active plugin's
-/// `plugins/<id>/plugin.lua` loads into the interpreter in id order so
-/// registration order is deterministic. The loader is read-only —
-/// nothing under the dir is written, moved, or renamed — and a missing
-/// dir is the silent first run. A plugin dir without its script loads
-/// nothing silently (its manifest rows still advertise); a script that
-/// fails to parse or raises at load costs one log line and never stops
-/// its siblings. Each script's load runs under the hard cap (never the
-/// soft bound — a load has no result to go stale); a tripped cap
-/// aborts the remaining files, which load with the recreated
-/// interpreter's deferred reload. Every completed pass, a reload into
-/// an empty dir included, ends with the registries' reports, each
-/// its asking surface's source of truth: the tab-title seat's, the
-/// command registry's, and the panel registry's (their specs). The
-/// binary's embedded
-/// plugins (panel-bands spec) load through this same path, first: the
-/// merge puts each in front of the dir's scan, and its script is the
-/// binary's own text where a dir plugin's is its file. Nothing is
-/// written to disk.
+/// Load the active set's scripts. The scan folds into `state`: its log
+/// lines land verbatim, and the fresh `AtStartup` plugins join the
+/// previously-active survivors (a lazy plugin that activated stays active
+/// for the session; a plugin the fresh scan no longer sees drops). Each
+/// active plugin's `plugins/<id>/plugin.lua` loads into the interpreter in
+/// id order, so registration order is deterministic. The loader is
+/// read-only, so nothing under the dir is written, moved, or renamed, and a
+/// missing dir is the silent first run. A plugin dir without its script
+/// loads nothing silently (its manifest rows still advertise); a script
+/// that fails to parse or raises at load costs one log line and never stops
+/// its siblings. Each script's load runs under the hard cap, never the soft
+/// bound, because a load has no result to go stale; a tripped cap aborts
+/// the remaining files, which load with the recreated interpreter's
+/// deferred reload. Every completed pass, a reload into an empty dir
+/// included, ends with the registries' reports, each its asking surface's
+/// source of truth: the tab-title seat's, the command registry's, and the
+/// panel registry's. The binary's embedded plugins load through this same
+/// path, first: the merge puts each in front of the dir's scan, and its
+/// script is the binary's own text where a dir plugin's is its file.
+/// Nothing is written to disk.
 #[expect(
     clippy::too_many_arguments,
     reason = "one registry table per script surface; the panel registry and the embedded list join their peers"
@@ -502,14 +495,13 @@ pub(super) fn load_scripts(
         log(events, line);
     }
     state.apply_scan(&scan);
-    // The active set's loadable scripts, resolved against the fresh
-    // scan up front — a plugin dir without its script loads nothing
-    // silently (the manifest rows still advertise; the empty dir is a
-    // scaffold, not a failure). The walk is the scan's order, so the
-    // embedded plugins load before every dir plugin whatever the ids'
-    // order, and a later registration of one of their view ids takes
-    // the seat; the dir plugins keep their id order, the one the scan
-    // sorts by.
+    // The active set's loadable scripts, resolved against the fresh scan up
+    // front: a plugin dir without its script loads nothing silently (the
+    // manifest rows still advertise; the empty dir is a scaffold, not a
+    // failure). The walk is the scan's order, so the embedded plugins load
+    // before every dir plugin whatever the ids' order, and a later
+    // registration of one of their view ids takes the seat; the dir plugins
+    // keep their id order, the one the scan sorts by.
     let loadable: Vec<String> = {
         let active = &state.active;
         scan.plugins
@@ -540,10 +532,9 @@ pub(super) fn load_scripts(
                 }
             }
         };
-        // The owner stamp: every registration inside this exec reads
-        // the plugin id into its entry's owner field — the ctx carry's
-        // routing (plugin-manifest PM4). The generation's cell, shared
-        // with the port closures.
+        // The owner stamp: every registration inside this exec reads the
+        // plugin id into its entry's owner field, the ctx carry's routing.
+        // The generation's cell, shared with the port closures.
         *current_plugin.borrow_mut() = Some(id.clone());
         frame.begin(false, format_args!("loading {id}"));
         let _stamp = frame.stamp_plugin(Some(id.clone()));
@@ -554,8 +545,8 @@ pub(super) fn load_scripts(
             Err(err) => {
                 if frame.hard_tripped.get() {
                     // The hook logged the reload line already; this
-                    // generation is dying — its successor's load
-                    // carries the next sync.
+                    // generation is dying, and its successor's load carries
+                    // the next sync.
                     return;
                 }
                 log(events, format!("skipped {id}: {err}"));
@@ -569,11 +560,10 @@ pub(super) fn load_scripts(
     sync_panel_views(panel_views, events);
 }
 
-/// Report the live panel-view registry — the id+title rows in
-/// registration order — at every load/reload (panel-slot spec), the
-/// rail's titled sections' source of truth, empty after a reload
-/// into an empty dir. Each row carries the Panel the view joins and
-/// the plugin that registered it (panel-float spec), so a membership
+/// Report the live panel-view registry, the id+title rows in registration
+/// order, at every load/reload: the rail's titled sections' source of
+/// truth, empty after a reload into an empty dir. Each row carries the
+/// Panel the view joins and the plugin that registered it, so a membership
 /// change is a changed report.
 pub(super) fn sync_panel_views(views: &Table, events: &Sender<HostEvent>) {
     let mut rows = Vec::new();
@@ -622,19 +612,18 @@ fn read_provider(seat: &Table, seat_name: &str, events: &Sender<HostEvent>) -> O
     }
 }
 
-/// Report the tab-title seat's truth at every load/reload
-/// (tab-titles spec): present when a `dropterm.tab_title` handler
-/// stands, absent after a reload into none — the asking side's gate.
+/// Report the tab-title seat's truth at every load/reload: present when a
+/// `dropterm.tab_title` handler stands, absent after a reload into none,
+/// the asking side's gate.
 fn sync_tab_title_provider(seat: &Table, events: &Sender<HostEvent>) {
     let present = read_provider(seat, "the tab title seat", events).is_some();
     let _ = events.send(HostEvent::TabTitleProvider { present });
 }
 
-/// Report the decoration seat's sources at every load/reload (panel-
-/// bands decision 13, tab-chips-compose): their owners in registration
-/// order, `sync_panel_views`' shape, and empty after a reload into none
-/// — the asking side's gate, and the list a changed set of sources is
-/// read against.
+/// Report the decoration seat's sources at every load/reload: their owners
+/// in registration order, `sync_panel_views`' shape, and empty after a
+/// reload into none. The asking side's gate, and the list a changed set of
+/// sources is read against.
 fn sync_tab_chips_provider(seat: &Table, events: &Sender<HostEvent>) {
     let sources = tab_chips_sources(seat, events)
         .into_iter()
@@ -643,20 +632,19 @@ fn sync_tab_chips_provider(seat: &Table, events: &Sender<HostEvent>) {
     let _ = events.send(HostEvent::TabChipsProvider { sources });
 }
 
-/// Report the tab rows seat's truth at every load/reload (tab-rows
-/// spec): present when a `dropterm.tab_rows` handler stands, absent
-/// after a reload into none: the asking side's gate.
+/// Report the tab rows seat's truth at every load/reload, the asking side's
+/// gate: present when a `dropterm.tab_rows` handler stands, absent after a
+/// reload into none.
 fn sync_tab_rows_provider(seat: &Table, events: &Sender<HostEvent>) {
     let present = read_provider(seat, "the tab rows seat", events).is_some();
     let _ = events.send(HostEvent::TabRowsProvider { present });
 }
 
-/// Report the live command registry — name, description, and owning
-/// plugin per entry, registration order — at every load/reload
-/// (script-commands spec): the keybind editor's runtime rows read this
-/// and nothing else, so rows exist only for live commands (a persisted
-/// binding for a dead command stays in the file, inert). The handlers
-/// stay host-side.
+/// Report the live command registry, name, description, and owning plugin
+/// per entry, in registration order, at every load/reload: the keybind
+/// editor's runtime rows read this and nothing else, so rows exist only for
+/// live commands (a persisted binding for a dead command stays in the file,
+/// inert). The handlers stay host-side.
 pub(super) fn sync_commands(commands: &Table, events: &Sender<HostEvent>) {
     let mut rows = Vec::new();
     for slot in 1..=commands.raw_len() {
@@ -682,18 +670,16 @@ pub(super) fn sync_commands(commands: &Table, events: &Sender<HostEvent>) {
     let _ = events.send(HostEvent::CommandsSync { commands: rows });
 }
 
-/// Call the tab-title provider once per ask entry in one interpreter
-/// trip (tab-titles spec), the soft/hard bounds over the trip whole.
-/// A string answer lands verbatim — the empty string included (spec
-/// OQ-1's pin) — a nil lands as the default-title fallback, and a
-/// tab the provider raised on omits from the reply so the asking
-/// side keeps its prior title; the first raise of a trip spends the
-/// one line, the siblings stay quiet (one verdict per trip, not one
-/// per tab). No provider registered sends no reply at all. Past the
-/// soft bound the reply is flagged stale — the drain drops it whole;
-/// a hard-cap abort sends no reply. A tab whose scope leaves the
-/// seat's owner out is left out of the trip and of the reply
-/// (plugin-audience), so it keeps its prior title.
+/// Call the tab-title provider once per ask entry in one interpreter trip,
+/// the soft/hard bounds over the trip whole. A string answer lands
+/// verbatim, the empty string included; a nil lands as the default-title
+/// fallback; and a tab the provider raised on omits from the reply, so the
+/// asking side keeps its prior title. The first raise of a trip spends the
+/// one line, and the siblings stay quiet (one verdict per trip, not one per
+/// tab). No provider registered sends no reply at all. Past the soft bound
+/// the reply is flagged stale, and the drain drops it whole; a hard-cap
+/// abort sends no reply. A tab whose scope leaves the seat's owner out is
+/// left out of the trip and of the reply, so it keeps its prior title.
 pub(super) fn query_tab_titles(
     generation: &Generation,
     token: u64,
@@ -705,8 +691,8 @@ pub(super) fn query_tab_titles(
     let Some(provider) = read_provider(&generation.tab_title, "the tab title seat", events) else {
         return;
     };
-    // The seat's owner resolves once: one provider, one settings carry
-    // for the whole trip (plugin-manifest PM4).
+    // The seat's owner resolves once: one provider, one settings carry for
+    // the whole trip.
     let owner = seat_owner(&generation.tab_title);
     let settings_json = settings_object(
         owner.as_deref(),
@@ -714,10 +700,9 @@ pub(super) fn query_tab_titles(
         &generation.manifests,
         events,
     );
-    // The scope gate (plugin-audience), ahead of the interpreter trip:
-    // an excluded tab costs the provider no call. The provider is not
-    // told how many tabs it was not shown; its ctx is the tabs it may
-    // decorate.
+    // The scope gate, ahead of the interpreter trip: an excluded tab costs
+    // the provider no call. The provider is not told how many tabs it was
+    // not shown; its ctx is the tabs it may decorate.
     let asked: Vec<&TabTitleAsk> = tabs
         .iter()
         .filter(|ask| scope_admits(scopes, ask.tab, owner.as_deref()))
@@ -749,8 +734,8 @@ pub(super) fn query_tab_titles(
             }),
             Err(err) => {
                 if frame.hard_tripped.get() {
-                    // The hook logged the reload line; the abort
-                    // unwinds — no reply, the tabs keep their priors.
+                    // The hook logged the reload line; the abort unwinds
+                    // with no reply, and the tabs keep their priors.
                     return;
                 }
                 if !raise_logged {
@@ -772,10 +757,10 @@ pub(super) fn query_tab_titles(
 /// a round's bookkeeping keeps this order beside the merged keys.
 const DECORATION_KEYS: [&str; 3] = ["badge", "class", "tip"];
 
-/// One asked tab's standing in a tab-chips round: whether any source's
-/// list carried it (only then does the reply give the tab a value),
-/// the keys merged so far, and, per key, the source that stood it last
-/// — the earlier source a clash line names.
+/// One asked tab's standing in a tab-chips round: whether any source's list
+/// carried it (only then does the reply give the tab a value), the keys
+/// merged so far, and, per key, the source that stood it last, the earlier
+/// source a clash line names.
 #[derive(Clone)]
 struct TabChipsStanding {
     asked: bool,
@@ -831,31 +816,29 @@ fn tab_chips_sources(seat: &Table, events: &Sender<HostEvent>) -> Vec<TabChipsSo
     sources
 }
 
-/// Ask every strip decoration source, once each, and merge their
-/// answers into one reply (panel-bands decision 13, tab-chips-compose).
-/// The sources walk in registration order, and each gets a trip of its
-/// own over the tabs its owner's scope admits: the source receives
-/// that list's state and answers, per tab id, a table of `badge`,
-/// `class`, and `tip`. Every key a source sets overwrites what an
-/// earlier source stood there, a clash costing one line naming both.
+/// Ask every strip decoration source, once each, and merge their answers
+/// into one reply. The sources walk in registration order, and each gets a
+/// trip of its own over the tabs its owner's scope admits: the source
+/// receives that list's state and answers, per tab id, a table of `badge`,
+/// `class`, and `tip`. Every key a source sets overwrites what an earlier
+/// source stood there, a clash costing one line naming both.
 ///
-/// The reply gives a value to every tab some source was asked about —
-/// the merged decoration, or `None` when no source set a key on it, so
-/// it clears — and none to a tab no source may reach (it keeps its
-/// prior decoration). No source registered sends no reply at all.
+/// The reply gives a value to every tab some source was asked about (the
+/// merged decoration, or `None` when no source set a key on it, so it
+/// clears) and none to a tab no source may reach (it keeps its prior
+/// decoration). No source registered sends no reply at all.
 ///
-/// Fail to default, per source: a malformed entry costs one line and
-/// that entry alone, and a raise or an answer that is not a table
-/// costs one line and the source's whole contribution — never a
-/// sibling's. Every line names the source, its plugin id leading, and
-/// no script's answer raises past the host.
+/// Fail to default, per source: a malformed entry costs one line and that
+/// entry alone, and a raise or an answer that is not a table costs one line
+/// and the source's whole contribution, never a sibling's. Every line names
+/// the source, its plugin id leading, and no script's answer raises past
+/// the host.
 ///
-/// The bounds are each trip's own, and two carry a trap: `begin`
-/// restarts the frame's clock per unit, so the reply's `stale` (any
-/// trip past the soft bound, dropped whole at the drain) is carried
-/// across the trips; and a hard-cap abort returns with no reply and
-/// without beginning another unit, so the flag the host loop reads
-/// stands.
+/// The bounds are each trip's own, and two carry a trap: `begin` restarts
+/// the frame's clock per unit, so the reply's `stale` (any trip past the
+/// soft bound, dropped whole at the drain) is carried across the trips; and
+/// a hard-cap abort returns with no reply and without beginning another
+/// unit, so the flag the host loop reads stands.
 pub(super) fn query_tab_chips(
     generation: &Generation,
     token: u64,
@@ -875,9 +858,8 @@ pub(super) fn query_tab_chips(
     let mut standing = vec![TabChipsStanding::new(); tabs.len()];
     let mut stale = false;
     for (index, source) in sources.iter().enumerate() {
-        // The scope gate (plugin-audience), ahead of the interpreter
-        // trip: the list the source reads is the tabs its owner may
-        // decorate.
+        // The scope gate, ahead of the interpreter trip: the list the
+        // source reads is the tabs its owner may decorate.
         let admitted: Vec<usize> = (0..tabs.len())
             .filter(|&position| scope_admits(scopes, tabs[position].tab, source.owner.as_deref()))
             .collect();
@@ -1004,11 +986,10 @@ pub(super) fn query_tab_chips(
     });
 }
 
-/// One asked tab's entry off a decoration source's answer (panel-bands
-/// decision 13): `Ok(None)` is no decoration (the entry was absent,
-/// nil, or empty), `Ok(Some)` the three keys, and `Err` the verdict
-/// that completes the refusal's line, since the source sets nothing on
-/// that tab.
+/// One asked tab's entry off a decoration source's answer: `Ok(None)` is no
+/// decoration (the entry was absent, nil, or empty), `Ok(Some)` the three
+/// keys, and `Err` the verdict that completes the refusal's line, since the
+/// source sets nothing on that tab.
 fn tab_entry(lua: &Lua, answer: Option<&Table>, tab: u32) -> Result<Option<TabDecoration>, String> {
     let Some(answer) = answer else {
         return Ok(None);
@@ -1027,20 +1008,19 @@ fn tab_entry(lua: &Lua, answer: Option<&Table>, tab: u32) -> Result<Option<TabDe
     }
 }
 
-/// Call the tab rows source over the whole tab list, one interpreter
-/// trip (tab-rows spec), the soft/hard bounds over the trip whole.
-/// The source receives every tab's row and answers, per tab id, a
-/// table of `class`, `wrap`, and `rows`; a tab the answer leaves out,
-/// or whose entry is nil or empty, is the app's own tab. A nil answer
-/// is the empty one: every tab returns to the app's own. A malformed
-/// entry (any other key, a value of the wrong type, a field row, an
-/// entry that is not a table) costs one line and omits its tab from
-/// the reply, so that tab keeps its prior content. The shared rows
-/// parse's dropped-key notes are logged one line each, as a view's
-/// are. A raising trip costs one line and answers nothing; an answer
+/// Call the tab rows source over the whole tab list, one interpreter trip,
+/// the soft/hard bounds over the trip whole. The source receives every
+/// tab's row and answers, per tab id, a table of `class`, `wrap`, and
+/// `rows`; a tab the answer leaves out, or whose entry is nil or empty, is
+/// the app's own tab. A nil answer is the empty one: every tab returns to
+/// the app's own. A malformed entry (any other key, a value of the wrong
+/// type, a field row, an entry that is not a table) costs one line and
+/// omits its tab from the reply, so that tab keeps its prior content. The
+/// shared rows parse's dropped-key notes are logged one line each, as a
+/// view's are. A raising trip costs one line and answers nothing; an answer
 /// that is neither a table nor nil lands nothing. No source registered
-/// sends no reply at all. Past the soft bound the reply is flagged
-/// stale, and a hard-cap abort sends no reply.
+/// sends no reply at all. Past the soft bound the reply is flagged stale,
+/// and a hard-cap abort sends no reply.
 pub(super) fn query_tab_rows(
     generation: &Generation,
     token: u64,
@@ -1127,12 +1107,12 @@ pub(super) fn query_tab_rows(
     reply(values);
 }
 
-/// One asked tab's entry off the tab rows source's answer (tab-rows
-/// spec): `Ok(None)` is the app's own tab (the entry was absent, nil,
-/// or empty), `Ok(Some)` the class, the wrap choice, and the rows, and
-/// `Err` the verdict that completes the refusal's line, since the tab
-/// omits from the reply and keeps its prior content. The shared rows
-/// parse's dropped-key notes ride back beside the content.
+/// One asked tab's entry off the tab rows source's answer: `Ok(None)` is
+/// the app's own tab (the entry was absent, nil, or empty), `Ok(Some)` the
+/// class, the wrap choice, and the rows, and `Err` the verdict that
+/// completes the refusal's line, since the tab omits from the reply and
+/// keeps its prior content. The shared rows parse's dropped-key notes ride
+/// back beside the content.
 fn tab_rows_entry(
     lua: &Lua,
     answer: Option<&Table>,
@@ -1196,12 +1176,11 @@ fn put_tab_label(row: &mut serde_json::Map<String, serde_json::Value>, label: Op
     }
 }
 
-/// Ask the registered panel views for their content, one
-/// interpreter trip (panel-slot spec): each view's handler runs with
-/// an empty ctx (v1's carry — the ask is the content's own trip),
-/// the answer validating through the contract's parser before it
-/// crosses. A raise or an unusable answer omits its id — the prior
-/// content keeps; a nil is carried as `None`, the fresh hide.
+/// Ask the registered panel views for their content, one interpreter trip:
+/// each view's handler runs with an empty ctx (v1's carry, since the ask is
+/// the content's own trip), the answer validating through the contract's
+/// parser before it crosses. A raise or an unusable answer omits its id, so
+/// the prior content keeps; a nil is carried as `None`, the fresh hide.
 pub(super) fn query_panel_views(
     generation: &Generation,
     token: u64,
@@ -1221,10 +1200,10 @@ pub(super) fn query_panel_views(
             continue;
         };
         let owner = entry.get::<Option<String>>("owner").ok().flatten();
-        // The ctx fork (panel-bands): a view seated in a band
-        // receives the status mirror flattened beside `settings`, so
-        // a handler reads `ctx.clock`; a rail view's ctx is
-        // `{ settings }` alone, whichever rail it stands on.
+        // The ctx fork: a view seated in a band receives the status mirror
+        // flattened beside `settings`, so a handler reads `ctx.clock`; a
+        // rail view's ctx is `{ settings }` alone, whichever rail it stands
+        // on.
         let in_a_band = entry
             .get::<String>("container")
             .is_ok_and(|container| PanelSeat::of(&container).is_none());
@@ -1257,8 +1236,8 @@ pub(super) fn query_panel_views(
             Ok(answer) => answer,
             Err(err) => {
                 if frame.hard_tripped.get() {
-                    // The hook logged the reload line; the abort
-                    // unwinds — no reply, the views keep their priors.
+                    // The hook logged the reload line; the abort unwinds
+                    // with no reply, and the views keep their priors.
                     return;
                 }
                 if !raise_logged {
@@ -1315,16 +1294,14 @@ pub(super) fn query_panel_views(
     });
 }
 
-/// Run one registered command's handler (script-commands spec):
-/// fire-and-forget — no reply arm, the sending side never waits. The
-/// handler receives `{ tab, settings }` (the invoking pane's id and
-/// the settings carry) under the soft/hard bounds; a menu run's
-/// `site` adds `selection`, `word`, and `cwd` beside them
-/// (context-menu-rows spec), each a string or nil. An unknown name
-/// dispatches to nobody with one
-/// line (registered then reloaded away, or never registered — both
-/// read the same from the press); a raise costs one line and the
-/// registry keeps its siblings.
+/// Run one registered command's handler: fire-and-forget, with no reply
+/// arm, so the sending side never waits. The handler receives `{ tab,
+/// settings }` (the invoking pane's id and the settings carry) under the
+/// soft/hard bounds; a menu run's `site` adds `selection`, `word`, and
+/// `cwd` beside them, each a string or nil. An unknown name dispatches to
+/// nobody with one line (registered then reloaded away, or never
+/// registered: both read the same from the press); a raise costs one line
+/// and the registry keeps its siblings.
 pub(super) fn run_command(
     generation: &Generation,
     name: &str,
@@ -1360,9 +1337,8 @@ pub(super) fn run_command(
                     "tab": tab,
                     "settings": settings,
                 });
-                // The ctx tab's label, when it has one (tab-labels):
-                // an absent key, a real nil in the handler. It rides
-                // every run kind.
+                // The ctx tab's label, when it has one: an absent key, a
+                // real nil in the handler. It rides every run kind.
                 if let Some((_, label)) = labels.iter().find(|(id, _)| *id == tab)
                     && let Some(fields) = ctx.as_object_mut()
                 {
@@ -1423,14 +1399,12 @@ pub(super) fn run_command(
     );
 }
 
-/// Build a panel ask's ctx payload: the [`StatusInputs`] mirror, every
-/// band input the tick already gathers, and nothing more (no engine
-/// read rides the ask). Absent inputs are absent keys; durations cross
-/// as seconds
-/// (Lua numbers); the engine's standing reports carry their
-/// protocol's own words. The scheme's red pair does not cross: v1
-/// segments are plain text (assumption 2) — render tokens stay
-/// shell-side.
+/// Build a panel ask's ctx payload: the [`StatusInputs`] mirror, every band
+/// input the tick already gathers, and nothing more (no engine read rides
+/// the ask). Absent inputs are absent keys; durations cross as seconds (Lua
+/// numbers); the engine's standing reports carry their protocol's own
+/// words. The scheme's red pair does not cross: v1 segments are plain text,
+/// so render tokens stay shell-side.
 pub fn status_ctx(inputs: &StatusInputs) -> serde_json::Value {
     use crate::core::terminal::{ProgramState, ProgressState};
     use serde_json::json;
