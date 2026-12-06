@@ -354,12 +354,18 @@ fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
 /// the global off the config.
 #[test]
 fn both_close_gates_and_the_bell_poll_read_the_tab_s_own_key() {
-    let source = include_str!("../../app_shell.rs");
-    let gates = [
-        "    fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {",
-        "    fn request_close_windowless(&mut self, id: TabId, cx: &mut Context<Self>) {",
-    ];
-    for gate in gates {
+    let close_source = include_str!("../../app_shell/close.rs");
+    let root_source = include_str!("../../app_shell.rs");
+    for (source, gate) in [
+        (
+            close_source,
+            "    pub(super) fn request_close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {",
+        ),
+        (
+            root_source,
+            "    fn request_close_windowless(&mut self, id: TabId, cx: &mut Context<Self>) {",
+        ),
+    ] {
         let body = source
             .split(gate)
             .nth(1)
@@ -372,7 +378,7 @@ fn both_close_gates_and_the_bell_poll_read_the_tab_s_own_key() {
             "the gate hands the confirm gate the tab's own key:\n{body}"
         );
     }
-    let poll = source
+    let poll = root_source
         .split("    fn poll_tab_attention(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the attention poll stands")
