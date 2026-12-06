@@ -8,13 +8,12 @@ use std::path::{Path, PathBuf};
 
 use super::RING_CAP;
 
-/// Commits one command to the ring with its context (suggest-depth
-/// spec, OQ-1): empty and whitespace-only lines never record, a
-/// re-typed command promotes to most-recent (fish's effective order)
-/// and its context moves with it — one cwd per command, the most
-/// recent — and the oldest entry evicts past the cap, its context
-/// dying with its seat (dedupe keeps one seat per command, so the
-/// map stays ring-bounded). A `None` cwd commits contextless, never
+/// Commits one command to the ring with its context: empty and
+/// whitespace-only lines never record, a re-typed command promotes to
+/// most-recent (fish's effective order) and its context moves with it — one
+/// cwd per command, the most recent — and the oldest entry evicts past the
+/// cap, its context dying with its seat (dedupe keeps one seat per command,
+/// so the map stays ring-bounded). A `None` cwd commits contextless, never
 /// erasing a standing one — contextless reads "unknown", not "none".
 /// Returns whether the ring recorded.
 pub(super) fn commit(
@@ -39,16 +38,14 @@ pub(super) fn commit(
     true
 }
 
-/// The persisted history store's version (suggest-depth spec, OQ-2):
-/// a file carrying any other version quarantines at load, never
-/// loads partially.
+/// The persisted history store's version: a file carrying any other version
+/// quarantines at load, never loads partially.
 pub(super) const HISTORY_STORE_VERSION: u32 = 1;
 
-/// The DropTerm-side persisted history (suggest-depth spec, OQ-2):
-/// the app-global union of committed commands in ring order, each
-/// with the working directory it last ran in — the format is state,
-/// not config, so it lives under the XDG state seat the engine
-/// resolves. Pure data: the engine owns every read, write, and
+/// The DropTerm-side persisted history: the app-global union of committed
+/// commands in ring order, each with the working directory it last ran in —
+/// the format is state, not config, so it lives under the XDG state seat
+/// the engine resolves. Pure data: the engine owns every read, write, and
 /// quarantine. No `Default`: the version is never incidental.
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct HistoryStore {
@@ -64,9 +61,8 @@ impl HistoryStore {
         }
     }
 
-    /// The boot seed's pair view (suggest-depth spec, OQ-2): the
-    /// entries as `(command, cwd)` pairs in store order, ready for
-    /// [`super::Suggest::seed_history_contexted`].
+    /// The boot seed's pair view: the entries as `(command, cwd)` pairs in
+    /// store order, ready for [`super::Suggest::seed_history_contexted`].
     pub(crate) fn into_seed_pairs(self) -> Vec<(String, Option<String>)> {
         self.entries
             .into_iter()
@@ -84,10 +80,9 @@ pub(super) struct HistoryStoreEntry {
     pub(super) cwd: Option<String>,
 }
 
-/// Commits one command into the persisted store (suggest-depth spec,
-/// OQ-2): the ring's own dedupe, promote, and cap semantics over the
-/// entry list, so the file stays bounded and ordered like the ring
-/// it seeds.
+/// Commits one command into the persisted store: the ring's own dedupe,
+/// promote, and cap semantics over the entry list, so the file stays
+/// bounded and ordered like the ring it seeds.
 pub(crate) fn commit_store(store: &mut HistoryStore, command: &str, cwd: Option<&str>) {
     if command.trim().is_empty() {
         return;
@@ -108,9 +103,9 @@ pub(crate) fn history_store_text(store: &HistoryStore) -> Option<String> {
     ron::to_string(store).ok()
 }
 
-/// Parses persisted-store text (suggest-depth spec, OQ-2): `None` is
-/// any invalid input — unparseable, non-struct, or a version other
-/// than [`HISTORY_STORE_VERSION`] — the caller's quarantine trigger.
+/// Parses persisted-store text: `None` is any invalid input — unparseable,
+/// non-struct, or a version other than [`HISTORY_STORE_VERSION`] — the
+/// caller's quarantine trigger.
 pub(crate) fn parse_history_store(text: &str) -> Option<HistoryStore> {
     match ron::from_str::<HistoryStore>(text) {
         Ok(store) if store.version == HISTORY_STORE_VERSION => Some(store),
@@ -118,20 +113,20 @@ pub(crate) fn parse_history_store(text: &str) -> Option<HistoryStore> {
     }
 }
 
-/// The shells whose tabs may suggest local paths (path-suggest
-/// spec): the `/etc/shells` regulars, ruled at clarification. The
-/// provider's honesty gate — static local path knowledge describes
-/// the *local* machine, so it may only run on a tab whose spawn truth
-/// is one of these; membership is a one-line flip at approval.
+/// The shells whose tabs may suggest local paths: the `/etc/shells`
+/// regulars, ruled at clarification. The provider's honesty gate — static
+/// local path knowledge describes the *local* machine, so it may only run
+/// on a tab whose spawn truth is one of these; membership is a one-line
+/// flip at approval.
 pub(super) const SHELL_ALLOWLIST: [&str; 8] =
     ["bash", "zsh", "fish", "sh", "dash", "ksh", "csh", "tcsh"];
 
-/// Whether a spawned program's basename is an allowlisted shell
-/// (path-suggest spec) — the spawn truth that decides the
-/// observation's [`super::Observation::paths_eligible`]. The program word
-/// arrives spawn-resolved (`/bin/bash` for a configured shell, `ssh`
-/// for a spawned-as-ssh profile); the basename is what the allowlist
-/// compares, and a non-UTF-8 or empty name is never a shell.
+/// Whether a spawned program's basename is an allowlisted shell — the spawn
+/// truth that decides the observation's
+/// [`super::Observation::paths_eligible`]. The program word arrives
+/// spawn-resolved (`/bin/bash` for a configured shell, `ssh` for a
+/// spawned-as-ssh profile); the basename is what the allowlist compares,
+/// and a non-UTF-8 or empty name is never a shell.
 pub(crate) fn is_allowlisted_shell(program: &str) -> bool {
     Path::new(program)
         .file_name()
@@ -139,22 +134,19 @@ pub(crate) fn is_allowlisted_shell(program: &str) -> bool {
         .is_some_and(|name| SHELL_ALLOWLIST.contains(&name))
 }
 
-/// One seeded history line's length bound (history-seed spec): a
-/// pasted blob's enormous line is not a completion's working set, so
-/// it never takes a ring seat.
+/// One seeded history line's length bound: a pasted blob's enormous line is
+/// not a completion's working set, so it never takes a ring seat.
 const HISTORY_ENTRY_MAX: usize = 4096;
 
-/// The shell's own persistent history file (history-seed spec): the
-/// per-shell default location, relative so the engine joins its own
-/// base. The three Linux files join the spawn-time HOME; PowerShell's
-/// two names map `PSReadLine`'s file to join %APPDATA% on Windows and
-/// nowhere else (windows-powershell, P42). `sh`, `dash`, `ksh`,
-/// `csh`, and `tcsh` have no default everyone agrees on, so they stay
-/// scrape-only, and a non-allowlisted program is silence as
-/// everywhere — the Windows shells that start without the extras
-/// included. The user's own `HISTFILE` override is not visible at
-/// spawn (only HOME and PATH are), so the default location is the
-/// honest truth read.
+/// The shell's own persistent history file: the per-shell default location,
+/// relative so the engine joins its own base. The three Linux files join
+/// the spawn-time HOME; PowerShell's two names map `PSReadLine`'s file to
+/// join %APPDATA% on Windows and nowhere else. `sh`, `dash`, `ksh`, `csh`,
+/// and `tcsh` have no default everyone agrees on, so they stay scrape-only,
+/// and a non-allowlisted program is silence as everywhere — the Windows
+/// shells that start without the extras included. The user's own `HISTFILE`
+/// override is not visible at spawn (only HOME and PATH are), so the
+/// default location is the honest truth read.
 pub(crate) fn shell_history_file(program: &str) -> Option<PathBuf> {
     match Path::new(program).file_name()?.to_str()? {
         "bash" => Some(PathBuf::from(".bash_history")),
@@ -170,26 +162,24 @@ pub(crate) fn shell_history_file(program: &str) -> Option<PathBuf> {
     }
 }
 
-/// Parses a shell history file's bytes into seed entries
-/// (history-seed spec): the per-shell format's conservative read —
-/// bash's plain lines (its `#`-led timestamp/comment lines skipped),
-/// zsh's plain lines with the extended-history `: <start>:<elapsed>;`
-/// prefix stripped when a line carries the exact shape, and fish's
-/// `- cmd: ` records with multiline commands' heads dropped whole
-/// (their indented tails would seed half a command). Blank and
-/// oversized lines never seed. The result is oldest-first, deduped
-/// keeping each command's most recent occurrence, capped to the last
-/// [`RING_CAP`] entries — exactly the shape a well-lived-in ring
-/// would have arrived at on its own.
+/// Parses a shell history file's bytes into seed entries: the per-shell
+/// format's conservative read — bash's plain lines (its `#`-led
+/// timestamp/comment lines skipped), zsh's plain lines with the
+/// extended-history `: <start>:<elapsed>;` prefix stripped when a line
+/// carries the exact shape, and fish's `- cmd: ` records with multiline
+/// commands' heads dropped whole (their indented tails would seed half a
+/// command). Blank and oversized lines never seed. The result is
+/// oldest-first, deduped keeping each command's most recent occurrence,
+/// capped to the last [`RING_CAP`] entries — exactly the shape a
+/// well-lived-in ring would have arrived at on its own.
 pub(crate) fn parse_shell_history(program: &str, contents: &str) -> Vec<String> {
     let shell = Path::new(program)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     let mut parsed: Vec<String> = match shell {
-        // bash's plain lines — its `#`-led timestamp/comment lines
-        // skipped — and PSReadLine's file in the same shape
-        // (windows-powershell, P42): one command per line.
+        // bash's plain lines — its `#`-led timestamp/comment lines skipped
+        // — and PSReadLine's file in the same shape: one command per line.
         "bash" | "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe" => contents
             .lines()
             .filter(|line| !line.starts_with('#'))
