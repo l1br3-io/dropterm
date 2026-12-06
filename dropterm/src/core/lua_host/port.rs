@@ -18,27 +18,22 @@ use super::{
 
 use crate::core::clipboard::DataControl;
 
-/// Install the `dropterm` port into the interpreter: the registry
-/// table behind `dropterm.on`/`dropterm.emit` (`WezTerm`'s
-/// registry-table design), the tab-title provider seat behind
-/// `dropterm.tab_title` (tab-titles spec), the decoration seat behind
-/// `dropterm.tab_chips` (panel-bands decision 13), the tab rows seat
-/// behind `dropterm.tab_rows` (tab-rows spec), the
-/// command registry behind `dropterm.command` (script-commands
-/// spec), the module served to `require('dropterm')` through
-/// `package.loaded` (the stdlib's own module cache — no require-path
-/// widening), and the `print` forwarder. Returns the registries for
-/// host-side use. Every registration stamps its entry's `owner` from
-/// the loader's current-plugin cell (plugin-manifest PM4): the ctx
-/// carry routes a handler's settings through the plugin that
-/// registered it. The state store's verbs ride the same stamp
-/// (plugin-storage spec): `dropterm.state` below. The progress
-/// table behind `dropterm.progress` (progress-slot spec) is built by
-/// [`install_progress`], the tab verbs behind `dropterm.tabs`
-/// (panel-bands decision 16) by [`install_tabs`], the clipboard
-/// verbs behind `dropterm.clipboard` (clipboard-verb spec) by
-/// [`install_clipboard`], and the Panel calls behind
-/// `dropterm.panels` (panel-verbs spec) by [`install_panels`].
+/// Install the `dropterm` port into the interpreter: the registry table
+/// behind `dropterm.on`/`dropterm.emit` (`WezTerm`'s registry-table
+/// design), the tab-title provider seat behind `dropterm.tab_title`, the
+/// decoration seat behind `dropterm.tab_chips`, the tab rows seat behind
+/// `dropterm.tab_rows`, the command registry behind `dropterm.command`, the
+/// module served to `require('dropterm')` through `package.loaded` (the
+/// stdlib's own module cache, so no require path widens), and the `print`
+/// forwarder. Returns the registries for host-side use. Every registration
+/// stamps its entry's `owner` from the loader's current-plugin cell: the
+/// ctx carry routes a handler's settings through the plugin that registered
+/// it. The state store's verbs ride the same stamp: `dropterm.state` below.
+/// The progress table behind `dropterm.progress` is built by
+/// [`install_progress`], the tab verbs behind `dropterm.tabs` by
+/// [`install_tabs`], the clipboard verbs behind `dropterm.clipboard` by
+/// [`install_clipboard`], and the Panel calls behind `dropterm.panels` by
+/// [`install_panels`].
 #[expect(
     clippy::too_many_arguments,
     reason = "four params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
@@ -69,9 +64,9 @@ pub(super) fn install_port(
                 on_table.set(event, fresh.clone())?;
                 fresh
             };
-        // The sequence's next slot: registration order is dispatch
-        // order. The entry carries its owner beside the handler — the
-        // ctx carry's routing.
+        // The sequence's next slot: registration order is dispatch order.
+        // The entry carries its owner beside the handler: the ctx carry
+        // routes by it.
         let entry = lua.create_table()?;
         entry.set("handler", handler)?;
         entry.set("owner", on_owner.borrow().clone())?;
@@ -87,9 +82,8 @@ pub(super) fn install_port(
     let emit_scopes = Rc::clone(tab_scopes);
     let emit = lua.create_function(move |lua, (event, payload): (String, Value)| {
         if event == STATUS_REFRESH_EVENT {
-            // The reserved name is translated, not dispatched: the
-            // dirty request the tick drains into a requery
-            // (status-segments spec).
+            // The reserved name is translated, not dispatched: the dirty
+            // request the tick drains into a requery.
             let _ = emit_events.send(HostEvent::SegmentsDirty);
             return Ok(());
         }
@@ -108,11 +102,10 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // `dropterm.status_segment` is retired (panel-bands spec, success
-    // criterion 8). The name stays on the port, so a plugin that still
-    // calls it costs one line and goes on loading. The line names the
-    // retirement and where a status chip lives. Nothing is read
-    // from the arguments beyond a name for the line, so no call can
+    // `dropterm.status_segment` is retired. The name stays on the port, so
+    // a plugin that still calls it costs one line and goes on loading. The
+    // line names the retirement and where a status chip lives. Nothing is
+    // read from the arguments beyond a name for the line, so no call can
     // raise and none takes a seat.
     let retired_events = events.clone();
     let status_segment = lua.create_function(move |_, args: mlua::MultiValue| {
@@ -133,11 +126,10 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The tab-title provider seat: one handler, the last
-    // registration wins (tab-titles spec) — titles are stable
-    // keybind-independent identity, so a silent replacement would
-    // read as breakage; the seat spends one line on each observable
-    // step, the replacement named as such.
+    // The tab-title provider seat: one handler, and the last registration
+    // wins, because titles are stable keybind-independent identity, so a
+    // silent replacement would read as breakage; the seat spends one line
+    // on each observable step, the replacement named as such.
     let tab_title_seat = lua.create_table()?;
     let seat_for_register = tab_title_seat.clone();
     let seat_events = events.clone();
@@ -159,13 +151,12 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The strip's decoration seat (panel-bands decision 13,
-    // tab-chips-compose): one entry `{ handler, owner }` per plugin, in
-    // registration order, since every registered source is asked and
-    // the answers merge. A plugin registering again replaces its own
-    // entry where it stands — the same slot, so its precedence against
-    // the others never moves — and each observable step spends its
-    // line, the plugin's id leading.
+    // The strip's decoration seat: one entry `{ handler, owner }` per
+    // plugin, in registration order, since every registered source is asked
+    // and the answers merge. A plugin registering again replaces its own
+    // entry where it stands, in the same slot, so its precedence against
+    // the others never moves, and each observable step spends its line, the
+    // plugin's id leading.
     let tab_chips_seat = lua.create_table()?;
     let chips_for_register = tab_chips_seat.clone();
     let chips_events = events.clone();
@@ -203,9 +194,8 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The tab rows seat (tab-rows spec): the decoration seat's shape,
-    // one handler and the last registration wins, each observable step
-    // spending its line.
+    // The tab rows seat: one handler, and the last registration wins, each
+    // observable step spending its line.
     let tab_rows_seat = lua.create_table()?;
     let rows_for_register = tab_rows_seat.clone();
     let rows_events = events.clone();
@@ -227,12 +217,11 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The command registry (script-commands spec): an array of
-    // `{name, description, handler}` entries — the segment registry's
-    // shape — with a repeated name replacing its slot's description
-    // and handler in place (one live seat per name, the first
-    // position kept). Names are slugs (the persisted id's charset);
-    // an invalid name rejects with one line, never a raise.
+    // The command registry: an array of `{name, description, handler}`
+    // entries, the segment registry's shape, with a repeated name replacing
+    // its slot's description and handler in place (one live seat per name,
+    // the first position kept). Names are slugs (the persisted id's
+    // charset); an invalid name rejects with one line, never a raise.
     let command_table = lua.create_table()?;
     let commands_for_register = command_table.clone();
     let command_owner = Rc::clone(current_plugin);
@@ -270,13 +259,11 @@ pub(super) fn install_port(
         },
     )?;
 
-    // v1's one host verb (script-commands spec): push an outbound
-    // [`HostEvent::SendText`] and return — fire-and-forget both
-    // directions, the host thread never blocks on the UI. Bus-global
-    // (assumption 2): every handler holds it, not only command
-    // handlers; the frame's ctx tab names the pane the write lands
-    // on, and a call with no ctx tab (load-time, a segment handler)
-    // drops with one line.
+    // Push an outbound [`HostEvent::SendText`] and return, fire-and-forget
+    // both directions: the host thread never blocks on the UI. The verb is
+    // bus-global: every handler holds it, not only command handlers; the
+    // frame's ctx tab names the pane the write lands on, and a call with no
+    // ctx tab (load-time, a segment handler) drops with one line.
     let send_text_events = events.clone();
     let send_text_frame = frame.clone();
     let send_text = lua.create_function(move |_lua, text: String| {
@@ -294,10 +281,10 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // --- the three calls (link-hooks Task 5): fire-and-forget
+    // The three calls (`open_url`, `hide`, `run`): fire-and-forget
     // requests, one outbound event each, the shell acting at its drain.
-    // Each validates at the port — a bad shape costs one log line and
-    // emits nothing — and `run` reads the frame's ctx tab the way
+    // Each validates at the port, so a bad shape costs one log line and
+    // emits nothing, and `run` reads the frame's ctx tab the way
     // `send_text` does.
     let open_url_events = events.clone();
     let open_url = lua.create_function(move |_lua, (url, opts): (Value, Value)| {
@@ -340,9 +327,9 @@ pub(super) fn install_port(
 
     let dialog_events = events.clone();
     let dialog = lua.create_function(move |lua, spec: Value| {
-        // Validate at the port (dialog-slot DS1): the whole table
-        // crosses via mlua's serde path into the contract's parser;
-        // a bad shape costs one log line and opens nothing.
+        // Validate at the port: the whole table crosses via mlua's serde
+        // path into the contract's parser; a bad shape costs one log line
+        // and opens nothing.
         let mut drops = Vec::new();
         let parsed = match lua.from_value::<serde_json::Value>(spec) {
             Ok(json) => crate::core::slots::parse_dialog(&json, &mut drops),
@@ -351,8 +338,8 @@ pub(super) fn install_port(
                 return Ok(());
             }
         };
-        // The removed styling keys' one-line-each record (SE2): a
-        // dialog opens once, so the parse-time lines print once.
+        // The removed styling keys' one-line-each record: a dialog opens
+        // once, so the parse-time lines print once.
         for line in &drops {
             log(&dialog_events, line.clone());
         }
@@ -367,9 +354,9 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The panel-view registry (panel-slot spec): one seat per view
-    // id, replacements logged, the sync reporting id + title in
-    // registration order at every load/reload.
+    // The panel-view registry: one seat per view id, replacements logged,
+    // the sync reporting id + title in registration order at every
+    // load/reload.
     let panel_views = lua.create_table()?;
     let panel_events = events.clone();
     let panel_registry = panel_views.clone();
@@ -377,11 +364,11 @@ pub(super) fn install_port(
     let panel_manifests = Rc::clone(manifests);
     let panel_view = lua.create_function(
         move |lua, (id, config, handler): (String, Table, Function)| {
-            // The port's own validation: the id's shape, the container
-            // (a rail's word, the strip's, or a band a scanned
-            // manifest declares, read off the shared manifests the
-            // load has already applied), the title, and the Panel it
-            // joins — a bad shape costs one line and takes no seat.
+            // The port's own validation: the id's shape, the container (a
+            // rail's word, the strip's, or a band a scanned manifest
+            // declares, read off the shared manifests the load has already
+            // applied), the title, and the Panel it joins; a bad shape
+            // costs one line and takes no seat.
             if id.is_empty() {
                 log(&panel_events, "panel_view rejected: the view id is empty");
                 return Ok(());
@@ -424,9 +411,9 @@ pub(super) fn install_port(
                 );
                 return Ok(());
             }
-            // The Panel the view joins (panel-float spec). The value is
-            // matched as a string itself: mlua's typed `String` read
-            // coerces a number, and `7` would pass as the slug "7".
+            // The Panel the view joins. The value is matched as a string
+            // itself: mlua's typed `String` read coerces a number, and `7`
+            // would pass as the slug "7".
             let mut panel = match config.get::<Value>("panel") {
                 Ok(Value::Nil) => None,
                 Ok(Value::String(text)) => {
@@ -459,10 +446,9 @@ pub(super) fn install_port(
                 }
                 Err(err) => return Err(err),
             };
-            // Membership is read on a rail view alone, on either rail
-            // (the owner's ruling of 2026-11-30): a view seated in
-            // the strip or a band joins no Panel whatever its `panel`
-            // says. Said once, and the seat stands.
+            // Membership is read on a rail view alone, on either rail: a
+            // view seated in the strip or a band joins no Panel whatever
+            // its `panel` says. Said once, and the seat stands.
             if let Some(named) = panel
                 .clone()
                 .filter(|_| PanelSeat::of(&container).is_none())
@@ -476,10 +462,10 @@ pub(super) fn install_port(
                 );
                 panel = None;
             }
-            // One seat per id: a replacement takes the seat, logged
-            // (the array registry scans by name — the segments'
-            // array shape, the sync's walk unchanged), and the line
-            // says when the seat moved to another surface.
+            // One seat per id: a replacement takes the seat, logged (the
+            // array registry scans by name, the segments' array shape, the
+            // sync's walk unchanged), and the line says when the seat moved
+            // to another surface.
             let mut replaced = false;
             let mut moved_from: Option<String> = None;
             for slot in 1..=panel_registry.raw_len() {
@@ -531,11 +517,11 @@ pub(super) fn install_port(
         },
     )?;
 
-    // The runtime style sheet (style-engine SE3): one call replaces
-    // the caller's whole sheet. Each rule object parses by the engine's shared
-    // rule parse; the sheet flows shell-ward as one StylesSync
-    // report. A raise inside the table's construction follows the
-    // standing handler error path (the argument conversion).
+    // The runtime style sheet: one call replaces the caller's whole sheet.
+    // Each rule object parses by the engine's shared rule parse; the sheet
+    // flows shell-ward as one StylesSync report. A raise inside the table's
+    // construction follows the standing handler error path (the argument
+    // conversion).
     let styles_events = events.clone();
     let styles_owner = Rc::clone(current_plugin);
     let styles = lua.create_function(move |lua, rules: Value| {
@@ -587,18 +573,16 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The output channel factory (output-channels spec): the calling
-    // plugin is read off the frame, so a handler's channel is the
-    // handler's own and a nested emit's is the nested handler's. The
-    // name is a command slug — it becomes the section's `#id` in the
-    // style tree — so it validates here; a bad name, a call no plugin
-    // owns, and a bad options table each cost one line and return nil.
-    // The optional second argument `{ panel = '<id>' }` names the
-    // Panel the channel joins (panel-float spec).
+    // The output channel factory: the calling plugin is read off the frame,
+    // so a handler's channel is the handler's own and a nested emit's is
+    // the nested handler's. The name is a command slug, which becomes the
+    // section's `#id` in the style tree, so it validates here; a bad name,
+    // a call no plugin owns, and a bad options table each cost one line and
+    // return nil. The optional second argument `{ panel = '<id>' }` names
+    // the Panel the channel joins.
     //
-    // The channels this generation opened (panel-verbs spec), each
-    // written beside its event: the `panels` port's read of a Panel
-    // a channel makes stand.
+    // The channels this generation opened, each written beside its event:
+    // the `panels` port's read of a Panel a channel makes stand.
     let opened_channels: SharedChannels = Rc::new(RefCell::new(Vec::new()));
     let output_events = events.clone();
     let output_frame = frame.clone();
@@ -720,13 +704,12 @@ pub(super) fn install_port(
         Ok(Value::Table(handle))
     })?;
 
-    // The state store's reader (plugin-storage spec): the calling
-    // plugin is read off the frame, the output channel's rule, so a
-    // handler reads its own plugin's keys and never a sibling's.
-    // `get(key)` hands the stored value back as a fresh Lua value — a
-    // copy, never a handle into the store — or nil for a key the
-    // plugin never set. A wrong-shaped key, or a call no plugin owns,
-    // costs one line and reads nil.
+    // The state store's reader: the calling plugin is read off the frame,
+    // the output channel's rule, so a handler reads its own plugin's keys
+    // and never a sibling's. `get(key)` hands the stored value back as a
+    // fresh Lua value, a copy and never a handle into the store, or nil for
+    // a key the plugin never set. A wrong-shaped key, or a call no plugin
+    // owns, costs one line and reads nil.
     let read_log = events.clone();
     let read_cell = Rc::clone(state);
     let read_frame = frame.clone();
@@ -763,11 +746,11 @@ pub(super) fn install_port(
         }
     })?;
 
-    // The state store's writer (plugin-storage spec): `set(key, value)`
-    // stores the calling plugin's value; `set(key, nil)`, or a call
-    // with no value, deletes the key. A value outside the vocabulary
-    // (state_value_json) or one past a cap costs one line and writes
-    // nothing — the store only ever moves by whole, admitted values.
+    // The state store's writer: `set(key, value)` stores the calling
+    // plugin's value; `set(key, nil)`, or a call with no value, deletes the
+    // key. A value outside the vocabulary (state_value_json) or one past a
+    // cap costs one line and writes nothing: the store only ever moves by
+    // whole, admitted values.
     let write_log = events.clone();
     let write_cell = Rc::clone(state);
     let write_frame = frame.clone();
