@@ -157,7 +157,7 @@ fn parse_override_whole_number(raw: &str) -> Option<u16> {
     raw.parse().ok()
 }
 
-// --- the profile form: draft, transactional save, lifecycle ---
+// The profile form: draft, transactional save, lifecycle.
 
 /// One of the form's text inputs: the three whole-profile fields,
 /// plus the env rows' key and value inputs at their row index.
@@ -771,8 +771,8 @@ fn cwd_text(profile: &Profile) -> String {
         .map_or_else(String::new, |path| path.display().to_string())
 }
 
-// --- the transactional save: one write per Save, whole-draft
-// validation (profile-form-commit) ---
+// The transactional save: one write per Save, whole-draft validation (the
+// profile-form-commit rule).
 
 /// What a Save of the whole draft produced: the write to land, the
 /// rejections to show, the empty transaction, or the stale-edit
@@ -1127,7 +1127,7 @@ pub fn apply_profile_draft_transition(
     }
 }
 
-// --- row actions: delete + auto-clear, reorder ---
+// Row actions: delete and auto-clear, then reorder.
 
 /// One press of a row's delete cluster — the armed-delete state
 /// machine's whole vocabulary. `Arm` is the row's Delete press (the
@@ -1248,7 +1248,7 @@ pub const fn selection_after_move(
     }
 }
 
-// --- the profile persist path: the module's write contract ---
+// The profile persist path: the module's write contract.
 
 /// A planned profile-key write — the list-shaped analog of
 /// [`super::writes::PlannedWrite`], the profiles section's writer. The section
