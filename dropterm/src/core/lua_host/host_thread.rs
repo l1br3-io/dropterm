@@ -18,23 +18,21 @@ use super::{
     link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
 };
 
-/// The settings values the shell pushed (plugin-manifest PM4), shared
-/// between the host thread's state and the interpreter's port
-/// closures — a scripted `emit`'s dispatch resolves like the
-/// host-driven ones. Single-threaded host: interior mutability, no
-/// locks (the `TimeoutFrame` rule).
+/// The settings values the shell pushed, shared between the host thread's
+/// state and the interpreter's port closures, so a scripted `emit`'s
+/// dispatch resolves like the host-driven ones. Single-threaded host:
+/// interior mutability, no locks (the `TimeoutFrame` rule).
 pub(super) type SharedSettings = std::rc::Rc<std::cell::RefCell<StoreValues>>;
 
-/// The scan's declared registry, shared the same way — the ctx carry
+/// The scan's declared registry, shared the same way: the ctx carry
 /// resolves against the rows it holds.
 pub(super) type SharedManifests = std::rc::Rc<std::cell::RefCell<Vec<ScannedPlugin>>>;
 
-/// The host thread's resident state (plugin-storage spec): the values
-/// loaded whole and tolerantly at thread start, before the first
-/// generation, and lived in across every interpreter generation — no
-/// teardown touches them — beside the dirty mark its flush reads. A
-/// `set` lands in the values at once and on disk once its unit of work
-/// ends, however many sets the unit made.
+/// The host thread's resident state: the values loaded whole and tolerantly
+/// at thread start, before the first generation, and lived in across every
+/// interpreter generation, so no teardown touches them, beside the dirty
+/// mark its flush reads. A `set` lands in the values at once and on disk
+/// once its unit of work ends, however many sets the unit made.
 #[derive(Default)]
 pub(super) struct ResidentState {
     pub(super) values: StateValues,
@@ -46,44 +44,43 @@ pub(super) struct ResidentState {
 /// generation's port closures the settings carry's way.
 pub(super) type SharedState = std::rc::Rc<std::cell::RefCell<ResidentState>>;
 
-/// One interpreter generation's progress seat (progress-slot spec):
-/// shared between the generation, which reports what stood when it
-/// dies, and its port's three verbs.
+/// One interpreter generation's progress seat: shared between the
+/// generation, which reports what stood when it dies, and its port's three
+/// verbs.
 pub(super) type SharedProgress = std::rc::Rc<std::cell::RefCell<ProgressSeat>>;
 
-/// The tab mirror (panel-bands decision 16): the fleet's tab ids
-/// as the shell last pushed them, shared between the host thread
-/// and every generation's port closures the settings carry's way.
+/// The tab mirror: the fleet's tab ids as the shell last pushed them,
+/// shared between the host thread and every generation's port closures the
+/// settings carry's way.
 pub(super) type SharedTabs = std::rc::Rc<std::cell::RefCell<Vec<u32>>>;
 
-/// The Panel mirror (panel-verbs spec): the ids of the Panels that
-/// stand as the shell last pushed them, shared between the host
-/// thread and every generation's port closures the tab mirror's way.
+/// The Panel mirror: the ids of the Panels that stand as the shell last
+/// pushed them, shared between the host thread and every generation's port
+/// closures the tab mirror's way.
 pub(super) type SharedPanels = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
-/// The per-tab plugin scopes (plugin-audience): the map as the shell
-/// last pushed it, shared between the host thread (whose arms gate on
-/// it) and every generation's port closures (a scripted `emit`
-/// resolves its audience the way the host-driven `Emit` does). It
-/// lives outside every generation, so a reload keeps it.
+/// The per-tab plugin scopes: the map as the shell last pushed it, shared
+/// between the host thread (whose arms gate on it) and every generation's
+/// port closures (a scripted `emit` resolves its audience the way the
+/// host-driven `Emit` does). It lives outside every generation, so a reload
+/// keeps it.
 pub(super) type SharedTabScopes = std::rc::Rc<std::cell::RefCell<TabScopes>>;
 
-/// The labels mirror (tab-labels): each labelled tab's id and label
-/// as the shell last pushed them, in strip order. Host-thread state
-/// like the scopes — the shell's pushes replace it, no load rides it,
-/// and a reload keeps it.
+/// The labels mirror: each labelled tab's id and label as the shell last
+/// pushed them, in strip order. Host-thread state like the scopes: the
+/// shell's pushes replace it, no load rides it, and a reload keeps it.
 type SharedTabLabels = std::rc::Rc<std::cell::RefCell<Vec<(u32, TabLabel)>>>;
 
-/// The channels this generation opened (panel-verbs spec): each as
-/// the `(plugin, panel)` its open named, written by the `output` port
-/// beside its event and read by the `panels` port. It dies with the
-/// generation, since the shell's mirror carries what outlived one.
+/// The channels this generation opened: each as the `(plugin, panel)` its
+/// open named, written by the `output` port beside its event and read by
+/// the `panels` port. It dies with the generation, since the shell's mirror
+/// carries what outlived one.
 pub(super) type SharedChannels = std::rc::Rc<std::cell::RefCell<Vec<(String, Option<String>)>>>;
 
-/// Write the resident state back if a write marked it (plugin-storage
-/// spec): the one flush, called wherever a unit of work ends. A clean
-/// store costs nothing. A failed write costs one line and keeps the
-/// mark, so the next unit retries.
+/// Write the resident state back if a write marked it: the one flush,
+/// called wherever a unit of work ends. A clean store costs nothing. A
+/// failed write costs one line and keeps the mark, so the next unit
+/// retries.
 fn flush_state(state: &SharedState, path: &Path, events: &Sender<HostEvent>) {
     let mut state = state.borrow_mut();
     if !state.dirty {
@@ -100,10 +97,10 @@ fn flush_state(state: &SharedState, path: &Path, events: &Sender<HostEvent>) {
     }
 }
 
-/// Flushes the resident state when the host thread leaves it
-/// (plugin-storage spec). Every exit path drops this on the way out —
-/// a port that will not install, a dead command channel — so none has
-/// to remember the flush, and a return added later cannot forget it.
+/// Flushes the resident state when the host thread leaves it. Every exit
+/// path drops this on the way out, a port that will not install or a dead
+/// command channel, so none has to remember the flush, and a return added
+/// later cannot forget it.
 struct FlushOnExit {
     state: SharedState,
     path: PathBuf,
@@ -116,11 +113,11 @@ impl Drop for FlushOnExit {
     }
 }
 
-/// The state file's path (plugin-storage spec): the plugins dir's
-/// parent holds it, the settings store's own rule — derived from the
-/// dir the host scans, so the two cannot drift and a test's scratch
-/// plugins dir carries its own file. A plugins dir with no parent
-/// falls back to the config store dir, as the shell's rule does.
+/// The state file's path: the plugins dir's parent holds it, the settings
+/// store's own rule, derived from the dir the host scans, so the two cannot
+/// drift and a test's scratch plugins dir carries its own file. A plugins
+/// dir with no parent falls back to the config store dir, as the shell's
+/// rule does.
 fn state_file_path(plugins_dir: &Path) -> PathBuf {
     plugins_dir.parent().map_or_else(
         || crate::core::config::store::store_dir().join(STATE_FILE_NAME),
@@ -128,15 +125,14 @@ fn state_file_path(plugins_dir: &Path) -> PathBuf {
     )
 }
 
-/// The owner plugin's settings as a JSON object (plugin-manifest
-/// PM4): the declared rows' keys, each the stored value when it
-/// matches the row's type and the row's default otherwise — a
-/// missing key and a wrong-typed store value both fail-to-default,
-/// the latter costing one line (the store is user-writable config:
-/// untrusted at the merge, validated at it). A plugin with no
-/// declared rows is an empty object — never a missing key; an owner
-/// no scan declares (a handler whose script loaded before any scan
-/// saw it) the same.
+/// The owner plugin's settings as a JSON object: the declared rows' keys,
+/// each the stored value when it matches the row's type and the row's
+/// default otherwise, so a missing key and a wrong-typed store value both
+/// fail-to-default, the latter costing one line (the store is user-writable
+/// config: untrusted at the merge, validated at it). A plugin with no
+/// declared rows is an empty object, never a missing key; an owner no scan
+/// declares (a handler whose script loaded before any scan saw it) the
+/// same.
 pub(super) fn settings_object(
     owner: Option<&str>,
     settings: &SharedSettings,
@@ -174,23 +170,23 @@ pub(super) fn settings_object(
     serde_json::Value::Object(object)
 }
 
-/// The host thread's activation state, living across generations
-/// (plugin-manifest spec): the active set — the plugin ids whose
-/// `plugin.lua` loads on every interpreter build — and the shared
-/// carries (the scan's declared registry, the shell-pushed settings)
-/// the ctx merge reads. A lazy plugin that activated stays active for
-/// the session (the set survives teardown and the watcher's recreate);
-/// a plugin the fresh scan no longer sees drops from it.
+/// The host thread's activation state, living across generations: the
+/// active set, the plugin ids whose `plugin.lua` loads on every interpreter
+/// build, and the shared carries (the scan's declared registry, the
+/// shell-pushed settings) the ctx merge reads. A lazy plugin that activated
+/// stays active for the session (the set survives teardown and the
+/// watcher's recreate); a plugin the fresh scan no longer sees drops from
+/// it.
 pub(super) struct ActivationState {
     pub(super) active: BTreeSet<String>,
     plugins: SharedManifests,
     settings: SharedSettings,
-    /// The startup mark's ruling, once it arrives: `true` — at or
-    /// under the 50 ms window, the `AfterStartup` set joins at every
-    /// scan from here on (the first one included, so a mark that
-    /// arrives before the first load activates at the mark itself);
-    /// `false` — past it, the join waits for the idle window.
-    /// `None` — the mark has not arrived.
+    /// The startup mark's ruling, once it arrives: `Some(true)`, at or
+    /// under the 50 ms window, and from here on the `AfterStartup` set
+    /// joins at every scan (the first one included, so a mark that arrives
+    /// before the first load activates at the mark itself). `None` until
+    /// then, and through a mark past the window, whose join waits for the
+    /// idle window; that activation stores the same `true`.
     startup_ruling: Option<bool>,
 }
 
@@ -222,11 +218,10 @@ impl ActivationState {
         }
     }
 
-    /// The first plugin in dir order whose manifest declares `name`
-    /// and whose script has not activated — the `RunCommand` gate's
-    /// lookup. Two plugins declaring one slug is not this module's
-    /// rejection: the first dir-order seat wins (the advertising
-    /// merge, PM3, rules the same).
+    /// The first plugin in dir order whose manifest declares `name` and
+    /// whose script has not activated, the `RunCommand` gate's lookup. Two
+    /// plugins declaring one slug is not this module's rejection: the first
+    /// dir-order seat wins (the advertising merge rules the same).
     pub(super) fn lazy_plugin_declaring(&self, name: &str) -> Option<String> {
         self.plugins
             .borrow()
@@ -239,9 +234,9 @@ impl ActivationState {
             .map(|plugin| plugin.id.clone())
     }
 
-    /// Every inactive lazy plugin that declares the Panel `id`, in
-    /// scan order (panel-float decision 7): the wake's own answer,
-    /// `lazy_plugin_declaring`'s shape over the declared Panels.
+    /// Every inactive lazy plugin that declares the Panel `id`, in scan
+    /// order: the wake's own answer, `lazy_plugin_declaring`'s shape over
+    /// the declared Panels.
     fn lazy_plugins_declaring_panel(&self, id: &str) -> Vec<String> {
         self.plugins
             .borrow()
@@ -255,11 +250,11 @@ impl ActivationState {
             .collect()
     }
 
-    /// Join every `AfterStartup` plugin to the active set, now and at
-    /// every later scan — the mark's at-window arrival or its idle
-    /// activation (past the window). The registry may still be empty
-    /// (the mark as the first work item): the ruling stands, and the
-    /// next scan's fold carries the set in.
+    /// Join every `AfterStartup` plugin to the active set, now and at every
+    /// later scan, at the mark's at-window arrival or its idle activation
+    /// (past the window). The registry may still be empty (the mark as the
+    /// first work item): the ruling stands, and the next scan's fold
+    /// carries the set in.
     fn activate_after_startup(&mut self) {
         self.startup_ruling = Some(true);
         for plugin in self.plugins.borrow().iter() {
@@ -278,10 +273,10 @@ enum Pulled {
     Dead,
 }
 
-/// Pull one command off the channel: a blocking recv while no
-/// deferred activation pends — the idle thread costs nothing — and a
-/// short poll while one does, so the queue-drain moment (the idle
-/// window the deferred mark's ruling waits for) is observable.
+/// Pull one command off the channel: a blocking recv while no deferred
+/// activation pends, so the idle thread costs nothing, and a short poll
+/// while one does, so that the queue-drain moment (the idle window the
+/// deferred mark's ruling waits for) is observable.
 fn pull_command(commands: &Receiver<HostCommand>, deferred: bool) -> Pulled {
     if deferred {
         match commands.recv_timeout(IDLE_POLL) {
@@ -297,18 +292,17 @@ fn pull_command(commands: &Receiver<HostCommand>, deferred: bool) -> Pulled {
     }
 }
 
-/// The host thread's whole life: generations of interpreter, each
-/// built, ported, bounded, then served strictly in arrival order — one
-/// thread, one interpreter at a time, no dispatch racing another (spec
-/// assumption 8). A generation serves from a scanned state: the
-/// watcher's `Reload` on a live generation recreates and rescans
-/// eagerly (the host is otherwise idle — the rescan's lines land at
-/// edit time, not at some later dispatch); a generation born mid-work
-/// (the spawn, or a hard-cap recreate) scans before its first
-/// dispatch, so a load-time runaway costs one interpreter cycle per
-/// command, never a free-spinning reload loop. Returns when the
-/// handle drops (the command channel dies) and drops the interpreter
-/// on the way out.
+/// The host thread's whole life: generations of interpreter, each built,
+/// ported, bounded, then served strictly in arrival order: one thread, one
+/// interpreter at a time, no dispatch racing another. A generation serves
+/// from a scanned state: the watcher's `Reload` on a live generation
+/// recreates and rescans eagerly (the host is otherwise idle, so the
+/// rescan's lines land at edit time, not at some later dispatch); a
+/// generation born mid-work (the spawn, or a hard-cap recreate) scans
+/// before its first dispatch, so a load-time runaway costs one interpreter
+/// cycle per command, never a free-spinning reload loop. Returns when the
+/// handle drops (the command channel dies) and drops the interpreter on the
+/// way out.
 pub(super) fn host_thread(
     plugins_dir: &Path,
     commands: &Receiver<HostCommand>,
@@ -321,32 +315,31 @@ pub(super) fn host_thread(
     // Set by a `Reload` on a live generation: the next generation
     // loads eagerly at build (the rescan is the work).
     let mut rescan_now = false;
-    // The shared carries (plugin-manifest PM4): the owner stamp and
-    // the settings merge's two sources, shared between the state and
-    // every generation's port closures.
+    // The shared carries: the owner stamp and the settings merge's two
+    // sources, shared between the state and every generation's port
+    // closures.
     let current_plugin = Rc::new(std::cell::RefCell::new(None));
     let settings: SharedSettings = Rc::new(std::cell::RefCell::new(StoreValues::new()));
     let manifests: SharedManifests = Rc::new(std::cell::RefCell::new(Vec::new()));
-    // The tab mirror (panel-bands decision 16) is the same kind of
-    // carry: the shell pushes it, every generation's port reads it,
-    // and it starts empty, before the first fleet crosses.
+    // The tab mirror is the same kind of carry: the shell pushes it, every
+    // generation's port reads it, and it starts empty, before the first
+    // fleet crosses.
     let tab_mirror: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
-    // The Panel mirror (panel-verbs spec) is the tab mirror's own
-    // carry: the shell pushes it, every generation's port reads it,
-    // and it starts empty, before the first registry crosses.
+    // The Panel mirror is the tab mirror's own carry: the shell pushes it,
+    // every generation's port reads it, and it starts empty, before the
+    // first registry crosses.
     let panel_mirror: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
-    // The tab scopes (plugin-audience) are host-thread state: born
-    // empty before the first generation and replaced whole by the
-    // shell's pushes, never by a load, so no recreation touches them.
+    // The tab scopes are host-thread state: born empty before the first
+    // generation and replaced whole by the shell's pushes, never by a load,
+    // so no recreation touches them.
     let tab_scopes: SharedTabScopes = Rc::new(std::cell::RefCell::new(TabScopes::new()));
-    // The labels mirror (tab-labels) is host-thread state too: the
-    // shell pushes each labelled tab's pair, every command run reads
-    // it, and a reload keeps it.
+    // The labels mirror is host-thread state too: the shell pushes each
+    // labelled tab's pair, every command run reads it, and a reload keeps
+    // it.
     let tab_labels: SharedTabLabels = Rc::new(std::cell::RefCell::new(Vec::new()));
-    // The resident state (plugin-storage spec): loaded once, before
-    // the first generation, its lines sent out here and never again —
-    // every generation's port closures share this one cell, so no
-    // teardown touches what the scripts stored.
+    // The resident state: loaded once, before the first generation, its
+    // lines sent out here and never again. Every generation's port closures
+    // share this one cell, so no teardown touches what the scripts stored.
     let state_path = state_file_path(plugins_dir);
     let (state_values, state_logs) = read_state(&state_path);
     for line in state_logs {
@@ -361,19 +354,19 @@ pub(super) fn host_thread(
         path: state_path.clone(),
         events: events.clone(),
     };
-    // The activation machine's memory (plugin-manifest spec): the
-    // active set and the scan registry, living across generations.
+    // The activation machine's memory: the active set and the scan
+    // registry, living across generations.
     let mut state = ActivationState::new(Rc::clone(&manifests), Rc::clone(&settings));
     // Set by a past-the-window `StartupMark`: the AfterStartup
     // plugins activate at the first idle window the queue drains
     // into (the poll in [`pull_command`] observes it).
     let mut deferred_activation = false;
-    // An Emit or a clipboard change found while folding a Reload
-    // burst: served first on the reloaded generation — the host is
-    // serial, nothing reorders, nothing drops.
+    // An Emit or a clipboard change found while folding a Reload burst:
+    // served first on the reloaded generation. The host is serial, nothing
+    // reorders, nothing drops.
     let mut held: Option<HostCommand> = None;
-    // The item that stood when the last generation died (progress-slot
-    // spec): its successor's birth clears the seat and names it once.
+    // The item that stood when the last generation died: its successor's
+    // birth clears the seat and names it once.
     let mut stood: Option<ProgressItem> = None;
     loop {
         // The last unit's writes land before a rebuild starts (a
@@ -397,15 +390,14 @@ pub(super) fn host_thread(
             log(events, "host thread up");
             first_generation = false;
         }
-        // A fresh interpreter is a fresh sheet registry (style-engine
-        // SE3): every runtime sheet died with the old generation —
-        // one marker per birth, before any script loads, and the
-        // shell drops all runtime sheets (manifest sheets stand).
+        // A fresh interpreter is a fresh sheet registry: every runtime
+        // sheet died with the old generation. One marker per birth, before
+        // any script loads, and the shell drops all runtime sheets
+        // (manifest sheets stand).
         let _ = events.send(HostEvent::StylesReset);
-        // A fresh interpreter is an empty progress seat too
-        // (progress-slot spec): the report clears the chip with the
-        // sheets, before any script loads, and one line names the
-        // item the old interpreter left standing.
+        // A fresh interpreter is an empty progress seat too: the report
+        // clears the chip with the sheets, before any script loads, and one
+        // line names the item the old interpreter left standing.
         let _ = events.send(HostEvent::Progress { item: None });
         if let Some(item) = stood.take() {
             log(
@@ -440,16 +432,15 @@ pub(super) fn host_thread(
         let mut scanned = false;
         if rescan_now {
             load(&mut state);
-            // The eager rescan IS this generation's load — mark it
-            // scanned so the first dispatch never loads a second
-            // copy beside it (found at status-segments SG1: a doubled
-            // load doubled every registration).
+            // The eager rescan IS this generation's load: mark it scanned
+            // so the first dispatch never loads a second copy beside it,
+            // which would double every registration.
             scanned = true;
             rescan_now = false;
             if frame.hard_tripped.get() {
                 // The rescan's own load ran away: recreate WITHOUT the
-                // eager rescan — the fresh generation scans before its
-                // next dispatch (the spin guard).
+                // eager rescan. The fresh generation scans before its next
+                // dispatch (the spin guard).
                 stood = generation.progress.borrow().item().cloned();
                 continue;
             }
@@ -497,9 +488,9 @@ pub(super) fn host_thread(
                     match generation.lua.to_value(&payload) {
                         Ok(value) => {
                             frame.begin(true, format_args!("a handler for '{event}'"));
-                            // The verb's ctx (script-commands spec): a
-                            // payload carrying the engine events' tab
-                            // shape names the pane send_text writes to.
+                            // The verb's ctx: a payload carrying the engine
+                            // events' tab shape names the pane send_text
+                            // writes to.
                             if let Some(tab) = payload
                                 .get("tab")
                                 .and_then(serde_json::Value::as_u64)
@@ -570,9 +561,8 @@ pub(super) fn host_thread(
                             break;
                         }
                     }
-                    // The payload (link-hooks Task 4): the shared shape
-                    // without a via — hover has one origin — or the
-                    // leave's tab alone.
+                    // The payload: the shared shape without a via, since
+                    // hover has one origin, or the leave's tab alone.
                     let json = match &link {
                         Some(hit) => hit.payload(tab, None),
                         None => leave_payload(tab),
@@ -597,9 +587,8 @@ pub(super) fn host_thread(
                     frame.ctx_tab.set(Some(tab));
                     let scopes = tab_scopes.borrow();
                     // The watch's audience: the link-watch declarers,
-                    // narrowed by the tab's scope — a scoped tab asks
-                    // only its allowed watchers, an unscoped one all of
-                    // them.
+                    // narrowed by the tab's scope. A scoped tab asks only
+                    // its allowed watchers, an unscoped one all of them.
                     let permitted = link_watchers(&state.plugins.borrow());
                     let audience: BTreeSet<String> = match tab_audience(&scopes, &frame) {
                         Some(allowed) => permitted.intersection(allowed).cloned().collect(),
@@ -674,12 +663,11 @@ pub(super) fn host_thread(
                             break;
                         }
                     }
-                    // The scope gate (plugin-audience), ahead of the
-                    // activation gate so an excluded command never
-                    // wakes the lazy plugin that declares it. A name
-                    // nobody would answer is not gated here: there is
-                    // no owner to hold to a scope, and the run below
-                    // logs its own nobody line.
+                    // The scope gate, ahead of the activation gate so an
+                    // excluded command never wakes the lazy plugin that
+                    // declares it. A name nobody would answer is not gated
+                    // here: there is no owner to hold to a scope, and the
+                    // run below logs its own nobody line.
                     let scopes = tab_scopes.borrow();
                     if let CommandOwner::Plugin(owner) =
                         command_owner(&generation.commands, &state, &name)
@@ -695,13 +683,11 @@ pub(super) fn host_thread(
                         );
                         continue;
                     }
-                    // The activation gate (plugin-manifest spec): a
-                    // name a not-yet-active lazy plugin declares
-                    // activates that plugin — the ruled recreation
-                    // loads its script, and this press re-serves on
-                    // the fresh generation (first press pays the
-                    // load; fire-and-forget stands, the load happens
-                    // host-side).
+                    // The activation gate: a name a not-yet-active lazy
+                    // plugin declares activates that plugin. The ruled
+                    // recreation loads its script, and this press re-serves
+                    // on the fresh generation (first press pays the load;
+                    // fire-and-forget stands, the load happens host-side).
                     if let Some(plugin_id) = state.lazy_plugin_declaring(&name) {
                         log(
                             events,
@@ -726,13 +712,12 @@ pub(super) fn host_thread(
                             break;
                         }
                     }
-                    // The summon's own activation gate (panel-float
-                    // decision 7): the command press's, over the
-                    // declared Panels. Nothing is re-held: the shell
-                    // performs the summon at the first views report
-                    // that follows the reload. Waking nobody, one bare
-                    // views report answers, so a parked summon is never
-                    // left waiting.
+                    // The summon's own activation gate: the command
+                    // press's, over the declared Panels. Nothing is
+                    // re-held: the shell performs the summon at the first
+                    // views report that follows the reload. Waking nobody,
+                    // one bare views report answers, so a parked summon is
+                    // never left waiting.
                     let declarers = state.lazy_plugins_declaring_panel(&id);
                     if declarers.is_empty() {
                         sync_panel_views(&generation.panel_views, events);
@@ -1070,13 +1055,12 @@ pub(super) fn host_thread(
                     }
                 }
                 HostCommand::Reload => {
-                    // One edit lands as a burst of events (a
-                    // truncate-write is two Modifys on inotify): fold
-                    // the burst into this one reload — the rescan
-                    // reads current disk, so every queued follower is
-                    // redundant, and an Emit or a clipboard change
-                    // hiding among them is held and served on the
-                    // reloaded generation. The short window catches
+                    // One edit lands as a burst of events (a truncate-write
+                    // is two Modifys on inotify): fold the burst into this
+                    // one reload. The rescan reads current disk, so every
+                    // queued follower is redundant, and an Emit or a
+                    // clipboard change hiding among them is held and served
+                    // on the reloaded generation. The short window catches
                     // followers still crossing the channel.
                     loop {
                         match commands.recv_timeout(Duration::from_millis(10)) {
@@ -1100,13 +1084,13 @@ pub(super) fn host_thread(
                                 break;
                             }
                             // A command press, a rail field's event, a
-                            // chip's press, a startup mark, a Panel's
-                            // wake, or a passive push (either mirror's,
-                            // the settings', or the tab scopes') riding
-                            // a reload burst is held the same way —
-                            // served on the reloaded generation, whose
-                            // registry is the truth about who answers
-                            // and whose carry the push replaces.
+                            // chip's press, a startup mark, a Panel's wake,
+                            // or a passive push (either mirror's, the
+                            // settings', or the tab scopes') riding a
+                            // reload burst is held the same way: served on
+                            // the reloaded generation, whose registry is
+                            // the truth about who answers and whose carry
+                            // the push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::RunMenuCommand { .. }
@@ -1130,14 +1114,14 @@ pub(super) fn host_thread(
                         }
                     }
                     if scanned {
-                        // A live generation: recreate whole (the
-                        // picked reload unit, task L3).
+                        // A live generation: recreate whole (the picked
+                        // reload unit).
                         reload_requested = true;
                         break;
                     }
-                    // The spawning wake itself: this generation has
-                    // never loaded anything, so the scan IS the
-                    // reload — no duplicate beside it.
+                    // The spawning wake itself: this generation has never
+                    // loaded anything, so the scan IS the reload: no
+                    // duplicate beside it.
                     load(&mut state);
                     scanned = true;
                     if frame.hard_tripped.get() {
@@ -1146,8 +1130,8 @@ pub(super) fn host_thread(
                 }
             }
         }
-        // What this generation leaves on its progress seat rides to
-        // the next birth's report and line (progress-slot spec).
+        // What this generation leaves on its progress seat rides to the
+        // next birth's report and line.
         stood = generation.progress.borrow().item().cloned();
         if reload_requested {
             rescan_now = true;
@@ -1161,9 +1145,9 @@ pub(super) fn host_thread(
     }
 }
 
-/// The payload of a tab chip's press (tab-rows spec, R6): the
-/// four-key `slot-event` shape with `slot` a number, the tab's id.
-/// [`slots::SlotEvent`] keeps its string slot for every other surface.
+/// The payload of a tab chip's press: the four-key `slot-event` shape with
+/// `slot` a number, the tab's id. [`slots::SlotEvent`] keeps its string
+/// slot for every other surface.
 #[derive(serde::Serialize)]
 struct TabChipEvent {
     surface: &'static str,
@@ -1172,11 +1156,10 @@ struct TabChipEvent {
     kind: &'static str,
 }
 
-/// One timeout frame per top-level unit of Lua work — a command's
-/// dispatch, a file's load — shared between the host loop that begins
-/// it and the debug hook that watches it. Same thread, an `Rc`:
-/// interior mutability only, no synchronization (the serial host, spec
-/// assumption 8).
+/// One timeout frame per top-level unit of Lua work, a command's dispatch
+/// or a file's load, shared between the host loop that begins it and the
+/// debug hook that watches it. Same thread, an `Rc`: interior mutability
+/// only, no synchronization (the serial host).
 #[derive(Debug)]
 pub(super) struct TimeoutFrame {
     /// When this unit of work began.
@@ -1189,22 +1172,20 @@ pub(super) struct TimeoutFrame {
     /// Set by the hook at the hard cap; the host loop's signal to
     /// recreate the interpreter.
     pub(super) hard_tripped: Cell<bool>,
-    /// Dispatches arm the soft bound; loads run under the hard cap
-    /// only — a slow load has no result to go stale.
+    /// Dispatches arm the soft bound; loads run under the hard cap only,
+    /// because a slow load has no result to go stale.
     soft_armed: Cell<bool>,
-    /// The dispatch's ctx tab — the pane `dropterm.send_text` writes
-    /// to (script-commands spec). `begin` clears it (a unit without a
-    /// tab — a load, a segment query — holds none, and a load-time
-    /// call drops with one line); the host-driven entries set it
-    /// right after (`RunCommand` always; an `Emit` whose payload
-    /// carries the engine events' tab shape). A scripted `emit`
-    /// nested inside a handler never begins a unit, so the enclosing
-    /// dispatch's tab stands — nested emits inherit, by design.
+    /// The dispatch's ctx tab: the pane `dropterm.send_text` writes to.
+    /// `begin` clears it (a unit without a tab, a load or a segment query,
+    /// holds none, and a load-time call drops with one line); the
+    /// host-driven entries set it right after (`RunCommand` always; an
+    /// `Emit` whose payload carries the engine events' tab shape). A
+    /// scripted `emit` nested inside a handler never begins a unit, so the
+    /// enclosing dispatch's tab stands: nested emits inherit, by design.
     pub(super) ctx_tab: Cell<Option<u32>>,
-    /// The dispatching plugin's id (output-channels spec): set from the
-    /// registry entry's owner before each handler call and restored
-    /// after it. The restore is what keeps a nested emit from leaving
-    /// the sibling's owner on the frame.
+    /// The dispatching plugin's id: set from the registry entry's owner
+    /// before each handler call and restored after it. The restore is what
+    /// keeps a nested emit from leaving the sibling's owner on the frame.
     ctx_plugin: RefCell<Option<String>>,
 }
 
@@ -1242,17 +1223,16 @@ impl TimeoutFrame {
         }
     }
 
-    /// A copy of the stamp — the plugin whose handler is dispatching,
-    /// for a verb that runs under it.
+    /// A copy of the stamp, the plugin whose handler is dispatching, for a
+    /// verb that runs under it.
     pub(super) fn dispatching_plugin(&self) -> Option<String> {
         self.ctx_plugin.borrow().clone()
     }
 }
 
-/// The scope guard [`TimeoutFrame::stamp_plugin`] hands back: the
-/// frame's owner stamp is the handler's until this drops, then the
-/// prior stamp returns — on every exit path, a raise and the hard
-/// cap's abort included.
+/// The scope guard [`TimeoutFrame::stamp_plugin`] hands back: the frame's
+/// owner stamp is the handler's until this drops, then the prior stamp
+/// returns, on every exit path, a raise and the hard cap's abort included.
 pub(super) struct PluginStamp<'a> {
     frame: &'a TimeoutFrame,
     prior: Option<String>,
@@ -1265,18 +1245,16 @@ impl Drop for PluginStamp<'_> {
 }
 
 /// One interpreter generation: the `Lua` instance plus its port's
-/// registries — the event-bus table behind `dropterm.on`/`emit`, the
-/// tab-title provider seat behind `dropterm.tab_title`, the
-/// decoration seat behind `dropterm.tab_chips` (panel-bands decision
-/// 13), the tab rows seat behind `dropterm.tab_rows` (tab-rows spec),
-/// and the command registry behind `dropterm.command` — plus
-/// the owner stamp the loader sets around each script's exec (every
-/// registration reads it into its entry's `owner` field: the ctx
-/// carry's routing,
-/// plugin-manifest PM4) and the shared carries the ctx merges resolve
-/// against.
-/// Generation 1 is born at spawn; every later one is a hard-cap
-/// recreate — fresh state, no registrations (spec assumption 7).
+/// registries (the event-bus table behind `dropterm.on`/`emit`, the
+/// tab-title provider seat behind `dropterm.tab_title`, the decoration seat
+/// behind `dropterm.tab_chips`, the tab rows seat behind
+/// `dropterm.tab_rows`, and the command registry behind
+/// `dropterm.command`), plus the owner stamp the loader sets around each
+/// script's exec (every registration reads it into its entry's `owner`
+/// field: the ctx carry's routing) and the shared carries the ctx merges
+/// resolve against. Generation 1 is born at spawn; every later one is a
+/// recreate, on a hard cap, a `Reload`, or an activation (a lazy plugin's
+/// or the startup mark's), with fresh state and no registrations.
 pub(super) struct Generation {
     pub(super) lua: Lua,
     pub(super) registry: Table,
@@ -1288,8 +1266,8 @@ pub(super) struct Generation {
     current_plugin: Rc<std::cell::RefCell<Option<String>>>,
     pub(super) settings: SharedSettings,
     pub(super) manifests: SharedManifests,
-    /// This generation's progress seat (progress-slot spec): the host
-    /// loop reads what stood on it when the generation dies.
+    /// This generation's progress seat: the host loop reads what stood on
+    /// it when the generation dies.
     progress: SharedProgress,
 }
 
@@ -1314,13 +1292,13 @@ impl Generation {
         tab_scopes: &SharedTabScopes,
     ) -> Option<Generation> {
         // SAFETY: `StdLib::ALL` loads the unsafe io/os/debug libraries.
-        // That is the spec's ratified trust model (assumption 2):
-        // plugins are the user's own config executing as the user, no
-        // sandbox claimed anywhere — the docs state it plainly.
-        // Nothing untrusted crosses this state from the host's side.
+        // That is the ratified trust model: plugins are the user's own
+        // config executing as the user, no sandbox claimed anywhere, and
+        // the docs state it plainly. Nothing untrusted crosses this state
+        // from the host's side.
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::new()) };
-        // One progress seat per generation (progress-slot spec): a
-        // chip never outlives the interpreter that opened it.
+        // One progress seat per generation: a chip never outlives the
+        // interpreter that opened it.
         let progress: SharedProgress = Rc::new(RefCell::new(ProgressSeat::default()));
         let (registry, tab_title, tab_chips, tab_rows, commands, panel_views) = match install_port(
             &lua,
@@ -1367,18 +1345,17 @@ impl Generation {
     }
 }
 
-/// Arm the lifecycle machine on the interpreter (task L2): a debug
-/// hook fires every [`HOOK_EVERY_N_INSTRUCTIONS`] VM instructions and
-/// checks the frame's clock. Past the soft bound (when armed) it logs
-/// the stale line once and lets the work run on; past the hard cap it
-/// logs the reload line and raises, the error propagating out of the
-/// executing Lua — `mlua` documents exactly this execution-limit
-/// technique. Instruction counting is the mechanism the chunk named
-/// as sound: cooperative bounds cannot stop `while true do end`. Its
-/// honest limits — a script blocked inside a C call, or spinning
-/// inside a coroutine it created, runs no main-thread VM instructions
-/// to trip the hook — belong to the full-trust model and are stated in
-/// the docs, not solved here.
+/// Arm the lifecycle machine on the interpreter: a debug hook fires every
+/// [`HOOK_EVERY_N_INSTRUCTIONS`] VM instructions and checks the frame's
+/// clock. Past the soft bound (when armed) it logs the stale line once and
+/// lets the work run on; past the hard cap it logs the reload line and
+/// raises, the error propagating out of the executing Lua, the
+/// execution-limit technique `mlua` documents. Instruction counting is the
+/// sound mechanism: cooperative bounds cannot stop `while true do end`. Its
+/// honest limits (a script blocked inside a C call, or spinning inside a
+/// coroutine it created, runs no main-thread VM instructions to trip the
+/// hook) belong to the full-trust model and are stated in the docs, not
+/// solved here.
 fn install_bounds(
     lua: &Lua,
     events: &Sender<HostEvent>,
