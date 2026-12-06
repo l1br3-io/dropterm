@@ -307,10 +307,10 @@ fn after_an_echo_a_profiles_pane_carries_its_overrides_and_a_plain_pane_the_glob
 /// carries a profile edit to a live pane.
 #[test]
 fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
-    let source = include_str!("../../app_shell.rs");
+    let source = include_str!("../../app_shell/config_reload.rs");
     let reload = source
             .split(
-                "    fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {",
+                "    pub(super) fn apply_config_reload(&mut self, dir: &std::path::Path, actions: &mut Vec<Action>) {",
             )
             .nth(1)
             .expect("the echo's reload stands")
@@ -321,7 +321,7 @@ fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
         reload.contains("self.specs.arm_reload(&config);"),
         "the echo arms the completions reload:\n{reload}"
     );
-    let tick = source
+    let tick = include_str!("../../app_shell.rs")
         .split("let pumped = shell.update(cx, Shell::pump);")
         .nth(1)
         .expect("the tick pumps the shell")
@@ -332,7 +332,7 @@ fn an_echo_arms_the_reload_and_the_tick_drains_it_into_the_options_pass() {
         tick.contains("shell.update(cx, Shell::drain_completions);"),
         "the tick drains the landed table into the options pass:\n{tick}"
     );
-    let pass = source
+    let pass = include_str!("../../app_shell.rs")
         .split("    fn drain_completions(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the completion pass stands")
