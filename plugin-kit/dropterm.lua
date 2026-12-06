@@ -25,7 +25,7 @@
 
 -- ── The module ──────────────────────────────────────────────────────
 -- The twenty names the port installs, in the vocabulary's own
--- declaration order (`module.set`, `dropterm/src/core/lua_host.rs`).
+-- declaration order (`module.set`, `dropterm/src/core/lua_host/port.rs`).
 
 ---@class dropterm
 ---@field on fun(event: string, handler: dropterm.EventHandler): nil
@@ -174,7 +174,7 @@ local dropterm = {}
 
 ---@class dropterm.State
 ---The calling plugin's own key-value store, kept by the host
----(docs/plugins.md, "State"; `state_table.set` in `lua_host.rs`).
+---(docs/plugins.md, "State"; `state_table.set` in `lua_host/port.rs`).
 ---A stored value is JSON: booleans, numbers, strings, arrays and
 ---objects of those, nested at most 125 tables deep. A `get` hands
 ---back the plugin's own copy; `set` with no value (or `nil`) deletes.
@@ -183,7 +183,7 @@ local dropterm = {}
 
 ---@class dropterm.Progress
 ---The chips band's one live item (docs/plugins.md, "Progress";
----`install_progress` in `lua_host.rs`). One item at a time; the chip
+---`install_progress` in `lua_host/tables.rs`). One item at a time; the chip
 ---leads the band while it stands, and never outlives its interpreter.
 ---Both counts are whole numbers above zero: the runtime's
 ---`progress_count` reads an integer or a whole float.
@@ -192,12 +192,11 @@ local dropterm = {}
 ---@field finish fun(id: string): nil
 
 ---@class dropterm.Tabs
----The eight tab verbs (docs/bands.md, "Acting on tabs";
----`install_tabs` in `lua_host.rs`). Every verb is checked at the call
----against the tab list the shell last pushed: a good call answers
----`true` and rides one event to the shell, a wrong-shaped argument or
----an unknown id answers `false` at one log line. A `move` index is
----counted from 1, as Lua counts.
+---The eight tab verbs (docs/bands.md, "Acting on tabs"; `install_tabs` in
+---`lua_host/tables.rs`). Every verb is checked at the call against the tab
+---list the shell last pushed: a good call answers `true` and rides one event
+---to the shell, a wrong-shaped argument or an unknown id answers `false` at
+---one log line. A `move` index is counted from 1, as Lua counts.
 ---@field new fun(profile?: string): boolean
 ---@field select fun(id: integer): boolean
 ---@field close fun(id: integer): boolean
@@ -217,7 +216,7 @@ local dropterm = {}
 
 ---@class dropterm.Clipboard
 ---The clipboard's text, read and written (docs/plugins.md,
----"Clipboard"; `install_clipboard` in `lua_host.rs`). Text only, as
+---"Clipboard"; `install_clipboard` in `lua_host/tables.rs`). Text only, as
 ---UTF-8; one 1 MiB cap bounds both calls. Both run on the host
 ---thread, and every other plugin waits behind them — keep them in a
 ---command or event handler.
@@ -226,7 +225,7 @@ local dropterm = {}
 
 ---@class dropterm.Panels
 ---The Panel verbs (docs/plugins.md, "Panels" — "A plugin's own
----calls"; `install_panels` in `lua_host.rs`). Each call names any
+---calls"; `install_panels` in `lua_host/tables.rs`). Each call names any
 ---standing Panel by its id — the ids are one flat space — and
 ---answers `true` when the Panel stands and the call was queued,
 ---`false` at one log line otherwise. There is no `close`: closing a
@@ -237,7 +236,7 @@ local dropterm = {}
 
 ---@class dropterm.OutputHandle
 ---The handle `dropterm.output` returns (docs/plugins.md, "Output
----channels"; the handle's `line`/`clear` sets in `lua_host.rs`). A
+---channels"; the handle's `line`/`clear` sets in `lua_host/port.rs`). A
 ---channel is the plugin's own visible log: one titled section in the
 ---right rail, its newest 200 lines, a line at most 4,096 bytes.
 ---@field line fun(self: dropterm.OutputHandle, text: string|number): nil
@@ -279,13 +278,13 @@ local dropterm = {}
 -- ── The shapes the handlers receive and answer ──────────────────────
 -- Field names are the same words the host's shape validators use on
 -- a wrong shape (`core/slots.rs`, `core/tabs.rs`, and the asks in
--- `lua_host.rs`); each class's doc names where it is pinned. A key
+-- `lua_host/dispatch.rs`); each class's doc names where it is pinned. A key
 -- outside a class's keyset costs the answer its one log line — the
 -- closed-set rule every shape here follows.
 
 ---The settings carry the second handler argument wraps: the
 ---dispatching plugin's declared rows (docs/plugins.md, "Settings in
----ctx"; `settings_object` in `lua_host.rs`). Every declared row
+---ctx"; `settings_object` in `lua_host/host_thread.rs`). Every declared row
 ---appears, filled with the stored value or the row's default — never
 ---missing, an empty table for a plugin with no rows. The value's type
 ---follows the declared kind: a `boolean` row carries a boolean, a
@@ -296,7 +295,7 @@ local dropterm = {}
 ---@field settings table<string, any>
 
 ---A command run's ctx (docs/script-commands.md; `run_command` in
----`lua_host.rs`): the chord run gives `tab` and `settings`; a menu
+---`lua_host/dispatch.rs`): the chord run gives `tab` and `settings`; a menu
 ---run (docs/plugins.md, "Menu rows") adds the three pointer keys
 ---beside them, each present only when the pane has the fact — an
 ---absent key, a real nil in the handler. `label` stands when the
@@ -311,9 +310,9 @@ local dropterm = {}
 ---@field label? dropterm.TabLabel
 
 ---One tab-title ask (docs/tab-titles.md, "The provider contract";
----`query_tab_titles` in `lua_host.rs`): the raw OSC 0/2 report (the
----empty string when the tab has none), the settings carry, and the
----tab's facts, each present only when the tab has it.
+---`query_tab_titles` in `lua_host/dispatch.rs`): the raw OSC 0/2 report (the
+---empty string when the tab has none), the settings carry, and the tab's
+---facts, each present only when the tab has it.
 ---@class dropterm.TabTitleCtx
 ---@field tab integer
 ---@field title string
@@ -322,7 +321,7 @@ local dropterm = {}
 ---@field profile? string
 
 ---One row of the tab-chips ask's list (docs/bands.md, "Decorating
----tabs"; `query_tab_chips` in `lua_host.rs`). `label` stands only
+---tabs"; `query_tab_chips` in `lua_host/dispatch.rs`). `label` stands only
 ---when the tab has one.
 ---@class dropterm.TabInfo
 ---@field id integer
@@ -341,7 +340,7 @@ local dropterm = {}
 ---@field tip? string
 
 ---One row of the tab-rows ask's list (docs/bands.md, "Filling a tab:
----`dropterm.tab_rows`"; `query_tab_rows` in `lua_host.rs`): the
+---`dropterm.tab_rows`"; `query_tab_rows` in `lua_host/dispatch.rs`): the
 ---badge ask's row plus `name`, the title the strip shows on the tab
 ---(a user rename first, without the pin and attention marks), and
 ---`label` when the tab has one.
@@ -370,7 +369,7 @@ local dropterm = {}
 
 ---A panel ask's ctx (docs/plugins.md, "Panel views"; docs/bands.md,
 ---"The band view's ctx"; `query_panel_views` and `status_ctx` in
----`lua_host.rs`). A rail view receives `settings` alone; a view
+---`lua_host/dispatch.rs`). A rail view receives `settings` alone; a view
 ---seated in a band — the tab-strip band too — receives the status
 ---mirror flattened beside it. The mirror is what the tick already
 ---gathered: `shell`, `zoom_adj`, `zoom_step_mul_100`, and
@@ -436,7 +435,7 @@ local dropterm = {}
 ---@field progress number
 
 ---The registration config (docs/plugins.md, "Panel views"; the
----port's own validation in `lua_host.rs`).
+---port's own validation in `lua_host/port.rs`).
 ---@class (exact) dropterm.PanelViewConfig
 ---The container word: 'right-rail', 'left-rail', and 'chips' are the advisory container words (decision 9 — any standing band id joins them, so the legal set is open and the lint warns, never errors); 'tab-strip' and the id of any band a manifest declares are legal too.
 ---@field container string
@@ -448,7 +447,7 @@ local dropterm = {}
 ---@field panel? string
 
 ---The channel factory's options (docs/plugins.md, "Panels" —
----membership; `output_panel` in `lua_host.rs`): the one-key table.
+---membership; `output_panel` in `lua_host/tables.rs`): the one-key table.
 ---An absent table is a channel of the plugin's auto-Panel.
 ---@class (exact) dropterm.OutputOptions
 ---@field panel? string
@@ -520,7 +519,7 @@ local dropterm = {}
 ---row, the `rows` shape one row per entry (docs/plugins.md, "Typed
 ---answers"). The host reads a table; any other type costs one log
 ---line and the view keeps its prior content (the panel ask in
----`dropterm/src/core/lua_host.rs`).
+---`dropterm/src/core/lua_host/dispatch.rs`).
 ---@alias dropterm.PanelAnswer dropterm.SpannedAnswer|dropterm.RowsAnswer
 
 ---The styled flat answer: the typed-answers shape, an ordered flat
@@ -592,14 +591,14 @@ local dropterm = {}
 ---@alias dropterm.StyleTable table<string, string>
 
 ---The clipboard calls' one-key options (docs/plugins.md,
----"Clipboard"; `clipboard_options` in `lua_host.rs`). `true`
+---"Clipboard"; `clipboard_options` in `lua_host/tables.rs`). `true`
 ---addresses the primary selection instead of the clipboard.
 ---@class (exact) dropterm.ClipboardOptions
 ---@field primary? boolean
 
 ---The progress item's options: a closed set of three
 ---(docs/plugins.md, "Progress"; `progress_options` in
----`lua_host.rs`). `title` defaults to the id; a missing `total`
+---`lua_host/tables.rs`). `title` defaults to the id; a missing `total`
 ---shows `…`; `cancellable` defaults to `false`.
 ---@class (exact) dropterm.ProgressOptions
 ---@field title? string
@@ -607,7 +606,7 @@ local dropterm = {}
 ---@field cancellable? boolean
 
 ---A Panel's first-open suggestion (docs/plugins.md, "Panels"; the
----bounds parse in `lua_host.rs`): four pixel numbers, all four
+---bounds parse in `lua_host/tables.rs`): four pixel numbers, all four
 ---required. A first-open default only — the user's drag and resize
 ---win from then on, and the clamp is the shell's.
 ---@class (exact) dropterm.PanelBounds
@@ -617,7 +616,7 @@ local dropterm = {}
 ---@field height number
 
 ---`dropterm.open_url`'s one-key options (docs/plugin-runtime.md, "Link
----events"; `open_url_options` in `lua_host.rs`): `true` hides the
+---events"; `open_url_options` in `lua_host/tables.rs`): `true` hides the
 ---terminal once the address opened. An absent table, nil, or an empty
 ---one hides nothing.
 ---@class (exact) dropterm.OpenUrlOptions
