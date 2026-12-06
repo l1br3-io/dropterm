@@ -1,6 +1,7 @@
 use super::*;
 use dropterm::core::palette::{Command, Section, Verb};
 use dropterm::core::plugins_manifest::{CHIPS_BAND_ID, DeclaredEdge, SHELL_BAND_ID};
+use host::*;
 use probes::*;
 use settings_rigs::*;
 use shell_rigs::*;
@@ -1341,12 +1342,6 @@ fn a_hide_and_show_leaves_the_card(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// Whether the shell's plugin host is still dormant: no tick sent
-/// it a command, so none of its reports can have notified.
-fn host_dormant(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) -> bool {
-    cx.update(|_window, cx| !shell.read(cx).lua_host.spawned())
-}
-
 /// A hide the tick decides asks for the frame that mounts its slide
 /// (the hotkey's close reading as judder, 2026-12-05): the slide's
 /// animation element exists only once `Shell::render` runs with a
@@ -1501,13 +1496,6 @@ fn band_state_scratch(tag: &str) -> (ScratchDir, std::path::PathBuf) {
     (dir, state)
 }
 
-/// Whether the shell's host drained a channel named `name` open.
-fn channel_stands(shell: &Shell, plugin: &str, name: &str) -> bool {
-    output_seats(shell)
-        .iter()
-        .any(|(owner, channel)| owner == plugin && channel == name)
-}
-
 /// Whether `inner` lays inside `band` and clear of the lane the
 /// frame keeps for its handle at the pane-facing edge: under the
 /// lane for a band below the pane, above it for a band above.
@@ -1556,20 +1544,6 @@ fn modified(state: &std::path::Path) -> u128 {
         .as_nanos()
 }
 
-/// One pump whose returned window actions apply at the tick's
-/// App-level point — the test-side twin of the production tick's
-/// apply loop, so intent execution sees the live-surface
-/// registry it guards.
-fn pump_and_apply(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) {
-    let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
-    let actions = pumped.actions;
-    cx.update(|_, cx| {
-        for action in actions {
-            apply_action(cx, shell, action);
-        }
-    });
-}
-
 /// The tick's apply point for the band state file.
 fn pump_panels(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
     cx.update(|cx| shell.update(cx, |shell, _| shell.pump_panels_save()));
@@ -1601,61 +1575,9 @@ fn reveal_seat(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Option<S
     })
 }
 
-/// The plugin's `go` event over the real host.
-fn run_go(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Emit {
-                    event: "go".to_owned(),
-                    payload: serde_json::json!({}),
-                });
-        });
-    });
-}
-
-/// Drain the host and re-ask until `until` holds or its deadline
-/// passes, the pump's startup mark waking the host first.
-fn settle_tab_asks(
-    cx: &gpui::TestAppContext,
-    shell: &Entity<Shell>,
-    until: impl Fn() -> bool,
-    what: &str,
-) {
-    cx.update(|cx| shell.update(cx, Shell::pump));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !until() && Instant::now() < deadline {
-        cx.update(|cx| {
-            shell.update(cx, |shell, cx| {
-                shell.drain_lua_host(cx);
-                Shell::sync_tab_titles(shell, cx);
-            });
-        });
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(until(), "{what}");
-}
-
 /// Summon `panel` through its row's door; the line it cost, if any.
 fn summon(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, panel: &str) -> Option<String> {
     cx.update(|cx| shell.update(cx, |shell, cx| shell.summon_panel(panel, cx)))
-}
-
-/// Queue a wake behind whatever the test just did. The host is
-/// serial and the drain reads in arrival order, so once the wake's
-/// channel stands everything queued before it was served.
-fn wake_the_host(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, n: u32) {
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell
-                .lua_host
-                .send(dropterm::core::lua_host::HostCommand::Emit {
-                    event: "wake".to_owned(),
-                    payload: serde_json::json!({ "n": n }),
-                });
-        });
-    });
 }
 
 /// Whether the written entry satisfies `check`; `false` with no
@@ -1710,9 +1632,6 @@ fn with_rail_order(shell: &Shell, read: impl FnOnce(&crate::panels::RailOrder<'_
     ));
 }
 
-/// The sentinel every channel fixture opens last.
-const OUTPUT_SENTINEL: &str = "zz-sentinel";
-
 /// A per-test scratch dir under the system temp dir, removed
 /// best-effort on drop (the lua-host suite's own shape).
 struct ScratchDir(std::path::PathBuf);
@@ -1723,91 +1642,9 @@ fn absent_panels_state() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("dropterm-panels-absent-{}.ron", std::process::id()))
 }
 
-/// Drain the shell's host the way the pump does until `settled`
-/// holds, or the deadline passes (returns whether it held). A
-/// channel event has no reply to wait for, so each fixture ends
-/// by opening a sentinel channel: the host is serial and the drain
-/// reads in arrival order, so once the sentinel stands every
-/// earlier event has landed.
-fn drain_until(
-    cx: &mut gpui::TestAppContext,
-    shell: &Entity<Shell>,
-    mut settled: impl FnMut(&Shell) -> bool,
-) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let held = cx.update(|cx| {
-            shell.update(cx, |shell, cx| {
-                shell.drain_lua_host(cx);
-                settled(shell)
-            })
-        });
-        if held || Instant::now() >= deadline {
-            return held;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 /// Hand a scratch dir to the keeper: it lives as long as the test.
 fn keep_scratch(dir: ScratchDir) {
     KEPT_SCRATCH.with(|kept| kept.borrow_mut().push(dir));
-}
-
-/// One channel's lines as the store holds them — `None` when no
-/// such channel stands.
-fn output_lines(shell: &Shell, plugin: &str, name: &str) -> Option<Vec<String>> {
-    shell
-        .output_channels
-        .sections()
-        .find(|section| section.plugin == plugin && section.name == name)
-        .map(|section| section.lines.to_vec())
-}
-
-/// The seats the shell's channel store holds, in creation order.
-fn output_seats(shell: &Shell) -> Vec<(String, String)> {
-    shell
-        .output_channels
-        .sections()
-        .map(|section| (section.plugin.to_owned(), section.name.to_owned()))
-        .collect()
-}
-
-fn sentinel_stands(shell: &Shell) -> bool {
-    output_seats(shell)
-        .iter()
-        .any(|(_, name)| name == OUTPUT_SENTINEL)
-}
-
-/// Drain the shell's Lua log lines until one matches `wanted`
-/// (everything seen, the match included) or five seconds pass —
-/// the same poll-and-sleep the view tests use, through the
-/// windowed context the shell reads need.
-fn shell_lua_lines_until(
-    shell: &Entity<Shell>,
-    cx: &mut gpui::VisualTestContext,
-    wanted: impl Fn(&str) -> bool,
-) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut lines = Vec::new();
-    while Instant::now() < deadline {
-        let mut batch = Vec::new();
-        cx.update(|_window, cx| {
-            let shell = shell.read(cx);
-            while let Some(event) = shell.lua_host.try_event() {
-                if let dropterm::core::lua_host::HostEvent::Log(line) = event {
-                    batch.push(line);
-                }
-            }
-        });
-        let hit = batch.iter().any(|line| wanted(line));
-        lines.extend(batch);
-        if hit {
-            return lines;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    lines
 }
 
 /// The bands the shell lays for a shown drop-down with every
@@ -1819,19 +1656,6 @@ fn standing_bands(shell: &Shell, anchor: Edge) -> Vec<(String, crate::panels::Ba
         .into_iter()
         .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
         .collect()
-}
-
-/// Send the host its first work item, so the thread boots and the
-/// startup plugins load.
-fn wake_host(cx: &mut App, shell: &Entity<Shell>) {
-    shell.update(cx, |shell, _| {
-        shell
-            .lua_host
-            .send(dropterm::core::lua_host::HostCommand::Emit {
-                event: "wake".to_owned(),
-                payload: serde_json::json!({}),
-            });
-    });
 }
 
 thread_local! {
@@ -1864,6 +1688,7 @@ mod context_menu_rows;
 mod event_hooks;
 mod gnome_extension;
 mod gnome_window;
+mod host;
 mod input_slot;
 mod keybind_clear;
 mod left_rail;
