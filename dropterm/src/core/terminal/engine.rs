@@ -3270,15 +3270,15 @@ impl Terminal {
         }
     }
 
-    /// The showing suggestion's visible string (autosuggest +
-    /// ghost-fit specs) — the clipped display the widget shapes;
-    /// `None` renders nothing, and an empty visible (below the
-    /// three-column draw threshold) renders nothing while the showing
-    /// still accepts. The accept path carries the full suffix.
+    /// The showing's clipped display (autosuggest + ghost-fit specs), or `None`; an
+    /// empty visible draws nothing while the showing still accepts.
     pub fn suggestion(&self) -> Option<&str> {
-        self.suggest
-            .showing()
-            .map(|showing| showing.visible.as_str())
+        Some(&self.suggest.showing()?.visible)
+    }
+
+    /// The full suffix an accept key writes, before the pane clips it to its columns.
+    pub fn suggestion_suffix(&self) -> Option<&str> {
+        Some(&self.suggest.showing()?.suffix)
     }
 
     /// Darkens a showing ghost until the line changes — Escape's

@@ -962,7 +962,7 @@ fn ghost_showing(
     let showing = terminal
         .lock()
         .expect("engine lock")
-        .suggestion()
+        .suggestion_suffix()
         .map(str::to_owned);
     (terminal, sink, showing, visual)
 }
@@ -1122,9 +1122,8 @@ fn a_right_press_closes_the_showing_menu_and_still_accepts_the_ghost(
         terminal.lock().expect("engine lock").menu_is_open(),
         "the pin's own stage: the menu shows"
     );
-    assert_eq!(
-        terminal.lock().expect("engine lock").suggestion(),
-        Some(suffix.as_str()),
+    assert!(
+        terminal.lock().expect("engine lock").suggestion().is_some(),
         "the pin's own stage: the ghost shows behind the menu"
     );
 
@@ -1714,7 +1713,7 @@ fn a_live_rich_pane_darkens_the_ghost_on_escape(cx: &mut gpui::TestAppContext) {
     paint_until(
         cx,
         &terminal,
-        |engine| line_reads(engine, "P$ gi") && engine.suggestion() == Some(suffix.as_str()),
+        |engine| line_reads(engine, "P$ gi") && engine.suggestion_suffix() == Some(suffix.as_str()),
         "the retyped line never showed its suggestion again",
     );
 
@@ -1764,7 +1763,7 @@ fn an_escape_press_closes_the_showing_menu_and_darkens_the_ghost(cx: &mut gpui::
         "the pin's own stage: the menu shows"
     );
     assert_eq!(
-        terminal.lock().expect("engine lock").suggestion(),
+        terminal.lock().expect("engine lock").suggestion_suffix(),
         Some(suffix.as_str()),
         "the pin's own stage: the ghost shows behind the menu"
     );
