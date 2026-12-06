@@ -511,9 +511,9 @@ fn with_no_panel_standing_the_editor_s_section_is_empty() {
 /// and the row's capture arms the row's own `panel/<id>`.
 #[test]
 fn the_editor_s_panel_section_follows_the_script_commands_under_its_guard() {
-    let source = include_str!("../settings.rs");
+    let source = include_str!("../settings/keybindings_page.rs");
     let page = source
-        .split("    fn keybindings_page(&self, cx: &App) -> gpui::AnyElement {")
+        .split("fn keybindings_page(&self, cx: &App) -> gpui::AnyElement {")
         .nth(1)
         .expect("the page stands")
         .split("\n    fn panel_section(")
@@ -575,7 +575,7 @@ fn the_editor_s_panel_section_follows_the_script_commands_under_its_guard() {
 /// button behind their own gate, and the button calls `keybind_clear`.
 #[test]
 fn every_row_builder_offers_the_clear_on_the_shell_verb() {
-    let source = include_str!("../settings.rs");
+    let source = include_str!("../settings/keybindings_page.rs");
     for (builder, gate) in [
         ("keybind_row", "effective_binding(row.id, custom).is_some()"),
         ("command_row", "effective_binding(&id, custom).is_some()"),
