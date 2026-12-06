@@ -39,17 +39,16 @@ fn crate_source(rel: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 
-/// A module's text: its own file, then each `.rs` file directly in its
-/// directory, `tests.rs` aside, so a pin reads a function after it moves out.
+/// A module's text: its own file, then each `.rs` file in the directory named
+/// after it (`lua_host/` beside `tests.rs`), so a pin reads moved code too.
 fn module_text(rel: &str) -> String {
-    let parent = Path::new(rel);
-    let own = parent.file_name().unwrap().to_string_lossy().into_owned();
-    let dir = parent.parent().unwrap();
-    let mut areas: Vec<String> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
-        .expect("read the module's directory")
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".rs") && name != "tests.rs" && name != &own)
-        .collect();
+    let dir = Path::new(rel).with_extension("");
+    let mut areas: Vec<String> =
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(&dir))
+            .expect("read the module's directory")
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".rs") && name != "tests.rs")
+            .collect();
     areas.sort();
     let mut text = crate_source(rel);
     for area in &areas {
