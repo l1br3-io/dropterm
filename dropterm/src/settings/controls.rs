@@ -66,9 +66,9 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         }
         ConfigKey::AutosuggestionsDelayMs => TextField::AutosuggestionsDelayMs,
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
-        // The background path's field (pane-background).
+        // The background path's field.
         ConfigKey::BackgroundImage => TextField::BackgroundImage,
-        // The summon hotkey's field (macos-hotkey mh-4, mac only).
+        // The summon hotkey's field.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => TextField::Hotkey,
         _ => return None,
@@ -189,11 +189,11 @@ pub(super) fn danger_button(
 }
 
 impl SettingsWindow {
-    /// The sidebar search box's input state (settings-search SS2):
-    /// its changes ride the shell's display-only `settings_search`
-    /// funnel — never a write. It opens on the shell's own query: the
-    /// shell is the ledger, and a view built for a shown window (the
-    /// show reset drops the last) opens with the query in its box.
+    /// The sidebar search box's input state: its changes ride the shell's
+    /// display-only `settings_search` funnel — never a write. It opens on
+    /// the shell's own query: the shell is the ledger, and a view built for
+    /// a shown window (the show reset drops the last) opens with the query
+    /// in its box.
     pub(super) fn build_search_box(
         shell: &Entity<Shell>,
         window: &mut Window,
@@ -232,12 +232,12 @@ impl SettingsWindow {
             TextField::CommandFinishNotificationAfterSecs,
             TextField::AutosuggestionsDelayMs,
             TextField::DefaultCwd,
-            // The background path's draft (pane-background): the
-            // default_cwd shape — empty clears the image.
+            // The background path's draft: the default_cwd shape — empty
+            // clears the image.
             TextField::BackgroundImage,
-            // The summon hotkey's draft (macos-hotkey mh-4): the
-            // generic submit/blur machinery handles it — submit_write
-            // runs the parser's gate, the blur revert is the refusal.
+            // The summon hotkey's draft: the generic submit/blur machinery
+            // handles it — submit_write runs the parser's gate, the blur
+            // revert is the refusal.
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             TextField::Hotkey,
         ] {
@@ -272,11 +272,10 @@ impl SettingsWindow {
                                 shell.settings.buffer.clear_text(field);
                             });
                         }
-                        // The blur commit (the audit's F1): focus
-                        // leaving the field commits a valid edit
-                        // through Enter's own path; an invalid edit
-                        // parks its revert — the field must never
-                        // show a value the app doesn't hold.
+                        // The blur commit: focus leaving the field commits
+                        // a valid edit through Enter's own path; an invalid
+                        // edit parks its revert — the field must never show
+                        // a value the app doesn't hold.
                         gpui_component::input::InputEvent::Blur => {
                             let raw = emitter.read(cx).value().to_string();
                             let revert = target.update(cx, |shell, _| {
@@ -331,8 +330,7 @@ impl SettingsWindow {
             ConfigKey::WidthPercent,
             ConfigKey::Opacity,
             ConfigKey::FontSize,
-            // The image opacity's knob (pane-background): the `_`
-            // band arm is already 0-100.
+            // The image opacity's knob: the `_` band arm is already 0-100.
             ConfigKey::BackgroundImageOpacity,
         ] {
             let (min, max) = slider_band(key);
@@ -379,7 +377,7 @@ impl SettingsWindow {
     ) -> DropdownMap {
         let mut dropdowns = Vec::new();
         // The merged scheme vocabulary the scheme-keyed arms resolve
-        // against (theme-files F3): the shell's holder at build time.
+        // against: the shell's holder at build time.
         let user_schemes = shell.read(cx).user_schemes.clone();
         for key in DROPDOWN_KEYS {
             let key = *key;
@@ -459,9 +457,8 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> ShellControl {
-        // The list is read when shown (windows-wsl, P64): the
-        // window's construction is one open — off Windows the read
-        // answers at once.
+        // The list is read when shown: the window's construction is one
+        // open — off Windows the read answers at once.
         dropterm::core::wsl::refresh_list();
         let shell_rows = shell_dropdown_options();
         let shell_options: Vec<SharedString> = shell_rows
@@ -517,10 +514,9 @@ impl SettingsWindow {
         let shell = self.shell.clone();
         let label = key.label();
         let description = drawer_description(key);
-        // The toggles the running verdict pins (owner ruling,
-        // 2026-11-29; windows-surface task 11, P53): window mode pins
-        // the two — the slide reads off, the panel on; the Windows
-        // drop-down pins the panel alone, the slide's switch free.
+        // The toggles the running verdict pins (owner ruling, 2026-11-29):
+        // window mode pins the two — the slide reads off, the panel on; the
+        // Windows drop-down pins the panel alone, the slide's switch free.
         // The switch reads its forced state, is disabled, and its
         // description carries the why.
         let shell_read = self.shell.read(cx);
@@ -585,11 +581,11 @@ impl SettingsWindow {
                 let Some((_, state)) = self.inputs.iter().find(|(f, _)| *f == field) else {
                     return placeholder_row(key).into_any_element();
                 };
-                // The summon hotkey's honest state (macos-hotkey mh-4,
-                // decision 4): the registration verdict rides under
-                // the input — the chord's own display when registered,
-                // the refusal's reason when not. Invalid drafts need
-                // no line: the blur revert is their refusal.
+                // The summon hotkey's honest state (decision 4): the
+                // registration verdict rides under the input — the chord's
+                // own display when registered, the refusal's reason when
+                // not. Invalid drafts need no line: the blur revert is
+                // their refusal.
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if key == ConfigKey::Hotkey {
                     let state_text = match &self.shell.read(cx).hotkey_state {
