@@ -20,6 +20,5 @@ dropterm/src/core/terminal/suggest.rs 3180
 dropterm/src/core/terminal/suggest/tests.rs 5873
 dropterm/src/panels.rs 7211
 dropterm/src/settings.rs 5052
-dropterm/src/tab_bar/tests.rs 3111
 dropterm/src/terminal/view.rs 4472
 dropterm/src/terminal/view/tests.rs 5988
