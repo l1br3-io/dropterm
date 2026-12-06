@@ -2635,7 +2635,9 @@ fn the_settings_view_opens_no_window() {
     let entries = std::fs::read_dir(format!("{root}/settings")).expect("the settings directory");
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "rs") && path.file_name().is_some_and(|n| n != "tests.rs") {
+        if path.extension().is_some_and(|ext| ext == "rs")
+            && path.file_name().is_some_and(|n| n != "tests.rs")
+        {
             files.push(path);
         }
     }

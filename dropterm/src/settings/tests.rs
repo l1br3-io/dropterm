@@ -298,9 +298,8 @@ fn the_trust_sentence_and_the_empty_states_lead_are_the_chunks_copy() {
 /// production half alone, so the pin cannot match its own text.
 #[test]
 fn the_empty_state_button_makes_the_folder_before_the_system_open() {
-    let source =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
-            .expect("the window's source beside the crate root");
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+        .expect("the window's source beside the crate root");
     let production = source
         .split("#[cfg(test)]\nmod tests {")
         .next()
@@ -336,9 +335,8 @@ fn the_rail_empty_line_and_its_two_marks_are_the_chunks_copy() {
 /// read, so the wiring is read from the source.
 #[test]
 fn the_rail_row_buttons_take_their_disabled_state_from_the_disabled_rule() {
-    let source =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
-            .expect("the window's source beside the crate root");
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/settings.rs"))
+        .expect("the window's source beside the crate root");
     let start = source
         .find("fn rail_row_button(")
         .expect("the move button beside its doc");
