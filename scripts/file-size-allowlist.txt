@@ -16,4 +16,4 @@ dropterm/src/core/terminal/suggest.rs 3180
 dropterm/src/settings.rs 5052
 dropterm/src/terminal/view.rs 4472
 
-dropterm/src/core/lua_host/tests.rs 12988
+dropterm/src/core/lua_host/tests.rs 7091
