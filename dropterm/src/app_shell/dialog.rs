@@ -199,6 +199,12 @@ impl Shell {
         true
     }
 
+    /// Composes the open dialog over the band: the palette's own
+    /// shape, the band beneath, the dialog entity above it whole
+    /// (its render is the full-surface scrim and the top-centered
+    /// panel; its occlusion keeps the panel's presses off the
+    /// scrim). In-window chrome, identical in layer-shell and
+    /// plain-window modes.
     pub(super) fn dialog_overlay(&self, band: impl IntoElement) -> gpui::AnyElement {
         let Some(dialog) = self.dialog.as_ref() else {
             return band.into_any_element();
