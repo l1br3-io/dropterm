@@ -173,10 +173,9 @@ impl Terminal {
         }
 
         if self.input_mode != options.input_mode {
-            // The mode truth (rich-input spec, RI-3): the switch
-            // flips live on this pass — the routing reads it at the
-            // next keystroke. A flip to native spends a showing menu
-            // (suggest-overlay SO-4): nothing paints it there, and
+            // The mode truth: the switch flips live on this pass, because
+            // the routing reads it at the next keystroke. A flip to native
+            // spends a showing menu, because nothing paints it there and
             // its keys are the shell's.
             self.input_mode = options.input_mode;
             if self.input_mode == InputMode::Native {
@@ -186,11 +185,10 @@ impl Terminal {
         }
 
         if self.images_enabled != options.images_enabled {
-            // The images kill switch (iterm-images spec): an off flip
-            // makes the 1337 arm inert at the next arrival — nothing
-            // decodes, nothing places; an on flip renders from the
-            // next sequence. Placed cells and stored pixels stand
-            // either way (the grid is the bookkeeping, not the
+            // The images kill switch: an off flip makes the 1337 arm inert
+            // at the next arrival, nothing decodes, nothing places; an on
+            // flip renders from the next sequence. Placed cells and stored
+            // pixels stand either way (the grid is the bookkeeping, not the
             // toggle).
             self.images_enabled = options.images_enabled;
             update = true;
@@ -213,9 +211,9 @@ impl Terminal {
 
         if self.autosuggestions_menu_enabled != options.autosuggestions_menu_enabled {
             self.autosuggestions_menu_enabled = options.autosuggestions_menu_enabled;
-            // The live close (suggest-menu spec): an off flip spends
-            // a showing menu the moment the switch lands; an on flip
-            // only arms the chord (opens stay press-driven).
+            // The live close: an off flip spends a showing menu the moment
+            // the switch lands; an on flip only arms the chord (opens stay
+            // press-driven).
             self.menu.close();
             update = true;
         }
@@ -251,10 +249,9 @@ impl Terminal {
         }
 
         if self.autosuggestions_aliases != options.autosuggestions_aliases {
-            // The alias map's live flip (suggest-aliases spec): one
-            // whole-map swap — a declared, edited, or removed alias
-            // applies at the next typed prefix, the next observation
-            // borrowing the fresh table.
+            // The alias map's live flip: one whole-map swap, so a declared,
+            // edited, or removed alias applies at the next typed prefix,
+            // the next observation borrowing the fresh table.
             self.autosuggestions_aliases
                 .clone_from(&options.autosuggestions_aliases);
             update = true;
@@ -263,13 +260,12 @@ impl Terminal {
         if self.autosuggestions_specs_table != options.autosuggestions_specs_table
             || self.autosuggestions_specs_loading != options.autosuggestions_specs_loading
         {
-            // The spec table's live flip (suggest-specs-data spec):
-            // one whole-table swap — an edited, extended, or removed
-            // `completions.toml` applies at the next typed prefix,
-            // the next observation borrowing the fresh rows — and the
-            // loading fact rides the same pass (async-completions):
-            // the background load's landing is the `false` that clears
-            // the menu's loading row.
+            // The spec table's live flip: one whole-table swap, so an
+            // edited, extended, or removed `completions.toml` applies at
+            // the next typed prefix, the next observation borrowing the
+            // fresh rows. The loading fact rides the same pass: the
+            // background load's landing is the `false` that clears the
+            // menu's loading row.
             self.autosuggestions_specs_table
                 .clone_from(&options.autosuggestions_specs_table);
             self.autosuggestions_specs_loading = options.autosuggestions_specs_loading;
@@ -347,11 +343,10 @@ impl Terminal {
 
         let instant = Instant::now();
 
-        // The WSL history seed's drain (windows-wsl, P62): the
-        // distribution's read ran on its own thread — once it is
-        // finished, the ring takes its commands and the handle
-        // retires. Nothing waits: an unfinished thread drains at a
-        // later update.
+        // The WSL history seed's drain: the distribution's read ran on its
+        // own thread, so once it is finished the ring takes its commands
+        // and the handle retires. Nothing waits: an unfinished thread
+        // drains at a later update.
         let seed_ready = self
             .wsl_history_seed
             .as_ref()
@@ -363,15 +358,14 @@ impl Terminal {
             self.suggest.seed_history(entries);
         }
 
-        // The autosuggest cycle (autosuggest spec): the kernel's
-        // foreground truth read once per update, before the term
-        // lock — the running→idle edge is the finish that marks the
-        // next observation a fresh prompt.
+        // The autosuggest cycle: the kernel's foreground truth read once
+        // per update, before the term lock. The running→idle edge is the
+        // finish that marks the next observation a fresh prompt.
         let foreground_child = self.foreground_child_running();
-        // The path provider's spawn gate (path-suggest spec), read
-        // before the buffer's mutable borrow the observation build
-        // sits inside: spawn truth, so it never changes mid-life —
-        // but the read must still not borrow `self` in there.
+        // The path provider's spawn gate, read before the buffer's mutable
+        // borrow the observation build sits inside: spawn truth, so it
+        // never changes mid-life, but the read must still not borrow `self`
+        // in there.
         let paths_eligible = self.paths_eligible();
         // The tab's working directory (the `/proc/{shell_pid}/cwd`
         // truth), hoisted for the same borrow reason: relative path
@@ -394,18 +388,16 @@ impl Terminal {
         } else if foreground_child {
             self.prompt_latch.disarm();
         }
-        // The command timer rides the engine's own diff
-        // (command-lifecycle spec) — timestamps always run, one
-        // `Option` write per update; never suggest's, which lives
-        // behind the autosuggest toggle. The finish edge arms the
-        // notify latch with the just-frozen duration (unwitnessed
-        // starts freeze nothing, so they latch nothing either).
+        // The command timer rides the engine's own diff, because timestamps
+        // always run: one `Option` write per update, never suggest's, which
+        // lives behind the autosuggest toggle. The finish edge arms the
+        // notify latch with the just-frozen duration (unwitnessed starts
+        // freeze nothing, so they latch nothing either).
         self.timer.step(foreground_child, instant);
         if fresh_by_finish {
-            // The command that owned any standing progress report
-            // finished at this handoff — the report dies with it
-            // (osc94-progress spec), on the same edge the timer
-            // freezes its duration.
+            // The command that owned any standing progress report finished
+            // at this handoff, so the report dies with it, on the same edge
+            // the timer freezes its duration.
             self.reported_progress = None;
             // The program behind a 7501 report ended here too, but
             // only its live states die with it (osc7501-status
@@ -514,18 +506,16 @@ impl Terminal {
                         self.spawn_home.as_deref(),
                         working_directory.as_deref(),
                     );
-                    // The idle-delay gate's engine side
-                    // (suggest-delay spec): the typed segment's
-                    // stability. A changed line restarts the clock
-                    // BEFORE the observation resolves its idle fact —
-                    // the keystroke's own update must read as
-                    // just-typed (instant dismiss, no grace) — while
-                    // a fresh-prompt anchor adoption (detected after
-                    // the step that adopts) restarts it for the
-                    // updates that follow: a new line is new typing.
-                    // An unchanged line (scroll away and back) keeps
-                    // its accumulated idle: the user's typing is the
-                    // fact, the viewport is not.
+                    // The idle-delay gate's engine side: the typed
+                    // segment's stability. A changed line restarts the
+                    // clock BEFORE the observation resolves its idle fact,
+                    // because the keystroke's own update must read as
+                    // just-typed (instant dismiss, no grace), while a
+                    // fresh-prompt anchor adoption (detected after the step
+                    // that adopts) restarts it for the updates that follow:
+                    // a new line is new typing. An unchanged line (scroll
+                    // away and back) keeps its accumulated idle: the user's
+                    // typing is the fact, the viewport is not.
                     let now = Instant::now();
                     // The just-typed fact, kept for both consumers:
                     // the ghost's idle clock and the auto-popup's
@@ -538,10 +528,10 @@ impl Terminal {
                     let typed_idle_ms =
                         u16::try_from(now.duration_since(self.suggest_typed_at).as_millis())
                             .unwrap_or(u16::MAX);
-                    // The fresh-prompt fact (autosuggest spec): the
-                    // settle close's own latch, or the armed one's
-                    // moment over this very line — read once here, so
-                    // the observation below borrows nothing mutable.
+                    // The fresh-prompt fact: the settle close's own latch,
+                    // or the armed one's moment over this very line, read
+                    // once here so the observation below borrows nothing
+                    // mutable.
                     let fresh_prompt =
                         self.settle_prompt_pending || self.prompt_latch.moment(&before_cursor);
                     let observation = suggest::Observation {
@@ -600,10 +590,9 @@ impl Terminal {
                     if observation.display_offset != 0 && self.menu.is_open() {
                         self.menu.close();
                     }
-                    // The overlay lane's live fact for this update
-                    // (suggest-overlay spec): rich mode and the four
-                    // live-prompt gates, read off facts the update
-                    // already holds.
+                    // The overlay lane's live fact for this update: rich
+                    // mode and the four live-prompt gates, read off facts
+                    // the update already holds.
                     let rich_live = self.input_mode == InputMode::Rich
                         && suggest::overlays_live(&gates_over(
                             self.is_focused,
@@ -611,42 +600,37 @@ impl Terminal {
                             observation.display_offset == 0,
                             prompt_detection(self.prompt_zone, self.suggest.anchored()),
                         ));
-                    // The accept-echo suppression (suggest-parity
-                    // spec): a menu accept's write echoes back as a
-                    // typed change, and the update that lands it must
-                    // not re-collect, or the menu pops over the line
-                    // the accept just completed. One-shot; a fill's
-                    // write arms it too (suggest-overlay SO-3). In
-                    // rich mode the first update that sees a typed
-                    // change on a live pane spends it, whichever way
-                    // the popup switch stands: spent only inside the
-                    // popup's chain, it lingered with the popup off
-                    // and swallowed the first two-character keystroke
-                    // after the switch was turned on. `native` keeps
-                    // the chain's own spend, where nothing paints the
-                    // menu.
+                    // The accept-echo suppression: a menu accept's write
+                    // echoes back as a typed change, and the update that
+                    // lands it must not re-collect, or the menu pops over
+                    // the line the accept just completed. One-shot; a
+                    // fill's write arms it too. In rich mode the first
+                    // update that sees a typed change on a live pane spends
+                    // it, whichever way the popup switch stands: spent only
+                    // inside the popup's chain, it lingered with the popup
+                    // off and swallowed the first two-character keystroke
+                    // after the switch was turned on. `native` keeps the
+                    // chain's own spend, where nothing paints the menu.
                     let echo_spent =
                         rich_live && typed_changed && std::mem::take(&mut self.menu_accept_echo);
-                    // The overlays are the live prompt's
-                    // (suggest-overlay SO-4): when the gates drop in
-                    // rich mode (a program taking the foreground, a
-                    // paste that runs a line), a showing menu closes.
-                    // The scroll, resize and focus moments each close
-                    // one already; the foreground is the one that had
-                    // no moment.
+                    // The overlays are the live prompt's: when the gates
+                    // drop in rich mode (a program taking the foreground, a
+                    // paste that runs a line), a showing menu closes. The
+                    // scroll, resize and focus moments each close one
+                    // already; the foreground is the one that had no
+                    // moment.
                     if self.input_mode == InputMode::Rich && !rich_live && self.menu.is_open() {
                         self.menu.close();
                     }
-                    // Every showing menu follows the line
-                    // (suggest-overlay SO-4): on a typed change in a
-                    // live rich pane the rows re-collect with no
-                    // floor, however the menu opened (a Tab-opened one
-                    // included), and close when no row has anything
-                    // left to insert. Frozen rows under a moving line
-                    // leave Tab filling and cycling against a set that
-                    // no longer matches the typed segment. No line-end
-                    // gate rides it: a cursor moved off the line's end
-                    // closes the menu by its own key first.
+                    // Every showing menu follows the line: on a typed
+                    // change in a live rich pane the rows re-collect with
+                    // no floor, however the menu opened (a Tab-opened one
+                    // included), and close when no row has anything left to
+                    // insert. Frozen rows under a moving line leave Tab
+                    // filling and cycling against a set that no longer
+                    // matches the typed segment. No line-end gate rides it:
+                    // a cursor moved off the line's end closes the menu by
+                    // its own key first.
                     if rich_live && typed_changed && !echo_spent && self.menu.is_open() {
                         let typed = self
                             .suggest
@@ -695,12 +679,10 @@ impl Terminal {
                         && (rich_live || !std::mem::take(&mut self.menu_accept_echo))
                     {
                         let collected = suggest::candidates(typed, &self.suggest, &observation);
-                        // The qualifying floor (suggest-depth spec):
-                        // a row with no suffix carries nothing to
-                        // insert — the ladder's exact and fuzzy rows
-                        // inform an open menu but never pop one
-                        // alone, so a fully-typed command stays
-                        // quiet.
+                        // The qualifying floor: a row with no suffix
+                        // carries nothing to insert, so the ladder's exact
+                        // and fuzzy rows inform an open menu but never pop
+                        // one alone, and a fully-typed command stays quiet.
                         let qualifying = collected.iter().any(|row| !row.suffix.is_empty());
                         if rich_live {
                             if qualifying && !self.menu.is_open() {
@@ -715,11 +697,10 @@ impl Terminal {
                             self.menu.open(collected);
                         }
                     }
-                    // The adoption reset (suggest-delay spec): a
-                    // fresh anchor — the first adoption or a
-                    // post-finish re-adoption — is a new line, so
-                    // the updates that follow count their idle from
-                    // this moment.
+                    // The adoption reset: a fresh anchor, the first
+                    // adoption or a post-finish re-adoption, is a new line,
+                    // so the updates that follow count their idle from this
+                    // moment.
                     if self.suggest.anchor() != self.suggest_last_anchor.as_deref() {
                         self.suggest_last_anchor = self.suggest.anchor().map(str::to_owned);
                         self.suggest_typed_at = now;
