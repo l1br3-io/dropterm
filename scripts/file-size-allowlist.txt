@@ -10,7 +10,7 @@
 # holds: a pin may not grow, and a file over the cap is split.
 dropterm/src/app_shell.rs 12843
 dropterm/src/core/settings.rs 3870
-dropterm/src/core/terminal/engine.rs 6288
+dropterm/src/core/terminal/engine.rs 5913
 dropterm/src/core/terminal/suggest.rs 3180
 dropterm/src/settings.rs 5052
 dropterm/src/terminal/view.rs 4472
