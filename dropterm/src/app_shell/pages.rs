@@ -300,6 +300,9 @@ impl Shell {
         cx.notify();
     }
 
+    /// The page decision's landing: the thread only decides, and
+    /// the decision is applied here, where a settings write and a
+    /// queued window open both have the context they need.
     #[cfg(target_os = "linux")]
     pub(super) fn drain_extension_page_decisions(&mut self, actions: &mut Vec<Action>) {
         let decisions: Vec<_> = self.extension_page_decisions.try_iter().collect();
