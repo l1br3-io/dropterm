@@ -90,7 +90,7 @@ pub(super) fn seed_window_mode_output(
     Ok(())
 }
 
-/// The drop-down boot's retained output (windows-surface task 3):
+/// The drop-down boot's retained output:
 /// the first display's usable size, from the same read that seeded
 /// the executor's display list — the measure-free show, the mac
 /// backend's shape. [`seed_window_mode_output`] stays Linux's.
@@ -153,9 +153,9 @@ pub(super) fn register_window_close_hook(window: &mut Window, cx: &mut App, shel
     });
 }
 
-/// The tray drain's one mapping (tray Task T3): the tray port's
+/// The tray drain's one mapping: the tray port's
 /// neutral vocabulary onto the verb queue's own actions. About maps to
-/// no verb: it is the card's open action (about-popup spec, R1), queued
+/// no verb: it is the card's open action, queued
 /// by the drain with a show in front of it, never a phantom verb.
 pub(super) fn tray_verb(action: crate::tray::TrayAction) -> Option<cli::Action> {
     // The tray's activations: the backends are Linux's and Windows's,
@@ -215,7 +215,7 @@ pub(super) fn reset_show_watch(cx: &mut App, shell: &Entity<Shell>) {
         // window (the toggle-show flash of 2026-11-18). A fresh open
         // starts seatless, exactly like the first boot show.
         shell.last_active = None;
-        // The palette dies with the surface (command-palette spec):
+        // The palette dies with the surface:
         // a palette open at hide is gone at the next show, never
         // re-opening over the resurrected band.
         shell.palette = None;
@@ -223,12 +223,12 @@ pub(super) fn reset_show_watch(cx: &mut App, shell: &Entity<Shell>) {
         // is gone at the next show (the palette's own rule).
         shell.dialog = None;
         // The rail's inputs die with the window that built them
-        // (panel-controls): the Kit binds their focus and blur
+        //: the Kit binds their focus and blur
         // listeners to it. The ledger keeps the text, and the next
         // show's first frame builds the new window its own.
         shell.panel_inputs.clear();
         // The Settings popup's view dies with that window for the same
-        // reason (settings-popup spec, R4): carried into the shown
+        // reason: carried into the shown
         // window, its inputs would never report focus or blur again,
         // so a field's blur commit would never land. The shell's
         // settings state is the ledger — the page, the query, the
@@ -309,7 +309,7 @@ pub(super) fn open_shaped_window(
 )]
 pub(super) fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) {
     match action {
-        // The layer-shell show's: Linux's (windows-build, W8).
+        // The layer-shell show's: Linux's.
         #[cfg(target_os = "linux")]
         Action::OpenMeasuring { handle, options } => {
             let slot = shell.read(cx).measured_slot();
@@ -343,7 +343,7 @@ pub(super) fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) 
             reset_show_watch(cx, shell);
             open_shaped_window(cx, shell, handle, options, "steady-state show");
         }
-        // The layer-shell show's: Linux's (windows-build, W8).
+        // The layer-shell show's: Linux's.
         #[cfg(target_os = "linux")]
         Action::SwapWindow {
             handle,
@@ -427,7 +427,7 @@ pub(super) fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) 
             );
         }
         Action::OfferExtensionPage => {
-            // The wizard's extension page (onboarding-extension R6):
+            // The wizard's extension page:
             // the standing view decides under the cursor rule, and the
             // join's line reads here, at the App-level apply point.
             let facts = shell.read(cx).onboarding_facts();
@@ -458,7 +458,7 @@ pub(super) fn apply_action(cx: &mut App, shell: &Entity<Shell>, action: Action) 
             }
         }
         Action::OpenAbout => {
-            // The tray's About (about-popup spec, R1): the card is
+            // The tray's About: the card is
             // shell state, built here at the App-level apply point
             // and mounted by the render — no window anywhere. The
             // show half rode the drain; this arm only opens.
@@ -672,7 +672,7 @@ fn set_bounds_in_place(
     unreachable!("SetBounds is the Windows rule's plan; the mac rule never answers one");
 }
 
-// The layer-shell show's: Linux's (windows-build, W8).
+// The layer-shell show's: Linux's.
 /// The measuring probe: the two-surface show's first pass. A
 /// transparent full-output stretch whose granted bounds carry the
 /// output's real size, reported through a slot the shell's tick
@@ -739,7 +739,7 @@ impl Shell {
 
     /// The probe's granted-bounds slot, cloned into each measuring
     /// window this shell opens.
-    // The layer-shell show's: Linux's (windows-build, W8).
+    // The layer-shell show's: Linux's.
     #[cfg(target_os = "linux")]
     pub(super) fn measured_slot(&self) -> Arc<Mutex<Option<(u32, u32)>>> {
         Arc::clone(&self.measured)
@@ -773,16 +773,12 @@ impl Shell {
         false
     }
 
-    /// Applies what the look's thread decided about the page
-    /// (onboarding-extension): the thread only decides, and the
-    /// decision is applied here, where a settings write and a queued
-    /// window open both have the context they need.
     /// The tray's activations, mapped onto the verb queue's own
-    /// actions: a tray Toggle rides the debounced funnel, a tray Quit
-    /// the bypassing peel, and About arrives as the card's open
-    /// action. A Toggle the click's own focus loss already
-    /// satisfied is swallowed (only the tray's — a click on the icon
-    /// unfocuses the surface, a forwarded verb never does).
+    /// actions: a tray Toggle rides the debounced funnel, a tray
+    /// Quit the bypassing peel, and About arrives as the card's
+    /// open action. A Toggle the click's own focus loss already
+    /// satisfied is swallowed (only the tray's: a click on the
+    /// icon unfocuses the surface, a forwarded verb never does).
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn drain_tray_actions(
         &mut self,
@@ -808,7 +804,7 @@ impl Shell {
                 }
                 self.dispatch(cx, verb, actions, tab_verbs);
             } else {
-                // The tray's About (about-popup spec, R3): a hidden or
+                // The tray's About: a hidden or
                 // hiding terminal is shown first — the show half every
                 // tab-facing verb rides — then the card opens over it.
                 // A showing terminal gains the card alone.
@@ -831,7 +827,7 @@ impl Shell {
         }
     }
 
-    /// The summon key's fired events (macos-hotkey mh-3), drained
+    /// The summon key's fired events, drained
     /// beside the verbs: every event is one press of the standing
     /// chord (the manager holds only ours), and each maps onto the
     /// same dispatch funnel the forwarded verb uses — no parallel
@@ -861,7 +857,7 @@ impl Shell {
     /// reload, recompute the decision inputs, and reshape the live
     /// surface if the geometry actually changed (the machine's own
     /// guards defer while a drag is armed or a slide animates).
-    /// The summon key's registration attempt (macos-hotkey mh-3):
+    /// The summon key's registration attempt:
     /// the registrar applies the spec, the pure mapping lands the
     /// outcome in the drawer's state, and both sides of the verdict
     /// log loudly. Boot's first registration and every echo-driven
@@ -894,9 +890,9 @@ impl Shell {
     /// dump are a paint-side artifact. Appended to
     /// /tmp/dropterm-toggle.log and echoed to stdout, one walk's
     /// evidence per file — the process's first dump truncates the log
-    /// (ra-1), so the append never accumulates across runs.
+    ///, so the append never accumulates across runs.
     pub(super) fn dump_visible_grid(&self, label: &str, cx: &Context<Self>) {
-        // The trace's own bound (ra-1): the process's first dump
+        // The trace's own bound: the process's first dump
         // truncates the log, later dumps append — the append-per-dump
         // growth never crosses runs.
         static LOG_FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -948,7 +944,7 @@ impl Shell {
         writeln!(file, "{block}")
     }
 
-    /// The show-from-hidden's aim (windows-surface task 9, P52): the
+    /// The show-from-hidden's aim: the
     /// display list is read again into the executor, the cursor's
     /// display picked — the monitor the mouse is on — and the
     /// machine's retained output set to its usable size, so
@@ -1005,7 +1001,7 @@ impl Shell {
     pub(super) fn show_intent(&mut self, cx: &Context<Self>, actions: &mut Vec<Action>) {
         match self.machine.state {
             SurfaceState::Hidden => {
-                // The aim (windows-surface task 9, P52): before the
+                // The aim: before the
                 // decision, the monitor the mouse is on — the display
                 // list read fresh, the cursor's display picked, the
                 // machine's retained output set to its usable size.
