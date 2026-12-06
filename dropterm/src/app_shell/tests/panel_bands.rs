@@ -528,11 +528,7 @@ fn the_chips_band_stands_at_the_free_edge_with_the_core_chips(cx: &mut gpui::Tes
 /// and nothing else in production does (panel-bands decision 11).
 #[test]
 fn boot_builds_its_host_with_the_embedded_list() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     assert_eq!(
         production.matches("LuaHost::with_embedded(").count(),
         1,
@@ -559,11 +555,7 @@ fn boot_builds_its_host_with_the_embedded_list() {
 /// tick without it would leave every change to a band unwritten.
 #[test]
 fn the_tick_pumps_the_band_state_file_s_write() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let call = "shell.update(cx, |shell, _| shell.pump_panels_save());";
     assert_eq!(
         production.matches(call).count(),
@@ -885,11 +877,7 @@ fn each_menu_pick_lands_in_its_funnel(cx: &mut gpui::TestAppContext) {
 /// tab menu's arm, since no headless test can spawn a tab.
 #[test]
 fn the_bands_new_tab_row_takes_the_strip_s_own_door() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     assert!(
         production.contains("TabMenuPick::NewTab => self.new_tab(cx),")
             && production.contains("BandMenuPick::NewTab => self.new_tab(cx),"),
@@ -1678,11 +1666,7 @@ fn a_tab_verb_s_close_rides_the_close_gate(cx: &mut gpui::TestAppContext) {
 /// spawn a tab.
 #[test]
 fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     assert!(
         production.contains("None => self.new_tab(cx),")
             && production.contains("Some(index) => self.open_profile_tab(index, cx),")
@@ -1697,11 +1681,7 @@ fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
 /// not carry. The lines go to stdout, so the pin reads the source.
 #[test]
 fn the_shell_s_tab_verb_refusals_are_each_said_at_one_line() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     assert!(
         production.contains("dropterm: plugins: tabs {verb} dropped: tab {tab} is gone")
             && production.contains("dropterm: plugins: tabs move dropped: tab {tab} is pinned")

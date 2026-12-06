@@ -2060,11 +2060,7 @@ fn a_trigger_while_open_switches_the_page(cx: &mut gpui::TestAppContext) {
             "and nothing went down the wire"
         );
     });
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let door = production
         .split("pub(crate) fn open_settings(")
         .nth(1)

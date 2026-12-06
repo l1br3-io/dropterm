@@ -698,11 +698,7 @@ fn a_native_chip_alone_stands_the_chips_band(cx: &mut gpui::TestAppContext) {
 /// the New Tab row's is.
 #[test]
 fn every_band_s_element_reports_its_controls_to_the_shell() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let bands = production
         .split("fn standing_bands(")
         .nth(1)
@@ -746,11 +742,7 @@ fn every_band_s_element_reports_its_controls_to_the_shell() {
 /// from `band_column` to the composer is held by its source.
 #[test]
 fn band_column_composes_its_rows_through_the_one_composer() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let band = production
         .split("fn band_column(")
         .nth(1)
@@ -771,11 +763,7 @@ fn band_column_composes_its_rows_through_the_one_composer() {
 /// layer, then the slide, and the terminal's own overlays after.
 #[test]
 fn the_popup_layer_wraps_the_column_before_the_slide_applies() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let render = production
         .split("impl gpui::Render for Shell {\n")
         .nth(1)
@@ -1112,11 +1100,7 @@ fn the_palette_s_catalog_lists_one_row_per_band_under_bands(cx: &mut gpui::TestA
 /// opens it without a pane, so the one line is held by its source.
 #[test]
 fn the_palette_opens_over_the_catalog_the_shell_composes() {
-    let source = include_str!("../../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let open = production
         .split("fn toggle_palette(")
         .nth(1)

@@ -8,6 +8,33 @@ use scratch::*;
 use settings_rigs::*;
 use shell_rigs::*;
 
+/// The module's production text: the root's, then every area file's
+/// directly under `app_shell/` — what the module-wide source pins
+/// read, so a phrase count survives the areas leaving the root.
+fn module_text() -> String {
+    let mut text =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+            .expect("the shell's root beside the crate root");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app_shell");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .expect("the shell's directory beside the crate root")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "rs")
+                && path.file_name().is_some_and(|name| name != "tests.rs")
+        })
+        .collect();
+    names.sort();
+    for path in names {
+        text.push('\n');
+        text.push_str(
+            &std::fs::read_to_string(&path).expect("the area file beside the crate root"),
+        );
+    }
+    text
+}
+
 /// One section painter, two callers (panel-float spec): the rail's
 /// view painter is a `Shell` method and its channel painter a
 /// `Shell` function, which a floating Panel calls too, and every
@@ -15,11 +42,7 @@ use shell_rigs::*;
 /// painter cannot creep in.
 #[test]
 fn the_section_painters_are_two_methods_and_every_selector_is_built_once() {
-    let source = include_str!("../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     for painter in ["fn paint_panel_view(", "fn paint_output_section("] {
         assert_eq!(
             production.matches(painter).count(),
@@ -1179,11 +1202,7 @@ fn with_the_terminal_showing_the_trays_about_opens_the_card_alone(cx: &mut gpui:
 /// no behavioral test sees a release build's `None`.
 #[test]
 fn the_tray_funnels_two_gates_name_windows() {
-    let source = include_str!("../app_shell.rs");
-    let production = source
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half");
+    let production = module_text();
     let gate = production
         .split("fn tray_verb(")
         .nth(1)
@@ -1220,10 +1239,8 @@ fn the_trays_about_reaches_the_card_through_the_popup_executor() {
         vocabulary.contains("OpenAbout,"),
         "the PopUp vocabulary names OpenAbout: no card can be queued on Windows otherwise"
     );
-    let apply = include_str!("../app_shell.rs")
-        .split("\nmod tests {")
-        .next()
-        .expect("the production half")
+    let text = module_text();
+    let apply = text
         .split("#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\nfn apply_action(")
         .nth(1)
         .and_then(|rest| rest.split("\n}\n").next())
