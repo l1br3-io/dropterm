@@ -103,8 +103,8 @@ pub enum PlannedWrite {
     /// the shell's echo path.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey(String),
-    /// The login entry's switch write (windows-hotkey P58): the
-    /// wizard's answer or the Drop-down card's switch sets it.
+    /// The login entry's switch write: the wizard's answer or the Drop-down
+    /// card's switch sets it.
     StartAtLogin(bool),
     SessionPersistenceEnabled(bool),
     SlideAnimationEnabled(bool),
@@ -174,11 +174,10 @@ pub enum PlannedWrite {
     /// Not a Settings row (it is written programmatically), so it
     /// sits outside the section map like the flags before it.
     OnboardingAutocompleteSettled(bool),
-    /// The setup wizard's Start with Windows page, settled
-    /// (windows-hotkey P58): either of the page's answers — switch
-    /// on or **Skip** — sets it. Not a Settings row (it is written
-    /// programmatically), so it sits outside the section map like
-    /// the flags before it.
+    /// The setup wizard's Start with Windows page, settled: either of the
+    /// page's answers (switch on or **Skip**) sets it. Not a Settings row,
+    /// because it is written programmatically, so it sits outside the
+    /// section map like the flags before it.
     OnboardingStartAtLoginSettled(bool),
     /// The setup wizard's plugins page, settled
     /// (onboarding-plugins R5, 2026-12-01): the footer's forward
@@ -186,17 +185,17 @@ pub enum PlannedWrite {
     /// is written programmatically), so it sits outside the section
     /// map like the flags before it.
     OnboardingPluginsSettled(bool),
-    /// The side panel's gate write (rail-settings spec): the rail
-    /// stands or leaves on the config echo's next view pass.
+    /// The side panel's gate write: the rail stands or leaves on the config
+    /// echo's next view pass.
     PanelRailEnabled(bool),
-    /// The side panel's section list write (rail-settings spec): the
-    /// whole list, the ticked rows in page order.
+    /// The side panel's section list write: the whole list, the ticked rows
+    /// in page order.
     PanelRailSections(Vec<String>),
-    /// The left side panel's gate write (left-rail spec): the left
-    /// rail stands or leaves on the next frame.
+    /// The left side panel's gate write: the left rail stands or leaves on
+    /// the next frame.
     LeftRailEnabled(bool),
-    /// The left side panel's section list write (left-rail spec): the
-    /// whole list, the ticked rows in page order.
+    /// The left side panel's section list write: the whole list, the ticked
+    /// rows in page order.
     LeftRailSections(Vec<String>),
     PanelRailWidthPx(u32),
     LeftRailWidthPx(u32),
@@ -293,10 +292,9 @@ impl PlannedWrite {
             PlannedWrite::WidthPercent(raw) => {
                 PlannedWrite::WidthPercent(clamp_width_percent(*raw))
             }
-            // The rail widths floor only (rail-resize spec): the
-            // ceiling is the window's room, a render-time fact, so a
-            // huge stored value rides the file whole and the painter
-            // clamps at draw.
+            // The rail widths floor only: the ceiling is the window's room,
+            // a render-time fact, so a huge stored value rides the file
+            // whole and the painter clamps at draw.
             PlannedWrite::PanelRailWidthPx(raw) => {
                 PlannedWrite::PanelRailWidthPx(clamp_rail_width_px(*raw))
             }
@@ -315,14 +313,13 @@ impl PlannedWrite {
         }
     }
 
-    /// Land a rail key's planned value on a running config
-    /// (rail-settings spec). The write path calls this after the file
-    /// took the write, because the config echo drops the signal of a
-    /// write that lands inside its quiet window: without this step the
-    /// running config would stay behind the file until a later echo
-    /// landed. A rail variant answers `true`; every other key answers
-    /// `false` and keeps the echo's rule, so a drawer write and a hand
-    /// edit stay one event stream for every other key.
+    /// Land a rail key's planned value on a running config. The write path
+    /// calls this after the file took the write, because the config echo
+    /// drops the signal of a write that lands inside its quiet window:
+    /// without this step the running config would stay behind the file
+    /// until a later echo landed. A rail variant answers `true`; every
+    /// other key answers `false` and keeps the echo's rule, so a drawer
+    /// write and a hand edit stay one event stream for every other key.
     pub fn apply_live(&self, config: &mut DropTermConfig) -> bool {
         match self {
             PlannedWrite::PanelRailEnabled(value) => {
@@ -492,10 +489,10 @@ pub fn clamp_width_percent(raw: u8) -> u8 {
     raw.clamp(MIN_WIDTH_PERCENT, MAX_WIDTH_PERCENT)
 }
 
-/// Clamp a rail width into the config floor (rail-resize spec):
-/// floor only - the ceiling is the window's room, a render-time fact
-/// the drag's target math owns, so a huge stored value rides the
-/// file whole and the painter clamps at draw.
+/// Clamp a rail width into the config floor: floor only, because the
+/// ceiling is the window's room, a render-time fact the drag's target math
+/// owns, so a huge stored value rides the file whole and the painter clamps
+/// at draw.
 pub fn clamp_rail_width_px(raw: u32) -> u32 {
     raw.max(MIN_RAIL_WIDTH)
 }
@@ -511,9 +508,9 @@ pub fn clamp_opacity(raw: u8) -> u8 {
 // copy, and the in-window buffer ---
 
 /// Which text input a settings draft belongs to. Drafts live in
-/// [`SettingsBuffer`] display-only until the input is submitted. The
-/// font control is a picker now (font-picker spec): `FontName` has no
-/// text field, its write rides `font_pick_write`'s rows.
+/// [`SettingsBuffer`] display-only until the input is submitted. The font
+/// control is a picker now: `FontName` has no text field, its write rides
+/// `font_pick_write`'s rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextField {
     Shell,
@@ -560,11 +557,10 @@ pub fn parse_scrollback(raw: &str) -> Option<u32> {
     }
 }
 
-/// Parse a `command_finish_notification_after_secs` draft
-/// (command-notify spec): scrollback's parse shape over `u16` —
-/// plain numbers land, negatives clamp to zero (every finish
-/// notifies), an absurd entry saturates, and anything without a
-/// number in it rejects (`None` — no write, the draft stays).
+/// Parse a `command_finish_notification_after_secs` draft: scrollback's
+/// parse shape over `u16`. Plain numbers land, negatives clamp to zero
+/// (every finish notifies), an absurd entry saturates, and anything without
+/// a number in it rejects (`None`: no write, the draft stays).
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -581,12 +577,11 @@ pub fn parse_command_notify_secs(raw: &str) -> Option<u16> {
     }
 }
 
-/// Parse an `autosuggestions_delay_ms` draft (suggest-delay spec): a
-/// plain `u16` parse, ruled no-clamp — the knob's band is the type's
-/// band, so an entry outside it (a negative, an absurd value) rejects
-/// and the draft stays for the user to fix; saturation or a zero
-/// floor would invent a value the user never typed. An empty field
-/// is no write, the text-input contract.
+/// Parse an `autosuggestions_delay_ms` draft: a plain `u16` parse, ruled
+/// no-clamp. The knob's band is the type's band, so an entry outside it (a
+/// negative, an absurd value) rejects and the draft stays for the user to
+/// fix; saturation or a zero floor would invent a value the user never
+/// typed. An empty field is no write, the text-input contract.
 pub fn parse_autosuggestions_delay_ms(raw: &str) -> Option<u16> {
     raw.trim().parse::<u16>().ok()
 }
@@ -698,13 +693,12 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::Opacity
         | ConfigKey::ColorSchemeDark
         | ConfigKey::ColorSchemeLight
-        // A showing suggestion disappears the moment the kill switch
-        // lands: the echo runs set_config, the next update's guard
-        // chain yields None, and re-enabling suggests again at the
-        // next typed prefix (autosuggest spec). The path and
-        // command-name providers' own toggles ride the same timing:
-        // a flip applies at the next typed prefix, history untouched
-        // either way.
+        // A showing suggestion disappears the moment the kill switch lands:
+        // the echo runs set_config, the next update's guard chain yields
+        // None, and re-enabling suggests again at the next typed prefix.
+        // The path and command-name providers' own toggles ride the same
+        // timing: a flip applies at the next typed prefix, history
+        // untouched either way.
         | ConfigKey::AutosuggestionsPathsEnabled
         | ConfigKey::AutosuggestionsCommandsEnabled
         | ConfigKey::AutosuggestionsCompletionsExtended
@@ -722,18 +716,16 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         | ConfigKey::InputIcons
         | ConfigKey::InputArgumentHint
         | ConfigKey::InputCompactRows
-        // The images kill switch rides the same live pass
-        // (iterm-images spec): the echo's set_config swaps the flag,
-        // the next 1337 arrival answers it.
+        // The images kill switch rides the same live pass: the echo's
+        // set_config swaps the flag, and the next 1337 arrival answers it.
         | ConfigKey::ImagesEnabled
-        // The scrollbar's toggle rides the tick's fleet pass
-        // (terminal-scrollbar spec): the strip stands or leaves on
-        // the next apply point, the grid reflowing to the new width.
+        // The scrollbar's toggle rides the tick's fleet pass: the strip
+        // stands or leaves on the next apply point, the grid reflowing to
+        // the new width.
         | ConfigKey::ScrollbarVisible
-        // The summon page's settled flag rides the same live pass
-        // (onboarding-wizard spec, R9, 2026-11-29): an answer
-        // persists at once; the landing re-reads it at the next cold
-        // boot.
+        // The summon page's settled flag rides the same live pass (a ruled
+        // answer, 2026-11-29): an answer persists at once, and the landing
+        // re-reads it at the next cold boot.
         | ConfigKey::OnboardingDismissed
         // The extension page's settled flag rides the same live pass
         // (onboarding-extension R4): the page's answer persists at
@@ -744,15 +736,13 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // 2026-11-29): the page's answer persists at once, and the
         // next cold boot reads it.
         | ConfigKey::OnboardingAutocompleteSettled
-        // The plugins page's settled flag rides the same live pass
-        // (the onboarding-plugins spec, "The config key"): the
-        // footer's answer persists at once, and the next cold boot
-        // reads it.
+        // The plugins page's settled flag rides the same live pass ("The
+        // config key"): the footer's answer persists at once, and the next
+        // cold boot reads it.
         | ConfigKey::OnboardingPluginsSettled
-        // The delay resolves per update like the toggles
-        // (suggest-delay spec): a lowered value can reveal a
-        // withheld suggestion at the next update, a raised one
-        // re-arms the wait — no restart needed.
+        // The delay resolves per update like the toggles: a lowered value
+        // can reveal a withheld suggestion at the next update, and a raised
+        // one re-arms the wait, no restart needed.
         | ConfigKey::AutosuggestionsDelayMs
         | ConfigKey::ThemePreference
         // The three background rows (pane-background): a changed
@@ -766,26 +756,25 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // standing); a hidden surface picks the zone up at its next
         // show — live either way.
         | ConfigKey::RespectPanel
-        // The side panel's keys (rail-settings spec): the rail stands
-        // or leaves, or lays its sections in a new order, on the next
-        // frame. The left side panel's keys ride the same frame
-        // (left-rail spec).
+        // The side panel's keys: the rail stands or leaves, or lays its
+        // sections in a new order, on the next frame. The left side panel's
+        // keys ride the same frame.
         | ConfigKey::PanelRailEnabled
         | ConfigKey::PanelRailSections
         | ConfigKey::PanelRailWidthPx
         | ConfigKey::LeftRailEnabled
         | ConfigKey::LeftRailSections
         | ConfigKey::LeftRailWidthPx
-        // The hide button's switch (close-button spec, R3): the
-        // button leaves or returns on the strip's next frame.
+        // The hide button's switch (a ruled answer): the button leaves or
+        // returns on the strip's next frame.
         | ConfigKey::HideButtonEnabled
         // The login entry's flip writes the entry (or removes it)
         // on the echo itself (windows-hotkey task 7): the switch's
         // effect lands at once, no restart.
         | ConfigKey::StartAtLogin
-        // The Start-with-Windows page's settled flag rides the same
-        // live pass (windows-hotkey P58): the page's answer
-        // persists at once, and the next cold boot reads it.
+        // The Start-with-Windows page's settled flag rides the same live
+        // pass: the page's answer persists at once, and the next cold boot
+        // reads it.
         | ConfigKey::OnboardingStartAtLoginSettled
         // The stay-open flip re-holds a shown surface on the echo
         // itself (the `Hold` intent): an exclusive grab held by a
