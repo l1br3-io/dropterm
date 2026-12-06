@@ -2,19 +2,21 @@
 
 //! The host thread's life: shared state, activation, generations, the timeout bounds.
 
+use super::dispatch::{
+    Audience, CommandOwner, ask_link_open, command_owner, dispatch, load_scripts,
+    query_panel_views, query_tab_chips, query_tab_rows, query_tab_titles, run_command,
+    scope_admits, seat_owner, sync_panel_views, tab_audience,
+};
 use super::port::install_port;
 use super::{
-    Activation, Arc, Audience, BTreeSet, CLIPBOARD_CHANGE_EVENT, Cell, CommandOwner, Duration,
-    HARD_CAP, HOOK_EVERY_N_INSTRUCTIONS, HookTriggers, HostCommand, HostEvent, IDLE_POLL,
-    InputSlots, Instant, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path, PathBuf,
-    PluginScan, ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell, SOFT_BOUND,
+    Activation, Arc, BTreeSet, CLIPBOARD_CHANGE_EVENT, Cell, Duration, HARD_CAP,
+    HOOK_EVERY_N_INSTRUCTIONS, HookTriggers, HostCommand, HostEvent, IDLE_POLL, InputSlots,
+    Instant, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path, PathBuf, PluginScan,
+    ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell, SOFT_BOUND,
     STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, StateValues, StdLib, StoreValues,
-    TabLabel, TabScopes, Table, Value, VmState, ask_link_open, clipboard_watchers, command_owner,
-    dispatch, fmt, leave_payload, link_watchers, load_scripts, lock_slots, log, plugins_manifest,
-    query_panel_views, query_tab_chips, query_tab_rows, query_tab_titles, read_state, run_command,
-    scope_admits, seat_owner, slots, sync_panel_views, tab_audience,
+    TabLabel, TabScopes, Table, Value, VmState, clipboard_watchers, fmt, leave_payload,
+    link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
 };
-
 /// The settings values the shell pushed (plugin-manifest PM4), shared
 /// between the host thread's state and the interpreter's port
 /// closures — a scripted `emit`'s dispatch resolves like the

@@ -2,14 +2,15 @@
 
 //! The tables installed beside the port: progress, tabs, panels, clipboard, link, output, state.
 
+use super::dispatch::display_value;
 use super::host_thread::{
     SharedChannels, SharedManifests, SharedPanels, SharedProgress, SharedTabs,
 };
 use super::{
     CLIPBOARD_CAP, ClipboardOptions, ClipboardRefusal, ClipboardTransport, HostEvent, ItemMissing,
     ItemStanding, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, PanelCall, PanelSeat, PanelSuggestion,
-    ProgressOpen, ProgressOptions, ProgressSeat, Rc, Sender, TabVerb, Table, Value, display_value,
-    fmt, log, valid_command_name,
+    ProgressOpen, ProgressOptions, ProgressSeat, Rc, Sender, TabVerb, Table, Value, fmt, log,
+    valid_command_name,
 };
 /// Install the `dropterm.progress` table (progress-slot spec): three
 /// verbs over one seat, `open(id, opts)`, `advance(id, by)`, and

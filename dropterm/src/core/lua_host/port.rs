@@ -2,6 +2,7 @@
 
 //! The `dropterm` port: the table Lua calls the app through.
 
+use super::dispatch::{Audience, MAX_LINE_BYTES, cut_line, dispatch, install_print, source_name};
 use super::host_thread::{
     SharedChannels, SharedManifests, SharedPanels, SharedProgress, SharedSettings, SharedState,
     SharedTabScopes, SharedTabs, TimeoutFrame,
@@ -11,9 +12,8 @@ use super::tables::{
     not_a_slug, open_url_options, output_panel, set_refusal, state_key, state_value_json,
 };
 use super::{
-    Audience, Function, HostEvent, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, MAX_LINE_BYTES,
-    PanelSeat, Rc, RefCell, STATUS_REFRESH_EVENT, Sender, Table, Value, cut_line, dispatch,
-    install_print, log, plugins_manifest, source_name, valid_command_name,
+    Function, HostEvent, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, PanelSeat, Rc, RefCell,
+    STATUS_REFRESH_EVENT, Sender, Table, Value, log, plugins_manifest, valid_command_name,
 };
 use crate::core::clipboard::DataControl;
 
