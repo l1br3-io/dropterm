@@ -388,11 +388,12 @@ fn the_nav_click_writes_nothing() {
     let start = source
         .find("fn nav_column(")
         .expect("the nav's builder beside its doc");
-    let body = &source[start
-        ..source[start..]
-            .find("\n    fn ")
-            .map(|at| start + at)
-            .expect("the next method closes the builder's slice")];
+    let end = source[start..]
+        .find("\n    fn ")
+        .map(|at| start + at)
+        .or_else(|| source[start..].find("\n}\n").map(|at| start + at))
+        .expect("the next method closes the builder's slice");
+    let body = &source[start..end];
     assert!(
         !body.contains("write_settings"),
         "the nav click must never write config:\n{body}"
