@@ -21,33 +21,29 @@
 
 use super::{Column, Dimensions, HashMap, Line, Size, Terminal, VecDeque, io};
 
-// ===== Inline images (iterm-images spec) =====
-
-/// The per-image payload cap (iterm-images spec): the largest
-/// base64-decoded image bytes one sequence may carry, enforced while
-/// chunks accumulate — a bigger sequence drops whole, never
-/// half-buffered. A default; flip = one line (OQ-4).
+/// The per-image payload cap: the largest base64-decoded image bytes one
+/// sequence may carry, enforced while chunks accumulate, so a bigger
+/// sequence drops whole and is never half-buffered. A default; flip = one
+/// line.
 pub(super) const IMAGE_PAYLOAD_CAP: usize = 32 * 1024 * 1024;
 
-/// The decode dimension ceiling (iterm-images spec): the `image`
-/// crate's width/height limit, applied before any decode — half the
-/// decompression-bomb guard. A default; flip = one line (OQ-4).
+/// The decode dimension ceiling: the `image` crate's width/height limit,
+/// applied before any decode, half the decompression-bomb guard. A default;
+/// flip = one line.
 pub(super) const IMAGE_MAX_DIMENSION: u32 = 8192;
 
-/// The decode allocation ceiling (iterm-images spec): the `image`
-/// crate's allocation limit, applied before any decode — the other
-/// half of the guard. A default; flip = one line (OQ-4).
+/// The decode allocation ceiling: the `image` crate's allocation limit,
+/// applied before any decode, the other half of the guard. A default; flip
+/// = one line.
 pub(super) const IMAGE_MAX_ALLOC: u64 = 64 * 1024 * 1024;
 
-/// The store's decoded-byte budget across all live images
-/// (iterm-images spec): kitty's and `WezTerm`'s own number. A ceiling,
-/// not an allocation — the oldest image is evicted to stay under it.
-/// A default; flip = one line (OQ-4).
+/// The store's decoded-byte budget across all live images: kitty's and
+/// `WezTerm`'s own number. A ceiling, not an allocation, and the oldest
+/// image is evicted to stay under it. A default; flip = one line.
 pub(super) const IMAGE_STORE_BUDGET: usize = 320 * 1024 * 1024;
 
-/// One `width`/`height` argument in iTerm2's unit grammar
-/// (iterm-images spec): `N` cells, `Npx` pixels, `N%` of the session,
-/// or `auto` — the image's inherent size.
+/// One `width`/`height` argument in iTerm2's unit grammar: `N` cells, `Npx`
+/// pixels, `N%` of the session, or `auto`, the image's inherent size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum SizeUnit {
     Cells(u32),
@@ -90,10 +86,10 @@ impl SizeUnit {
     }
 }
 
-/// The placement-relevant args of a `File=`/`MultipartFile=` sequence
-/// (iterm-images spec): the size grammar, the aspect switch, and the
-/// inline gate. `size`/`name`/`type` are hints — carried nowhere day
-/// one — and unknown keys are ignored by the same silence.
+/// The placement-relevant args of a `File=`/`MultipartFile=` sequence: the
+/// size grammar, the aspect switch, and the inline gate.
+/// `size`/`name`/`type` are hints and are carried nowhere day one; unknown
+/// keys are ignored by the same silence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ImageArgs {
     pub(super) width: Option<SizeUnit>,
@@ -165,13 +161,12 @@ pub(super) fn parse_image_args(slices: &[Vec<u8>]) -> (ImageArgs, Option<Vec<u8>
     (args, payload)
 }
 
-/// The engine's decoded-image store (iterm-images spec): id → pixels
-/// plus the running decoded-byte total, oldest-evicted to stay under
-/// the budget. Evicted ids draw blank — cells outlive their pixels by
-/// design (OQ-3); the grid's own honesty. The renderer handles ride
-/// beside the pixels: `from_rgba` mints a fresh identity per call, so
-/// each id's pixels become a handle exactly once and the renderer's
-/// own cache holds the upload from there.
+/// The engine's decoded-image store: id → pixels plus the running
+/// decoded-byte total, oldest-evicted to stay under the budget. Evicted ids
+/// draw blank, because cells outlive their pixels by design; the grid's own
+/// honesty. The renderer handles ride beside the pixels: `from_rgba` mints
+/// a fresh identity per call, so each id's pixels become a handle exactly
+/// once and the renderer's own cache holds the upload from there.
 #[derive(Default)]
 pub struct ImageStore {
     /// Insertion order doubles as age: the front is the oldest.
@@ -182,12 +177,11 @@ pub struct ImageStore {
     /// since the last [`Self::take_removed`] — the frontend's handle
     /// cache drains this so dead handles die with their pixels.
     pending_removals: Vec<u64>,
-    /// z-indexes by id (kitty-images spec): z < 0 draws beneath the
-    /// glyphs, z >= 0 above them and below the cursor. An unrecorded
-    /// id — every iterm image — draws beneath, the drawing the first
-    /// module shipped; kitty records its z at seat, an absent `z`
-    /// reading as beneath too (the conservative default, one line to
-    /// flip).
+    /// z-indexes by id: z < 0 draws beneath the glyphs, z >= 0 above them
+    /// and below the cursor. An unrecorded id (every iterm image) draws
+    /// beneath, the drawing the first module shipped; kitty records its z
+    /// at seat, and an absent `z` reads as beneath too (the conservative
+    /// default, one line to flip).
     layers: HashMap<u64, i32>,
 }
 
@@ -230,13 +224,13 @@ impl ImageStore {
         self.insert_with_budget(id, rgba, IMAGE_STORE_BUDGET);
     }
 
-    /// Record one image's z-index (kitty-images spec).
+    /// Record one image's z-index.
     pub fn set_layer(&mut self, id: u64, z: i32) {
         self.layers.insert(id, z);
     }
 
-    /// The layer an image's cells draw at (kitty-images spec): an
-    /// unrecorded id draws beneath the glyphs.
+    /// The layer an image's cells draw at: an unrecorded id draws beneath
+    /// the glyphs.
     pub fn layer_of(&self, id: u64) -> i32 {
         self.layers.get(&id).copied().unwrap_or(-1)
     }
@@ -260,8 +254,8 @@ impl ImageStore {
         std::mem::take(&mut self.pending_removals)
     }
 
-    /// Empty the store whole (kitty-images spec's `d=A`): every
-    /// placement left standing draws blank, the grid's own honesty.
+    /// Empty the store whole (`d=A`): every placement left standing draws
+    /// blank, the grid's own honesty.
     pub fn clear(&mut self) {
         for (id, _) in self.images.drain(..) {
             self.pending_removals.push(id);
@@ -271,10 +265,9 @@ impl ImageStore {
     }
 }
 
-/// One accumulating `MultipartFile` session (iterm-images spec): the
-/// header's parsed args plus the growing decoded-payload bytes. One
-/// per terminal (OQ-1 — imgcat never interleaves); a new header
-/// aborts whatever stood by replacement.
+/// One accumulating `MultipartFile` session: the header's parsed args plus
+/// the growing decoded-payload bytes. One per terminal, because imgcat
+/// never interleaves; a new header aborts whatever stood by replacement.
 pub(super) struct PendingImage {
     args: ImageArgs,
     payload: Vec<u8>,
@@ -319,7 +312,7 @@ pub fn decode_image(payload: &[u8]) -> Option<image::RgbaImage> {
         .map(|dynamic| dynamic.to_rgba8())
 }
 
-/// Pixels to whole cells, never fewer than one (iterm-images spec).
+/// Pixels to whole cells, never fewer than one.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -329,11 +322,11 @@ fn pixels_to_cells(pixels: f32, cell: f32) -> usize {
     (pixels / cell).round().max(1.0) as usize
 }
 
-/// Resolve a placement's cell dimensions (iterm-images spec): the unit
-/// grammar against the cell pixel size and the session dims, aspect
-/// preserved unless `preserveAspectRatio=0` — one given axis scales
-/// the other along, both given fit within, neither leaves the image
-/// inherent. Every result is at least one cell. Pure; never panics.
+/// Resolve a placement's cell dimensions: the unit grammar against the cell
+/// pixel size and the session dims, aspect preserved unless
+/// `preserveAspectRatio=0`. One given axis scales the other along, both
+/// given fit within, neither leaves the image inherent. Every result is at
+/// least one cell. Pure; never panics.
 #[expect(
     clippy::cast_precision_loss,
     reason = "session pixel dims are window-sized, far below 2^24"
@@ -373,26 +366,22 @@ pub(super) fn resolve_placement(
     )
 }
 
-/// Decode a base64 slice from the wire (iterm-images spec); a
-/// malformed slice is `None` — dropped whole, never half-carried.
+/// Decode a base64 slice from the wire; a malformed slice is `None`,
+/// dropped whole, never half-carried.
 fn decode_base64(data: &[u8]) -> Option<Vec<u8>> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.decode(data).ok()
 }
 
-// ===== Kitty graphics (kitty-images spec) =====
-
-/// The one error every forbidden transmission form answers with
-/// (kitty-images spec): file, temp-file, and shared-memory
-/// transmission never cross the seam, and the answer is byte-identical
-/// for all three so nothing about the filesystem is probeable —
-/// kitty's own uniform refusal wording.
+/// The one error every forbidden transmission form answers with: file,
+/// temp-file, and shared-memory transmission never cross the seam, and the
+/// answer is byte-identical for all three so nothing about the filesystem
+/// is probeable. Kitty's own uniform refusal wording.
 const KITTY_UNIFORM_ERROR: &str = "EBADF:Failed to read image file";
 
-/// The control keys of one APC `G` sequence (kitty-images spec) — the
-/// transmission subset's grammar. Unknown keys are ignored by the
-/// spec's own rule; a known key with a value outside its grammar
-/// drops the sequence whole.
+/// The control keys of one APC `G` sequence, the transmission subset's
+/// grammar. Unknown keys are ignored by the spec's own rule; a known key
+/// with a value outside its grammar drops the sequence whole.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct KittyKeys {
     /// `a` — action: `t` transmit-only (the default), `T`
@@ -436,9 +425,8 @@ pub(super) struct KittyKeys {
     delete: Option<KittyDelete>,
 }
 
-/// One `a=d` deletion's target (kitty-images spec): the four subset
-/// selectors, the uppercase twins of the letter keys carrying the
-/// free flag in [`KittyDelete`].
+/// One `a=d` deletion's target: the four subset selectors, the uppercase
+/// twins of the letter keys carrying the free flag in [`KittyDelete`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum DeleteTarget {
     /// `a`/`A` — every image.
@@ -452,8 +440,8 @@ enum DeleteTarget {
     Visible,
 }
 
-/// One `a=d` deletion (kitty-images spec): the target plus whether
-/// the pixels free with the placements — the uppercase letter's doing.
+/// One `a=d` deletion: the target plus whether the pixels free with the
+/// placements, the uppercase letter's doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct KittyDelete {
     target: DeleteTarget,
@@ -480,10 +468,9 @@ impl KittyKeys {
     }
 }
 
-/// Parse one `G` sequence's control data (kitty-images spec):
-/// comma-separated single-character `key=value` pairs. Unknown keys
-/// are ignored; a known key with a malformed value drops the sequence
-/// whole. Pure; never panics.
+/// Parse one `G` sequence's control data: comma-separated single-character
+/// `key=value` pairs. Unknown keys are ignored; a known key with a
+/// malformed value drops the sequence whole. Pure; never panics.
 pub(super) fn parse_kitty_keys(control: &[u8]) -> Option<KittyKeys> {
     fn number(value: &[u8]) -> Option<u32> {
         std::str::from_utf8(value).ok()?.parse().ok()
@@ -602,25 +589,25 @@ pub(super) fn parse_kitty_keys(control: &[u8]) -> Option<KittyKeys> {
     Some(keys)
 }
 
-/// One kitty transmission in flight (kitty-images spec): the first
-/// chunk's parsed keys plus the accumulated decoded payload, keyed by
-/// the client `i` (`None` is the anonymous slot).
+/// One kitty transmission in flight: the first chunk's parsed keys plus the
+/// accumulated decoded payload, keyed by the client `i` (`None` is the
+/// anonymous slot).
 pub(super) struct KittyChunk {
     keys: KittyKeys,
     payload: Vec<u8>,
 }
 
-/// One kitty placement (kitty-images spec): the cells' own id — the
-/// move sweep's exact target — and the image whose pixels it shows.
+/// One kitty placement: the cells' own id, the move sweep's exact target,
+/// and the image whose pixels it shows.
 pub(super) struct KittyPlacement {
     pub(super) cells: u64,
     image: u64,
 }
 
-/// One graphics reply's bytes (kitty-images spec): `i=` rides the
-/// reply only when the client sent one. Byte-exact per the spec's own
-/// detection contract — a DA1 reply without a graphics reply means no
-/// support, so every query and refusal still answers.
+/// One graphics reply's bytes: `i=` rides the reply only when the client
+/// sent one. Byte-exact per the spec's own detection contract, because a
+/// DA1 reply without a graphics reply means no support, so every query and
+/// refusal still answers.
 pub(super) fn kitty_reply(id: Option<u32>, body: &str) -> Vec<u8> {
     match id {
         Some(id) => format!("\x1b_Gi={id};{body}\x1b\\"),
@@ -629,8 +616,8 @@ pub(super) fn kitty_reply(id: Option<u32>, body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// The uniform-refusal reply bytes (kitty-images spec) — the one
-/// error every refusal and failed load answers with.
+/// The uniform-refusal reply bytes: the one error every refusal and failed
+/// load answers with.
 pub(super) fn kitty_error_reply(id: Option<u32>) -> Vec<u8> {
     kitty_reply(id, KITTY_UNIFORM_ERROR)
 }
@@ -653,12 +640,11 @@ pub(super) fn kitty_feature_list(group: u8) -> &'static str {
     }
 }
 
-/// The `a=q` answer's bytes (kitty-images spec), suppression applied:
-/// an `e=` group answers its feature list regardless of any image; a
-/// test-load resolves `i` through the client-id map or `I` as the
-/// number itself and answers OK for live pixels, the uniform error
-/// otherwise; a query naming nothing is silence. `None` writes
-/// nothing. Pure; never panics.
+/// The `a=q` answer's bytes, suppression applied: an `e=` group answers its
+/// feature list regardless of any image; a test-load resolves `i` through
+/// the client-id map or `I` as the number itself and answers OK for live
+/// pixels, the uniform error otherwise; a query naming nothing is silence.
+/// `None` writes nothing. Pure; never panics.
 pub(super) fn kitty_query_reply(
     keys: &KittyKeys,
     ids: &HashMap<u32, u64>,
@@ -681,10 +667,9 @@ pub(super) fn kitty_query_reply(
     }
 }
 
-/// Inflate one `o=z` payload (kitty-images spec) under the same cap
-/// the wire bytes obey — a decompression bomb dies at the cap, never
-/// inside a decoder. `None` on a corrupt stream or an over-cap
-/// inflate; pure; never panics.
+/// Inflate one `o=z` payload under the same cap the wire bytes obey, so a
+/// decompression bomb dies at the cap and never inside a decoder. `None` on
+/// a corrupt stream or an over-cap inflate; pure; never panics.
 pub(super) fn inflate_capped(data: &[u8]) -> Option<Vec<u8>> {
     use flate2::read::ZlibDecoder;
     use std::io::Read;
@@ -700,12 +685,12 @@ pub(super) fn inflate_capped(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Decode one completed kitty payload (kitty-images spec) under the
-/// iterm module's own ceilings — the dimension and allocation limits
-/// apply before any pixel exists. `f=24`/`f=100` ride the container
-/// decode path (the `image` crate's format detection under the strict
-/// `Limits`); `f=32` is raw RGBA whose byte count must be exactly
-/// `s`×`v`×4. Anything else drops whole. Pure; never panics.
+/// Decode one completed kitty payload under the iterm module's own
+/// ceilings, so the dimension and allocation limits apply before any pixel
+/// exists. `f=24`/`f=100` ride the container decode path (the `image`
+/// crate's format detection under the strict `Limits`); `f=32` is raw RGBA
+/// whose byte count must be exactly `s`×`v`×4. Anything else drops whole.
+/// Pure; never panics.
 fn decode_kitty_payload(keys: &KittyKeys, payload: &[u8]) -> Option<image::RgbaImage> {
     let payload = if keys.compressed {
         &inflate_capped(payload)?
@@ -733,9 +718,9 @@ fn decode_kitty_payload(keys: &KittyKeys, payload: &[u8]) -> Option<image::RgbaI
     }
 }
 
-/// The display region in cells (kitty-images spec): `c`/`r` when
-/// given (zero reads as absent — kitty's natural-size marker), else
-/// the image's inherent pixels against the cell size.
+/// The display region in cells: `c`/`r` when given (zero reads as absent,
+/// kitty's natural-size marker), else the image's inherent pixels against
+/// the cell size.
 #[expect(
     clippy::cast_precision_loss,
     reason = "decode-capped dimensions (8192) are exact in f32"
@@ -753,14 +738,13 @@ fn kitty_cells(keys: &KittyKeys, image: (u32, u32), size: &Size) -> (usize, usiz
 }
 
 impl Terminal {
-    /// Records one OSC 1337 arrival (iterm-images spec): the fork's
-    /// raw parameter slices, forwarded from the event surface. The
-    /// session machine runs here — the legacy `File=` single-shot
-    /// decodes and places at once; the chunked session accumulates
-    /// `FilePart`s under one open `MultipartFile` header until
-    /// `FileEnd` (a new header aborts whatever stood; a part or end
-    /// without a session is ignored). A kill-switched pipeline, a
-    /// malformed payload, or a blown cap drops whole — nothing
+    /// Records one OSC 1337 arrival: the fork's raw parameter slices,
+    /// forwarded from the event surface. The session machine runs here,
+    /// because the legacy `File=` single-shot decodes and places at once;
+    /// the chunked session accumulates `FilePart`s under one open
+    /// `MultipartFile` header until `FileEnd` (a new header aborts whatever
+    /// stood; a part or end without a session is ignored). A kill-switched
+    /// pipeline, a malformed payload, or a blown cap drops whole: nothing
     /// half-places, nothing logs.
     pub fn note_inline_image(&mut self, params: &[Vec<u8>]) {
         if !self.images_enabled {
@@ -824,15 +808,15 @@ impl Terminal {
         self.place_decoded_image(&args, rgba);
     }
 
-    /// The paste entry into the image pipeline (paste-image spec,
-    /// PI-2): one OSC-independent placement — decode under the same
-    /// ceilings, default sizing (`auto`/`auto`, aspect on), inline by
-    /// definition. The engine's `images_enabled` flag gates it for
-    /// free: the flag's documented scope — OSC 1337 inert end to end —
-    /// extends to this, the one non-OSC entry. A cap or decode refusal
-    /// skips the render only, with one warn naming it — the caps
-    /// protect the render pipeline, not the user's own clipboard
-    /// bytes, whose cache file and pasted path already stand.
+    /// The paste entry into the image pipeline: one OSC-independent
+    /// placement, decoded under the same ceilings, default sizing
+    /// (`auto`/`auto`, aspect on), inline by definition. The engine's
+    /// `images_enabled` flag gates it for free, because the flag's
+    /// documented scope (OSC 1337 inert end to end) extends to this, the
+    /// one non-OSC entry. A cap or decode refusal skips the render only,
+    /// with one warn naming it: the caps protect the render pipeline, not
+    /// the user's own clipboard bytes, whose cache file and pasted path
+    /// already stand.
     pub fn place_pasted_image(&mut self, payload: &[u8]) {
         if !self.images_enabled {
             return;
@@ -873,15 +857,14 @@ impl Terminal {
         self.needs_update = true;
     }
 
-    /// One APC payload from the fork (kitty-images spec): the leading
-    /// `G` gates the protocol — SOS/PM strings share the fork's APC
-    /// state and arrive here too — then the control data parses under
-    /// the subset's grammar and the transmission machine runs: chunks
-    /// assemble keyed by the first chunk's `i` until a final chunk
-    /// commits through decode and (for `a=T`) placement. A
-    /// kill-switched pipeline, a forbidden medium, or malformed
-    /// control data drops whole; the forbidden media answer the one
-    /// uniform error on the PTY write path (`q=2` silences it).
+    /// One APC payload from the fork: the leading `G` gates the protocol
+    /// (SOS/PM strings share the fork's APC state and arrive here too),
+    /// then the control data parses under the subset's grammar and the
+    /// transmission machine runs: chunks assemble keyed by the first
+    /// chunk's `i` until a final chunk commits through decode and (for
+    /// `a=T`) placement. A kill-switched pipeline, a forbidden medium, or
+    /// malformed control data drops whole; the forbidden media answer the
+    /// one uniform error on the PTY write path (`q=2` silences it).
     pub fn note_apc_payload(&mut self, payload: &[u8]) {
         if !self.images_enabled {
             return;
@@ -1030,12 +1013,12 @@ impl Terminal {
         self.needs_update = true;
     }
 
-    /// The `a=p` arm (kitty-images spec): re-place a transmitted
-    /// image at the cursor. A placement id seats under its own cell id
-    /// — the pixels copied once at creation, then reused across every
-    /// move (the same id, the same renderer handle, no flicker) — so
-    /// the move sweep takes exactly it; without one, the cells ride
-    /// the image's own id, deletable by name, never re-placed alone.
+    /// The `a=p` arm: re-place a transmitted image at the cursor. A
+    /// placement id seats under its own cell id, the pixels copied once at
+    /// creation and then reused across every move (the same id, the same
+    /// renderer handle, no flicker), so the move sweep takes exactly it.
+    /// Without one, the cells ride the image's own id, deletable by name,
+    /// never re-placed alone.
     fn kitty_place(&mut self, keys: &KittyKeys) {
         let Some(source) = keys
             .image_id
@@ -1108,8 +1091,8 @@ impl Terminal {
         self.needs_update = true;
     }
 
-    /// The `a=d` arm (kitty-images spec): each subset selector sweeps
-    /// placements, the uppercase twins freeing pixels with them.
+    /// The `a=d` arm: each subset selector sweeps placements, the uppercase
+    /// twins freeing pixels with them.
     fn kitty_delete(&mut self, delete: KittyDelete) {
         match delete.target {
             DeleteTarget::All => {
@@ -1161,9 +1144,9 @@ impl Terminal {
         }
     }
 
-    /// Delete one image whole (kitty-images spec): its own cells plus
-    /// every placement's sweep; `free` takes the pixels from the store
-    /// and forgets both maps' entries.
+    /// Delete one image whole: its own cells plus every placement's sweep;
+    /// `free` takes the pixels from the store and forgets both maps'
+    /// entries.
     fn kitty_delete_image(&mut self, source: u64, free: bool) {
         let mut cells = vec![source];
         for placement in self.kitty_placements.values() {
