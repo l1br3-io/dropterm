@@ -124,7 +124,7 @@ Without a COSMIC shortcut configured, open and dismiss the overlay from a local 
 
 ## Testing
 
-Runtime behavior is only testable on real COSMIC hardware; the manual test checklist every change answers to lives in [testing.md](testing.md). Headless concerns stay in `#[cfg(test)]` module tests - `just test` runs them, and `just check` (format, clippy, test, the docs link check, and the GNOME Shell extension's gate) is the change Definition of Done. While building, `just test <path>` narrows the run to what a file touches: a source path becomes its module's libtest filter (`just test dropterm/src/terminal/suggest.rs` runs `terminal::suggest`) and a `dropterm/tests/*.rs` path becomes its `--test` target. A plain word is still a libtest substring filter, and paths and filters cannot be mixed in one call.
+Runtime behavior is only testable on real COSMIC hardware; the manual test checklist every change answers to lives in [testing.md](testing.md). Headless concerns stay in `#[cfg(test)]` module tests - `just test` runs them, and `just check` (format, clippy, test, the docs link check, and the GNOME Shell extension's gate) is the change Definition of Done. While building, `just test <path>` narrows the run to what a file touches: a source path becomes its module's libtest filter (`just test dropterm/src/core/terminal/suggest.rs` runs `terminal::suggest`) and a `dropterm/tests/*.rs` path becomes its `--test` target. A plain word is still a libtest substring filter, and paths and filters cannot be mixed in one call.
 
 ## Building on macOS
 
