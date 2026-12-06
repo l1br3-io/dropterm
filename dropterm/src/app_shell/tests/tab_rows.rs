@@ -1,4 +1,6 @@
 use super::*;
+
+use crate::band::ChipSeat;
 // --- the tab rows round trip (tab-rows spec; R2, R3, R7, R11) ---
 
 use dropterm::core::slots::{PanelChip, PanelItem, PanelRow, Span};

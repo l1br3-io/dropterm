@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::app_shell::bands::chip_vm;
+use crate::band::ChipSeat;
 use crate::panels::{plan_rail_section_move, plan_rail_section_toggle};
 // --- a rail write lands at once (rail-settings RT2) ---
 

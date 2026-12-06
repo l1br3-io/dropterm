@@ -1,4 +1,7 @@
 use super::*;
+
+use crate::app_shell::bands::BANDS_WRITE_DEBOUNCE;
+use crate::band::{BandMenuPick, ChipSeat};
 // --- the ask's two inputs in the shell (panel-bands, PB5) ---
 
 /// A Shell over one plugin that declares the band `chips`, seats

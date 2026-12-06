@@ -1,4 +1,7 @@
 use super::*;
+
+use crate::app_shell::bands::SHELL_CHIPS;
+use crate::band::{BandMenuPick, ChipClick, ChipSeat};
 // --- the live tab drag (tab-drag-preview): the shell owns the drag ---
 
 /// The selector of row `index`'s pill, as the strip paints it.
