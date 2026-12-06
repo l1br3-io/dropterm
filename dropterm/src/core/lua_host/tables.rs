@@ -13,12 +13,12 @@ use super::{
     valid_command_name,
 };
 
-/// Install the `dropterm.progress` table (progress-slot spec): three
-/// verbs over one seat, `open(id, opts)`, `advance(id, by)`, and
-/// `finish(id)`. Every shape is validated here, so the seat only ever
-/// sees whole values. Each successful change reports the whole item
-/// over [`HostEvent::Progress`]; each wrong shape costs one line and
-/// reports nothing, never a raise, so the handler runs on past it.
+/// Install the `dropterm.progress` table: three verbs over one seat,
+/// `open(id, opts)`, `advance(id, by)`, and `finish(id)`. Every shape is
+/// validated here, so the seat only ever sees whole values. Each successful
+/// change reports the whole item over [`HostEvent::Progress`]; each wrong
+/// shape costs one line and reports nothing, never a raise, so the handler
+/// runs on past it.
 pub(super) fn install_progress(
     lua: &Lua,
     events: &Sender<HostEvent>,
@@ -133,15 +133,15 @@ pub(super) fn install_progress(
     Ok(progress)
 }
 
-/// Install the `dropterm.tabs` table (panel-bands decision 16): the
-/// eight tab verbs, each argument checked at the port against the tab
-/// mirror the shell pushed. A wrong-shaped argument, an id the mirror
-/// does not hold, or a `move` index outside the row costs one line and
-/// answers `false`, never a raise. A good call answers `true` and
-/// rides one outbound [`HostEvent::TabVerb`]; the shell applies it
-/// through the path the strip's own callback takes, and a refusal only
-/// the shell can know is said there. None is gated. A `move` index is
-/// counted from 1, as Lua counts, and crosses as the 0-based row.
+/// Install the `dropterm.tabs` table: the eight tab verbs, each argument
+/// checked at the port against the tab mirror the shell pushed. A
+/// wrong-shaped argument, an id the mirror does not hold, or a `move` index
+/// outside the row costs one line and answers `false`, never a raise. A
+/// good call answers `true` and rides one outbound [`HostEvent::TabVerb`];
+/// the shell applies it through the path the strip's own callback takes,
+/// and a refusal only the shell can know is said there. None is gated. A
+/// `move` index is counted from 1, as Lua counts, and crosses as the
+/// 0-based row.
 pub(super) fn install_tabs(
     lua: &Lua,
     events: &Sender<HostEvent>,
@@ -307,10 +307,10 @@ fn tab_verb(events: &Sender<HostEvent>, verb: &str, checked: Result<TabVerb, Str
     }
 }
 
-/// The reads a `dropterm.panels` call is judged by (panel-verbs
-/// spec), cloned into the table's closures: the manifests'
-/// declarations, the live view registry, this generation's channels,
-/// and the shell's mirror, the four of [`panel_stands`].
+/// The reads a `dropterm.panels` call is judged by, cloned into the table's
+/// closures: the manifests' declarations, the live view registry, this
+/// generation's channels, and the shell's mirror, the four of
+/// [`panel_stands`].
 #[derive(Clone)]
 struct PanelReads {
     manifests: SharedManifests,
@@ -338,20 +338,18 @@ impl PanelReads {
     }
 }
 
-/// Install the `dropterm.panels` table (panel-verbs spec): `open`,
-/// `float`, and `dock`, each naming one Panel by its id; `open` and
-/// `float` take a `bounds` beside it, a suggestion for the Panel's
-/// first open. The id is checked at the port, and so is whether a
-/// Panel of that id stands, by [`panel_stands`]' reads: a bad id, or
-/// an id nothing stands behind, costs one line and answers `false`,
-/// never a raise. So does a `bounds` that is neither a table nor nil
-/// ([`parse_panel_bounds`]); a malformed table costs one line and the
-/// call goes on with no suggestion. A good call answers `true` and
+/// Install the `dropterm.panels` table: `open`, `float`, and `dock`, each
+/// naming one Panel by its id; `open` and `float` take a `bounds` beside
+/// it, a suggestion for the Panel's first open. The id is checked at the
+/// port, and so is whether a Panel of that id stands, by [`panel_stands`]'
+/// reads: a bad id, or an id nothing stands behind, costs one line and
+/// answers `false`, never a raise. So does a `bounds` that is neither a
+/// table nor nil ([`parse_panel_bounds`]); a malformed table costs one line
+/// and the call goes on with no suggestion. A good call answers `true` and
 /// rides one outbound [`HostEvent::PanelVerb`]; the shell applies it
-/// through the path the user's own controls take, and a refusal only
-/// it can know is said there. No `close`: close is dock back, the
-/// owner's ruling. None is gated and no ctx tab is read, so every
-/// handler can call.
+/// through the path the user's own controls take, and a refusal only it can
+/// know is said there. No `close`: close is dock back. None is gated and no
+/// ctx tab is read, so every handler can call.
 pub(super) fn install_panels(
     lua: &Lua,
     events: &Sender<HostEvent>,
@@ -418,11 +416,11 @@ pub(super) fn install_panels(
     Ok(table)
 }
 
-/// How a call's `bounds` argument read (panel-verbs decision 8): no
-/// suggestion; a suggestion, its four numbers as given; or a table
-/// with something wrong, whose reason is said at one line while the
-/// call goes on with no suggestion. A second argument that is neither
-/// a table nor nil is none of these: the parse's `Err`, a refusal.
+/// How a call's `bounds` argument read: no suggestion; a suggestion, its
+/// four numbers as given; or a table with something wrong, whose reason is
+/// said at one line while the call goes on with no suggestion. A second
+/// argument that is neither a table nor nil is none of these: the parse's
+/// `Err`, a refusal.
 #[derive(Debug, PartialEq)]
 pub(super) enum Bounds {
     None,
@@ -430,13 +428,12 @@ pub(super) enum Bounds {
     Malformed(String),
 }
 
-/// Read a call's `bounds` argument (panel-verbs decision 8), pure over
-/// the value: nil is no suggestion; anything but a table is the
-/// refusal; a table is read field by field, `x`, `y`, `width`, and
-/// `height`, each matched by hand as an integer or a number and each
-/// required finite (mlua's typed number read coerces a numeric
-/// string); a missing field, a non-number, and a negative size are
-/// malformed. The clamp is the shell's, which alone knows the
+/// Read a call's `bounds` argument, pure over the value: nil is no
+/// suggestion; anything but a table is the refusal; a table is read field
+/// by field, `x`, `y`, `width`, and `height`, each matched by hand as an
+/// integer or a number and each required finite (mlua's typed number read
+/// coerces a numeric string); a missing field, a non-number, and a negative
+/// size are malformed. The clamp is the shell's, which alone knows the
 /// drop-down's size, so zero and a size under the minimum parse.
 #[expect(
     clippy::cast_precision_loss,
@@ -488,9 +485,8 @@ pub(super) fn parse_panel_bounds(arg: &Value) -> Result<Bounds, String> {
     })
 }
 
-/// One Panel id argument (panel-verbs spec): a slug, the rule a
-/// command name and a channel name follow. `Err` is the refusal's
-/// line, after the call's name.
+/// One Panel id argument: a slug, the rule a command name and a channel
+/// name follow. `Err` is the refusal's line, after the call's name.
 fn panel_id(arg: &Value) -> Result<String, String> {
     let Value::String(text) = arg else {
         return Err(format!(
@@ -508,22 +504,21 @@ fn panel_id(arg: &Value) -> Result<String, String> {
     Ok(text.to_owned())
 }
 
-/// Whether a member makes the Panel `id` stand (panel-verbs spec): a
-/// view's or a channel's `panel` is the id, or is absent and its
-/// plugin is, which is the auto-Panel's rule. The registry and the
-/// shell's derivation read the pair the same way.
+/// Whether a member makes the Panel `id` stand: a view's or a channel's
+/// `panel` is the id, or is absent and its plugin is, which is the
+/// auto-Panel's rule. The registry and the shell's derivation read the pair
+/// the same way.
 fn names_panel(id: &str, plugin: &str, panel: Option<&str>) -> bool {
     panel == Some(id) || (panel.is_none() && plugin == id)
 }
 
-/// Whether a Panel of the id stands, by what the host itself knows
-/// beside the shell's mirror (panel-verbs spec): the mirror; a
-/// manifest's declaration, since a declared Panel stands from its
-/// manifest alone; a live rail view, by [`names_panel`] over its
-/// owner and its `panel`; and a channel this generation opened, the
-/// same way. A view seated in a band or the strip makes nothing
-/// stand. The host thread is serial and the drain reads in channel
-/// order, so the event that makes a Panel stand is always drained
+/// Whether a Panel of the id stands, by what the host itself knows beside
+/// the shell's mirror: the mirror; a manifest's declaration, since a
+/// declared Panel stands from its manifest alone; a live rail view, by
+/// [`names_panel`] over its owner and its `panel`; and a channel this
+/// generation opened, the same way. A view seated in a band or the strip
+/// makes nothing stand. The host thread is serial and the drain reads in
+/// channel order, so the event that makes a Panel stand is always drained
 /// before a call that names it.
 fn panel_stands(
     id: &str,
@@ -595,17 +590,15 @@ fn panel_verb(
     }
 }
 
-/// Install the `dropterm.clipboard` table (clipboard-verb spec):
-/// `write(text, opts)` puts UTF-8 text on the clipboard, or on the
-/// primary selection under `{ primary = true }`, and answers `true`
-/// when it landed; `read(opts)` answers the clipboard's text, or
-/// `nil` when it holds none. Every shape is validated here, and a
-/// write over [`CLIPBOARD_CAP`] is refused before the transport is
-/// asked, so the transport only ever sees whole, capped text. A wrong
-/// shape, a refused call, and a failed one each cost one line and
-/// answer `false` or `nil`, never a raise, so the handler runs on
-/// past the call. No plugin owns the calls: they work at load time
-/// and in any handler.
+/// Install the `dropterm.clipboard` table: `write(text, opts)` puts UTF-8
+/// text on the clipboard, or on the primary selection under `{ primary =
+/// true }`, and answers `true` when it landed; `read(opts)` answers the
+/// clipboard's text, or `nil` when it holds none. Every shape is validated
+/// here, and a write over [`CLIPBOARD_CAP`] is refused before the transport
+/// is asked, so the transport only ever sees whole, capped text. A wrong
+/// shape, a refused call, and a failed one each cost one line and answer
+/// `false` or `nil`, never a raise, so the handler runs on past the call.
+/// No plugin owns the calls: they work at load time and in any handler.
 pub(super) fn install_clipboard(
     lua: &Lua,
     events: &Sender<HostEvent>,
@@ -669,9 +662,8 @@ pub(super) fn install_clipboard(
     Ok(clipboard)
 }
 
-/// `dropterm.clipboard.write`'s text argument (clipboard-verb spec): a
-/// UTF-8 string passes; anything else is the rest of the one log line
-/// the call costs.
+/// `dropterm.clipboard.write`'s text argument: a UTF-8 string passes;
+/// anything else is the rest of the one log line the call costs.
 fn clipboard_text(text: &Value) -> Result<String, String> {
     match text {
         Value::String(text) => text
@@ -685,10 +677,10 @@ fn clipboard_text(text: &Value) -> Result<String, String> {
     }
 }
 
-/// The one string argument of a link call (link-hooks Task 5):
-/// `open_url`'s address, `run`'s row id. A literal string, never
-/// coerced — a number or nil there is a script bug the log names. The
-/// error is the rest of the call's one log line, after `<call> `.
+/// The one string argument of a link call: `open_url`'s address, `run`'s
+/// row id. A literal string, never coerced: a number or nil there is a
+/// script bug the log names. The error is the rest of the call's one log
+/// line, after `<call> `.
 pub(super) fn link_call_string(noun: &str, value: &Value) -> Result<String, String> {
     match value {
         Value::String(text) => text
@@ -702,10 +694,10 @@ pub(super) fn link_call_string(noun: &str, value: &Value) -> Result<String, Stri
     }
 }
 
-/// `dropterm.open_url`'s options (link-hooks Task 5): an absent
-/// argument, nil, or an exact table whose one known key is a boolean
-/// `hide`, `false` when the call gave none. The error is the rest of
-/// the call's one log line, after `open_url `.
+/// `dropterm.open_url`'s options: an absent argument, nil, or an exact
+/// table whose one known key is a boolean `hide`, `false` when the call
+/// gave none. The error is the rest of the call's one log line, after
+/// `open_url `.
 pub(super) fn open_url_options(opts: Value) -> Result<bool, String> {
     if matches!(opts, Value::Nil) {
         return Ok(false);
@@ -756,13 +748,12 @@ pub(super) fn not_a_slug() -> String {
     )
 }
 
-/// `dropterm.output`'s options (panel-float spec): the one-key table
-/// `{ panel }`, the Panel the channel joins, read off the Lua table
-/// itself as [`clipboard_options`] reads its own. An absent table is a
-/// channel of the plugin's auto-Panel. The value is matched as a
-/// string itself, since mlua's typed `String` read coerces a number.
-/// The error is the rest of the call's one log line, after
-/// `output channel '{name}' `.
+/// `dropterm.output`'s options: the one-key table `{ panel }`, the Panel
+/// the channel joins, read off the Lua table itself as
+/// [`clipboard_options`] reads its own. An absent table is a channel of the
+/// plugin's auto-Panel. The value is matched as a string itself, since
+/// mlua's typed `String` read coerces a number. The error is the rest of
+/// the call's one log line, after `output channel '{name}' `.
 pub(super) fn output_panel(lua: &Lua, opts: Value) -> Result<Option<String>, String> {
     if matches!(opts, Value::Nil) {
         return Ok(None);
@@ -818,11 +809,10 @@ pub(super) fn output_panel(lua: &Lua, opts: Value) -> Result<Option<String>, Str
     Ok(panel)
 }
 
-/// `dropterm.clipboard`'s options (clipboard-verb spec): the one-key
-/// table `{ primary }`, read off the Lua table itself as
-/// [`progress_options`] reads its own. An absent table is the regular
-/// clipboard. The error is the rest of the call's one log line, after
-/// `clipboard <verb> `.
+/// `dropterm.clipboard`'s options: the one-key table `{ primary }`, read
+/// off the Lua table itself as [`progress_options`] reads its own. An
+/// absent table is the regular clipboard. The error is the rest of the
+/// call's one log line, after `clipboard <verb> `.
 fn clipboard_options(opts: Value) -> Result<ClipboardOptions, String> {
     if matches!(opts, Value::Nil) {
         return Ok(ClipboardOptions::default());
@@ -867,18 +857,17 @@ fn clipboard_options(opts: Value) -> Result<ClipboardOptions, String> {
     Ok(options)
 }
 
-/// One whole-item report to the shell (progress-slot spec): the seat
-/// as it stands, an empty one included.
+/// One whole-item report to the shell: the seat as it stands, an empty one
+/// included.
 fn report_progress(events: &Sender<HostEvent>, seat: &ProgressSeat) {
     let _ = events.send(HostEvent::Progress {
         item: seat.item().cloned(),
     });
 }
 
-/// A progress verb's id argument (progress-slot spec): a UTF-8 string
-/// in the command slug's shape, the rule every script id follows. The
-/// error is the rest of the call's one log line, after
-/// `progress <verb> `.
+/// A progress verb's id argument: a UTF-8 string in the command slug's
+/// shape, the rule every script id follows. The error is the rest of the
+/// call's one log line, after `progress <verb> `.
 fn progress_id(id: &Value) -> Result<String, String> {
     let Value::String(text) = id else {
         return Err(format!(
@@ -899,13 +888,12 @@ fn progress_id(id: &Value) -> Result<String, String> {
     Ok(id.to_owned())
 }
 
-/// `dropterm.progress.open`'s options (progress-slot spec): the
-/// closed keyset `title`, `total`, `cancellable`, read off the Lua
-/// table itself. The serde bridge is not the reader here: it
-/// flattens a mixed table and nulls a non-finite number where the
-/// port must refuse both. An absent table is every default. The
-/// error is the rest of the call's one log line, after
-/// `progress open '<id>' `.
+/// `dropterm.progress.open`'s options: the closed keyset `title`, `total`,
+/// `cancellable`, read off the Lua table itself. The serde bridge is not
+/// the reader here: it flattens a mixed table and nulls a non-finite number
+/// where the port must refuse both. An absent table is every default. The
+/// error is the rest of the call's one log line, after `progress open
+/// '<id>' `.
 fn progress_options(opts: Value) -> Result<ProgressOptions, String> {
     if matches!(opts, Value::Nil) {
         return Ok(ProgressOptions::default());
@@ -1002,9 +990,9 @@ fn progress_count(value: &Value) -> Option<u32> {
     }
 }
 
-/// A state verb's key argument (plugin-storage spec): a UTF-8 string
-/// passes; anything else is the one log line the call costs — never a
-/// raise, so the handler runs on past it.
+/// A state verb's key argument: a UTF-8 string passes; anything else is the
+/// one log line the call costs, never a raise, so the handler runs on past
+/// it.
 pub(super) fn state_key(key: &Value) -> Result<String, String> {
     match key {
         Value::String(text) => text
@@ -1023,21 +1011,18 @@ pub(super) fn set_refusal(plugin: &str, key: &str, reason: impl fmt::Display) ->
     format!("state set rejected for '{plugin}' ('{key}'): {reason}")
 }
 
-/// The most tables one state value may nest (plugin-storage spec):
-/// what the state file can hold and still read back. The file wraps
-/// every value in two objects of its own — the store's and the
-/// plugin's — and the JSON reader stops at its 128th nested
-/// container, so a value may nest 125 tables. The bridge would carry
-/// three more; one of those lands on disk and makes the next launch
-/// read the whole file as malformed, every plugin's state with it. So
-/// the walk refuses it first, and the walk itself, which recurses
-/// once per table, stays well inside the host thread's stack. Pinned
-/// by the round trip at the cap:
-/// `a_value_at_the_nesting_cap_round_trips_through_the_file_and_one_deeper_is_refused`.
+/// The most tables one state value may nest: what the state file can hold
+/// and still read back. The file wraps every value in two objects of its
+/// own, the store's and the plugin's, and the JSON reader stops at its
+/// 128th nested container, so a value may nest 125 tables. The bridge would
+/// carry three more; one of those lands on disk and makes the next launch
+/// read the whole file as malformed, every plugin's state with it. So the
+/// walk refuses it first, and the walk itself, which recurses once per
+/// table, stays well inside the host thread's stack.
 pub(super) const MAX_STATE_DEPTH: usize = 125;
 
-/// Why a Lua value sits outside the state vocabulary
-/// (plugin-storage spec): each is the one line its `set` costs.
+/// Why a Lua value sits outside the state vocabulary: each is the one line
+/// its `set` costs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Unstorable {
     /// A function, a thread, or userdata.
@@ -1073,15 +1058,14 @@ impl fmt::Display for Unstorable {
     }
 }
 
-/// Check a Lua value against the state vocabulary (plugin-storage
-/// spec) before the bridge converts it: a boolean, an integer, a
-/// finite number, a UTF-8 string, an array, or an object of those.
-/// The bridge alone is not enough — it encodes a mixed table as its
-/// array part and reads a non-finite number as `null` (the bridge
-/// pins) — so this walk is what makes those shapes cost their one
-/// line instead. `ancestors` holds the tables enclosing `value` on
-/// the way down: a table found among them contains itself. A nil
-/// never reaches the walk — `set` deletes on it first.
+/// Check a Lua value against the state vocabulary before the bridge
+/// converts it: a boolean, an integer, a finite number, a UTF-8 string, an
+/// array, or an object of those. The bridge alone is not enough: it encodes
+/// a mixed table as its array part and reads a non-finite number as `null`,
+/// so this walk is what makes those shapes cost their one line instead.
+/// `ancestors` holds the tables enclosing `value` on the way down: a table
+/// found among them contains itself. A nil never reaches the walk, because
+/// `set` deletes on it first.
 fn check_storable(value: &Value, ancestors: &mut Vec<Table>) -> Result<(), Unstorable> {
     match value {
         Value::Nil | Value::Boolean(_) | Value::Integer(_) => Ok(()),
@@ -1105,8 +1089,8 @@ fn check_storable(value: &Value, ancestors: &mut Vec<Table>) -> Result<(), Unsto
 }
 
 /// One table's shape and its values: string keys only make an object,
-/// integer keys exactly `1..n` an array, an empty table an object —
-/// anything else is neither — and every value is checked in turn.
+/// integer keys exactly `1..n` an array, an empty table an object, and
+/// anything else is neither; every value is checked in turn.
 fn check_table(table: &Table, ancestors: &mut Vec<Table>) -> Result<(), Unstorable> {
     let mut integer_keys: Vec<i64> = Vec::new();
     let mut all_strings = true;
@@ -1139,10 +1123,10 @@ fn check_table(table: &Table, ancestors: &mut Vec<Table>) -> Result<(), Unstorab
     }
 }
 
-/// One Lua value's JSON for the state store (plugin-storage spec), or
-/// the reason its `set` is refused: the walk admits only the
-/// vocabulary, then the bridge converts. The bridge's own refusal —
-/// never expected on an admitted value — is the same one line.
+/// One Lua value's JSON for the state store, or the reason its `set` is
+/// refused: the walk admits only the vocabulary, then the bridge converts.
+/// The bridge's own refusal, never expected on an admitted value, is the
+/// same one line.
 pub(super) fn state_value_json(lua: &Lua, value: &Value) -> Result<serde_json::Value, String> {
     check_storable(value, &mut Vec::new()).map_err(|why| why.to_string())?;
     lua.from_value::<serde_json::Value>(value.clone())
