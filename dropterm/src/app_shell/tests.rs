@@ -2,7 +2,13 @@ use super::*;
 use crate::panels::OverlayPanel;
 
 use crate::app_shell::pump::activation_loss_queues;
+use crate::app_shell::surface::{
+    NoDisplay, apply_action, open_shaped_window, primary_output, reset_show_watch,
+    seed_window_mode_output, tray_toggle_swallowed, tray_verb,
+};
+use gpui::div;
 use gpui::px;
+use gpui_component::Root as KitRoot;
 
 use appearance::{theme_colors, theme_identity};
 use bands::*;
@@ -1259,7 +1265,7 @@ fn the_trays_about_reaches_the_card_through_the_popup_executor() {
     );
     let text = module_text();
     let apply = text
-        .split("#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\nfn apply_action(")
+        .split("#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]\npub(super) fn apply_action(")
         .nth(1)
         .and_then(|rest| rest.split("\n}\n").next())
         .expect("the PopUp apply");

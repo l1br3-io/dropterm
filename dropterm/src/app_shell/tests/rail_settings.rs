@@ -1147,8 +1147,11 @@ fn the_popup_root_occludes_the_terminal_beneath_it() {
 /// `the_nav_click_writes_nothing` shape.
 #[test]
 fn the_show_reset_spares_the_popups() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-        .expect("the shell's source beside the crate root");
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/surface.rs"
+    ))
+    .expect("the window's source beside the crate root");
     let start = source
         .find("fn reset_show_watch(")
         .expect("the show reset beside its doc");

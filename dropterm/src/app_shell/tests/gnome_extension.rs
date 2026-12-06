@@ -899,7 +899,7 @@ fn a_hide_and_show_returns_the_wizard_on_its_page_with_the_keyboard(cx: &mut gpu
 /// the Settings popup's own.
 #[test]
 fn the_show_reset_spares_the_wizard() {
-    let source = include_str!("../../app_shell.rs");
+    let source = include_str!("../../app_shell/surface.rs");
     let start = source
         .find("fn reset_show_watch(")
         .expect("the show reset beside its doc");
