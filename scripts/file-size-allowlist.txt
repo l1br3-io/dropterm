@@ -9,7 +9,6 @@
 # its file's length. That resync is the one exception; from here the rule
 # holds: a pin may not grow, and a file over the cap is split.
 dropterm/src/app_shell.rs 12843
-dropterm/src/core/settings.rs 3720
 dropterm/src/core/terminal/suggest.rs 3180
 dropterm/src/settings.rs 5052
 
