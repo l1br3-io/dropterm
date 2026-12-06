@@ -11,33 +11,30 @@ use super::{
     shared_prefix, specs_stop, trailing_token, with_trailing_space,
 };
 
-/// One completion-menu row (suggest-menu spec): the label the menu
-/// displays — the completed whole, a full history line or a whole
-/// table entry or PATH name — beside the suffix an accept writes
-/// through `Terminal::input_no_scroll` (the one funnel, the same
-/// escaped bytes the ghost's accepts carry), a description when a
-/// source carries one (the specs table's entries, file-declared —
-/// suggest-specs-data's cargo; every other source is bare), and the
-/// provenance the
-/// merge ranking orders by.
+/// One completion-menu row: the label the menu displays — the completed
+/// whole, a full history line or a whole table entry or PATH name — beside
+/// the suffix an accept writes through `Terminal::input_no_scroll` (the one
+/// funnel, the same escaped bytes the ghost's accepts carry), a description
+/// when a source carries one (the specs table's entries, file-declared;
+/// every other source is bare), and the provenance the merge ranking orders
+/// by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuCandidate {
     pub label: String,
-    /// The exact bytes an accept or fill writes through the one
-    /// funnel — `pub` for the bin's view-side fixtures and the
-    /// Tab-while-closed decision's insert payloads (suggest-parity
-    /// spec); the funnel contract is the engine's alone.
+    /// The exact bytes an accept or fill writes through the one funnel —
+    /// `pub` for the bin's view-side fixtures and the Tab-while-closed
+    /// decision's insert payloads; the funnel contract is the engine's
+    /// alone.
     pub suffix: String,
     pub description: Option<String>,
     pub source: SuggestionSource,
 }
 
-/// The completion menu's loading row (async-completions): the engine
-/// prepends this while the completion files still load on a
-/// background thread — an honest "wait" surface, never a wrong
-/// completion. The suffix is empty, so an accept writes nothing and
-/// simply closes; the Specs source keeps it in the specs tier's
-/// display seat.
+/// The completion menu's loading row: the engine prepends this while the
+/// completion files still load on a background thread — an honest "wait"
+/// surface, never a wrong completion. The suffix is empty, so an accept
+/// writes nothing and simply closes; the Specs source keeps it in the specs
+/// tier's display seat.
 pub(crate) fn loading_candidate() -> MenuCandidate {
     MenuCandidate {
         label: "Loading completions…".to_string(),
@@ -47,28 +44,26 @@ pub(crate) fn loading_candidate() -> MenuCandidate {
     }
 }
 
-/// The menu's candidate collection (suggest-menu spec): every
-/// provider's **whole** strict-prefix set — where the single-choice
-/// ghost must settle for one answer (the newest match, the shared
-/// prefix, the shortest name), the menu carries every match —
-/// concatenated under the menu's own seat-aware priority
-/// ([`menu_source_rank`], amended 2026-11-06 by the maintainer's
-/// scoping report: the keyword's scope leads — `git st` lists the
-/// curated subcommands above the history line, a path-shaped token
-/// lists the path entries above history — where the ghost keeps its
-/// locked [`super::source_rank`] with history on top; a list that already
-/// carries the seat's scope leads with it, a single silent choice
-/// still leans on the tab's own truth first). Each provider rides
-/// its own gates unchanged (config toggles, the spawn allowlist, the
-/// seat rules); pure, like every seam here. Empty input is silence
-/// — no token, no list.
+/// The menu's candidate collection: every provider's **whole**
+/// strict-prefix set — where the single-choice ghost must settle for one
+/// answer (the newest match, the shared prefix, the shortest name), the
+/// menu carries every match — concatenated under the menu's own seat-aware
+/// priority ([`menu_source_rank`], amended 2026-11-06 by the maintainer's
+/// scoping report: the keyword's scope leads — `git st` lists the curated
+/// subcommands above the history line, a path-shaped token lists the path
+/// entries above history — where the ghost keeps its locked
+/// [`super::source_rank`] with history on top; a list that already carries
+/// the seat's scope leads with it, a single silent choice still leans on
+/// the tab's own truth first). Each provider rides its own gates unchanged
+/// (config toggles, the spawn allowlist, the seat rules); pure, like every
+/// seam here. Empty input is silence — no token, no list.
 pub(crate) fn candidates(
     typed: &str,
     suggest: &Suggest,
     obs: &Observation<'_>,
 ) -> Vec<MenuCandidate> {
-    // The seats read the segment the cursor stands in (rich-input
-    // RI-8): through substitutions, pipes, and `;`-chains.
+    // The seats read the segment the cursor stands in: through
+    // substitutions, pipes, and `;`-chains.
     let typed = current_segment(typed);
     if typed.is_empty() {
         return Vec::new();
@@ -88,20 +83,18 @@ pub(crate) fn candidates(
         .collect()
 }
 
-/// The menu's own source order — the display order of
-/// [`candidates`]' rows, distinct from the ghost's locked
-/// [`super::source_rank`] (suggest-menu spec, amended 2026-11-06): the
-/// seat-scoped providers first — path (the typed token's own
-/// directory), specs (the command's own table), generator (the
-/// command's own cached names) — then history, then the command
-/// catalog last (command position has no settled keyword to scope
-/// to; history is the better context there, and the amendment moves
-/// nothing at that seat). The seats are mutually exclusive enough
-/// that the scoped tier's internal order only shows where two scope
-/// kinds fire at once; it keeps the ghost's relative order among
-/// them. The single-choice ghost is untouched — its merge tests pin
-/// `source_rank` with history on top, and one silent answer still
-/// belongs to the tab's own truth.
+/// The menu's own source order — the display order of [`candidates`]' rows,
+/// distinct from the ghost's locked [`super::source_rank`] (amended
+/// 2026-11-06): the seat-scoped providers first — path (the typed token's
+/// own directory), specs (the command's own table), generator (the
+/// command's own cached names) — then history, then the command catalog
+/// last (command position has no settled keyword to scope to; history is
+/// the better context there, and the amendment moves nothing at that seat).
+/// The seats are mutually exclusive enough that the scoped tier's internal
+/// order only shows where two scope kinds fire at once; it keeps the
+/// ghost's relative order among them. The single-choice ghost is untouched
+/// — its merge tests pin `source_rank` with history on top, and one silent
+/// answer still belongs to the tab's own truth.
 pub(super) fn menu_source_rank(source: SuggestionSource) -> usize {
     match source {
         SuggestionSource::Path => 0,
@@ -121,9 +114,9 @@ fn source_candidates(
     suggest: &Suggest,
     obs: &Observation<'_>,
 ) -> Vec<MenuCandidate> {
-    // The ranking's context (suggest-depth spec, OQ-3): the same
-    // gated cwd the ghost's dispatch resolves, so the menu's first
-    // history row and the ghost's single choice agree.
+    // The ranking's context: the same gated cwd the ghost's dispatch
+    // resolves, so the menu's first history row and the ghost's single
+    // choice agree.
     let ranking_cwd = obs.history_context.then_some(obs.working_cwd).flatten();
     match source {
         SuggestionSource::History => history_candidates(
@@ -141,11 +134,10 @@ fn source_candidates(
     }
 }
 
-/// History's whole set: every ring entry with the typed line as a
-/// strict prefix, context-matching entries first with recency among
-/// equals (suggest-depth spec, OQ-3 — the ghost's own choice is this
-/// list's head), then the rest most recent first, bounded by the
-/// ring's own cap.
+/// History's whole set: every ring entry with the typed line as a strict
+/// prefix, context-matching entries first with recency among equals (the
+/// ghost's own choice is this list's head), then the rest most recent
+/// first, bounded by the ring's own cap.
 fn history_candidates(
     typed: &str,
     ring: &VecDeque<String>,
@@ -183,8 +175,8 @@ fn history_candidates(
             }
         }
     }
-    // The prefix rung's context partition (SP-D3's ordering rides
-    // within its rung): cwd matches first, recency among equals.
+    // The prefix rung's context partition — the ordering rides within its
+    // rung: cwd matches first, recency among equals.
     let (matching, rest): (Vec<&String>, Vec<&String>) = prefix
         .into_iter()
         .partition(|entry| context_matches(entry, cwd_by_command, current));
@@ -202,13 +194,12 @@ fn history_candidates(
     ladder_order(staged)
 }
 
-/// The path provider's whole set (suggest-menu spec): every listing
-/// entry matching the typed token's final component under the
-/// ghost's own rules — the same gates, the same component carve, the
-/// same dotfile convention — each completing to its own escaped
-/// remainder (directories suffixed `/`), where the ghost must settle
-/// for the one shared prefix. An entry whose remainder cannot be
-/// safely written drops alone (the per-entry silence rule), never
+/// The path provider's whole set: every listing entry matching the typed
+/// token's final component under the ghost's own rules — the same gates,
+/// the same component carve, the same dotfile convention — each completing
+/// to its own escaped remainder (directories suffixed `/`), where the ghost
+/// must settle for the one shared prefix. An entry whose remainder cannot
+/// be safely written drops alone (the per-entry silence rule), never
 /// poisons the set.
 fn path_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     if !obs.paths_enabled || !obs.paths_eligible {
@@ -293,21 +284,18 @@ fn path_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     ladder_order(staged)
 }
 
-/// The curated-specs provider's whole set, walker era (suggest-menu +
-/// suggest-walker specs): the stop point's rows — the menu's
-/// strict-prefix list over the walked tree, every row carrying its
-/// entry's description where one exists (suggest-specs-data spec)
-/// into the dim second column; the ghost never sees it (locked:
-/// single-choice text). The single-choice ghost's no-information
-/// floors are the ghost's alone: a list is information, so the bare
-/// `--` lists the flag seat whole and an empty trailing token lists
-/// the scoped next level the command word settled into. A node that
-/// declares `filter_strategy = "fuzzy"` routes its rows through the
-/// pinned `filter_rank` (its first caller) with the partial as the
-/// query — and the honest-write discipline holds there too: a row
-/// that does not extend the partial has no append-only suffix, so it
-/// never carries one (an accept writes only what extends the typed
-/// word).
+/// The curated-specs provider's whole set, walker era: the stop point's
+/// rows — the menu's strict-prefix list over the walked tree, every row
+/// carrying its entry's description where one exists into the dim second
+/// column; the ghost never sees it (locked: single-choice text). The
+/// single-choice ghost's no-information floors are the ghost's alone: a
+/// list is information, so the bare `--` lists the flag seat whole and an
+/// empty trailing token lists the scoped next level the command word
+/// settled into. A node that declares `filter_strategy = "fuzzy"` routes
+/// its rows through the pinned `filter_rank` (its first caller) with the
+/// partial as the query — and the honest-write discipline holds there too:
+/// a row that does not extend the partial has no append-only suffix, so it
+/// never carries one (an accept writes only what extends the typed word).
 fn specs_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     if !obs.specs_enabled || !obs.paths_eligible {
         return Vec::new();
@@ -323,14 +311,13 @@ fn specs_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     }
 }
 
-/// The command-name provider's whole set (suggest-menu spec): every
-/// catalog name with the typed command word as a strict prefix — no
-/// shortest-wins and no one-character floor, both tiebreak-shaped
-/// rulings for the single-choice ghost that a list dissolves (a
-/// listing of every `g`-word is information, not a coin flip). The
-/// seat rules hold: command position, not path-shaped, non-empty.
-/// Each remainder rides the escape rule; an unwritable name drops
-/// alone.
+/// The command-name provider's whole set: every catalog name with the typed
+/// command word as a strict prefix — no shortest-wins and no one-character
+/// floor, both tiebreak-shaped rulings for the single-choice ghost that a
+/// list dissolves (a listing of every `g`-word is information, not a coin
+/// flip). The seat rules hold: command position, not path-shaped,
+/// non-empty. Each remainder rides the escape rule; an unwritable name
+/// drops alone.
 fn catalog_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     if !obs.commands_enabled || !obs.paths_eligible {
         return Vec::new();
@@ -387,8 +374,8 @@ fn catalog_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> 
     ladder_order(staged)
 }
 
-/// The top-level spec a command name resolves to (rich-input
-/// RI-7): its hint pair, `None` when no spec carries the name.
+/// The top-level spec a command name resolves to: its hint pair, `None`
+/// when no spec carries the name.
 pub(crate) fn spec_hint(table: &[SpecCommand], command: &str) -> Option<(String, Option<String>)> {
     table
         .iter()
@@ -396,34 +383,32 @@ pub(crate) fn spec_hint(table: &[SpecCommand], command: &str) -> Option<(String,
         .map(SpecCommand::hint_pair)
 }
 
-/// The menu's row budget's ceiling (suggest-menu spec, OQ-2, locked):
-/// eight rows — Warp/VS Code show ~10; eight fits the drop-down's
-/// short surface. Read by the budget function alone
-/// ([`menu_visible_rows`]) and the pins; the window itself follows
-/// the pane (suggest-overlay SO-10).
+/// The menu's row budget's ceiling: eight rows — Warp/VS Code show ~10;
+/// eight fits the drop-down's short surface. Read by the budget function
+/// alone ([`menu_visible_rows`]) and the pins; the window itself follows
+/// the pane.
 pub const MENU_VISIBLE_ROWS: usize = 8;
 
-/// One menu row's height under the density switch (suggest-overlay
-/// SO-10): comfortable carries the description on its own line under
-/// the label (two text lines and a quarter cell of padding), compact
-/// one line and the same padding. Every vertical size is a fraction
-/// of the cell height, so the whole menu doubles when the cell does.
+/// One menu row's height under the density switch: comfortable carries the
+/// description on its own line under the label (two text lines and a
+/// quarter cell of padding), compact one line and the same padding. Every
+/// vertical size is a fraction of the cell height, so the whole menu
+/// doubles when the cell does.
 #[must_use]
 pub fn menu_row_height(cell_h: f32, compact: bool) -> f32 {
     cell_h * if compact { 1.25 } else { 2.25 }
 }
 
-/// The argument hint line's height over the panel (suggest-overlay
-/// SO-10): one text line and the padding, a compact row's own.
+/// The argument hint line's height over the panel: one text line and the
+/// padding, a compact row's own.
 #[must_use]
 pub fn menu_hint_height(cell_h: f32) -> f32 {
     menu_row_height(cell_h, true)
 }
 
-/// How many rows the menu may show (suggest-overlay SO-10): at most
-/// [`MENU_VISIBLE_ROWS`], never past about half the pane once the
-/// hint line is paid for, and never below one — a pane too short for
-/// a whole row still lists one.
+/// How many rows the menu may show: at most [`MENU_VISIBLE_ROWS`], never
+/// past about half the pane once the hint line is paid for, and never below
+/// one — a pane too short for a whole row still lists one.
 #[must_use]
 pub fn menu_visible_rows(pane_h: f32, row_h: f32, hint_h: f32) -> usize {
     #[expect(
@@ -440,13 +425,12 @@ pub fn menu_visible_rows(pane_h: f32, row_h: f32, hint_h: f32) -> usize {
     fitting
 }
 
-/// One menu-scoped press (suggest-menu spec): the widget's scoped
-/// routing maps the keys the menu claims while open onto these —
-/// Up/Down navigate, Enter accepts — and every press it does not
-/// claim arrives as [`MenuKey::Other`], whose transition closes the
-/// menu before the press flows on through the normal handler. Tab is
-/// none of these: its press is [`tab_fill`]'s decision, letters typed
-/// or the shell's own key, and never a step of the highlight.
+/// One menu-scoped press: the widget's scoped routing maps the keys the
+/// menu claims while open onto these — Up/Down navigate, Enter accepts —
+/// and every press it does not claim arrives as [`MenuKey::Other`], whose
+/// transition closes the menu before the press flows on through the normal
+/// handler. Tab is none of these: its press is [`tab_fill`]'s decision,
+/// letters typed or the shell's own key, and never a step of the highlight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuKey {
     Up,
@@ -455,12 +439,10 @@ pub enum MenuKey {
     Other,
 }
 
-/// One menu-scoped press's outcome (suggest-parity spec): the
-/// model's whole answer, replacing the bare `Option<String>` —
-/// nothing happened, the exact bytes an accept or fill writes, or
-/// the equal-line Execute: close, write nothing, the caller
-/// forwards the Enter bytes through the normal handler so the
-/// command runs.
+/// One menu-scoped press's outcome: the model's whole answer, replacing the
+/// bare `Option<String>` — nothing happened, the exact bytes an accept or
+/// fill writes, or the equal-line Execute: close, write nothing, the caller
+/// forwards the Enter bytes through the normal handler so the command runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MenuOutcome {
     /// Navigation, a close, or a press on a closed menu: nothing to
@@ -479,20 +461,18 @@ pub(crate) enum MenuOutcome {
     Execute,
 }
 
-/// One row's fill continuation against the current line
-/// (suggest-parity spec, the owner's 2026-11-24 reports): the bytes
-/// the row can still append at the cursor, derived per press, because
-/// the menu's rows may predate the line's edits. The anchor is the
-/// tier's own: a history label carries the whole typed segment; a
-/// path label is the bare listing entry, anchored at the token's
-/// final component (empty for the bare `~` root, and only while the
-/// token is path-shaped); the remaining tiers' labels begin with the
-/// trailing word (the catalog's command word, the walker's partial,
-/// the generator's token, the env name). `None` is a row that does
-/// not extend the line: it contributes nothing. A history row never
-/// rides the token: the token is the line's prefix only while the
-/// segment is one word long, and slicing past it on a multi-word line
-/// re-inserts bytes already typed.
+/// One row's fill continuation against the current line (the owner's
+/// 2026-11-24 reports): the bytes the row can still append at the cursor,
+/// derived per press, because the menu's rows may predate the line's edits.
+/// The anchor is the tier's own: a history label carries the whole typed
+/// segment; a path label is the bare listing entry, anchored at the token's
+/// final component (empty for the bare `~` root, and only while the token
+/// is path-shaped); the remaining tiers' labels begin with the trailing
+/// word (the catalog's command word, the walker's partial, the generator's
+/// token, the env name). `None` is a row that does not extend the line: it
+/// contributes nothing. A history row never rides the token: the token is
+/// the line's prefix only while the segment is one word long, and slicing
+/// past it on a multi-word line re-inserts bytes already typed.
 #[must_use]
 pub fn fill_continuation<'a>(row: &'a MenuCandidate, typed: &str, token: &str) -> Option<&'a str> {
     let anchor = match row.source {
@@ -556,12 +536,12 @@ pub fn tab_fill(rows: &[MenuCandidate], typed: &str) -> TabFill {
     }
 }
 
-/// The completion menu's state (suggest-menu spec): the open fact,
-/// the displayed rows, the selected index, and the scroll offset —
-/// pure transitions over [`MenuCandidate`] lists, never the grid,
-/// the PTY, or the clock. Invariant: open implies non-empty rows
-/// (an empty collection declines to open; a filter that empties the
-/// set closes), so a closed menu is always a spent one.
+/// The completion menu's state: the open fact, the displayed rows, the
+/// selected index, and the scroll offset — pure transitions over
+/// [`MenuCandidate`] lists, never the grid, the PTY, or the clock.
+/// Invariant: open implies non-empty rows (an empty collection declines to
+/// open; a filter that empties the set closes), so a closed menu is always
+/// a spent one.
 #[derive(Debug, Default)]
 pub(crate) struct MenuState {
     open: bool,
@@ -707,10 +687,10 @@ impl MenuState {
         MenuOutcome::Accepted { suffix }
     }
 
-    /// Moves the selection up one row, wrapping from the first to
-    /// the last (Warp's `cycle = true`, suggest-parity spec), the
-    /// scroll window following so the selection stays visible inside
-    /// the `visible_rows` the pane affords. An empty menu declines.
+    /// Moves the selection up one row, wrapping from the first to the last
+    /// (Warp's `cycle = true`), the scroll window following so the
+    /// selection stays visible inside the `visible_rows` the pane affords.
+    /// An empty menu declines.
     fn move_up(&mut self, visible_rows: usize) {
         if self.rows.is_empty() {
             return;
@@ -723,10 +703,10 @@ impl MenuState {
         self.follow_scroll(visible_rows);
     }
 
-    /// Moves the selection down one row, wrapping from the last to
-    /// the first (Warp's `cycle = true`, suggest-parity spec), the
-    /// scroll window following so the selection stays visible inside
-    /// the `visible_rows` the pane affords. An empty menu declines.
+    /// Moves the selection down one row, wrapping from the last to the
+    /// first (Warp's `cycle = true`), the scroll window following so the
+    /// selection stays visible inside the `visible_rows` the pane affords.
+    /// An empty menu declines.
     fn move_down(&mut self, visible_rows: usize) {
         if self.rows.is_empty() {
             return;
@@ -735,11 +715,10 @@ impl MenuState {
         self.follow_scroll(visible_rows);
     }
 
-    /// Keeps the selected row inside the visible window after a
-    /// move: scrolled past the top edge pulls the window up, past
-    /// the bottom edge pushes it down. The window is the pane's row
-    /// budget (suggest-overlay SO-10); a zero budget is read as one,
-    /// the floor the budget function itself keeps.
+    /// Keeps the selected row inside the visible window after a move:
+    /// scrolled past the top edge pulls the window up, past the bottom edge
+    /// pushes it down. The window is the pane's row budget; a zero budget
+    /// is read as one, the floor the budget function itself keeps.
     fn follow_scroll(&mut self, visible_rows: usize) {
         let visible_rows = visible_rows.max(1);
         if self.selected < self.scroll {
@@ -766,15 +745,14 @@ enum MatchTier {
     Subsequence { run: usize, first: usize },
 }
 
-/// The menu's fuzzy filter and ranker (suggest-menu spec; Warp's
-/// pinned policy, `matchers.rs`): case-insensitive prefix hits
-/// first, then subsequence hits — engaged only when the query
-/// carries at least one alphanumeric character (Warp's own gate:
-/// fuzzy matches on punctuation produce poor results) —
-/// contiguity-aware (a longer contiguous matched run outranks a
-/// scattered one), earlier matches outranking later. Hand-rolled,
-/// zero dependencies; a stable sort, so every tie falls back to the
-/// collection's provenance order. Rows that match nothing drop.
+/// The menu's fuzzy filter and ranker (Warp's pinned policy,
+/// `matchers.rs`): case-insensitive prefix hits first, then subsequence
+/// hits — engaged only when the query carries at least one alphanumeric
+/// character (Warp's own gate: fuzzy matches on punctuation produce poor
+/// results) — contiguity-aware (a longer contiguous matched run outranks a
+/// scattered one), earlier matches outranking later. Hand-rolled, zero
+/// dependencies; a stable sort, so every tie falls back to the collection's
+/// provenance order. Rows that match nothing drop.
 fn filter_rank(query: &str, rows: Vec<MenuCandidate>) -> Vec<MenuCandidate> {
     let sort_key = |tier: &MatchTier| match tier {
         MatchTier::Prefix => (0, std::cmp::Reverse(0), 0),
