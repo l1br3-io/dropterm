@@ -15,6 +15,5 @@ dropterm/src/core/settings.rs 3870
 dropterm/src/core/slots.rs 4561
 dropterm/src/core/terminal/engine.rs 6288
 dropterm/src/core/terminal/suggest.rs 3180
-dropterm/src/panels.rs 7211
 dropterm/src/settings.rs 5052
 dropterm/src/terminal/view.rs 4472
