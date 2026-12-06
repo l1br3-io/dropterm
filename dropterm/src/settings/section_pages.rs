@@ -15,10 +15,10 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable;
 use gpui_component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 
-/// A rail's words on the Side panel page (left-rail spec): the prefix
-/// of its hooks, and its three element ids' names. The page's two lists
-/// are siblings, and siblings that share an element id share element
-/// state, so each rail's ids are its own.
+/// A rail's words on the Side panel page: the prefix of its hooks, and its
+/// three element ids' names. The page's two lists are siblings, and
+/// siblings that share an element id share element state, so each rail's
+/// ids are its own.
 #[derive(Clone, Copy)]
 struct PageRail {
     hooks: &'static str,
@@ -52,9 +52,9 @@ impl PageRail {
     }
 }
 
-/// One card of the Side panel page (rail-settings spec): a bordered,
-/// rounded group on the popover surface, the section pages' own card,
-/// carrying `hook` so a pin can find it.
+/// One card of the Side panel page: a bordered, rounded group on the
+/// popover surface, the section pages' own card, carrying `hook` so a pin
+/// can find it.
 fn side_panel_card(cx: &App, hook: impl Into<gpui::SharedString>) -> gpui::Div {
     let hook = hook.into();
     v_flex()
@@ -67,10 +67,9 @@ fn side_panel_card(cx: &App, hook: impl Into<gpui::SharedString>) -> gpui::Div {
         .debug_selector(move || hook.to_string())
 }
 
-/// One rail's sections as the Side panel page lists them
-/// (rail-settings spec, left-rail spec): a row per section in page
-/// order. A listed id nothing stands behind is marked "not loaded"; a
-/// section the list leaves out is unticked and marked "hidden". With
+/// One rail's sections as the Side panel page lists them: a row per section
+/// in page order. A listed id nothing stands behind is marked "not loaded";
+/// a section the list leaves out is unticked and marked "hidden". With
 /// nothing to list, one muted line and no card.
 fn rail_sections(
     shell: &Entity<Shell>,
@@ -200,9 +199,9 @@ fn rail_row(
         ))
 }
 
-/// One of a row's two move buttons, Up or Down (rail-settings spec):
-/// its press plans against the live rows by address, and it renders
-/// disabled when that press would write nothing.
+/// One of a row's two move buttons, Up or Down: its press plans against the
+/// live rows by address, and it renders disabled when that press would
+/// write nothing.
 fn rail_row_button(
     shell: &Entity<Shell>,
     seat: PanelSeat,
@@ -228,8 +227,8 @@ fn rail_row_button(
     .debug_selector(move || hook.clone())
 }
 
-/// The General block's project link (settings-general spec): the
-/// repo homepage, the one URL the block opens.
+/// The General block's project link: the repo homepage, the one URL the
+/// block opens.
 pub(super) const GENERAL_PROJECT_URL: &str = "https://github.com/l1br3-io/dropterm";
 /// One row of a section card, the settings-item discipline the
 /// libcosmic drawer drew and the Kit's own `setting` module still
@@ -250,12 +249,11 @@ pub(super) fn pinned_toggle(key: ConfigKey) -> Option<bool> {
     }
 }
 
-/// The drop-down's one pin (windows-surface task 11, P53): the
-/// taskbar is always kept clear — `respect_panel` reads on, and the
-/// slide's switch stays free (the app draws the slide itself). The
-/// setting is not read on Windows — the usable area is the work
-/// area and the `PopUp` executor translates a `Rezone` to nothing —
-/// so the pin is the switch's honesty.
+/// The drop-down's one pin: the taskbar is always kept clear —
+/// `respect_panel` reads on, and the slide's switch stays free (the app
+/// draws the slide itself). The setting is not read on Windows — the usable
+/// area is the work area and the `PopUp` executor translates a `Rezone` to
+/// nothing — so the pin is the switch's honesty.
 pub(super) fn windows_pinned_toggle(key: ConfigKey) -> Option<bool> {
     match key {
         ConfigKey::RespectPanel => Some(true),
@@ -277,9 +275,8 @@ pub(super) fn pinned_note(key: ConfigKey) -> Option<&'static str> {
     }
 }
 
-/// The drop-down pin's own note (windows-surface task 11, P53's
-/// sentence): the taskbar is always kept clear, whatever the file
-/// says. `None` for a key the verdict does not pin.
+/// The drop-down pin's own note: the taskbar is always kept clear, whatever
+/// the file says. `None` for a key the verdict does not pin.
 pub(super) fn windows_pinned_note(key: ConfigKey) -> Option<&'static str> {
     match key {
         ConfigKey::RespectPanel => Some(
@@ -288,8 +285,6 @@ pub(super) fn windows_pinned_note(key: ConfigKey) -> Option<&'static str> {
         _ => None,
     }
 }
-
-// --- the Side panel page's copy (rail-settings RT3) ---
 
 /// The Side panel page's empty line: nothing stands in the rail, so
 /// there is no row to tick or move.
@@ -317,9 +312,8 @@ impl SettingsWindow {
         // under a query — the no-match state renders before any
         // page body exists.
         let config = self.shell.read(cx).config.clone();
-        // The page root's rules (style-engine SE4): `settings-page`
-        // + the page's class — its background and color, unset
-        // leaving the theme's look.
+        // The page root's rules: `settings-page` + the page's class — its
+        // background and color, unset leaving the theme's look.
         let palette = self.style_palette(cx);
         let engine = self.shell.read(cx).style_engine.borrow();
         let word = page_word(page);
@@ -336,11 +330,10 @@ impl SettingsWindow {
             Some(dropterm::core::slots::SlotColor::Hex(hex)) => crate::band::parse_hex(hex),
             None => None,
         };
-        // The page's air (inner-popup-padding): 24 px sides and top
-        // and 16 px bottom, groups 24 px apart. The surveyed surfaces
-        // (VS Code's row gutter, libadwaita's preference margin,
-        // COSMIC's space_m) all sit at or above 24 px; the uniform
-        // 16 px the page carried before was that survey's floor.
+        // The page's air (inner-popup-padding): 24 px sides and top and 16
+        // px bottom, groups 24 px apart. The surveyed surfaces (VS Code's
+        // row gutter, libadwaita's preference margin, COSMIC's space_m) all
+        // sit at or above 24 px.
         let mut content = v_flex()
             .id("settings-page")
             .gap_6()
@@ -357,9 +350,8 @@ impl SettingsWindow {
         if let Some(color) = paint(resolved.color.as_ref()) {
             content = content.text_color(color);
         }
-        // The no-match state (settings-search SS2): under a query
-        // with no matching page, the pane names the query and shows
-        // nothing else.
+        // The no-match state: under a query with no matching page, the pane
+        // names the query and shows nothing else.
         let searching = !query.is_empty();
         if searching && search_filter(rows, query, page).pages.is_empty() {
             content = content.child(
@@ -394,10 +386,9 @@ impl SettingsWindow {
                 content = content.child(self.side_panel_page(&config, window, cx));
             }
             _ => {
-                // The General block (settings-general spec): the
-                // Advanced page opens on it, above the section rows;
-                // under a query the block stands down — its rows are
-                // display verbs, never a config key's answer.
+                // The General block: the Advanced page opens on it, above
+                // the section rows; under a query the block stands down —
+                // its rows are display verbs, never a config key's answer.
                 if page == SettingsPage::Advanced && !searching {
                     content = content.child(self.general_card(cx));
                 }
@@ -410,14 +401,12 @@ impl SettingsWindow {
         content.into_any_element()
     }
 
-    /// The Advanced page's General information card (settings-general
-    /// spec): the page opens on the block — the version, the Open
-    /// config file button, the Run setup again row (Linux, the
-    /// wizard's own gate), the About button, and the project link —
-    /// above the Advanced section. The opens are the About card's
-    /// precedent (about-popup R4, the images panel's Open): the
-    /// system viewer detached, one line on refusal, the render loop
-    /// never waiting.
+    /// The Advanced page's General information card: the page opens on the
+    /// block — the version, the Open config file button, the Run setup
+    /// again row (Linux, the wizard's own gate), the About button, and the
+    /// project link — above the Advanced section. The opens are the About
+    /// card's precedent (the images panel's Open): the system viewer
+    /// detached, one line on refusal, the render loop never waiting.
     #[expect(
         clippy::too_many_lines,
         reason = "one card, its five rows — version, config, the wizard's gate, About, the link — one bordered group, one hairline fold"
@@ -459,11 +448,10 @@ impl SettingsWindow {
         ];
         #[cfg(target_os = "linux")]
         {
-            // The wizard row, moved up from the retired Setup card
-            // (onboarding-wizard spec; the review's ruling keeps the
-            // row's shape): one press opens the wizard from its first
-            // askable page (R11), an answer settling the page like a
-            // first-run answer.
+            // The wizard row, moved up from the retired Setup card (the
+            // review's ruling keeps the row's shape): one press opens the
+            // wizard from its first askable page, an answer settling the
+            // page like a first-run answer.
             let setup_shell = self.shell.clone();
             rows.push(
                 row_card(
@@ -570,14 +558,12 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// One section page's content: the section's title over one
-    /// bordered, rounded group of its rows with hairlines between
-    /// them (settings-window SW5, the Obsidian shape). The fold-away
-    /// cards retired: a window has the room for every row at once.
-    /// Under a query (settings-search SS2) only the keys whose row
-    /// answers render — a control in a filtered row edits exactly as
-    /// it does unfiltered. Every row carries the test hook
-    /// `settings-row-<key name>`.
+    /// One section page's content: the section's title over one bordered,
+    /// rounded group of its rows with hairlines between them (the Obsidian
+    /// shape). The fold-away cards retired: a window has the room for every
+    /// row at once. Under a query only the keys whose row answers render —
+    /// a control in a filtered row edits exactly as it does unfiltered.
+    /// Every row carries the test hook `settings-row-<key name>`.
     fn section_group(
         &self,
         section: dropterm::core::settings::Section,
@@ -644,11 +630,10 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// The Side panel page (rail-settings spec, left-rail spec): the
-    /// right rail's switch in one bordered card and under it the
-    /// right rail's sections, one row each; then the left rail's own
-    /// pair below, its switch first. The page holds no state; it reads
-    /// the shell on every frame, like every other page.
+    /// The Side panel page: the right rail's switch in one bordered card
+    /// and under it the right rail's sections, one row each; then the left
+    /// rail's own pair below, its switch first. The page holds no state; it
+    /// reads the shell on every frame, like every other page.
     fn side_panel_page(
         &self,
         config: &DropTermConfig,
