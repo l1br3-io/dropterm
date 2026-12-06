@@ -10,8 +10,12 @@ Owner ruling, 2026-11-29.
 A task is done by what its text asks, and by that alone: its gates,
 its scope, and a question wherever a real decision is left open.
 
-- **The gate list closes at `just check`.** A task's own pins, each
-  seen red first, then `just check`. The serialized legs
+- **A task's gate is the tests of what it touched.** A task's own
+  pins, each seen red first, then `just test <path>` on the modules
+  the task changed, and nothing wider (owner ruling, 2026-12-06,
+  which replaces a gate list that closed at `just check`).
+  `just check` runs once per chunk, at its closing checkpoint,
+  before the chunk is marked complete. The serialized legs
   (`just test -- --test-threads=1`) run at a chunk's checkpoints,
   where the chunk names them.
 - **Proof is the red test.** The Definition of Done's line is the
