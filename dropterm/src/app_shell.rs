@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The app shell (gpui-scaffold Task 1, grown by gpui-surface): the
-//! surface lifecycle's app-side glue — the decision layer
-//! ([`dropterm::core::surface_lifecycle::SurfaceMachine`]) runs
-//! unchanged from core, and this shell drives it with the dbus
+//! The app shell: the surface lifecycle's app-side glue. The
+//! decision layer ([`dropterm::core::surface_lifecycle::SurfaceMachine`])
+//! runs unchanged from core, and this shell drives it with the dbus
 //! verbs, feeds it the measuring window's granted bounds, and applies
 //! the [`GpuiExecutor`](crate::executor::GpuiExecutor)'s actions
 //! against live windows.
 //!
-//! The coexistence seam stays the scaffold's: the dbus drainer
-//! forwards verbs into a queue this shell drains on its 100 ms tick
-//! (the drainer cannot touch this context), and the shell publishes
-//! its machine phase for the drainer's served-state mirror.
+//! The coexistence seam stays as built: the dbus drainer forwards
+//! verbs into a queue this shell drains on its 100 ms tick (the
+//! drainer cannot touch this context), and the shell publishes its
+//! machine phase for the drainer's served-state mirror.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -41,12 +40,11 @@ use notify::Watcher as _;
 
 use crate::band::ChipKey;
 use crate::cli;
-// The shell's executor and action list, cfg-picked per backend
-// (macos-surface ms-2's seam): the layer-shell translation on
-// Linux, the PopUp translation on mac — one name each
-// (`ShellExecutor`, `Action`) so the field, the pump, and the
-// queues below stay shared; only the executor's construction and
-// the apply split by target.
+// The shell's executor and action list, cfg-picked per backend: the
+// layer-shell translation on Linux, the PopUp translation on mac.
+// One name each (`ShellExecutor`, `Action`) so the field, the pump
+// and the queues below stay shared; only the executor's construction
+// and the apply split by target.
 #[cfg(target_os = "macos")]
 use crate::executor::popup::{Action, PopUpExecutor as ShellExecutor};
 #[cfg(target_os = "windows")]
@@ -94,14 +92,13 @@ use pages::{ShellExtensionSeams, StandingWizard, maybe_open_onboarding_at_boot};
 
 use config_reload::{SessionShape, session_shape};
 
-// The close-confirm modal's keyboard (gpui-tabs Task 2, re-claimed
-// 2026-11-30): every verb key is a binding in the modal's own
-// `close-confirm` context — deeper than the Kit Root's `Root`
-// context, whose `tab`/`shift-tab` focus-traversal bindings would
-// otherwise take the press before any key-down listener runs
+// The close-confirm modal's keyboard: every verb key is a binding in
+// the modal's own `close-confirm` context, deeper than the Kit Root's
+// `Root` context, whose `tab`/`shift-tab` focus-traversal bindings
+// would otherwise take the press before any key-down listener runs
 // (bindings dispatch first; the terminal pane's own Tab claim rides
 // the same rule). Escape dismisses; every other key matches no
-// binding on the modal's path — no binds fire, nothing types.
+// binding on the modal's path, so no binds fire and nothing types.
 gpui::actions!(
     dropterm_gpui,
     [
@@ -119,12 +116,12 @@ gpui::actions!(
     ]
 );
 
-/// The rail field's Tab, Shift-Tab, and Escape claims (panel-controls
-/// spec), registered once beside the Kit init: the dialog's
-/// `bind_dialog_keys` shape. The Kit window root binds Tab to its
-/// focus traversal, and the Kit's field propagates Tab, Shift-Tab, and
-/// Escape, so a field's own frame claims them, deeper than every
-/// ancestor, and handles each without propagating there.
+/// The rail field's Tab, Shift-Tab, and Escape claims, registered
+/// once beside the Kit init: the dialog's `bind_dialog_keys` shape.
+/// The Kit window root binds Tab to its focus traversal, and the Kit's
+/// field propagates Tab, Shift-Tab, and Escape, so a field's own frame
+/// claims them, deeper than every ancestor, and handles each without
+/// propagating there.
 pub(crate) fn bind_panel_input_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         gpui::KeyBinding::new("tab", PanelFieldTab, Some("panel-input")),
@@ -134,27 +131,26 @@ pub(crate) fn bind_panel_input_keys(cx: &mut gpui::App) {
 }
 
 /// The evidence walks' deterministic exit (a scaffold affordance, not
-/// a feature): `DROPTERM_EXIT_AFTER_MS`, read once at boot. Unset —
-/// and every non-positive or unparsable value — means a real app's
-/// lifetime (run until the session ends); a positive value quits
-/// through the event loop, so "maps and exits clean" is a logged,
-/// replayable row on the rig and the VM.
+/// a feature): `DROPTERM_EXIT_AFTER_MS`, read once at boot. Unset, and
+/// every non-positive or unparsable value, means a real app's lifetime
+/// (run until the session ends); a positive value quits through the
+/// event loop, so "maps and exits clean" is a logged, replayable row
+/// on the rig and the VM.
 pub(crate) fn exit_after_from_env(raw: Option<&str>) -> Option<Duration> {
     let ms: u64 = raw?.trim().parse().ok()?;
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// The shell's one open door (clickable-text spec, link-hooks task
-/// 7): an address in, an open or a refusal (its reason) out. The
-/// field defaults to the images panel's own `open` call; tests set a
-/// recording or a failing double, so nothing headless ever launches.
+/// The shell's one open door: an address in, an open or a refusal
+/// (its reason) out. The field defaults to the images panel's own
+/// `open` call; tests set a recording or a failing double, so nothing
+/// headless ever launches.
 type OpenUrlOpener = std::rc::Rc<dyn Fn(&str) -> Result<(), String>>;
 
 /// The shell view: the shaped window's root. Owns the decision layer,
-/// the executor, and the live terminal pane (gpui-terminal Task 4:
-/// the pane replaced the scaffold's stand-in band — the drawer's
-/// whole content is a terminal), and logs the mapped-bounds evidence
-/// rows (first frame, every change) the walks read.
+/// the executor, and the live terminal pane (the drawer's whole
+/// content is a terminal), and logs the mapped-bounds evidence rows
+/// (first frame, every change) the walks read.
 #[cfg_attr(
     any(target_os = "linux", target_os = "macos", target_os = "windows"),
     expect(
@@ -164,8 +160,8 @@ type OpenUrlOpener = std::rc::Rc<dyn Fn(&str) -> Result<(), String>>;
 )]
 pub(crate) struct Shell {
     pub(crate) boot: Instant,
-    /// When the current surface's shaped window opened (the
-    /// OPEN->FIRST_FRAME budget row's clock).
+    /// When the current surface's shaped window opened: the
+    /// OPEN->FIRST_FRAME budget row's clock.
     show_open: Instant,
     frames: u64,
     last_bounds: Option<Bounds<Pixels>>,
@@ -182,12 +178,12 @@ pub(crate) struct Shell {
     machine: SurfaceMachine,
     /// The startup dispatch's pick, threaded in at boot: the
     /// executor's strategy and the one inputs patch plain mode
-    /// carries (no slide — a toplevel cannot slide itself anywhere)
-    /// both key on it, at boot and on every config echo. A
+    /// carries (no slide, because a toplevel cannot slide itself
+    /// anywhere) both key on it, at boot and on every config echo. A
     /// wayland-session question on Linux and the drop-down's verdict
-    /// on Windows (windows-surface task 3) — the field lives there;
-    /// mac's backend is cfg-picked (the slide rides along, the
-    /// executor needs no strategy).
+    /// on Windows; the field lives there, and mac's backend is
+    /// cfg-picked (the slide rides along, the executor needs no
+    /// strategy).
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     mode: Verdict,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -211,8 +207,7 @@ pub(crate) struct Shell {
     /// evidence rows ride on its transitions).
     last_active: Option<bool>,
     /// An activation loss observed in render, waiting for the tick's
-    /// focus-loss decision (window work never runs inside render —
-    /// sr-1's re-entrancy lesson).
+    /// focus-loss decision (window work never runs inside render).
     focus_lost: bool,
     /// The machine phase this shell publishes for the dbus mirror.
     phase: Arc<Mutex<SurfacePhase>>,
@@ -226,200 +221,193 @@ pub(crate) struct Shell {
     /// names a directory of its own, so no test can touch a person's
     /// config file.
     settings_dir: Option<std::path::PathBuf>,
-    /// The one-time ask's two calls out of the process (gnome-extension
-    /// F9).
+    /// The one-time ask's two calls out of the process.
     extension_page: ShellExtensionSeams,
     /// The ask's decisions, as the look's thread hands them over. The
     /// tick drains them, so nothing the thread decides runs on that
     /// thread.
     extension_page_decisions: Receiver<(LookPurpose, shell_extension::Decision)>,
     /// Whether the Shell said the extension is askable in this
-    /// process (onboarding-extension R2): the drain records a look's
-    /// `Offer`. The flag alone never sets it.
+    /// process: the drain records a look's `Offer`. The flag alone
+    /// never sets it.
     #[cfg(target_os = "linux")]
     extension_askable: bool,
-    /// The wizard standing over this shell, if one does (PE2): the
-    /// popup the render mounts and the door an offer knocks on.
+    /// The wizard standing over this shell, if one does: the popup
+    /// the render mounts and the door an offer knocks on.
     #[cfg(target_os = "linux")]
     wizard: Option<StandingWizard>,
-    /// The About card showing over this shell, if one does
-    /// (about-popup PAB1): the popup the render mounts, the card the
-    /// tray's About asks for.
+    /// The About card showing over this shell, if one does: the
+    /// popup the render mounts, the card the tray's About asks for.
     about: Option<Entity<crate::tray::AboutView>>,
-    /// The standing card's keyboard anchor (about-popup PAB1): taken
-    /// at open, never read off the view — a read at close panics
-    /// under the view's own event lease, the wizard's
-    /// `StandingWizard` rule. The close moves it to the repair slot.
+    /// The standing card's keyboard anchor: taken at open, never read
+    /// off the view, because a read at close panics under the view's
+    /// own event lease, the wizard's `StandingWizard` rule. The close
+    /// moves it to the repair slot.
     about_focus: Option<gpui::FocusHandle>,
-    /// A closed card's departed handle (about-popup PAB1, keyboard
-    /// rule 3): the close captures it, the repair hands the keyboard
-    /// to the popup beneath or the pane.
+    /// A closed card's departed handle: the close captures it, the
+    /// repair hands the keyboard to the popup beneath or the pane.
     about_focus_repair: Option<gpui::FocusHandle>,
-    /// The pasted-images panel (py-6): the open door, the armed
-    /// delete row (the single-arm seat), and the decoded thumbnails
-    /// by path — the drawer's own state shape.
-    /// The images panel behind its container (panel-containers PC2):
-    /// the open door, the armed delete row — the model's state, the
-    /// shell's transitions.
+    /// The pasted-images panel: the open door, the armed delete row
+    /// (the single-arm seat), and the decoded thumbnails by path, the
+    /// drawer's own state shape.
     images_panel: PanelContainer,
-    /// The left edge rail (left-rail spec): the right rail's twin,
-    /// standing left of the column behind `left_rail_enabled`.
+    /// The left edge rail: the right rail's twin, standing left of the
+    /// column behind `left_rail_enabled`.
     left_rail: PanelContainer,
-    /// The right edge rail (panel-containers PC3): the declared
-    /// container `panel-slot` docks into — sized by the per-edge
-    /// memory, standing only behind the config gate.
+    /// The right edge rail: the declared container `panel-slot` docks
+    /// into, sized by the per-edge memory, standing only behind the
+    /// config gate.
     rail: PanelContainer,
-    /// The one armed rail width drag (rail-resize spec): the slot
-    /// the strips arm and the capture routes, `None` at rest. Only
-    /// one rail drags at a time — one pointer.
+    /// The one armed rail width drag: the slot the strips arm and the
+    /// capture routes, `None` at rest. Only one rail drags at a time,
+    /// one pointer.
     rail_drag: Option<RailDrag>,
-    /// The drawer column's bands (panel-bands): what the manifests
-    /// declare, merged with what `panels.ron` remembers. The shell
-    /// owns the transitions.
+    /// The drawer column's bands: what the manifests declare, merged
+    /// with what `panels.ron` remembers. The shell owns the
+    /// transitions.
     bands: BandSet,
-    /// The status mirror (panel-bands): every status fact as
-    /// `status_ctx` shapes it, gathered each tick whatever the old
-    /// band's keys hide, and handed to the panel ask.
+    /// The status mirror: every status fact as `status_ctx` shapes it,
+    /// gathered each tick whatever the old band's keys hide, and
+    /// handed to the panel ask.
     status_mirror: serde_json::Value,
-    /// The band chip flashing its `✓` (panel-bands): which chip, and
-    /// until when, the copy's own 800 ms window.
+    /// The band chip flashing its `✓`: which chip, and until when,
+    /// the copy's own 800 ms window.
     chip_copied: Option<(ChipKey, Instant)>,
-    /// Where each band wrote the width it was laid at last frame
-    /// (panel-bands): the next frame's chip fit reads it, since a
-    /// band can be narrower than the window when the rail stands.
+    /// Where each band wrote the width it was laid at last frame: the
+    /// next frame's chip fit reads it, since a band can be narrower
+    /// than the window when the rail stands.
     band_widths: HashMap<String, Rc<Cell<f32>>>,
-    /// The band state file's path (panel-bands): the shell's input,
-    /// which every change to a band is written through.
+    /// The band state file's path: the shell's input, which every
+    /// change to a band is written through.
     panels_state: std::path::PathBuf,
-    /// A pending write of the band state file (panel-bands), and the
-    /// moment it is due. A drag's moves coalesce on at most one write
-    /// an interval out; a discrete change is due at once. `None` when
-    /// nothing is pending, and the tick writes nothing.
+    /// A pending write of the band state file, and the moment it is
+    /// due. A drag's moves coalesce on at most one write an interval
+    /// out; a discrete change is due at once. `None` when nothing is
+    /// pending, and the tick writes nothing.
     bands_due: Option<Instant>,
-    /// The live panel views' sync rows (panel-slot): the registry's
-    /// truth, the rail's titled sections' input.
+    /// The live panel views' sync rows: the registry's truth, the
+    /// rail's titled sections' input.
     panel_views: Vec<dropterm::core::lua_host::PanelViewRow>,
-    /// The right rail's ask/drain state (panel-slot): the sections'
-    /// store and the one cadence's bookkeeping.
+    /// The right rail's ask/drain state: the sections' store and the
+    /// one cadence's bookkeeping.
     panel_rail: PanelRail,
-    /// The output channels (output-channels spec): one host-owned
-    /// seat per (plugin, name) — the rail's second tenant, its
-    /// content surviving every interpreter reload.
+    /// The output channels: one host-owned seat per (plugin, name),
+    /// the rail's second tenant, its content surviving every
+    /// interpreter reload.
     output_channels: OutputChannels,
-    /// The rail's two gap lines' memo (rail-sections spec): the gaps
-    /// last said, and whether the registry has reported at all.
+    /// The rail's two gap lines' memo: the gaps last said, and
+    /// whether the registry has reported at all.
     rail_section_notices: RailSectionNotices,
-    /// The left rail's own memo (left-rail spec): latched by the same
-    /// report, saying its gaps in the left rail's name.
+    /// The left rail's own memo: latched by the same report, saying
+    /// its gaps in the left rail's name.
     left_rail_section_notices: RailSectionNotices,
-    /// The Panels that stand (panel-float): derived whenever the
-    /// manifests, the views' report, or the open channels change. The
-    /// Keybindings editor lists them.
+    /// The Panels that stand: derived whenever the manifests, the
+    /// views' report, or the open channels change. The Keybindings
+    /// editor lists them.
     pub(crate) panels: PanelRegistry,
-    /// The floating Panels (panel-float): which float, last to front,
-    /// and each one's bounds. The shell owns the transitions.
+    /// The floating Panels: which float, last to front, and each
+    /// one's bounds. The shell owns the transitions.
     floating: FloatingPanels,
-    /// The rail section under the pointer (panel-float): the pop-out
-    /// icon's hover; `None` when the pointer is over none.
+    /// The rail section under the pointer: the pop-out icon's hover;
+    /// `None` when the pointer is over none.
     section_hovered: Option<String>,
-    /// The window a resize handle is dragging (panel-float), from its
-    /// first move to its release; `None` when none is.
+    /// The window a resize handle is dragging, from its first move to
+    /// its release; `None` when none is.
     resizing: Option<String>,
-    /// The reveal's flash seat (panel-float): the Panel whose members
-    /// wear the ring, and the instant it ends. `None` when none
-    /// flashes; the tick clears it, the `chip_copied` shape.
+    /// The reveal's flash seat: the Panel whose members wear the ring,
+    /// and the instant it ends. `None` when none flashes; the tick
+    /// clears it, the `chip_copied` shape.
     reveal_flash: Option<(String, Instant)>,
-    /// The right rail's scroll container's handle (panel-float): the
-    /// reveal scrolls the first flashing member into view through it.
+    /// The right rail's scroll container's handle: the reveal scrolls
+    /// the first flashing member into view through it.
     reveal_scroll: gpui::ScrollHandle,
-    /// The left rail's own scroll container's handle (left-rail spec):
-    /// a reveal's scroll goes through the handle of the rail it named.
+    /// The left rail's own scroll container's handle: a reveal's
+    /// scroll goes through the handle of the rail it named.
     left_reveal_scroll: gpui::ScrollHandle,
-    /// The tab strip's row area's scroll state (the strip's overflow
-    /// rule): the scroller's handle and the row it last revealed, the
-    /// shell's across frames like the rails' handles.
+    /// The tab strip's row area's scroll state: the scroller's handle
+    /// and the row it last revealed, the shell's across frames like
+    /// the rails' handles.
     strip_scroll: std::rc::Rc<tab_bar::StripScroll>,
-    /// The tab drag in flight (tab-drag-preview), the shell's while
-    /// the gesture lives: the lifted tab, its landing slot, and the
-    /// pointer. `None` whenever no row is lifted.
+    /// The tab drag in flight, the shell's while the gesture lives:
+    /// the lifted tab, its landing slot, and the pointer. `None`
+    /// whenever no row is lifted.
     tab_drag: Option<tab_bar::DragPreview>,
     /// Where a row's last press landed (the tab and the pointer's x):
-    /// the grip a lift takes, since GPUI's drag hands the constructor
-    /// the pointer's place within the row at the lift, not at the press.
+    /// the grip a lift takes, because GPUI's drag hands the
+    /// constructor the pointer's place within the row at the lift,
+    /// not at the press.
     tab_press: Option<(TabId, f32)>,
-    /// The declared, memberless Panels whose summon waits on the views
-    /// report that follows their wake (panel-float decision 7), each
-    /// with the kind of summon it waits to perform; a report performs
-    /// each once and clears the map. The last call for a Panel stands.
+    /// The declared, memberless Panels whose summon waits on the
+    /// views report that follows their wake, each with the kind of
+    /// summon it waits to perform; a report performs each once and
+    /// clears the map. The last call for a Panel stands.
     pending_summons: std::collections::BTreeMap<String, Parked>,
-    /// The rail's field ledger (panel-controls spec): per field the
-    /// typed text and the last `set` applied. Pure state; the pass at
-    /// the head of `Shell::render` plans over it.
+    /// The rail's field ledger: per field the typed text and the last
+    /// `set` applied. Pure state; the pass at the head of
+    /// `Shell::render` plans over it.
     panel_fields: PanelFields,
-    /// The fields' Kit inputs, one per field and per window
-    /// (panel-controls spec). The Kit binds an input's focus and blur
-    /// listeners to the window that built it, so `reset_show_watch`
-    /// parks them and the next frame rebuilds them from the ledger.
+    /// The fields' Kit inputs, one per field and per window. The Kit
+    /// binds an input's focus and blur listeners to the window that
+    /// built it, so `reset_show_watch` parks them and the next frame
+    /// rebuilds them from the ledger.
     panel_inputs: std::collections::BTreeMap<FieldKey, PanelInput>,
     images_thumbs: HashMap<std::path::PathBuf, Arc<gpui::RenderImage>>,
-    /// The fleet's size, published for the dbus mirror's `TabCount`
-    /// (py-5): written at every fleet change, mirrored by the served
-    /// loop's poller.
+    /// The fleet's size, published for the dbus mirror's `TabCount`:
+    /// written at every fleet change, mirrored by the served loop's
+    /// poller.
     tab_count: Arc<Mutex<u32>>,
-    /// The forwarded actions, drained on the tick (py-5: the surface
-    /// verbs and the tab verbs one queue).
+    /// The forwarded actions, drained on the tick: the surface verbs
+    /// and the tab verbs one queue.
     verbs: Receiver<cli::Action>,
-    /// The first launch's startup action (py-5), applied by the
-    /// boot's first pump and never again: the surface verbs and a
-    /// `new-tab` keep startup application (the degraded tab verbs
-    /// never reach here — `startup_action` already collapsed them).
+    /// The first launch's startup action, applied by the boot's first
+    /// pump and never again: the surface verbs and a `new-tab` keep
+    /// startup application (the degraded tab verbs never reach here,
+    /// because `startup_action` already collapsed them).
     pending_startup: Option<cli::Action>,
-    /// The startup mark's once-guard (plugin-manifest spec): the
-    /// first painted frame's pump sends the `StartupMark` command —
-    /// boot-to-frame milliseconds, the 50 ms window's measure — and
-    /// never again. Gated on the plugins dir having stood at boot
-    /// (the `lua_bus` gate), so a no-plugins session keeps the
-    /// quiet-by-default pin: no mark, no spawn, no log.
+    /// The startup mark's once-guard: the first painted frame's pump
+    /// sends the `StartupMark` command (boot-to-frame milliseconds,
+    /// the 50 ms window's measure) and never again. Gated on the
+    /// plugins dir having stood at boot (the `lua_bus` gate), so a
+    /// no-plugins session keeps the quiet-by-default pin: no mark, no
+    /// spawn, no log.
     startup_marked: bool,
-    /// The drawer's tabs (gpui-tabs Task 1): plain records through
-    /// core's model — the strip renders from this list.
+    /// The drawer's tabs: plain records through core's model, the
+    /// strip renders from this list.
     tabs: tab_bar::TabList,
-    /// The summon hotkey's shell-side wiring (macos-hotkey mh-3):
-    /// the registrar the echo path re-registers through, the fired
-    /// events the pump drains into the dispatch funnel, the state
-    /// the drawer's field reads, and the spec the standing chord was
-    /// registered under. `None`/`Inert` until boot arms them — the
-    /// test scaffolds run without a registrar, and Linux compiles
-    /// none of it (the compositor's external binding stays the
-    /// summon path).
+    /// The summon hotkey's shell-side wiring: the registrar the echo
+    /// path re-registers through, the fired events the pump drains
+    /// into the dispatch funnel, the state the drawer's field reads,
+    /// and the spec the standing chord was registered under. `None`
+    /// and `Inert` until boot arms them: the test scaffolds run
+    /// without a registrar, and Linux compiles none of it (the
+    /// compositor's external binding stays the summon path).
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_registrar: Option<crate::hotkey::HotkeyRegistrar>,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
-    /// The display list's live re-read (windows-surface task 9, fact
-    /// 9): the subscription `observe_displays` returns, held so it
-    /// stays armed — its callback re-seeds the executor's list. Boot
-    /// arms it; the test scaffolds run without one, and Linux and
-    /// mac compile none of it.
+    /// The display list's live re-read: the subscription
+    /// `observe_displays` returns, held so it stays armed, because its
+    /// callback re-seeds the executor's list. Boot arms it; the test
+    /// scaffolds run without one, and Linux and mac compile none of
+    /// it.
     #[cfg(target_os = "windows")]
     _display_events: Option<gpui::Subscription>,
-    /// The registration verdict the drawer's field reads (mh-4's
-    /// honest state) — pub(crate) for the settings window's row.
+    /// The registration verdict the drawer's field reads; pub(crate)
+    /// for the settings window's row.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) hotkey_state: dropterm::core::hotkey::RegistrationState,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_applied: Option<String>,
-    /// The login entry's standing answer at the last echo
-    /// (windows-hotkey task 7): seeded from the config at
-    /// construction — a boot writes nothing — and a change applies
-    /// on the echo, logging the outcome.
+    /// The login entry's standing answer at the last echo: seeded
+    /// from the config at construction (a boot writes nothing), and a
+    /// change applies on the echo, logging the outcome.
     #[cfg(target_os = "windows")]
     start_at_login_applied: bool,
     /// The panes by tab id: one live terminal per record; the active
     /// pane is the shaped window's content, mounted beside the strip
     /// (each pane renders into whatever surface the executor maps it
     /// into, resizes itself to the granted bounds, and holds the
-    /// keyboard by construction — so a tab switch moves the keyboard
+    /// keyboard by construction, so a tab switch moves the keyboard
     /// with the mounted pane).
     panes: HashMap<TabId, Entity<TerminalPane>>,
     /// The live config snapshot, reloaded on every config echo.
@@ -427,20 +415,18 @@ pub(crate) struct Shell {
     /// The hide channel's sender half — every spawned pane shares it.
     signals_tx: std::sync::mpsc::Sender<view::PaneSignal>,
     /// The pane's Hide action, handed up through the channel and run
-    /// through the machine's hide funnel on the tick — window work
-    /// never runs inside a pane's event handler (sr-1's lesson).
+    /// through the machine's hide funnel on the tick, because window
+    /// work never runs inside a pane's event handler.
     pane_signals: Receiver<view::PaneSignal>,
-    /// The applied theme identity (gpui-theme Task 2): the config
-    /// echo's change detector — an edit whose identity matches the
-    /// applied one re-themes nothing. The colors ride along
-    /// (theme-files F2): a user scheme file's content can change
-    /// under a constant name and mode.
+    /// The applied theme identity: the config echo's change detector,
+    /// because an edit whose identity matches the applied one re-themes
+    /// nothing. The colors ride along: a user scheme file's content can
+    /// change under a constant name and mode.
     theme: (String, bool, ThemeColors),
-    /// The user schemes loaded from the config dir's `themes/`
-    /// (theme-files F2): scanned at boot, rescanned on every config
-    /// echo (the themes watch feeds the same channel), and read by
-    /// every spawn, theme resolution, and picker surface through the
-    /// merged registry.
+    /// The user schemes loaded from the config dir's `themes/`:
+    /// scanned at boot, rescanned on every config echo (the themes
+    /// watch feeds the same channel), and read by every spawn, theme
+    /// resolution, and picker surface through the merged registry.
     pub(crate) user_schemes: Vec<dropterm::core::theme_files::UserScheme>,
     /// A scheme, profile, or OS-mode edit awaiting the tick's apply
     /// point: the config-level fact that the appearance changed, not
@@ -448,37 +434,37 @@ pub(crate) struct Shell {
     /// tab's profile inside the pass. The Kit's tokens and every
     /// pane's colors re-apply before the next frame.
     pending_theme: bool,
-    /// The opacity the panes last rendered (the live-opacity fix):
-    /// the config echo's change detector — the alpha is baked into
-    /// each pane's skin at spawn, so a live flip is a fleet pass,
-    /// and this is what that pass last landed.
+    /// The opacity the panes last rendered: the config echo's change
+    /// detector, because the alpha is baked into each pane's skin at
+    /// spawn, so a live flip is a fleet pass, and this is what that
+    /// pass last landed.
     rendered_opacity: u8,
     /// An opacity edit awaiting the tick's apply point (every pane's
     /// skin retunes before the next frame; new tabs already carry the
     /// value, their spawn reads the config the echo rewrote).
     pending_opacity: Option<u8>,
-    /// The configured `font_name` the fleet last rendered with (the
-    /// live-font fix's baseline — the raw stored value; resolution
-    /// against the held fonts happens once per apply).
+    /// The configured `font_name` the fleet last rendered with, the
+    /// raw stored value; resolution against the held fonts happens
+    /// once per apply.
     rendered_font_family: String,
-    /// A font edit awaiting the tick's apply point (every pane's
-    /// skin and the band's font retune before the next frame; new
-    /// tabs already carry the value, their spawn reads the config
-    /// the echo rewrote).
+    /// A font edit awaiting the tick's apply point (every pane's skin
+    /// and the band's font retune before the next frame; new tabs
+    /// already carry the value, their spawn reads the config the echo
+    /// rewrote).
     pending_font_family: Option<String>,
-    /// A changed key map awaiting the tick's apply point (keybind-clear
-    /// KC5): every pane copies the effective chords at boot, so a hand
-    /// edit's echo reaches an open tab only when the fleet is handed the
-    /// new map. A Settings write hands its own map at once (KC6).
+    /// A changed key map awaiting the tick's apply point: every pane
+    /// copies the effective chords at boot, so a hand edit's echo
+    /// reaches an open tab only when the fleet is handed the new map.
+    /// A Settings write hands its own map at once.
     pending_binds: bool,
-    /// The system-mode revision this shell last resolved against
-    /// (theme-defaults td-2): a bump is an OS dark/light flip, and
-    /// the tick's compare is what turns it into a staged re-theme.
+    /// The system-mode revision this shell last resolved against: a
+    /// bump is an OS dark/light flip, and the tick's compare is what
+    /// turns it into a staged re-theme.
     system_mode_revision: u64,
     /// The measuring probe's granted-bounds slot: the probe writes
     /// the configured output size (never from inside a render does it
-    /// touch this shell — queued entity updates flush inside the
-    /// caller's borrow), and the tick takes it into the
+    /// touch this shell, because queued entity updates flush inside
+    /// the caller's borrow), and the tick takes it into the
     /// first-configure decision.
     measured: Arc<Mutex<Option<(u32, u32)>>>,
     /// The single-slot pending close (the confirm gate): the tab the
@@ -488,19 +474,19 @@ pub(crate) struct Shell {
     /// The open inline rename, if any (double-click or the menu's
     /// Rename row).
     rename: Option<RenameEdit>,
-    /// Settings' shell-owned state (settings-window SW3, kept): open
-    /// flag, page, drafts buffer, and the echo-refresh guard in one
-    /// cohesive state; the Kit's stateful controls live on the popup's
-    /// view, the shell's entity while it is open.
+    /// Settings' shell-owned state: open flag, page, drafts buffer,
+    /// and the echo-refresh guard in one cohesive state; the Kit's
+    /// stateful controls live on the popup's view, the shell's entity
+    /// while it is open.
     pub(crate) settings: crate::settings::SettingsState,
-    /// The Settings popup's view while it is open (settings-popup
-    /// spec, R1; the seat's state rule): shell state, never a window
-    /// handle. Built at the shell's first render after an open
-    /// ([`Self::ensure_settings_view`]) and dropped at the close.
+    /// The Settings popup's view while it is open: shell state, never
+    /// a window handle. Built at the shell's first render after an
+    /// open ([`Self::ensure_settings_view`]) and dropped at the close.
     settings_view: Option<Entity<crate::settings::SettingsWindow>>,
     /// The drawer's capture-focus handle, owned here so an armed
     /// capture's focus hand-off never reads the drawer entity from
-    /// inside a shell update (the gc2 walk's reentrancy class).
+    /// inside a shell update (the reentrancy class the gc2 walk
+    /// recorded).
     pub(crate) settings_capture_focus: gpui::FocusHandle,
     /// A departed rename input's focus handle: the render's repair
     /// hands the keyboard back to the active pane once the input's
@@ -509,7 +495,7 @@ pub(crate) struct Shell {
     rename_focus_repair: Option<gpui::FocusHandle>,
     /// A respawn's departed pane's focus handle: the profile respawn
     /// replaces its pane in place, so the departed handle belongs to
-    /// no live pane — the tab swap's repair (which reads the panes
+    /// no live pane, and the tab swap's repair (which reads the panes
     /// map) can't see it. The render's repair hands the keyboard back
     /// to the active pane while the dead id holds it, the rename
     /// input's own shape.
@@ -523,17 +509,16 @@ pub(crate) struct Shell {
     /// presses — the dialog slot's own shape. Reset at every arm and
     /// every resolution, so a fresh modal opens unarmed.
     close_confirm_focused: Option<usize>,
-    /// The command palette (command-palette spec): `Some` while the
-    /// palette stands open — the entity is built at open over a fresh
-    /// compose (the live inputs read at open: tab titles, profile
-    /// list, scheme names, custom binds), dropped at every dismissal,
-    /// and cleared at every show (`reset_show_watch`), so the palette
-    /// dies with the surface and never re-opens on show. The keyboard
-    /// lives on the palette's own list handle; the pane's claim
-    /// defers to any holder.
+    /// The command palette: `Some` while the palette stands open. The
+    /// entity is built at open over a fresh compose (the live inputs
+    /// read at open: tab titles, profile list, scheme names, custom
+    /// binds), dropped at every dismissal, and cleared at every show
+    /// (`reset_show_watch`), so the palette dies with the surface and
+    /// never re-opens on show. The keyboard lives on the palette's own
+    /// list handle; the pane's claim defers to any holder.
     pub(crate) palette: Option<gpui::Entity<crate::palette::Palette>>,
-    /// The open dialog (dialog-slot spec): the script-opened modal —
-    /// one live seat, the second open replacing the first, logged.
+    /// The open dialog: the script-opened modal, one live seat, the
+    /// second open replacing the first, logged.
     pub(crate) dialog: Option<gpui::Entity<crate::dialog_slot::DialogSlot>>,
     /// Every handle the open dialog's keyboard can rest on, captured
     /// at open: the render's repair reads them the palette's own way.
@@ -543,14 +528,13 @@ pub(crate) struct Shell {
     dialog_focus_repair: Vec<gpui::FocusHandle>,
     /// The drain's landed spec, waiting for the render's mount: the
     /// pump has no window, and the entity's focus work is the
-    /// first-paint repair's own (sr-1: window work never runs in the
-    /// pump; the mount carries none — creation only).
+    /// first-paint repair's own (window work never runs in the pump;
+    /// the mount carries none, creation only).
     pending_dialog: Option<dropterm::core::slots::DialogSpec>,
-    /// A link run's parked palette row (clickable-text spec,
-    /// link-hooks task 6): the row `run_palette_row` found for the
-    /// drain's `run`, with the tab it runs on. The drain has no
-    /// window and the landing needs one, so the render applies it
-    /// where the pending dialog mounts.
+    /// A link run's parked palette row: the row `run_palette_row`
+    /// found for the drain's `run`, with the tab it runs on. The
+    /// drain has no window and the landing needs one, so the render
+    /// applies it where the pending dialog mounts.
     pending_row_run: Option<(TabId, dropterm::core::palette::Command)>,
     /// The standing dialog's dismissal payload, built at open. The
     /// pump emits it when a focus escape closes the dialog (the
@@ -559,63 +543,59 @@ pub(crate) struct Shell {
     dialog_dismiss: Option<dropterm::core::slots::SlotEvent>,
     /// A dismissed palette's departed list handle: the render's
     /// repair hands the keyboard back to the active pane while the
-    /// dead handle holds it — the rename input's own repair shape.
+    /// dead handle holds it, the rename input's own repair shape.
     palette_focus_repair: Option<gpui::FocusHandle>,
-    /// A closed Settings popup's departed handle: the render's
-    /// repair hands the keyboard back to the active pane while the
-    /// handle, which outlives the popup, still holds it (settings-
-    /// popup spec, keyboard rule 3; the palette's repair shape).
+    /// A closed Settings popup's departed handle: the render's repair
+    /// hands the keyboard back to the active pane while the handle,
+    /// which outlives the popup, still holds it.
     settings_focus_repair: Option<gpui::FocusHandle>,
     /// A closed wizard's departed handle: the render's repair hands
     /// the keyboard back to the popup beneath, Settings when it is
-    /// showing, else the active pane, while the handle, which outlives
-    /// the view, still holds it (onboarding-popup spec, keyboard rule
-    /// 3; the Settings repair's shape).
+    /// showing, else the active pane, while the handle, which
+    /// outlives the view, still holds it.
     #[cfg(target_os = "linux")]
     wizard_focus_repair: Option<gpui::FocusHandle>,
-    /// The open palette's list handle, captured once at open — the
+    /// The open palette's list handle, captured once at open, the
     /// close path's repair source. Captured there because the close
     /// itself cannot read: the blur dismissal runs inside the
-    /// palette's own entity update, where a read panics (the walk's
-    /// `cannot read dropterm::palette::Palette while it is already
-    /// being updated` abort).
+    /// palette's own entity update, where a read panics (the abort
+    /// reads "cannot read `dropterm::palette::Palette` while it is
+    /// already being updated").
     palette_focus: Option<gpui::FocusHandle>,
     exit_at: Option<Instant>,
-    /// When an explicit quit landed (tray Task T2: a forwarded `quit`
-    /// verb or the tray's Quit mapped onto it): the session already
-    /// persisted inside the dispatch, and the next pump folds the
-    /// landing into [`Pumped::quit`] — the same `cx.quit()` path the
-    /// exit timer rides. The instant rides along for the same
-    /// boot-relative logging every decision prints.
+    /// When an explicit quit landed (a forwarded `quit` verb or the
+    /// tray's Quit mapped onto it): the session already persisted
+    /// inside the dispatch, and the next pump folds the landing into
+    /// [`Pumped::quit`], the same `cx.quit()` path the exit timer
+    /// rides. The instant rides along for the same boot-relative
+    /// logging every decision prints.
     quit_at: Option<Instant>,
-    /// The tray's activation channel (tray Task T3): drained beside
-    /// the verbs each pump, each activation mapping onto the verb
-    /// queue's own action through [`tray_verb`] — the render loop
-    /// never calls into the tray, the channel is the only bridge.
+    /// The tray's activation channel: drained beside the verbs each
+    /// pump, each activation mapping onto the verb queue's own action
+    /// through [`tray_verb`]. The render loop never calls into the
+    /// tray; the channel is the only bridge.
     tray_actions: Receiver<crate::tray::TrayAction>,
-    /// The Lua plugin host (lua-host Task L4): constructed at boot
-    /// as channels only — the host thread spawns on the first work
-    /// item (spec assumption 4: first event, first query, first
-    /// watcher wake), never at boot. v1's events are all
-    /// `dropterm:` log lines drained on the tick.
+    /// The Lua plugin host: constructed at boot as channels only,
+    /// because the host thread spawns on the first work item (first
+    /// event, first query, first watcher wake), never at boot. v1's
+    /// events are all `dropterm:` log lines drained on the tick.
     lua_host: dropterm::core::lua_host::LuaHost,
-    /// The pane-side Lua inlet every pane handoff clones (event-hooks
-    /// spec): `Some` exactly when the plugins dir stood at boot;
-    /// `None` — the no-plugins norm — keeps every pane off the
-    /// channel, so the host never spawns and the session stays
-    /// byte-identical.
+    /// The pane-side Lua inlet every pane handoff clones: `Some`
+    /// exactly when the plugins dir stood at boot; `None`, the
+    /// no-plugins norm, keeps every pane off the channel, so the host
+    /// never spawns and the session stays byte-identical.
     lua_bus: Option<dropterm::core::lua_host::LuaHostHandle>,
-    /// The focus flips awaiting their tick ride (event-hooks spec,
-    /// EH2): `(gained?, tab)` captured at the render's activation
-    /// transition, forwarded once per flip by the pump — never from
-    /// render itself. Empty unless the dir-gate stood.
+    /// The focus flips awaiting their tick ride: `(gained?, tab)`
+    /// captured at the render's activation transition, forwarded once
+    /// per flip by the pump, never from render itself. Empty unless
+    /// the dir-gate stood.
     lua_focus_flips: Vec<(bool, TabId)>,
-    /// When a focus-loss hide last hid the surface (the tray-click
-    /// fix): the click that activates the tray unfocuses a shown
-    /// surface, so [`tray_toggle_swallowed`] can pair the two halves
-    /// of one click — the focus-loss hide and the Toggle that follows
-    /// it — instead of letting the Toggle re-show what its own click
-    /// just hid.
+    /// When a focus-loss hide last hid the surface: the click that
+    /// activates the tray unfocuses a shown surface, so
+    /// [`tray_toggle_swallowed`] can pair the two halves of one
+    /// click, the focus-loss hide and the Toggle that follows it,
+    /// instead of letting the Toggle re-show what its own click just
+    /// hid.
     focus_loss_hide_at: Option<Instant>,
     /// The wall-clock text, recomputed by the tick: a pure format of
     /// now that flips exactly at the minute boundary, and reaches the
@@ -625,26 +605,25 @@ pub(crate) struct Shell {
     /// figure the command chip displays, whose flip is what the tick
     /// notifies.
     status_elapsed_figure: Option<u64>,
-    /// The band's font: the terminal's own resolved family (the
-    /// reference band's rule — the band is the terminal speaking
-    /// about itself).
+    /// The band's font: the terminal's own resolved family, by the
+    /// reference band's rule: the band is the terminal speaking about
+    /// itself.
     band_font: gpui::Font,
-    /// The paste road's standing refusal verdict (the audit's F7):
-    /// the cause and its deadline — the tick clears the chip when
-    /// the 3 s window passes, a successful paste clears it early
-    /// with its row.
+    /// The paste road's standing refusal verdict: the cause and its
+    /// deadline. The tick clears the chip when the 3 s window passes;
+    /// a successful paste clears it early with its row.
     paste_refusal: Option<(dropterm::core::status::PasteRefusal, Instant)>,
-    /// The link verdict's seat (clickable-text spec, link-hooks task
-    /// 6): the text and its deadline — the tick clears the chip when
-    /// the 3 s window passes, a newer verdict replaces the older. A
-    /// sibling of the paste refusal's: the chip, the look and the
-    /// flash are its; only the stored text stands in its own field.
+    /// The link verdict's seat: the text and its deadline. The tick
+    /// clears the chip when the 3 s window passes; a newer verdict
+    /// replaces the older. A sibling of the paste refusal's: the
+    /// chip, the look and the flash are its; only the stored text
+    /// stands in its own field.
     link_verdict: Option<(String, Instant)>,
-    /// The one door that opens an address (clickable-text spec,
-    /// link-hooks task 7): the drain's `OpenUrl` runs it, and so will
-    /// link-open's safety-net failure branch. The default wraps the
-    /// images panel's own `open` call; tests set a recording or a
-    /// failing closure, so nothing headless ever launches a program.
+    /// The one door that opens an address: the drain's `OpenUrl` runs
+    /// it, and so will link-open's safety-net failure branch. The
+    /// default wraps the images panel's own `open` call; tests set a
+    /// recording or a failing closure, so nothing headless ever
+    /// launches a program.
     open_url_opener: OpenUrlOpener,
     /// The script progress seat's last report (progress-slot spec):
     /// the item the host says stands, `None` while none does. The
@@ -661,91 +640,87 @@ pub(crate) struct Shell {
     /// The command timer's last logged state (the boundary rows'
     /// change detector).
     command_timer_logged: (bool, Option<(String, std::time::Duration)>, Option<u32>),
-    /// The tab-title asks' live state (tab-titles spec): the provider
-    /// gate, the diff of each row against the last ask's, the outbound
-    /// token, and the arrival arm — `sync_tab_titles` asks through it
-    /// and the tick's drain lands replies through it. Idle by
-    /// construction with no plugin (no provider ever reports, no ask
-    /// ever fires).
+    /// The tab-title asks' live state: the provider gate, the diff of
+    /// each row against the last ask's, the outbound token, and the
+    /// arrival arm. `sync_tab_titles` asks through it and the tick's
+    /// drain lands replies through it. Idle by construction with no
+    /// plugin: no provider ever reports, no ask ever fires.
     tab_titles: dropterm::core::tabs::TabTitleAsks,
-    /// The strip's decoration ask state (panel-bands decision 13):
-    /// `tab_titles`' shape behind the decoration seat's own provider
-    /// truth, since a plugin may decorate tabs without naming them.
-    /// Its row is [`dropterm::core::tabs::TabChipsAsk`], so a label
-    /// change re-asks the sources; `sync_tab_titles` asks through it
-    /// and the tick's drain lands replies through it.
+    /// The strip's decoration ask state: `tab_titles`' shape behind
+    /// the decoration seat's own provider truth, since a plugin may
+    /// decorate tabs without naming them. Its row is
+    /// [`dropterm::core::tabs::TabChipsAsk`], so a label change
+    /// re-asks the sources; `sync_tab_titles` asks through it and the
+    /// tick's drain lands replies through it.
     tab_chips: dropterm::core::tabs::TabTitleAsks<dropterm::core::tabs::TabChipsAsk>,
-    /// The decoration seat's sources as its last report named them
-    /// (tab-chips-compose), in registration order: the list the next
-    /// report is read against, so a reload that registers the same
-    /// sources is no arrival and a changed set re-asks the whole list.
-    /// Empty by construction, before any report.
+    /// The decoration seat's sources as its last report named them,
+    /// in registration order: the list the next report is read
+    /// against, so a reload that registers the same sources is no
+    /// arrival and a changed set re-asks the whole list. Empty by
+    /// construction, before any report.
     tab_chips_sources: Vec<Option<String>>,
-    /// The tab rows ask state (tab-rows spec): the two seats' shape
-    /// over its own row, which carries the tab's name too, so a rename
-    /// re-asks this seat alone. `sync_tab_titles` asks through it and
-    /// the tick's drain lands replies through it.
+    /// The tab rows ask state: the two seats' shape over its own row,
+    /// which carries the tab's name too, so a rename re-asks this
+    /// seat alone. `sync_tab_titles` asks through it and the tick's
+    /// drain lands replies through it.
     tab_rows: dropterm::core::tabs::TabTitleAsks<dropterm::core::tabs::TabRowsAsk>,
-    /// The tab mirror (panel-bands decision 16): the fleet's ids in
-    /// strip order as they last crossed to the host, the diff the
-    /// push reads. The `dropterm.tabs` verbs are judged against it.
+    /// The tab mirror: the fleet's ids in strip order as they last
+    /// crossed to the host, the diff the push reads. The `dropterm.tabs`
+    /// verbs are judged against it.
     tabs_mirror: Vec<u32>,
-    /// The label mirror (tab-labels): each labelled tab's id and
-    /// label, in strip order, as they last crossed to the host —
-    /// `tabs_mirror`'s shape, the ctx `label`'s carry.
+    /// The label mirror: each labelled tab's id and label, in strip
+    /// order, as they last crossed to the host, `tabs_mirror`'s shape,
+    /// the ctx `label`'s carry.
     tab_labels: Vec<(u32, dropterm::core::tabs::TabLabel)>,
-    /// The Panel mirror (panel-verbs spec): the standing Panels' ids
-    /// in row order as they last crossed to the host, the diff the
-    /// push reads, `tabs_mirror`'s shape.
+    /// The Panel mirror: the standing Panels' ids in row order as they
+    /// last crossed to the host, the diff the push reads,
+    /// `tabs_mirror`'s shape.
     panels_mirror: Vec<String>,
-    /// The scope map (profile-plugin-scope): each scoped tab's allowed
-    /// plugin ids as they last crossed to the host, the diff
-    /// [`Shell::sync_tab_scopes`] reads. Empty by construction, which
-    /// is the host's own initial map, so an unscoped fleet never
-    /// pushes.
+    /// The scope map: each scoped tab's allowed plugin ids as they
+    /// last crossed to the host, the diff [`Shell::sync_tab_scopes`]
+    /// reads. Empty by construction, which is the host's own initial
+    /// map, so an unscoped fleet never pushes.
     tab_scopes_pushed: TabScopes,
-    /// The live script-command set (script-commands spec): the
-    /// declared + runtime merge, one seat per slug (plugin-manifest
-    /// advertising) — the keybind editor's rows and the palette's
-    /// `ScriptCommands` section read it. Empty by construction with
-    /// no plugins dir; empty after a reload into no commands — rows
-    /// exist only for live or declared commands, while persisted
+    /// The live script-command set: the declared and runtime merge,
+    /// one seat per slug, which the keybind editor's rows and the
+    /// palette's `ScriptCommands` section read. Empty by construction
+    /// with no plugins dir; empty after a reload into no commands.
+    /// Rows exist only for live or declared commands, while persisted
     /// `script/<name>` bindings stay in the file, inert.
     pub(crate) script_commands: Vec<dropterm::core::keybinds::CommandRow>,
     /// The runtime half of that merge: the host's sync reports,
     /// verbatim — re-merged against the declared set on every
     /// manifest rescan without touching the host.
     runtime_script_commands: Vec<dropterm::core::keybinds::CommandRow>,
-    /// The manifest scan's registry (plugin-manifest advertising):
-    /// PM1's pure scan at boot, re-run on the watcher's shell-side
-    /// wake — the declared commands' and (PM5) the settings rows'
-    /// source. No interpreter, ever.
+    /// The manifest scan's registry: the pure scan at boot, re-run on
+    /// the watcher's shell-side wake, the declared commands' and the
+    /// settings rows' source. No interpreter, ever.
     pub(crate) plugin_manifests: Vec<dropterm::core::plugins_manifest::ScannedPlugin>,
-    /// The settings store's current values (plugin-manifest PM4):
-    /// read at boot, held here, pushed to the host at the mark and
-    /// after every settings save (PM5's editors update this before
-    /// their write). The window is the store's only writer.
+    /// The settings store's current values: read at boot, held here,
+    /// pushed to the host at the mark and after every settings save
+    /// (the editors update this before their write). The window is
+    /// the store's only writer.
     pub(crate) plugin_settings_values: dropterm::core::plugins_manifest::StoreValues,
-    /// The Plugins page editors' inline errors (plugin-manifest PM5):
-    /// `(plugin id, row key)` → the message, set by a rejected write
-    /// and cleared by the next accepted one. Pure display state.
+    /// The Plugins page editors' inline errors, `(plugin id, row key)`
+    /// to the message: set by a rejected write, cleared by the next
+    /// accepted one. Pure display state.
     plugin_setting_errors: std::collections::BTreeMap<(String, String), String>,
-    /// The style engine (style-engine SE2): the one `StyleSet` every
-    /// painter resolves through — the builtin layer set here at boot,
-    /// the manifest and runtime sheets fed from SE3 on. The views
-    /// borrow it per frame; the sources mutate it between frames.
+    /// The style engine: the one `StyleSet` every painter resolves
+    /// through, the builtin layer set here at boot and the manifest
+    /// and runtime sheets fed later. The views borrow it per frame;
+    /// the sources mutate it between frames.
     pub(crate) style_engine:
         std::rc::Rc<std::cell::RefCell<dropterm::core::style_engine::StyleSet>>,
-    /// The watcher's shell-side wake (plugin-manifest): the same
-    /// notify callback that queues the host's `Reload` pings this
-    /// channel; the pump drains it into [`Self::rescan_manifests`].
+    /// The watcher's shell-side wake: the same notify callback that
+    /// queues the host's `Reload` pings this channel; the pump drains
+    /// it into [`Self::rescan_manifests`].
     manifest_wake: Receiver<()>,
-    /// The completions table's shared load (gpui-parity Task 1): the
-    /// loaded table beside the channel its background loads land on —
-    /// `None` is the loading placeholder the panes carry.
+    /// The completions table's shared load: the loaded table beside
+    /// the channel its background loads land on. `None` is the
+    /// loading placeholder the panes carry.
     specs: SpecsWatch,
-    /// The debounced session save's machine (gpui-parity Task 3,
-    /// core's own clock-free state).
+    /// The debounced session save's machine (core's own clock-free
+    /// state).
     session_save: dropterm::core::session::SessionSave,
     /// The armed debounce window — its generation and the instant its
     /// write is due (the tick is the wake; the `drag_release_at`
@@ -755,14 +730,14 @@ pub(crate) struct Shell {
     /// baseline, seeded at boot so a restored fleet writes nothing
     /// until it truly changes).
     session_written: Option<SessionShape>,
-    /// The RAM watch (ram-telemetry): the sampler writing the bounded
-    /// rotating log under XDG state — always-on in release by the
-    /// 2026-11-17 owner ruling, sampled on the tick's own cadence
-    /// (never a new timer or thread), failure-safe by construction
-    /// (a skipped sample is a missing row, nothing more).
+    /// The RAM watch: the sampler writing the bounded rotating log
+    /// under XDG state, always-on in release by the 2026-11-17 owner
+    /// ruling, sampled on the tick's own cadence (never a new timer
+    /// or thread), failure-safe by construction (a skipped sample is
+    /// a missing row, nothing more).
     mem: dropterm::core::mem::Sampler,
-    /// The tick counter (ram-telemetry): the 100 ms loop's own beat,
-    /// divided by 10 for the 1 Hz sample.
+    /// The tick counter: the 100 ms loop's own beat, divided by 10
+    /// for the 1 Hz sample.
     tick_n: u64,
 }
 
@@ -807,12 +782,12 @@ impl Shell {
     ) -> Self {
         // The plain strategy's one inputs patch: no slide. A toplevel
         // cannot slide itself off-screen (xdg-toplevel has no position
-        // API — the spec's plain-mode ceiling), so an armed slide
-        // would animate content inside a static rectangle — exactly
-        // the misread the layer path's transparent-root fix removed.
+        // API, the spec's plain-mode ceiling), so an armed slide would
+        // animate content inside a static rectangle, exactly the
+        // misread the layer path's transparent-root fix removed.
         // Killing the flag here makes the decision layer's own gates
         // do the work: every show is slide-less, every hide a
-        // destroy-now. The config-echo refresh re-applies it —
+        // destroy-now. The config-echo refresh re-applies it, because
         // `from_config` reads the user's toggle, which stays moot in
         // this mode.
         #[cfg(target_os = "linux")]
@@ -823,26 +798,24 @@ impl Shell {
         // that (the layer shell drags live).
         let mut machine = SurfaceMachine::default();
         machine.drag_mode = ShellExecutor::DRAG_MODE;
-        // The booted fleet baked this opacity into its skins (the
-        // live-opacity fix's baseline).
+        // The booted fleet baked this opacity into its skins.
         let rendered_opacity = config.opacity;
-        // The booted fleet resolved this family at its own boot (the
-        // live-font fix's baseline — the raw stored value, mirroring
-        // the opacity field).
+        // The booted fleet resolved this family at its own boot, the
+        // raw stored value, mirroring the opacity field.
         let rendered_font_family = config.font_name.clone();
         // The booted fleet is the session baseline (computed before
         // the struct literal moves the list).
         let session_written = session_shape(&tabs);
-        // The event-hooks gate: the plugins dir standing at
-        // construction is the boot-time fact every pane handoff reads
-        // (a dir that appears mid-run is the next launch's, the
-        // watcher's own rule) — `None` means no pane ever holds an
-        // inlet, and a no-plugins session stays byte-identical.
+        // The plugins dir standing at construction is the boot-time
+        // fact every pane handoff reads (a dir that appears mid-run is
+        // the next launch's, the watcher's own rule): `None` means no
+        // pane ever holds an inlet, and a no-plugins session stays
+        // byte-identical.
         let (lua_bus, tab_titles, script_commands, plugin_manifests, plugin_settings_values) =
             Self::plugins_boot_state(&lua_host);
-        // The clipboard watch follows the boot scan (clipboard-signal
-        // spec): the host reads the audience off its own scan, and this
-        // set is what the watch stands on until a rescan moves it.
+        // The clipboard watch follows the boot scan: the host reads
+        // the audience off its own scan, and this set is what the
+        // watch stands on until a rescan moves it.
         lua_host.clipboard_watch_permitted(&dropterm::core::plugins_manifest::clipboard_watchers(
             &plugin_manifests,
         ));
@@ -861,8 +834,8 @@ impl Shell {
             floating
         };
         bands.remember(panels_file);
-        // The Panels a manifest declares stand from launch (panel-float):
-        // a declared Panel needs no member.
+        // The Panels a manifest declares stand from launch: a declared
+        // Panel needs no member.
         let standing = {
             let mut registry = PanelRegistry::default();
             registry.derive(&plugin_manifests, &[], []);
@@ -874,12 +847,11 @@ impl Shell {
             .collect();
         let (images_panel, rail, panel_rail) = plugin_surfaces(config.panel_rail_width_px);
         // The left rail's birth width, read before the struct literal
-        // moves the config (rail-resize spec).
+        // moves the config.
         let left_rail_width = config.left_rail_width_px;
-        // The WSL list's boot read (windows-wsl, P64): its own
-        // thread beside the hostname read — a distribution slower
-        // than the deadline never holds the boot, and off Windows
-        // the read answers at once.
+        // The WSL list's boot read, its own thread beside the hostname
+        // read: a distribution slower than the deadline never holds
+        // the boot, and off Windows the read answers at once.
         std::thread::spawn(dropterm::core::wsl::refresh_list);
         Self {
             boot,
@@ -983,9 +955,9 @@ impl Shell {
                 let builtins = crate::dialog_slot::builtin_rules();
                 let mut set = engine.borrow_mut();
                 set.set_builtin(builtins);
-                // The manifest sheets stand from boot (style-engine
-                // SE3): the whole scan's rules, dir order — chrome
-                // restyles from launch, no interpreter.
+                // The manifest sheets stand from boot: the whole
+                // scan's rules, dir order, so chrome restyles from
+                // launch, no interpreter.
                 set.replace_manifest(manifest_rules);
                 drop(set);
                 engine
@@ -1056,10 +1028,9 @@ impl Shell {
         }
     }
 
-    /// The family the terminal renders with (PA2,
-    /// onboarding-autocomplete): the wizard's example line borrows it,
-    /// so the sketch reads as it will at a prompt. The echo's font
-    /// apply keeps it current.
+    /// The family the terminal renders with: the wizard's example
+    /// line borrows it, so the sketch reads as it will at a prompt.
+    /// The echo's font apply keeps it current.
     pub(crate) fn rendered_font_family(&self) -> &str {
         &self.rendered_font_family
     }
@@ -1073,7 +1044,7 @@ impl Shell {
         // Window mode's served pin (owner ruling, 2026-11-29): the
         // GNOME walk saw no animation, so the slide is not supported
         // there and the toggle reads off whatever the configuration
-        // asks — as the app's own slide does in
+        // asks, as the app's own slide does in
         // [`Self::plain_mode_inputs`]. The extension answers a false
         // toggle with an instant show or hide, GNOME's own effect
         // skipped with it.
@@ -1088,15 +1059,10 @@ impl Shell {
         }
     }
 
-    /// One forwarded surface verb through the toggle funnel: the
-    /// debounce first, then the state-matched decision — show from
-    /// hidden (the two-surface show), reversal from mid-slide, hide
-    /// from measuring or shown (the slide-out wire, or destroy-now
-    /// for a measuring surface).
-    /// One forwarded action's dispatch (py-5): the toggle debounce
-    /// guards every verb — surface and tab alike, a compositor
+    /// One forwarded action's dispatch: the toggle debounce guards
+    /// every verb, surface and tab alike, because a compositor
     /// double-delivery must neither toggle twice nor spawn two tabs
-    /// (the libcosmic `debounced_toggle` rule) — then the surface
+    /// (the libcosmic `debounced_toggle` rule). Then the surface
     /// verbs run the machine funnel and the tab verbs queue for the
     /// tick's App-level apply point.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -1107,13 +1073,13 @@ impl Shell {
         actions: &mut Vec<Action>,
         tab_verbs: &mut Vec<cli::Action>,
     ) {
-        // The quit peels off ahead of the debounce (tray Task T2): the
-        // guard below sees only toggle-shaped verbs, so a quit right
-        // after a toggle is never dropped. The quit's own order is
-        // fixed here — the session persists first (the same write the
-        // debounced tick performs, gated by the same persistence
-        // toggle: disabled leaves the file on disk untouched), then
-        // the exit request lands for the next pump's `cx.quit()`.
+        // The quit peels off ahead of the debounce: the guard below
+        // sees only toggle-shaped verbs, so a quit right after a
+        // toggle is never dropped. The quit's own order is fixed here,
+        // the session persists first (the same write the debounced
+        // tick performs, gated by the same persistence toggle:
+        // disabled leaves the file on disk untouched), then the exit
+        // request lands for the next pump's `cx.quit()`.
         if let cli::Action::Quit = action {
             println!(
                 "dropterm: action quit accepted at +{}ms (toggle debounce bypassed)",
@@ -1146,9 +1112,9 @@ impl Shell {
                 self.dump_visible_grid(label, cx);
                 match self.machine.state {
                     SurfaceState::Hidden => {
-                        // The aim (windows-surface task 9, P52): the
-                        // monitor the mouse is on, before the
-                        // decision — the Toggle's own show-from-hidden.
+                        // The aim: the monitor the mouse is on,
+                        // before the decision, the Toggle's own
+                        // show-from-hidden.
                         #[cfg(target_os = "windows")]
                         self.aim_show_at_cursor(cx);
                         let intents = self.machine.decide_show(self.inputs);
@@ -1200,31 +1166,31 @@ impl Shell {
 }
 
 /// One pump's outcome: the window actions to apply at App level, and
-/// whether the loop should exit — the deterministic timer, or an
-/// explicit quit (tray Task T2) that already persisted its session.
+/// whether the loop should exit, through the deterministic timer or
+/// an explicit quit that already persisted its session.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct Pumped {
     actions: Vec<Action>,
     /// Tabs whose shells exited this pump — closed ungated at the
     /// tick's apply point.
     exited: Vec<TabId>,
-    /// The forwarded tab verbs (py-5) — applied at the tick's apply
-    /// point, where pane spawning's App context lives.
+    /// The forwarded tab verbs, applied at the tick's apply point,
+    /// where pane spawning's App context lives.
     tab_verbs: Vec<cli::Action>,
     quit: bool,
 }
 
 impl Shell {
-    /// Every show clears the missed-activity latches
-    /// (status-activity spec): showing is a touch verb — the user is
-    /// looking at the surface again, and the halo's news is spent.
-    /// Detected at the tick off the hidden reading's flip.
+    /// Every show clears the missed-activity latches, because showing
+    /// is a touch verb: the user is looking at the surface again, and
+    /// the halo's news is spent. Detected at the tick off the hidden
+    /// reading's flip.
     fn clear_activity_on_show(&mut self, cx: &mut Context<Self>) {
         let hidden = matches!(self.machine.state, SurfaceState::Hidden);
         if self.was_hidden && !hidden {
-            // The show arms one panel ask (panel-bands ruling 20): the
-            // ask pauses while the drop-down is hidden, so the bands
-            // paint as they stand at each summon.
+            // The show arms one panel ask: the ask pauses while the
+            // drop-down is hidden, so the bands paint as they stand at
+            // each summon.
             self.panel_rail.note_shown();
             for pane in self.panes.values() {
                 let engine = pane.read(cx).terminal.clone();
@@ -1241,10 +1207,10 @@ impl Shell {
 
 impl gpui::Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A preview whose drag ended without a drop — a release off the
-        // strip, a surface that lost the gesture — retires before this
+        // A preview whose drag ended without a drop (a release off the
+        // strip, a surface that lost the gesture) retires before this
         // frame's tree is built, so the rows paint back where they
-        // stood (tab-drag-preview).
+        // stood.
         self.settle_tab_drag(cx);
         self.ensure_settings_view(window, cx);
         self.read_the_width_into_settings_nav(window, cx);
@@ -1274,11 +1240,11 @@ impl gpui::Render for Shell {
             // The slide clock re-bases at the show window's first
             // render: the arm instant (the measured path's probe
             // configure) precedes this window's first frame, and a
-            // pose evaluated from arm time skips the animation's head
-            // — the first presented frame lands mid-slide, reading as
-            // a jump. One re-base per show: `frames` resets at every
-            // open, and a slide rides only the window it was armed
-            // for.
+            // pose evaluated from arm time skips the animation's head,
+            // so the first presented frame lands mid-slide and reads
+            // as a jump. One re-base per show: `frames` resets at
+            // every open, and a slide rides only the window it was
+            // armed for.
             if let Some(playing) = self.machine.slide.as_mut() {
                 playing.started = Instant::now();
             }
@@ -1287,10 +1253,10 @@ impl gpui::Render for Shell {
         self.note_activation(active);
         // The modal's focus repair: a resolved or vanished
         // confirmation leaves its handle dangling (an armed modal
-        // dismissed without a keyboard-carrying path — its tab exited
+        // dismissed without a keyboard-carrying path, its tab exited
         // underneath it), and the keyboard must return to the active
         // pane. The pane's own render-time claim defers to any holder
-        // (the cooperative rule), so the repair runs here — the same
+        // (the cooperative rule), so the repair runs here, the same
         // class of render-time focus work the pane itself does.
         if self.pending_close.is_none()
             && self.modal_focus.is_focused(window)
@@ -1300,16 +1266,16 @@ impl gpui::Render for Shell {
         }
         // The tab swap's repair: the outgoing pane's handle outlives
         // its rendered element (the window's focus id stays on an
-        // unmounted element — nothing blurs it), and every pane's
+        // unmounted element, so nothing blurs it), and every pane's
         // claim defers to the holder (the cooperative rule above), so
-        // the incoming pane never grabs — the new tab's caret paints
-        // while the keys go nowhere (the Ctrl+Shift+T walk's focus
-        // loss; the same dangle rides every render swap: a tab
-        // switch, a move). A pane holder that isn't the active pane
-        // is exactly that leftover — every shell-owned claimant (the
-        // modal, the drawer, the rename input, the band menu) holds
-        // its own handle, never a pane's — so the active pane takes
-        // the keyboard back, the modal repair's own shape.
+        // the incoming pane never grabs: the new tab's caret paints
+        // while the keys go nowhere. The same dangle rides every
+        // render swap, a tab switch or a move. A pane holder that
+        // isn't the active pane is exactly that leftover, because
+        // every shell-owned claimant (the modal, the drawer, the
+        // rename input, the band menu) holds its own handle, never a
+        // pane's, so the active pane takes the keyboard back, the
+        // modal repair's own shape.
         if let Some(focused) = window.focused(cx)
             && let Some(pane) = self.active_pane()
             && pane.read(cx).focus_handle() != focused
@@ -1320,13 +1286,13 @@ impl gpui::Render for Shell {
         {
             pane.read(cx).focus_handle().focus(window, cx);
         }
-        // Keyboard rule 2 (settings-popup spec): a showing popup keeps
-        // the keyboard, claimed in the shell's own render.
+        // A showing popup keeps the keyboard, claimed in the shell's
+        // own render.
         self.keep_the_keyboard_on_the_top_popup(window, cx);
-        // The windowless arm's completion (py-5): a remote close
-        // armed the modal with no window on the stack to focus it on;
-        // the first paint that carries it takes the keyboard, exactly
-        // the front door's arm.
+        // The windowless arm's completion: a remote close armed the
+        // modal with no window on the stack to focus it on; the first
+        // paint that carries it takes the keyboard, exactly the front
+        // door's arm.
         if self.pending_close.is_some() && !self.modal_focus.is_focused(window) {
             self.modal_focus.focus(window, cx);
         }
@@ -1335,10 +1301,9 @@ impl gpui::Render for Shell {
         self.repair_departed_handles(window, cx);
         let pending = self.pending_close;
         // The column, the popup layer over it, the wizard's layer over
-        // that, then the slide (settings-popup spec, R7;
-        // onboarding-popup spec, R7): each layer wraps the one before
-        // the slide applies, so show and hide carry the terminal,
-        // its Settings, and its wizard as one.
+        // that, then the slide: each layer wraps the one before the
+        // slide applies, so show and hide carry the terminal, its
+        // Settings, and its wizard as one.
         let column = self.band_column(cx);
         let mut band = self.popup_layer(column);
         #[cfg(target_os = "linux")]
@@ -1368,10 +1333,11 @@ impl gpui::Render for Shell {
 
 /// `DROPTERM_DRAG_WALK`'s parse: a strictly-parsed comma-separated
 /// list of absolute window-y pointer positions the walk feeds through
-/// the machine's live-drag funnel once the surface is shown — one
+/// the machine's live-drag funnel once the surface is shown, one
 /// position per tick, the machine's own cadence gate deciding which
-/// apply (the drag-class evidence rows; a real pointer drives the same
-/// funnel through the grab bar once the chrome slices land it).
+/// apply (the drag-class evidence rows; a real pointer drives the
+/// same funnel through the grab bar once the chrome slices land
+/// it).
 pub(crate) fn drag_walk_positions(raw: Option<&str>) -> Option<Vec<f32>> {
     let raw = raw?.trim();
     if raw.is_empty() {
@@ -1390,9 +1356,7 @@ pub(crate) fn drag_walk_positions(raw: Option<&str>) -> Option<Vec<f32>> {
 /// the tick that drains verbs and keeps frames flowing. The surface
 /// itself starts hidden — the machine's resting state — exactly like
 /// the libcosmic app; the first show verb runs the two-surface show.
-// One line over the lint's bar and one argument over clippy's (the
-// settings focus handle joined the constructor's inputs — the
-// modal-focus pattern — and the tray receiver joined with T3); the
+// One line over the lint's bar and one argument over clippy's; the
 // pass to re-bucket boot's inputs is its own refactor, not this
 // fix's.
 #[expect(
@@ -1413,9 +1377,9 @@ pub(crate) fn boot(
     tray_actions: Receiver<crate::tray::TrayAction>,
 ) {
     let boot = Instant::now();
-    // The toast's identity (windows-desktop, P65): the toolkit
-    // registers the app id before any window opens — the order the
-    // bell's toasts need to say DropTerm.
+    // The toast's identity: the toolkit registers the app id before
+    // any window opens, the order the bell's toasts need to say
+    // DropTerm.
     #[cfg(target_os = "windows")]
     {
         let (id, name) = crate::notify::toast_identity();
@@ -1438,21 +1402,20 @@ pub(crate) fn boot(
     if drag_walk.is_some() {
         println!("dropterm: drag walk armed (positions fed once shown and at rest)");
     }
-    // gpui-theme Task 2: the Kit initialized and the resolved scheme
-    // applied before any window exists — every Kit surface and token
-    // reads the DropTerm scheme from its first frame (C4's route).
+    // The Kit initialized and the resolved scheme applied before any
+    // window exists, so every Kit surface and token reads the
+    // DropTerm scheme from its first frame.
     gpui_component::init(cx);
-    // The close-confirm modal's Escape (gpui-tabs Task 2): bound in
-    // the modal's own key context, so the key reaches the dismissal
-    // while the modal holds the keyboard and dies there otherwise.
-    // The verbs' Tab and Enter ride the layer's own key-down sink,
-    // never this map.
+    // The close-confirm modal's Escape, bound in the modal's own key
+    // context, so the key reaches the dismissal while the modal
+    // holds the keyboard and dies there otherwise. The verbs' Tab and
+    // Enter ride the layer's own key-down sink, never this map.
     cx.bind_keys([
         gpui::KeyBinding::new("escape", DismissCloseConfirm, Some("close-confirm")),
-        // The verbs' keys (2026-11-30's re-claim): bound in the
-        // modal's own context so they outrank the Kit Root's
-        // `Root`-context tab traversal — a key-down sink there can
-        // never see Tab, bindings dispatch first.
+        // The verbs' keys, bound in the modal's own context so they
+        // outrank the Kit Root's `Root`-context tab traversal: a
+        // key-down sink there can never see Tab, bindings dispatch
+        // first.
         gpui::KeyBinding::new("tab", CloseConfirmNextVerb, Some("close-confirm")),
         gpui::KeyBinding::new("shift-tab", CloseConfirmPrevVerb, Some("close-confirm")),
         gpui::KeyBinding::new("enter", CloseConfirmPressVerb, Some("close-confirm")),
@@ -1462,51 +1425,50 @@ pub(crate) fn boot(
         gpui::KeyBinding::new("escape", DismissSettings, Some("settings-window")),
         gpui::KeyBinding::new("escape", tab_bar::CancelTabRename, Some("tab-rename")),
     ]);
-    // The terminal pane's Tab claim (key-delivery B3): the pane's own
-    // context bindings, registered once beside the Kit init — the Kit
+    // The terminal pane's Tab claim: the pane's own context
+    // bindings, registered once beside the Kit init, because the Kit
     // Root's traversal binding eats an unclaimed bare Tab otherwise.
     view::bind_pane_keys(cx);
-    // The dialog slot claims Tab the same way (input-slot): the Root's
-    // traversal would otherwise take the key off a dialog's field or list.
+    // The dialog slot claims Tab the same way: the Root's traversal
+    // would otherwise take the key off a dialog's field or list.
     crate::dialog_slot::bind_dialog_keys(cx);
-    // The About card claims Tab and Escape the same way (about-popup
-    // R2): the Root's traversal would walk off the card, and Escape is
-    // the card's own dismissal.
+    // The About card claims Tab and Escape the same way: the Root's
+    // traversal would walk off the card, and Escape is the card's
+    // own dismissal.
     crate::tray::bind_about_keys(cx);
-    // A rail field claims Tab, Shift-Tab, and Escape the same way
-    // (panel-controls): Tab cycles the view's fields and never leaves
-    // the rail, Escape hands the keyboard back.
+    // A rail field claims Tab, Shift-Tab, and Escape the same way:
+    // Tab cycles the view's fields and never leaves the rail,
+    // Escape hands the keyboard back.
     bind_panel_input_keys(cx);
-    // The system-mode feeder (theme-defaults td-2, macos-parity
-    // mpar-3) arms before the boot theme apply: fallback-then-correct
-    // — the apply below reads the cell (dark until an answer lands)
-    // and never blocks, and the app boots hidden, so a correction
-    // lands through the tick before any human sees a frame. Linux
-    // spawns the portal watch here; macOS arms against the window at
-    // its open (`open_shaped_window`), reading the appearance once
-    // and following the snapshot's subscription.
+    // The system-mode feeder arms before the boot theme apply,
+    // fallback then correct: the apply below reads the cell (dark
+    // until an answer lands) and never blocks, and the app boots
+    // hidden, so a correction lands through the tick before any
+    // human sees a frame. Linux spawns the portal watch here; macOS
+    // arms against the window at its open (`open_shaped_window`),
+    // reading the appearance once and following the snapshot's
+    // subscription.
     #[cfg(target_os = "linux")]
     dropterm::core::system_mode::spawn_watch();
-    // The user schemes load before the boot theme apply (theme-files
-    // F2): a stored user-scheme name resolves from the first frame.
-    // A missing or empty dir loads zero schemes silently (first-run
-    // quiet, the loader's own rule).
+    // The user schemes load before the boot theme apply, so a stored
+    // user-scheme name resolves from the first frame. A missing or
+    // empty dir loads zero schemes silently (first-run quiet, the
+    // loader's own rule).
     let user_schemes = dropterm::core::theme_files::load_dir(&config_dir.join("themes"));
     let boot_theme = resolve_theme(&config, &user_schemes);
     let boot_theme_identity = theme_identity(&boot_theme);
     apply_resolved_theme(cx, &boot_theme);
-    // The drawer's tab fleet (gpui-tabs Task 1). The completions
-    // load starts before it (gpui-parity Task 1): the first panes
-    // carry the loading placeholder, and the tick's drain pushes the
-    // landed table the moment the thread finishes.
+    // The drawer's tab fleet. The completions load starts before it,
+    // so the first panes carry the loading placeholder and the tick's
+    // drain pushes the landed table the moment the thread finishes.
     let specs = SpecsWatch::spawn_initial(&config);
-    // The session's one small synchronous read (gpui-parity Task 3):
-    // stashed here — before the fleet spawns — so restore structurally
-    // precedes the first tab, exactly as the libcosmic init. A missing
-    // or invalid file stashes nothing (already quarantined with a
-    // warning inside `load`), keeping first-run startup silent; the
-    // toggle gates the whole entry — disabled, the file is not even
-    // read, and what is on disk waits untouched for a future launch.
+    // The session's one small synchronous read, stashed here before
+    // the fleet spawns so restore structurally precedes the first
+    // tab, exactly as the libcosmic init. A missing or invalid file
+    // stashes nothing (already quarantined with a warning inside
+    // `load`), keeping first-run startup silent; the toggle gates the
+    // whole entry: disabled, the file is not even read, and what is
+    // on disk waits untouched for a future launch.
     let mut restore = {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         dropterm::core::session::restore_entry(
@@ -1542,14 +1504,14 @@ pub(crate) fn boot(
             return eprintln!("dropterm: config watch failed: {err:?}");
         }
         println!("dropterm: config watcher armed on {}", watch_dir.display());
-        // The themes dir's own non-recursive watch (theme-files F2):
-        // the config watcher above never sees subdirectory events, so
-        // a dropped or edited scheme file would be invisible without
-        // this second arm on the same channel. A missing dir is the
-        // first-run norm, not an error — no watch, no line (the
-        // config-dir watcher still sees the `themes/` mkdir itself
-        // and the echo rescan arms nothing; the files inside land on
-        // the next trigger).
+        // The themes dir's own non-recursive watch: the config
+        // watcher above never sees subdirectory events, so a dropped
+        // or edited scheme file would be invisible without this second
+        // arm on the same channel. A missing dir is the first-run
+        // norm, not an error: no watch, no line (the config-dir
+        // watcher still sees the `themes/` mkdir itself, and the echo
+        // rescan arms nothing; the files inside land on the next
+        // trigger).
         if themes_dir.is_dir() {
             if let Err(err) = watcher.watch(&themes_dir, notify::RecursiveMode::NonRecursive) {
                 eprintln!("dropterm: themes watch failed: {err:?}");
@@ -1559,27 +1521,26 @@ pub(crate) fn boot(
         }
         std::thread::park();
     });
-    // The Lua plugin host (lua-host Task L4): channels only at boot —
-    // no thread until the first work item, which the first pump's
-    // startup mark sends in every session (panel-bands decision 11).
-    // The host carries the binary's embedded plugins beside the dir,
-    // the one construction that does. The watcher thread parks
-    // holding the guard (the config watcher's shape); a missing
-    // plugins dir arms nothing and prints nothing (the theme-files
-    // posture).
+    // The Lua plugin host: channels only at boot, no thread until
+    // the first work item, which the first pump's startup mark sends
+    // in every session. The host carries the binary's embedded
+    // plugins beside the dir, the one construction that does. The
+    // watcher thread parks holding the guard (the config watcher's
+    // shape); a missing plugins dir arms nothing and prints nothing
+    // (the theme-files posture).
     let mut lua_host = dropterm::core::lua_host::LuaHost::with_embedded(
         config_dir.join("plugins"),
         dropterm::core::plugins_manifest::core_plugins(),
     );
-    // The clipboard watch (clipboard-signal spec) is armed here and
-    // nowhere else, over the live compositor's data-control. It stays
-    // inert until the shell feeds it a permitted set, so a session
-    // where no plugin declares `clipboard-watch` opens no connection.
+    // The clipboard watch is armed here and nowhere else, over the
+    // live compositor's data-control. It stays inert until the shell
+    // feeds it a permitted set, so a session where no plugin declares
+    // `clipboard-watch` opens no connection.
     lua_host.watch_clipboard(dropterm::core::clipboard::data_control_sessions());
-    // The watcher's shell-side wake (plugin-manifest): the same
-    // notify callback that queues the host's Reload pings the shell's
-    // manifest channel, so the advertising rows re-merge at the same
-    // reload the interpreter feels.
+    // The watcher's shell-side wake: the same notify callback that
+    // queues the host's Reload pings the shell's manifest channel, so
+    // the advertising rows re-merge at the same reload the
+    // interpreter feels.
     let (manifest_wake_tx, manifest_wake) = std::sync::mpsc::channel::<()>();
     if let Some(plugins_watcher) = lua_host.watch_plugins_dir(manifest_wake_tx) {
         std::thread::spawn(move || {
@@ -1587,10 +1548,10 @@ pub(crate) fn boot(
             std::thread::park();
         });
     }
-    // The band's font (gpui-status Task 1): the terminal's own
-    // resolved family — the same configured-name resolution every
-    // pane's host performs, resolved once here (the band is the
-    // terminal speaking about itself, in its own voice).
+    // The band's font: the terminal's own resolved family, the same
+    // configured-name resolution every pane's host performs, resolved
+    // once here (the band is the terminal speaking about itself, in
+    // its own voice).
     let band_configured = config.font_name.trim();
     let band_font = gpui::Font {
         family: crate::terminal::host::resolve_family(
@@ -1600,13 +1561,12 @@ pub(crate) fn boot(
         .into(),
         ..gpui::Font::default()
     };
-    // The executor the shell runs under — the cfg-picked backend
-    // (ms-2's seam). Linux threads the session verdict into the
-    // layer-shell translation's strategy; mac seeds the PopUp
-    // translation with the platform's display list (each display's
-    // `visible_bounds`), the same read that seeds the machine's
-    // retained output below — the measure-free show, no probe
-    // window ever opens.
+    // The executor the shell runs under, the cfg-picked backend.
+    // Linux threads the session verdict into the layer-shell
+    // translation's strategy; mac seeds the PopUp translation with
+    // the platform's display list (each display's `visible_bounds`),
+    // the same read that seeds the machine's retained output below,
+    // the measure-free show: no probe window ever opens.
     #[cfg(target_os = "linux")]
     let executor = ShellExecutor::with_mode(surface_mode);
     #[cfg(target_os = "macos")]
@@ -1654,7 +1614,7 @@ pub(crate) fn boot(
     shell.update(cx, |shell, _| shell.serve_placement(placement));
     // The mac backend's retained output: the primary display's usable
     // size, display metadata standing in for the measuring pass the
-    // spec's measure-free ruling removed — the machine's
+    // spec's measure-free ruling removed. The machine's
     // retained-output arm makes every show the steady-state direct
     // open, exactly the plain strategy's shape below.
     #[cfg(target_os = "macos")]
@@ -1671,13 +1631,13 @@ pub(crate) fn boot(
         );
         let output = primary.usable.size;
         shell.update(cx, |shell, _| shell.machine.output_size = Some(output));
-        // The summon key's boot arm (macos-hotkey mh-3): the registrar
-        // is created here — the run callback's main thread, where the
-        // manager's Carbon handler lands on the application event
-        // target GPUI's NSApp loop services — the fired-key handler
-        // feeds the pump's queue, and the config's chord registers
-        // before the first frame. Refusals surface in the drawer's
-        // field; the verbs keep working regardless.
+        // The summon key's boot arm: the registrar is created here,
+        // on the run callback's main thread, where the manager's
+        // Carbon handler lands on the application event target GPUI's
+        // NSApp loop services. The fired-key handler feeds the pump's
+        // queue, and the config's chord registers before the first
+        // frame. Refusals surface in the drawer's field; the verbs
+        // keep working regardless.
         let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
         crate::hotkey::install_event_handler(hotkey_wake);
         let registrar = crate::hotkey::HotkeyRegistrar::boot();
@@ -1688,21 +1648,21 @@ pub(crate) fn boot(
             shell.reregister_hotkey(&spec);
         });
     }
-    // The drop-down's retained output (windows-surface task 3): the
-    // first display's usable size, from the same read the executor
-    // was seeded with — the measure-free show, the mac backend's
-    // shape. The plain-window seed below stays Linux's.
+    // The drop-down's retained output: the first display's usable
+    // size, from the same read the executor was seeded with, the
+    // measure-free show, the mac backend's shape. The plain-window
+    // seed below stays Linux's.
     #[cfg(target_os = "windows")]
     if seed_popup_output(cx, &shell, &displays).is_err() {
         eprintln!("dropterm: no display available to size the popup under; exiting");
         cx.quit();
         return;
     }
-    // The display list's live re-read (windows-surface task 9, fact
-    // 9): the subscription stays armed on the shell, its callback
-    // re-seeding the executor's list when a display connects,
-    // disconnects, or changes — the show-from-hidden aim reads fresh
-    // anyway; this keeps a SHOWN surface's later edits honest.
+    // The display list's live re-read: the subscription stays armed
+    // on the shell, its callback re-seeding the executor's list when
+    // a display connects, disconnects, or changes. The
+    // show-from-hidden aim reads fresh anyway; this keeps a SHOWN
+    // surface's later edits honest.
     #[cfg(target_os = "windows")]
     {
         let shell_weak = shell.downgrade();
@@ -1720,13 +1680,13 @@ pub(crate) fn boot(
             }));
         });
     }
-    // The summon key's boot arm (windows-hotkey task 3): the mac
-    // arm's four steps, on the run callback's main thread before the
-    // first frame — the manager's RegisterHotKey lands on the
-    // message loop GPUI's Windows backend services, the fired-key
-    // handler feeds the pump's queue, and the config's chord
-    // registers before the first frame. Refusals surface in the
-    // drawer's field; the verbs keep working regardless.
+    // The summon key's boot arm: the mac arm's four steps, on the
+    // run callback's main thread before the first frame. The
+    // manager's RegisterHotKey lands on the message loop GPUI's
+    // Windows backend services, the fired-key handler feeds the
+    // pump's queue, and the config's chord registers before the
+    // first frame. Refusals surface in the drawer's field; the verbs
+    // keep working regardless.
     #[cfg(target_os = "windows")]
     {
         let (hotkey_wake, hotkey_events) = std::sync::mpsc::channel::<()>();
@@ -1740,51 +1700,51 @@ pub(crate) fn boot(
         });
     }
     // Window mode's retained output: display metadata stands in for
-    // the measuring pass (spec open question 3's ruling — no
-    // measuring surface exists for a toplevel, and the layer path's
-    // fractional-safe stretch has no Normal twin). The layer path
-    // never reads display metadata (its probe is the fractional-safe
-    // read); this is the one mode-gated exception.
+    // the measuring pass (no measuring surface exists for a toplevel,
+    // and the layer path's fractional-safe stretch has no Normal
+    // twin). The layer path never reads display metadata (its probe
+    // is the fractional-safe read); this is the one mode-gated
+    // exception.
     #[cfg(target_os = "linux")]
     if seed_window_mode_output(cx, &shell, surface_mode).is_err() {
         eprintln!("dropterm: no display available to size the plain window under; exiting");
         cx.quit();
         return;
     }
-    // The keyboard's shell verbs ride the weak handle (the
-    // shell-chords slice): the boot-time fleet (the first tab and
-    // every restored pane) predates the shell entity, so the panes
-    // adopt their owner here — every later spawn path adopts at its
-    // own boot_pane site.
+    // The keyboard's shell verbs ride the weak handle: the boot-time
+    // fleet (the first tab and every restored pane) predates the
+    // shell entity, so the panes adopt their owner here. Every later
+    // spawn path adopts at its own boot_pane site.
     let boot_panes: Vec<_> = shell.read(cx).panes.values().cloned().collect();
     let weak = shell.downgrade();
     for pane in boot_panes {
         pane.update(cx, |pane, _| pane.adopt_shell(weak.clone()));
-        // event-hooks: the boot fleet gets its Lua inlet in the same
-        // pass — the gate fact lives on the shell.
+        // The boot fleet gets its Lua inlet in the same pass, because
+        // the gate fact lives on the shell.
         if let Some(bus) = shell.read(cx).lua_bus.clone() {
             pane.update(cx, |pane, _| pane.set_lua_bus(bus));
         }
     }
-    // The onboarding (onboarding-wizard spec): the wizard asks each
-    // setup question once, consulted here at cold boot only — a warm
-    // forward exits at the single-instance seam before GPUI boots, and
-    // Shell::new must stay window-free for the test host. The model
-    // decides (`core::onboarding::landing`): the first owed page
-    // opens, nothing owed opens nothing.
+    // The onboarding wizard asks each setup question once, consulted
+    // here at cold boot only: a warm forward exits at the
+    // single-instance seam before GPUI boots, and Shell::new must
+    // stay window-free for the test host. The model decides
+    // (`core::onboarding::landing`): the first owed page opens,
+    // nothing owed opens nothing.
     #[cfg(target_os = "linux")]
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
-    // The wizard's GNOME Shell extension page (onboarding-extension):
-    // the consultation follows the onboarding one, both read the shell
-    // at App level, and no gate stands between them — the old ask
-    // waited for the summon page to settle, which it never did off
-    // COSMIC (R3). Boot does not wait on the Shell's answer; the tick
-    // applies it when it comes.
+    // The wizard's GNOME Shell extension page: the consultation
+    // follows the onboarding one, both read the shell at App level,
+    // and no gate stands between them (the old ask waited for the
+    // summon page to settle, which it never did off COSMIC). Boot
+    // does not wait on the Shell's answer; the tick applies it when
+    // it comes.
     #[cfg(target_os = "linux")]
     start_shell_extension_look(cx, &shell, LookPurpose::Boot);
-    // The tick: 100 ms of verb drain + frame pump, holding the shell
-    // entity strongly for the app's lifetime (the surface's windows
-    // come and go; the shell owns the machine and must not).
+    // The tick: 100 ms of verb drain and frame pump, holding the
+    // shell entity strongly for the app's lifetime (the surface's
+    // windows come and go; the shell owns the machine and must
+    // not).
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor()
@@ -1792,63 +1752,40 @@ pub(crate) fn boot(
                 .await;
             cx.update(|cx| {
                 let pumped = shell.update(cx, Shell::pump);
-                // gpui-theme Task 2: a scheme edit re-themes before
-                // the next frame — the App context lives here, not in
-                // pump (the same split every window action takes).
                 shell.update(cx, Shell::apply_pending_theme);
-                // The live-opacity fix: an opacity edit retunes every
-                // pane's skin on the same apply point.
                 shell.update(cx, Shell::apply_pending_opacity);
-                // keybind-clear KC5: a changed key map is handed to
-                // every standing pane on the same apply point.
                 shell.update(cx, Shell::apply_pending_binds);
-                // The live-font fix: a font edit retunes every pane's
-                // skin, engine, and the band's font on the same apply
-                // point.
                 shell.update(cx, Shell::apply_pending_font);
-                // pane-background: the backdrop's reconcile on the
-                // same apply point — nothing is staged, each pane's
-                // hand is a no-op while it already carries its bake.
+                // The backdrop's reconcile on the same apply point:
+                // nothing is staged, each pane's hand is a no-op while
+                // it already carries its bake.
                 shell.update(cx, Shell::reconcile_backdrops);
-                // terminal-scrollbar: the strip's reconcile on the
-                // same apply point, the same staged-free shape — the
-                // fleet's hands are no-ops while the panes carry the
-                // config's flag.
+                // The strip's reconcile on the same apply point, the
+                // same staged-free shape: the fleet's hands are no-ops
+                // while the panes carry the config's flag.
                 shell.update(cx, Shell::reconcile_scrollbars);
-                // gpui-parity Task 1: a landed completions load
-                // stores the table and pushes it to the panes.
                 shell.update(cx, Shell::drain_completions);
-                // gpui-parity Task 3: the debounced session save.
                 shell.update(cx, Shell::pump_session_save);
                 // panel-bands: the band state file's debounced write,
                 // on the same apply point.
                 shell.update(cx, |shell, _| shell.pump_panels_save());
-                // gpui-tabs Task 1: the tab titles sync on the same
-                // apply point — each pane's report and cwd polled,
-                // re-resolved through core only on a move.
                 shell.update(cx, Shell::sync_tab_titles);
-                // panel-bands: the tab mirror's push, on the same
-                // apply point. The fleet's ids cross to the host
-                // whenever they change.
+                // The tab titles sync on the same apply point: each
+                // pane's report and cwd polled, re-resolved through
+                // core only on a move.
                 shell.update(cx, |shell, _| shell.push_tabs_mirror());
-                // tab-labels: the labels mirror's push, beside it. Each
-                // labelled tab's pair crosses to the host whenever the
-                // set changes, so a command run's ctx carries `label`.
                 shell.update(cx, |shell, _| shell.push_tab_labels());
-                // panel-verbs: the Panel mirror's push, beside it. The
-                // standing Panels cross to the host whenever they change.
+                // The labels mirror's push, beside the tabs mirror:
+                // each labelled tab's pair crosses to the host whenever
+                // the set changes, so a command run's ctx carries
+                // `label`.
                 shell.update(cx, |shell, _| shell.push_panels_mirror());
-                // gpui-tabs Task 2: each pane's latched attention
-                // signals land on the same apply point.
                 shell.update(cx, Shell::poll_tab_attention);
-                // gpui-status Task 1: the band's snapshot (clock
-                // and segments) lands on the same apply point — the
-                // render reads the stored state only.
                 shell.update(cx, Shell::refresh_status_band);
-                // rail-sections: the rail's two gap lines, said when
-                // their lists change. Once per tick, so a burst of
-                // changes costs one line. The left rail's beside them
-                // (left-rail spec), on the same tick.
+                // The rail's two gap lines, said when their lists
+                // change. Once per tick, so a burst of changes costs
+                // one line. The left rail's beside them, on the same
+                // tick.
                 shell.update(cx, |shell, _| {
                     for line in shell
                         .note_rail_sections()
@@ -1858,22 +1795,18 @@ pub(crate) fn boot(
                         println!("{line}");
                     }
                 });
-                // panel-float: the reveal's ring ends once its instant
-                // passes.
                 shell.update(cx, Shell::refresh_reveal_flash);
-                // gn-2: a show transition spends the missed-activity
-                // news (the latches clear; the halo goes dark).
                 shell.update(cx, Shell::clear_activity_on_show);
-                // A shell exit closes its tab ungated — pane teardown
+                // A shell exit closes its tab ungated: pane teardown
                 // and the never-empty respawn apply here, where the
                 // App context lives.
                 for id in pumped.exited {
                     shell.update(cx, |shell, cx| shell.close_now(id, cx));
                 }
-                // The forwarded tab verbs (py-5) apply at the same
-                // point — pane spawning needs the App context, and the
-                // verbs' own show halves ride the window actions the
-                // same funnel produces.
+                // The forwarded tab verbs apply at the same point:
+                // pane spawning needs the App context, and the verbs'
+                // own show halves ride the window actions the same
+                // funnel produces.
                 for verb in pumped.tab_verbs {
                     let mut actions = Vec::new();
                     shell.update(cx, |shell, cx| shell.apply_tab_verb(verb, &mut actions, cx));
@@ -1891,33 +1824,33 @@ pub(crate) fn boot(
                 // change-gated and notify on their own flips (the
                 // clock and the live elapsed's seconds among them; a
                 // slide the pump decided asks inside it for the frame
-                // that mounts it), and the scaffold's
-                // keep-frames-flowing notify made the shown surface
-                // repaint ten times a second busy or idle.
+                // that mounts it). The scaffold's keep-frames-flowing
+                // notify made the shown surface repaint ten times a
+                // second busy or idle.
             });
         }
     })
     .detach();
 }
 
-// Linux-only (macos-surface ms-2): the suite pins the layer-shell
-// strategy's shell behaviors — the measuring show's pre-grant frames,
-// the probe windows, the walks' evidence rows. The mac backend's own
+// Linux-only: the suite pins the layer-shell strategy's shell
+// behaviors, the measuring show's pre-grant frames, the probe
+// windows, the walks' evidence rows. The mac backend's own
 // translation tests live beside its executor; the shell suite
-// migrates target-by-target as ms-4/ms-5 verify the mac focus and
-// drag paths.
+// migrates target-by-target as the mac focus and drag paths are
+// verified.
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
 // The drag edge's tests, on every target. The shell suite above is
-// Linux-gated (macos-surface ms-2), so the mac drag path had no
-// headless coverage — and the stuck drag of 2026-11-30 lived exactly
-// there: a release-only drag that still applied live, each apply
-// recreating the window and losing the release. These need no live
-// session: a paneless shell, the show derived through the real
-// executor, and the production capture canvas. Windows joins the
-// gate with the drop-down's boot seed pin (windows-surface task 3):
-// the only Windows-reachable shell behavior before the walk.
+// Linux-gated, so the mac drag path had no headless coverage, and
+// the stuck drag that motivated these lived exactly there: a
+// release-only drag that still applied live, each apply recreating
+// the window and losing the release. These need no live session: a
+// paneless shell, the show derived through the real executor, and
+// the production capture canvas. Windows joins the gate with the
+// drop-down's boot seed pin: the only Windows-reachable shell
+// behavior before the walk.
 #[cfg(all(
     test,
     any(target_os = "linux", target_os = "macos", target_os = "windows")
