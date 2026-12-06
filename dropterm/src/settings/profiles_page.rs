@@ -301,9 +301,9 @@ impl SettingsWindow {
             let value = input(&row.value, ProfileField::EnvValue(env.len()), window, cx);
             env.push((key, value));
         }
-        // The scheme select's vocabulary is the merged registry
-        // (theme-files F3): Inherit, then the builtins, then the
-        // loaded user schemes — the shell's holder at form-build time.
+        // The scheme select's vocabulary is the merged registry: Inherit,
+        // then the builtins, then the loaded user schemes — the shell's
+        // holder at form-build time.
         let scheme_user_schemes = shell.read(cx).user_schemes.clone();
         let scheme_options: Vec<SharedString> = once("Inherit".to_string())
             .chain(dropterm::core::theme_source::merged_scheme_names(
@@ -371,13 +371,12 @@ impl SettingsWindow {
     }
 
     /// The profile form's "Input and suggestions" states (per-profile
-    /// settings, profile-pane-options O5): the delay's text input
-    /// through the form's own input builder, and one dropdown per
-    /// dropdown row of `PROFILE_PICK_ROWS`, in table order, each built
-    /// from its row list and opened on the draft's pick. A confirmed
-    /// row resolves against the list the options were built from
-    /// (never the popover's snapshot) and hands its row to the shell's
-    /// one pick handler, keyed by the row's field.
+    /// settings): the delay's text input through the form's own input
+    /// builder, and one dropdown per dropdown row of `PROFILE_PICK_ROWS`,
+    /// in table order, each built from its row list and opened on the
+    /// draft's pick. A confirmed row resolves against the list the options
+    /// were built from (never the popover's snapshot) and hands its row to
+    /// the shell's one pick handler, keyed by the row's field.
     pub(super) fn build_picks(
         shell: &Entity<Shell>,
         draft: &settings::ProfileDraft,
@@ -637,10 +636,9 @@ impl SettingsWindow {
         card.into_any_element()
     }
 
-    /// The "Input and suggestions" section (per-profile settings,
-    /// profile-pane-options O5), rendered from the row table alone: a
-    /// caption, then each dropdown and the delay input in form order,
-    /// the delay's error under its field.
+    /// The "Input and suggestions" section (per-profile settings), rendered
+    /// from the row table alone: a caption, then each dropdown and the
+    /// delay input in form order, the delay's error under its field.
     pub(super) fn suggestions_element(
         form: &FormInputs,
         error_for: &impl Fn(ProfileField) -> Option<String>,
@@ -713,11 +711,11 @@ impl SettingsWindow {
             .collect()
     }
 
-    /// The profile form's Plugins section (profile-plugin-scope): one
-    /// checkbox per plugin the scan knows, a listed id nothing scans
-    /// checked and marked not installed, and the one-line rule. The
-    /// boxes hold no state: each paints its row's checked state off
-    /// the draft, and a press hands the next value to the shell.
+    /// The profile form's Plugins section: one checkbox per plugin the scan
+    /// knows, a listed id nothing scans checked and marked not installed,
+    /// and the one-line rule. The boxes hold no state: each paints its
+    /// row's checked state off the draft, and a press hands the next value
+    /// to the shell.
     pub(super) fn plugin_picks_element(
         &self,
         draft: &settings::ProfileDraft,
