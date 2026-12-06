@@ -1,59 +1,54 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The Tier-1 Lua runtime every scriptable surface stands on
-//! (lua-host spec, the plugins initiative's foundation): one
-//! dedicated host thread owning one mlua interpreter for its life,
-//! speaking `std::sync::mpsc` both ways — commands in, `dropterm:`
-//! log lines out. The UI thread never executes Lua and never blocks
-//! on the host (the pty-test-gate divergence from `WezTerm`'s GUI-thread
-//! Lua is this module's reason to exist), and no tokio channel crosses
-//! the bridge, so no foreign-thread waker can reach the foreground
-//! executor's pump.
+//! The Tier-1 Lua runtime every scriptable surface stands on: one dedicated
+//! host thread owning one mlua interpreter for its life, speaking
+//! `std::sync::mpsc` both ways, commands in and `dropterm:` log lines out.
+//! The UI thread never executes Lua and never blocks on the host, the
+//! divergence from `WezTerm`'s GUI-thread Lua that is this module's reason
+//! to exist, and no tokio channel crosses the bridge, so no foreign-thread
+//! waker can reach the foreground executor's pump.
 //!
 //! Inside scripts, `require('dropterm')` yields the bus port:
 //! `dropterm.on(event, handler)` registers into a registry table
-//! (`WezTerm`'s design) and `dropterm.emit(event, payload)` dispatches
-//! to every handler registered for that event — script-to-script on
-//! the host thread. Host-side delivery arrives as
-//! [`HostCommand::Emit`] on the same dispatch path (`event-hooks`
-//! later). Scripts are the user's own config executing as the user:
-//! the complete Lua 5.4 stdlib, no sandbox, stated plainly in the
-//! docs.
+//! (`WezTerm`'s design) and `dropterm.emit(event, payload)` dispatches to
+//! every handler registered for that event, script to script on the host
+//! thread. Host-side delivery arrives as [`HostCommand::Emit`] on the same
+//! dispatch path. Scripts are the user's own config executing as the user:
+//! the complete Lua 5.4 stdlib, no sandbox, stated plainly in the docs.
 //!
-//! Lazy by design: constructing [`LuaHost`] builds channels and
-//! nothing else — no thread, no scan, no log. The first command
-//! materializes the host thread, which then scans the plugins dir
-//! (flat, `.lua` files only, sorted by name) and loads each script; a
-//! load error or a handler raise costs exactly one log line and never
-//! takes a sibling script or the host down with it.
+//! Lazy by design: constructing [`LuaHost`] builds channels and nothing
+//! else, so there is no thread, no scan and no log. The first command
+//! materializes the host thread, which then scans the plugins dir (one
+//! directory per plugin holding `plugin.lua`, sorted by name) and loads
+//! each script; a load error or a handler raise costs exactly one log line
+//! and never takes a sibling script or the host down with it.
 //!
-//! The clipboard watch (clipboard-signal spec) is no construction's:
-//! [`LuaHost::watch_clipboard`] installs it over a session factory,
-//! and it stays inert until the shell feeds it a permitted set. Its
-//! thread is the one beside the host's, and a change it reads enters
-//! as [`HostCommand::ClipboardChange`] through the handle's inlet.
+//! The clipboard watch is no construction's: [`LuaHost::watch_clipboard`]
+//! installs it over a session factory, and it stays inert until the shell
+//! feeds it a permitted set. Its thread is the one beside the host's, and a
+//! change it reads enters as [`HostCommand::ClipboardChange`] through the
+//! handle's inlet.
 //!
-//! The lifecycle machine (task L2): every unit of Lua work runs under
-//! a soft bound and a hard cap, enforced by a debug hook that counts
-//! VM instructions. Past the soft bound a dispatch is stale — one log
-//! line at the moment, its eventual result discarded at the drain once
-//! query surfaces exist to ask for one. Past the hard cap the
-//! interpreter is torn down and recreated: registrations lost by
-//! design, scripts reloaded lazily on the next command — the
-//! runaway-script escape hatch. The bounds cover Lua running on the
-//! host's main thread; a script blocked inside a C call (`io.read` on
-//! a pipe) or spinning inside a coroutine it created executes no
-//! main-thread VM instructions to trip the hook. Full trust means the
-//! docs say so plainly rather than claim a sandbox.
+//! Every unit of Lua work runs under a soft bound and a hard cap, enforced
+//! by a debug hook that counts VM instructions. Past the soft bound a
+//! dispatch is stale: one log line at the moment, its eventual result
+//! discarded at the drain once query surfaces exist to ask for one. Past
+//! the hard cap the interpreter is torn down and recreated, registrations
+//! lost by design and scripts reloaded lazily on the next command, the
+//! runaway-script escape hatch. The bounds cover Lua running on the host's
+//! main thread; a script blocked inside a C call (`io.read` on a pipe) or
+//! spinning inside a coroutine it created executes no main-thread VM
+//! instructions to trip the hook. Full trust means the docs say so plainly
+//! rather than claim a sandbox.
 //!
-//! Hot reload (task L3): a non-recursive `notify` watch on the
-//! plugins dir queues a `Reload` on the command channel — the watcher
-//! never touches the UI channel and never spawns the host. A
-//! `Reload` recreates the interpreter whole: fresh registrations, the
-//! old ones gone with the old generation (under the registry-table
-//! design a re-run file could not un-register its old handlers, so
-//! the whole interpreter is the only sound reload unit), scripts
-//! rescanned at once.
+//! Hot reload: a recursive `notify` watch on the plugins dir queues a
+//! `Reload` on the command channel, so the watcher never touches the UI
+//! channel. A dir event is a first work item, so the wake spawns the host
+//! if it has never spawned. A `Reload` recreates the interpreter whole:
+//! fresh registrations, the old ones gone with the old generation, scripts
+//! rescanned at once. Under the registry-table design a re-run file could
+//! not un-register its old handlers, so the whole interpreter is the only
+//! sound reload unit.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,17 +111,16 @@ use host_thread::{
 #[cfg(test)]
 use tables::{Bounds, MAX_STATE_DEPTH, install_clipboard, parse_panel_bounds};
 
-/// The soft bound every dispatch runs under (task L2): past it the
-/// dispatch is stale — one log line at the moment, and the eventual
-/// result, once query surfaces exist to ask, is discarded at the drain
-/// so the asking surface keeps its prior value (stale-degrade, never
-/// block). A constant, not a config key (spec assumption 3).
+/// The soft bound every dispatch runs under: past it the dispatch is stale,
+/// with one log line at the moment, and the eventual result, once query
+/// surfaces exist to ask, is discarded at the drain so the asking surface
+/// keeps its prior value and never blocks. A constant, not a config key.
 const SOFT_BOUND: Duration = Duration::from_millis(100);
 
 /// The hard cap past which the interpreter is torn down and recreated:
-/// registrations lost by design (spec assumption 7), scripts reloaded
-/// lazily on the next command — the runaway-script escape hatch. One
-/// log line; the host thread and the terminal never notice.
+/// registrations lost by design, scripts reloaded lazily on the next
+/// command, the runaway-script escape hatch. One log line; the host thread
+/// and the terminal never notice.
 const HARD_CAP: Duration = Duration::from_secs(1);
 
 /// How often the debug hook gets a look: every N VM instructions the
@@ -135,86 +129,78 @@ const HARD_CAP: Duration = Duration::from_secs(1);
 /// check is noise next to the work between fires.
 const HOOK_EVERY_N_INSTRUCTIONS: u32 = 2_000;
 
-/// The reserved bus event name (status-segments spec, proposed at
-/// intake): a scripted `emit` of this name never dispatches — the
-/// host translates it into an outbound [`HostEvent::SegmentsDirty`]
-/// the tick drains into a requery, so a segment can pull its own
-/// refresh after computing new state.
+/// The reserved bus event name: a scripted `emit` of this name never
+/// dispatches. The host translates it into an outbound
+/// [`HostEvent::SegmentsDirty`] the tick drains into a requery, so a
+/// segment can pull its own refresh after computing new state.
 pub const STATUS_REFRESH_EVENT: &str = "status-refresh";
 
-/// The clipboard-change event name (clipboard-signal spec): delivered
-/// by the host to the handlers of the plugins that declare
-/// `clipboard-watch` alone. Not reserved: a scripted `emit` of the
-/// name is an ordinary bus emit under the documented rule.
+/// The clipboard-change event name: delivered by the host to the handlers
+/// of the plugins that declare `clipboard-watch` alone. Not reserved: a
+/// scripted `emit` of the name is an ordinary bus emit under the documented
+/// rule.
 pub const CLIPBOARD_CHANGE_EVENT: &str = "clipboard-change";
 
-/// The link-open event name (clickable-text spec, link-hooks Task 3):
-/// the chain the host walks when a link is opened. Not reserved: a
-/// scripted `emit` of the name is an ordinary bus emit, never an ask
-/// — only [`HostCommand::LinkOpen`] draws a reply.
+/// The link-open event name, the chain the host walks when a link is
+/// opened. Not reserved: a scripted `emit` of the name is an ordinary bus
+/// emit, never an ask; only [`HostCommand::LinkOpen`] draws a reply.
 pub const LINK_OPEN_EVENT: &str = "link-open";
 
-/// The link-hover event name (clickable-text spec, link-hooks Task
-/// 4): delivered by the host to the handlers of the plugins that
-/// declare `link-watch` alone, and only when the hovered link
-/// changes. Not reserved: a scripted `emit` of the name is an
-/// ordinary bus emit under the documented rule.
+/// The link-hover event name: delivered by the host to the handlers of the
+/// plugins that declare `link-watch` alone, and only when the hovered link
+/// changes. Not reserved: a scripted `emit` of the name is an ordinary bus
+/// emit under the documented rule.
 pub const LINK_HOVER_EVENT: &str = "link-hover";
 
-/// The per-tab plugin scopes (plugin-audience): for each scoped tab,
-/// the ids of the plugins allowed to reach it. A tab absent from the
-/// map is on the bus. The shell computes the map and pushes it whole
-/// through [`HostCommand::SetTabScopes`]; the host only honors it, at
-/// every per-tab dispatch.
+/// The per-tab plugin scopes: for each scoped tab, the ids of the plugins
+/// allowed to reach it. A tab absent from the map is on the bus. The shell
+/// computes the map and pushes it whole through
+/// [`HostCommand::SetTabScopes`]; the host only honors it, at every per-tab
+/// dispatch.
 pub type TabScopes = BTreeMap<u32, BTreeSet<String>>;
 
-/// One item of work for the host thread. The UI never blocks on the
-/// answer: a dispatch is fire-and-forget, and a future query
-/// surface's reply lands as a new [`HostEvent`] arm matched by token
-/// — stale until it arrives (the soft-timeout contract, task L2).
-/// The vocabulary stays closed: new commands join as new arms with
-/// the module that needs them, never by widening these semantics.
+/// One item of work for the host thread. The UI never blocks on the answer:
+/// a dispatch is fire-and-forget, and a query surface's reply lands as a
+/// new [`HostEvent`] arm matched by token, stale until it arrives. The
+/// vocabulary stays closed: new commands join as new arms with the module
+/// that needs them, never by widening these semantics.
 pub enum HostCommand {
-    /// Deliver an event to every handler registered for it —
-    /// host-side injections now, scripted `emit` and `event-hooks`
-    /// both riding this same path.
+    /// Deliver an event to every handler registered for it. Host-side
+    /// injections, a scripted `emit`, and the terminal events the handle
+    /// forwards all ride this same path.
     Emit {
         /// The event name `dropterm.on` registered under.
         event: String,
-        /// The payload, converted to a Lua value at the port via
-        /// mlua's serde bridge (the spec's "payloads are Lua tables"
-        /// rule).
+        /// The payload, converted to a Lua value at the port via mlua's
+        /// serde bridge.
         payload: serde_json::Value,
     },
-    /// Rescan the plugins dir and reload: the dir watcher's wake on
-    /// any event (task L3), recreating the interpreter whole — fresh
-    /// registrations, the old ones gone with the old generation. That
-    /// whole-interpreter unit is the picked reload semantics: under
-    /// the registry-table design a re-run file could not un-register
-    /// its old handlers, so there is no sound smaller unit.
+    /// Rescan the plugins dir and reload at the dir watcher's wake,
+    /// recreating the interpreter whole: fresh registrations, the old ones
+    /// gone with the old generation. That whole-interpreter unit is the
+    /// picked reload semantics: under the registry-table design a re-run
+    /// file could not un-register its old handlers, so there is no sound
+    /// smaller unit.
     Reload,
-    /// Ask the tab-title provider for every entry, one interpreter
-    /// trip (tab-titles spec). The reply lands as
-    /// [`HostEvent::TabTitles`] matched by token; a tab the provider
-    /// raised on omits from the reply — the asking tab keeps its
-    /// prior title — and a trip past the soft bound replies stale,
+    /// Ask the tab-title provider for every entry, one interpreter trip.
+    /// The reply lands as [`HostEvent::TabTitles`] matched by token; a tab
+    /// the provider raised on omits from the reply, so the asking tab keeps
+    /// its prior title, and a trip past the soft bound replies stale,
     /// dropped whole at the drain.
     QueryTabTitles {
         /// The drain-side match key; the reply carries it back.
         token: u64,
-        /// The due tabs: each entry's id, raw OSC 0/2 report (the
-        /// empty string when unset), folder, and profile name — the
-        /// `{ tab, title, cwd, profile }` ctx the provider derives
-        /// from.
+        /// The due tabs: each entry's id, raw OSC 0/2 report (the empty
+        /// string when unset), folder, and profile name, the `{ tab, title,
+        /// cwd, profile }` ctx the provider derives from.
         tabs: Vec<TabTitleAsk>,
     },
-    /// Ask every strip decoration source, once each (panel-bands
-    /// decision 13, tab-chips-compose). The reply lands as
+    /// Ask every strip decoration source, once each. The reply lands as
     /// [`HostEvent::TabChips`] matched by token: a tab some source was
-    /// asked about gets the merged decoration or `None` (that tab
-    /// clears), a tab no source may reach is omitted (it keeps its
-    /// prior decoration), and any trip past the soft bound replies
-    /// stale, dropped whole at the drain.
+    /// asked about gets the merged decoration or `None` (that tab clears),
+    /// a tab no source may reach is omitted (it keeps its prior
+    /// decoration), and any trip past the soft bound replies stale, dropped
+    /// whole at the drain.
     QueryTabChips {
         /// The drain-side match key; the reply carries it back.
         token: u64,
@@ -222,11 +208,11 @@ pub enum HostCommand {
         /// source reads the part of its owner's scope admits.
         tabs: Vec<TabChipsAsk>,
     },
-    /// Ask the tab rows source over every tab, one interpreter trip
-    /// (tab-rows spec). The reply lands as [`HostEvent::TabRows`]
-    /// matched by token; a tab whose entry the source malformed omits
-    /// from the reply (that tab keeps its prior content), and a trip
-    /// past the soft bound replies stale, dropped whole at the drain.
+    /// Ask the tab rows source over every tab, one interpreter trip. The
+    /// reply lands as [`HostEvent::TabRows`] matched by token; a tab whose
+    /// entry the source malformed omits from the reply (that tab keeps its
+    /// prior content), and a trip past the soft bound replies stale,
+    /// dropped whole at the drain.
     QueryTabRows {
         /// The drain-side match key; the reply carries it back.
         token: u64,
@@ -234,120 +220,108 @@ pub enum HostCommand {
         /// source reads.
         tabs: Vec<TabRowsAsk>,
     },
-    /// Ask every registered panel view for its content, one
-    /// interpreter trip (panel-slot spec). The reply lands as
-    /// [`HostEvent::PanelAnswer`] matched by token; a view the
-    /// handler raised on omits from the reply — the rail keeps its
-    /// prior content — and a trip past the soft bound replies stale,
-    /// dropped whole at the drain.
+    /// Ask every registered panel view for its content, one interpreter
+    /// trip. The reply lands as [`HostEvent::PanelAnswer`] matched by
+    /// token; a view the handler raised on omits from the reply, so the
+    /// rail keeps its prior content, and a trip past the soft bound replies
+    /// stale, dropped whole at the drain.
     PanelAsk {
         /// The drain-side match key; the reply carries it back.
         token: u64,
         /// The due views' ids, in registration order.
         views: Vec<String>,
-        /// The status mirror (panel-bands ruling 28): the facts a view
-        /// seated in a band receives beside its settings, flattened
-        /// into its ctx. A rail view's ctx does not carry it.
+        /// The status mirror: the facts a view seated in a band receives
+        /// beside its settings, flattened into its ctx. A rail view's ctx
+        /// does not carry it.
         mirror: serde_json::Value,
     },
-    /// Run one registered command's handler (script-commands spec) —
-    /// fire-and-forget: no reply arm exists to wait on. The handler
-    /// receives `{ tab, settings }`, plus `label` when the tab has one
-    /// (tab-labels); the soft/hard bounds cover the run. An unknown
-    /// name (registered then reloaded away between binding and press,
-    /// or never registered) dispatches to nobody with one line. A name
-    /// a lazy plugin's manifest declares activates that plugin first:
-    /// the interpreter recreation loads its script, and the press
-    /// re-serves on the fresh generation (the activation machine,
-    /// SPEC-plugin-manifest).
+    /// Run one registered command's handler, fire-and-forget: no reply arm
+    /// exists to wait on. The handler receives `{ tab, settings }`, plus
+    /// `label` when the tab has one; the soft/hard bounds cover the run. An
+    /// unknown name (registered then reloaded away between binding and
+    /// press, or never registered) dispatches to nobody with one line. A
+    /// name a lazy plugin's manifest declares activates that plugin first:
+    /// the interpreter recreation loads its script, and the press re-serves
+    /// on the fresh generation.
     RunCommand {
-        /// The command's slug — the registry key (its `script/<name>`
-        /// id is the keybind file's vocabulary; the host knows names).
+        /// The command's slug, the registry key. Its `script/<name>` id is
+        /// the keybind file's vocabulary; the host knows names.
         name: String,
-        /// The invoking tab's id — the handler's whole ctx.
+        /// The invoking tab's id, the handler's whole ctx.
         tab: u32,
     },
-    /// The `RunCommand` dispatch with the menu's site beside it
-    /// (context-menu-rows spec). A new arm, never a widened
-    /// `RunCommand`: a palette's or a chord's ctx stays `{ tab,
-    /// settings }` byte for byte, and this run's gains `selection`,
-    /// `word`, and `cwd`. The lazy gate, the re-hold, and the nobody
-    /// line are `RunCommand`'s own.
+    /// The `RunCommand` dispatch with the menu's site beside it. A new arm,
+    /// never a widened `RunCommand`: a palette's or a chord's ctx stays `{
+    /// tab, settings }` byte for byte, and this run's gains `selection`,
+    /// `word`, and `cwd`. The lazy gate, the re-hold, and the nobody line
+    /// are `RunCommand`'s own.
     RunMenuCommand {
-        /// The command's slug — the menu row's `command`, the registry
-        /// key.
+        /// The command's slug: the menu row's `command`, the registry key.
         name: String,
         /// The invoking tab's id.
         tab: u32,
         /// What the open learned about the click, frozen into the pick.
         site: MenuSite,
     },
-    /// The shell's startup mark, sent once at the first painted
-    /// frame (plugin-manifest spec): `elapsed_ms` is how long boot
-    /// took at the mark. At or under the 50 ms window the
-    /// `on_startup_finished` plugins activate right here; past it the
-    /// activation defers to the first idle window the command queue
-    /// drains into (VS Code's measured rule). Only sent when the
-    /// plugins dir stood at boot, so a no-plugins session keeps the
-    /// quiet-by-default pin.
+    /// The shell's startup mark, sent once at the first painted frame:
+    /// `elapsed_ms` is how long boot took at the mark. At or under the 50
+    /// ms window the `on_startup_finished` plugins activate right here;
+    /// past it the activation defers to the first idle window the command
+    /// queue drains into (VS Code's measured rule). Only sent when the
+    /// plugins dir stood at boot, so a no-plugins session stays quiet.
     StartupMark {
         /// Boot-to-first-frame milliseconds at the mark.
         elapsed_ms: u64,
     },
-    /// The shell's settings push (plugin-manifest PM4): the store's
-    /// current per-plugin values, sent at boot and on every settings
-    /// save. The host holds them and merges the dispatching plugin's
-    /// values-with-defaults into every ctx. Passive data — no load
-    /// rides it; the external-edit ruling stands (the host never
-    /// watches the file, the next launch reads it).
+    /// The shell's settings push: the store's current per-plugin values,
+    /// sent at boot and on every settings save. The host holds them and
+    /// merges the dispatching plugin's values-with-defaults into every ctx.
+    /// Passive data, so no load rides it. The host never watches the file;
+    /// the next launch reads an external edit.
     SettingsSync {
         /// The whole store's values, keyed by plugin id.
         values: StoreValues,
     },
-    /// The tab mirror's push (panel-bands decision 16): the fleet's
-    /// tab ids in strip order, the carry the `dropterm.tabs` verbs
-    /// check their arguments against. Passive as
-    /// [`HostCommand::SettingsSync`]: the carry replaces, no load
-    /// rides it, and the shell pushes it at every fleet change.
+    /// The tab mirror's push: the fleet's tab ids in strip order, the carry
+    /// the `dropterm.tabs` verbs check their arguments against. Passive as
+    /// [`HostCommand::SettingsSync`]: the carry replaces, no load rides it,
+    /// and the shell pushes it at every fleet change.
     TabsSync {
         /// The tab ids, in strip order.
         tabs: Vec<u32>,
     },
-    /// The Panel mirror's push (panel-verbs spec): the ids of the
-    /// Panels that stand in the shell's registry, one of the reads
-    /// the `dropterm.panels` calls judge their id by. Passive as
-    /// [`HostCommand::TabsSync`]: the carry replaces, no load rides
-    /// it, and the shell pushes it whenever its registry changes.
+    /// The Panel mirror's push: the ids of the Panels that stand in the
+    /// shell's registry, one of the reads the `dropterm.panels` calls judge
+    /// their id by. Passive as [`HostCommand::TabsSync`]: the carry
+    /// replaces, no load rides it, and the shell pushes it whenever its
+    /// registry changes.
     PanelsSync {
         /// The Panel ids, in the registry's row order.
         panels: Vec<String>,
     },
-    /// The shell's per-tab plugin scope push (plugin-audience): for
-    /// each tab it lists, the only plugins whose handlers, commands,
-    /// and title or chips seat may reach that tab. The whole map
-    /// replaces (the shell sends the whole truth, never a per-tab
-    /// merge); a tab absent from it stands on the bus. Passive as
-    /// [`HostCommand::TabsSync`]: no load rides it, and every later
-    /// per-tab dispatch resolves against it. It is host-thread state,
-    /// not interpreter state, so a `Reload` keeps it.
+    /// The shell's per-tab plugin scope push: for each tab it lists, the
+    /// only plugins whose handlers, commands, and title or chips seat may
+    /// reach that tab. The whole map replaces (the shell sends the whole
+    /// truth, never a per-tab merge); a tab absent from it stands on the
+    /// bus. Passive as [`HostCommand::TabsSync`]: no load rides it, and
+    /// every later per-tab dispatch resolves against it. It is host-thread
+    /// state, not interpreter state, so a `Reload` keeps it.
     SetTabScopes {
         /// Each scoped tab's allowed plugin ids.
         scopes: TabScopes,
     },
-    /// The shell's label push (tab-labels): every labelled tab's id
-    /// and label, in strip order. Passive as [`HostCommand::TabsSync`]:
-    /// the carry replaces, no load rides it, and every later command
-    /// run resolves its ctx tab's `label` against it. Host-thread
-    /// state, so a `Reload` keeps it.
+    /// The shell's label push: every labelled tab's id and label, in strip
+    /// order. Passive as [`HostCommand::TabsSync`]: the carry replaces, no
+    /// load rides it, and every later command run resolves its ctx tab's
+    /// `label` against it. Host-thread state, so a `Reload` keeps it.
     TabLabelsSync {
         /// Each labelled tab's id and label.
         labels: Vec<(u32, TabLabel)>,
     },
-    /// One rail field's event (panel-controls spec), delivered to the
-    /// view's owning plugin alone. A change sends a wake with
-    /// `submit: None`, its newest text waiting in the shared slot;
-    /// Enter sends `submit: Some(text)`, its own text riding the
-    /// command. The host reads the owner off the view's registry
+    /// One rail field's event, delivered to the view's owning plugin alone.
+    /// A change sends a wake with `submit: None`, its newest text waiting
+    /// in the shared slot; Enter sends `submit: Some(text)`, its own text
+    /// riding the command. The host reads the owner off the view's registry
     /// entry, as the ask does.
     PanelInput {
         /// The view the field paints in.
@@ -357,50 +331,49 @@ pub enum HostCommand {
         /// An Enter's text; `None` for a change's wake.
         submit: Option<String>,
     },
-    /// A chip's press (panel-bands): delivered to the view's owning
-    /// plugin alone, as the contract's five-key `slot-event`.
+    /// A chip's press: delivered to the view's owning plugin alone, as the
+    /// contract's five-key `slot-event`.
     PanelChip {
         /// The view the chip paints in.
         view: String,
         /// The chip's own id, the event's `element_id`.
         chip: String,
     },
-    /// A chip's press inside a tab row (tab-rows spec): delivered to
-    /// the plugin holding the `dropterm.tab_rows` seat alone, as a
-    /// `slot-event` whose `slot` is the tab's id, a number.
+    /// A chip's press inside a tab row: delivered to the plugin holding the
+    /// `dropterm.tab_rows` seat alone, as a `slot-event` whose `slot` is
+    /// the tab's id, a number.
     TabChip {
         /// The tab the chip paints in.
         tab: u32,
         /// The chip's own id, the event's `element_id`.
         chip: String,
     },
-    /// The clipboard's text changed (clipboard-signal spec): delivered
-    /// to the handlers of the plugins that declare `clipboard-watch`
-    /// alone. `text` is what `clipboard.read()` would return, at most
-    /// [`CLIPBOARD_CAP`] bytes. The watch reads it off the host
-    /// thread; the host resolves the audience off its own scan. No ctx
-    /// tab rides it, so a handler's `send_text` keeps its standing
-    /// drop: an event nobody typed cannot type into a pane.
+    /// The clipboard's text changed: delivered to the handlers of the
+    /// plugins that declare `clipboard-watch` alone. `text` is what
+    /// `clipboard.read()` would return, at most [`CLIPBOARD_CAP`] bytes.
+    /// The watch reads it off the host thread; the host resolves the
+    /// audience off its own scan. No ctx tab rides it, so a handler's
+    /// `send_text` keeps its standing drop: an event nobody typed cannot
+    /// type into a pane.
     ClipboardChange {
         /// The clipboard's new text, trailing newline included.
         text: String,
     },
-    /// Summon the Panel `id` (panel-float decision 7): every inactive
-    /// lazy plugin that declares it activates, as a command press
-    /// activates its declarer, and the summon is performed by the
-    /// shell at the first views report that follows the reload.
-    /// Waking nobody, the host sends one views report, so a parked
+    /// Summon the Panel `id`: every inactive lazy plugin that declares it
+    /// activates, as a command press activates its declarer, and the summon
+    /// is performed by the shell at the first views report that follows the
+    /// reload. Waking nobody, the host sends one views report, so a parked
     /// summon always has the report it waits for.
     WakePanel {
         /// The Panel's id, the slug its declaration carries.
         id: String,
     },
-    /// Ask the `link-open` chain for one link (clickable-text spec):
-    /// the reply lands as [`HostEvent::LinkAnswer`] matched by token.
-    /// User plugins answer in load order and `core-links` answers
-    /// last; the first `handled` or `warn` wins and the handlers
-    /// behind it never run. A chain nobody claims replies `Pass` at
-    /// once. Only plugins inside the tab's scope are asked.
+    /// Ask the `link-open` chain for one link: the reply lands as
+    /// [`HostEvent::LinkAnswer`] matched by token. User plugins answer in
+    /// load order and `core-links` answers last; the first `handled` or
+    /// `warn` wins and the handlers behind it never run. A chain nobody
+    /// claims replies `Pass` at once. Only plugins inside the tab's scope
+    /// are asked.
     LinkOpen {
         /// The drain-side match key; the reply carries it back.
         token: u64,
@@ -410,12 +383,11 @@ pub enum HostCommand {
         /// What was opened, and how.
         link: LinkAsk,
     },
-    /// The hovered link changed, or the pointer left the last link
-    /// (clickable-text spec, link-hooks Task 4): delivered to the
-    /// handlers of the plugins that declare `link-watch` alone, and
-    /// only inside the tab's scope. `None` is the leave. Watch-only:
-    /// the handlers' returns are dropped and no reply is ever sent.
-    /// The shell sends it only while some loaded plugin declares the
+    /// The hovered link changed, or the pointer left the last link:
+    /// delivered to the handlers of the plugins that declare `link-watch`
+    /// alone, and only inside the tab's scope. `None` is the leave.
+    /// Watch-only: the handlers' returns are dropped and no reply is ever
+    /// sent. The shell sends it only while some loaded plugin declares the
     /// permission, so motion over plain text never wakes the host.
     LinkHover {
         /// The tab the pointer is over: the scope key, and the
@@ -426,10 +398,9 @@ pub enum HostCommand {
     },
 }
 
-/// What the `link-open` chain decided (clickable-text spec, link-hooks
-/// Task 3): the first decided answer of the walk, or the walk's pass
-/// when nobody decided. The shell acts on it; the host only carries
-/// it.
+/// What the `link-open` chain decided: the first decided answer of the
+/// walk, or the walk's pass when nobody decided. The shell acts on it; the
+/// host only carries it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkAnswer {
     /// A `{ handled = true }`: the plugin takes the link.
@@ -442,8 +413,8 @@ pub enum LinkAnswer {
     Pass,
 }
 
-/// The startup budget the `on_startup_finished` ruling measures
-/// against (SPEC-plugin-manifest: VS Code's measured 50 ms).
+/// The startup budget the `on_startup_finished` activation measures
+/// against: VS Code's measured 50 ms.
 const STARTUP_WINDOW_MS: u64 = 50;
 
 /// How often the deferred activation's poll wakes while waiting for
@@ -453,18 +424,18 @@ const STARTUP_WINDOW_MS: u64 = 50;
 /// after it the loop returns to a blocking recv.
 const IDLE_POLL: Duration = Duration::from_millis(25);
 
-/// The right rail's container word (panel-slot): the rail a view's
-/// `container` names to seat at the drawer's right edge.
+/// The right rail's container word: the rail a view's `container` names to
+/// seat at the drawer's right edge.
 pub const RIGHT_RAIL: &str = "right-rail";
 
-/// The left rail's container word (left-rail spec): the second edge
-/// rail, seated at the drawer's left edge behind `left_rail_enabled`.
+/// The left rail's container word: the second edge rail, seated at the
+/// drawer's left edge behind `left_rail_enabled`.
 pub const LEFT_RAIL: &str = "left-rail";
 
-/// The edge rail a panel view seats on (left-rail spec): a view's
-/// `container` word, typed. The author's word decides the rail, and
-/// the registry's row carries that word, so the seat is read off it
-/// ([`PanelSeat::of`]) and never stored beside it.
+/// The edge rail a panel view seats on: a view's `container` word, typed.
+/// The author's word decides the rail, and the registry's row carries that
+/// word, so the seat is read off it ([`PanelSeat::of`]) and never stored
+/// beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PanelSeat {
     RightRail,
@@ -494,17 +465,16 @@ impl PanelSeat {
     }
 }
 
-/// One registered panel view's sync row (panel-slot spec): the
-/// view's id, its section title, and the container it is seated in
-/// (panel-bands): the rail's word, the strip's, or a band's id. One
-/// id holds one seat across them all.
+/// One registered panel view's sync row: the view's id, its section title,
+/// and the container it is seated in, which is the rail's word, the
+/// strip's, or a band's id. One id holds one seat across them all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelViewRow {
     pub id: String,
     pub title: String,
     pub container: String,
-    /// The Panel the view named at its registration (panel-float
-    /// spec): `None` when it named none, or sits outside the rail.
+    /// The Panel the view named at its registration: `None` when it named
+    /// none, or sits outside the rail.
     pub panel: Option<String>,
     /// The plugin that registered the view: the dispatching plugin
     /// on the frame, which is the load stamp while a script loads.
@@ -513,27 +483,26 @@ pub struct PanelViewRow {
 }
 
 impl PanelViewRow {
-    /// The edge rail the view seats on (left-rail spec): `None` for a
-    /// view seated in the strip or a band.
+    /// The edge rail the view seats on: `None` for a view seated in the
+    /// strip or a band.
     pub fn seat(&self) -> Option<PanelSeat> {
         PanelSeat::of(&self.container)
     }
 }
 
-/// One panel view's answer off the host (panel-slot spec): the
-/// asked view's id and its parsed content — `None` is a nil, the
-/// hide-this-round decision. A raising or unusable answer omits its
-/// id — the rail keeps that view's prior content.
+/// One panel view's answer off the host: the asked view's id and its parsed
+/// content. `None` is a nil, the hide-this-round decision. A raising or
+/// unusable answer omits its id, so the rail keeps that view's prior
+/// content.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanelAnswerRow {
     pub id: String,
     pub content: Option<crate::core::slots::PanelContent>,
 }
 
-/// One call of the `dropterm.panels` table (panel-verbs spec): what
-/// the script asked the shell to do with a Panel. The shell applies
-/// it through the path the user's own controls take, so nothing is
-/// decided twice.
+/// One call of the `dropterm.panels` table: what the script asked the shell
+/// to do with a Panel. The shell applies it through the path the user's own
+/// controls take, so nothing is decided twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelCall {
     /// Perform the Panel's declared act, with `reveal`'s fallback.
@@ -555,11 +524,10 @@ impl PanelCall {
     }
 }
 
-/// Where a plugin suggests its Panel first opens (panel-verbs decision
-/// 8): `x`, `y`, `width`, and `height` in pixels, as the port read
-/// them. A first-open default: it applies only while the state file
-/// holds nothing for the Panel, and the clamp is the shell's, which
-/// alone knows the drop-down's size.
+/// Where a plugin suggests its Panel first opens: `x`, `y`, `width`, and
+/// `height` in pixels, as the port read them. A first-open default: it
+/// applies only while the state file holds nothing for the Panel, and the
+/// clamp is the shell's, which alone knows the drop-down's size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelSuggestion {
     pub x: f32,
@@ -568,158 +536,150 @@ pub struct PanelSuggestion {
     pub h: f32,
 }
 
-/// One observation out of the host thread. v1 carried only the log;
-/// the query surfaces' replies and reports join as new arms with the
-/// modules that ask for them (the same closed-extension rule).
+/// One observation out of the host thread. The query surfaces' replies and
+/// reports join as new arms with the modules that ask for them, and the
+/// vocabulary stays closed as `HostCommand`'s does.
 #[derive(Debug)]
 pub enum HostEvent {
     /// One `dropterm:` evidence line: host up, each script loaded,
     /// each error with its file, each script's forwarded `print`.
     Log(String),
     /// A script pulled its own refresh: [`STATUS_REFRESH_EVENT`],
-    /// translated, never dispatched, into this outbound request. The
-    /// tick drains it into the rail's re-ask (panel-slot).
+    /// translated, never dispatched, into this outbound request. The tick
+    /// drains it into the rail's re-ask.
     SegmentsDirty,
     /// Every due tab's answers to one [`HostCommand::QueryTabTitles`],
-    /// matched by token (tab-titles spec): `Some` is the provider's
-    /// title — the empty string honored verbatim, spec OQ-1's pin —
-    /// `None` a nil, the default-title fallback. A tab the provider
-    /// raised on is absent (its prior title keeps rendering), a
-    /// raising trip costs one line, and `stale` marks a trip that
-    /// outlived the soft bound — the drain drops the whole reply.
+    /// matched by token: `Some` is the provider's title, the empty string
+    /// honored verbatim; `None` a nil, the default-title fallback. A tab
+    /// the provider raised on is absent (its prior title keeps rendering),
+    /// a raising trip costs one line, and `stale` marks a trip that
+    /// outlived the soft bound, which the drain drops whole.
     TabTitles {
         token: u64,
         stale: bool,
         values: Vec<TabTitleValue>,
     },
-    /// The tab-title provider seat's truth at every load/reload
-    /// (tab-titles spec), one report at every registry change:
-    /// `true` when a `dropterm.tab_title` handler
-    /// stands, `false` after a reload into none (the asking side
-    /// keeps its prior titles across the gap and stops asking).
+    /// The tab-title provider seat's truth at every load/reload, one report
+    /// at every registry change: `true` when a `dropterm.tab_title` handler
+    /// stands, `false` after a reload into none (the asking side keeps its
+    /// prior titles across the gap and stops asking).
     TabTitleProvider { present: bool },
     /// Every asked tab's decoration off one [`HostCommand::QueryTabChips`],
-    /// matched by token (panel-bands decision 13, tab-chips-compose):
-    /// `Some` is the decoration the sources' answers merged, the later
-    /// registration's key standing on a clash, and `None` is none (no
-    /// source set a key: the entry was absent, nil, empty, malformed,
-    /// or its source raised), which clears. A tab no source was asked
-    /// about, its scope admitting none of them, is absent and keeps
-    /// its prior. A raising source costs one line and lands nothing of
-    /// its own, and `stale` marks a trip that outlived the soft bound:
-    /// the drain drops the whole reply.
+    /// matched by token: `Some` is the decoration the sources' answers
+    /// merged, the later registration's key standing on a clash, and `None`
+    /// is none (no source set a key: the entry was absent, nil, empty,
+    /// malformed, or its source raised), which clears. A tab no source was
+    /// asked about, its scope admitting none of them, is absent and keeps
+    /// its prior. A raising source costs one line and lands nothing of its
+    /// own, and `stale` marks a trip that outlived the soft bound: the
+    /// drain drops the whole reply.
     TabChips {
         token: u64,
         stale: bool,
         values: Vec<TabChipValue>,
     },
-    /// The decoration seat's report at every load/reload (panel-bands
-    /// decision 13, tab-chips-compose): the owners of every
-    /// `dropterm.tab_chips` source, in registration order — the walk's
-    /// order, so another order is another merge — `None` for an entry
-    /// no loader stamped, and empty after a reload into none. The shell
-    /// keeps the last list: an empty one closes the asking gate, the
-    /// same non-empty one again is no arrival, and a different one arms
-    /// one whole-list re-ask.
+    /// The decoration seat's report at every load/reload: the owners of
+    /// every `dropterm.tab_chips` source, in registration order, which is
+    /// the walk's order, so another order is another merge; `None` for an
+    /// entry no loader stamped, and empty after a reload into none. The
+    /// shell keeps the last list: an empty one closes the asking gate, the
+    /// same non-empty one again is no arrival, and a different one arms one
+    /// whole-list re-ask.
     TabChipsProvider { sources: Vec<Option<String>> },
-    /// The tab rows seat's truth at every load/reload (tab-rows spec):
-    /// `true` when a `dropterm.tab_rows` handler stands, `false` after
-    /// a reload into none.
+    /// The tab rows seat's truth at every load/reload: `true` when a
+    /// `dropterm.tab_rows` handler stands, `false` after a reload into
+    /// none.
     TabRowsProvider { present: bool },
-    /// Every tab's content off one [`HostCommand::QueryTabRows`],
-    /// matched by token (tab-rows spec): `None` is the app's own tab
-    /// (the entry was absent, nil, or empty), `Some` the class, the
-    /// wrap choice, and the rows. A tab whose entry the source
-    /// malformed is absent (its prior content keeps), a raising trip
-    /// costs one line and lands nothing, and `stale` marks a trip that
-    /// outlived the soft bound: the drain drops the whole reply.
+    /// Every tab's content off one [`HostCommand::QueryTabRows`], matched
+    /// by token: `None` is the app's own tab (the entry was absent, nil, or
+    /// empty), `Some` the class, the wrap choice, and the rows. A tab whose
+    /// entry the source malformed is absent (its prior content keeps), a
+    /// raising trip costs one line and lands nothing, and `stale` marks a
+    /// trip that outlived the soft bound: the drain drops the whole reply.
     TabRows {
         token: u64,
         stale: bool,
         values: Vec<TabRowValue>,
     },
-    /// One `dropterm.tabs` verb the port took (panel-bands decision
-    /// 16): the call answered `true`, and the shell applies it
-    /// through the path the strip's own callback takes. A refusal
-    /// only the shell can know (a tab gone since the mirror's last
-    /// push, a pinned tab's move) is said there, at one line.
+    /// One `dropterm.tabs` verb the port took: the call answered `true`,
+    /// and the shell applies it through the path the strip's own callback
+    /// takes. A refusal only the shell can know (a tab gone since the
+    /// mirror's last push, a pinned tab's move) is said there, at one line.
     TabVerb(TabVerb),
     /// The live script-command set, in registration order, at every
-    /// load/reload (script-commands spec), one report at every
-    /// registry change, for the keybind editor's runtime rows: name,
-    /// description, and the owning plugin (the handlers stay
-    /// host-side; the shell never calls them itself). Empty included —
-    /// a reload into no commands clears the row set with it, while any
-    /// persisted `script/<name>` bindings stay in the file, inert.
+    /// load/reload, one report at every registry change, for the keybind
+    /// editor's runtime rows: name, description, and the owning plugin (the
+    /// handlers stay host-side; the shell never calls them itself). The
+    /// empty set is a report too: a reload into no commands clears the row
+    /// set with it, while any persisted `script/<name>` bindings stay in
+    /// the file, inert.
     CommandsSync { commands: Vec<CommandRow> },
-    /// One `dropterm.styles(rules)` call (style-engine SE3): the
-    /// caller's whole runtime sheet, parsed host-side by the shared
-    /// validator: one report replaces that plugin's sheet whole.
+    /// One `dropterm.styles(rules)` call: the caller's whole runtime sheet,
+    /// parsed host-side by the shared validator: one report replaces that
+    /// plugin's sheet whole.
     StylesSync {
         plugin: String,
         rules: Vec<crate::core::style_engine::Rule>,
     },
-    /// The interpreter's birth (every generation, including the
-    /// first): every runtime sheet is dead with the interpreter that
-    /// held it — the shell drops all runtime sheets, manifest sheets
-    /// standing. One marker per generation, before any script loads.
+    /// The interpreter's birth (every generation, including the first):
+    /// every runtime sheet is dead with the interpreter that held it, so
+    /// the shell drops all runtime sheets, manifest sheets standing. One
+    /// marker per generation, before any script loads.
     StylesReset,
-    /// One `dropterm.send_text` request (script-commands spec):
-    /// fire-and-forget the other way — the tick drain writes the
-    /// bytes to the named pane's PTY as raw input (the typed-input
-    /// path, no bracketed paste), and a dead tab drops with one
-    /// line. The tab is the handler's ctx tab: the pane the command
-    /// was invoked on, or the event's own tab for a bus handler.
+    /// One `dropterm.send_text` request: fire-and-forget the other way. The
+    /// tick drain writes the bytes to the named pane's PTY as raw input
+    /// (the typed-input path, no bracketed paste), and a dead tab drops
+    /// with one line. The tab is the handler's ctx tab: the pane the
+    /// command was invoked on, or the event's own tab for a bus handler.
     SendText {
         /// The destination pane's id.
         tab: u32,
         /// The exact bytes the script asked for, verbatim.
         text: String,
     },
-    /// The live panel-view set (panel-slot spec), one report at every
-    /// registry change, for the rail's titled sections: one row per registered
-    /// view, id + title, in registration order; empty after a reload
-    /// into an empty dir (the rail clears with it).
+    /// The live panel-view set, one report at every registry change, for
+    /// the rail's titled sections: one row per registered view, id + title,
+    /// in registration order; empty after a reload into an empty dir (the
+    /// rail clears with it).
     PanelViewsSync { views: Vec<PanelViewRow> },
-    /// Every due view's answers to one [`HostCommand::PanelAsk`],
-    /// matched by token (panel-slot spec): `Some` is the parsed
-    /// content — `None` a nil, the hide-this-round decision. A view
-    /// the handler raised on is absent (its prior content keeps
-    /// rendering), a raising trip costs one line, and `stale` marks
-    /// a trip that outlived the soft bound — the drain drops the
-    /// whole reply.
+    /// Every due view's answers to one [`HostCommand::PanelAsk`], matched
+    /// by token: `Some` is the parsed content; `None` a nil, the
+    /// hide-this-round decision. A view the handler raised on is absent
+    /// (its prior content keeps rendering), a raising trip costs one line,
+    /// and `stale` marks a trip that outlived the soft bound, which the
+    /// drain drops whole.
     PanelAnswer {
         token: u64,
         stale: bool,
         values: Vec<PanelAnswerRow>,
     },
-    /// One `dropterm.dialog` request (dialog-slot spec): the script
-    /// opens a modal — fire-and-forget the other way, the drain
-    /// mounts it and presses return over [`SLOT_EVENT`]. The spec
-    /// validated at the port; a second request replaces (the shell's
-    /// one-live-seat rule), a bad shape never reaches this arm.
+    /// One `dropterm.dialog` request: the script opens a modal,
+    /// fire-and-forget the other way, and the drain mounts it and presses
+    /// return over [`SLOT_EVENT`]. The spec was validated at the port, so a
+    /// bad shape never reaches this arm. A second request replaces the
+    /// first, under the shell's one-live-seat rule.
     OpenDialog {
         /// The validated spec, whole.
         spec: crate::core::slots::DialogSpec,
     },
-    /// One `dropterm.output(name)` call (output-channels spec): the
-    /// calling plugin reached for a channel — fire-and-forget, the
-    /// drain giving it a rail seat on first creation only. The name is
-    /// a slug, validated at the port; the plugin is the frame's
-    /// stamp, so a handler's channel is its own plugin's.
+    /// One `dropterm.output(name)` call: the calling plugin reached for a
+    /// channel. Fire-and-forget, and the drain gives it a rail seat on
+    /// first creation only. The name is a slug, validated at the port; the
+    /// plugin is the frame's stamp, so a handler's channel is its own
+    /// plugin's.
     OutputOpen {
         /// The plugin that called — the dispatching handler's owner.
         plugin: String,
         /// The channel's slug — its section's title.
         name: String,
-        /// The Panel the call named for the channel (panel-float
-        /// spec): `None` when the call named none. Sent on every
-        /// successful call, so the latest call sets the channel's Panel.
+        /// The Panel the call named for the channel: `None` when the call
+        /// named none. Sent on every successful call, so the latest call
+        /// sets the channel's Panel.
         panel: Option<String>,
     },
-    /// One `:line(text)` call on a channel handle (output-channels
-    /// spec): a line for the named channel, already capped at the
-    /// port. The identity is the handle's own, fixed at the open.
+    /// One `:line(text)` call on a channel handle: a line for the named
+    /// channel, already capped at the port. The identity is the handle's
+    /// own, fixed at the open.
     OutputLine {
         /// The plugin that opened the channel.
         plugin: String,
@@ -728,19 +688,19 @@ pub enum HostEvent {
         /// The line's text, verbatim up to the byte cap.
         text: String,
     },
-    /// One `:clear()` call on a channel handle (output-channels
-    /// spec): the named channel empties; its seat stands.
+    /// One `:clear()` call on a channel handle: the named channel empties;
+    /// its seat stands.
     OutputClear {
         /// The plugin that opened the channel.
         plugin: String,
         /// The channel's slug.
         name: String,
     },
-    /// One `dropterm.panels` call the port took (panel-verbs spec):
-    /// the call answered `true`, and the shell applies it through the
-    /// path the user's own controls take, the palette row's and the
-    /// buttons'. A refusal only the shell can know (a Panel gone
-    /// since the mirror's last push) is said there, at one line.
+    /// One `dropterm.panels` call the port took: the call answered `true`,
+    /// and the shell applies it through the path the user's own controls
+    /// take, the palette row's and the buttons'. A refusal only the shell
+    /// can know (a Panel gone since the mirror's last push) is said there,
+    /// at one line.
     PanelVerb {
         /// The call the script made.
         call: PanelCall,
@@ -752,19 +712,19 @@ pub enum HostEvent {
         /// opening, while its state file holds nothing for the Panel.
         bounds: Option<PanelSuggestion>,
     },
-    /// The script progress seat's whole item (progress-slot spec):
-    /// one report on every change, and `None` at every interpreter
-    /// birth beside [`HostEvent::StylesReset`], so a chip never
-    /// outlives the interpreter that opened it. The shell mirrors it
-    /// and never computes progress of its own.
+    /// The script progress seat's whole item: one report on every change,
+    /// and `None` at every interpreter birth beside
+    /// [`HostEvent::StylesReset`], so a chip never outlives the interpreter
+    /// that opened it. The shell mirrors it and never computes progress of
+    /// its own.
     Progress {
         /// The item now standing, or `None` when the seat is empty.
         item: Option<ProgressItem>,
     },
-    /// The [`HostCommand::LinkOpen`] chain's one answer, matched by
-    /// token (clickable-text spec): `Claimed` or `Warn` settles the
-    /// open, `Pass` hands it to the shell's floor. `stale` marks a
-    /// trip that outlived the soft bound — the drain drops it whole.
+    /// The [`HostCommand::LinkOpen`] chain's one answer, matched by token:
+    /// `Claimed` or `Warn` settles the open, `Pass` hands it to the shell's
+    /// floor. `stale` marks a trip that outlived the soft bound, which the
+    /// drain drops whole.
     LinkAnswer {
         /// The ask's match key.
         token: u64,
@@ -773,11 +733,10 @@ pub enum HostEvent {
         /// Whether the trip outlived the soft bound.
         stale: bool,
     },
-    /// One `dropterm.open_url(url, opts)` request (clickable-text spec,
-    /// link-hooks criterion 7): fire-and-forget the other way, the drain
-    /// opening the address through the shell's opener — a refusal is
-    /// said there, at one line. The shape was validated at the port, so
-    /// a bad one never reaches this arm.
+    /// One `dropterm.open_url(url, opts)` request: fire-and-forget the
+    /// other way, the drain opening the address through the shell's opener,
+    /// and a refusal is said there, at one line. The shape was validated at
+    /// the port, so a bad one never reaches this arm.
     OpenUrl {
         /// The address to open, verbatim.
         url: String,
@@ -785,22 +744,20 @@ pub enum HostEvent {
         /// script's `opts.hide`, `false` when the call gave none.
         hide: bool,
     },
-    /// One `dropterm.hide()` request (clickable-text spec, link-hooks
-    /// criterion 7): the drain rides the hide funnel the user's own hide
-    /// takes. The call takes no argument, so nothing is validated.
+    /// One `dropterm.hide()` request: the drain rides the hide funnel the
+    /// user's own hide takes. The call takes no argument, so nothing is
+    /// validated.
     Hide,
-    /// One `dropterm.run(name)` request (clickable-text spec, link-hooks
-    /// criterion 7): the drain runs the palette row of that id on the
-    /// tab through the one place a row runs by id. `tab` is the ctx
-    /// tab — a call with none dropped at the port, with one line — and
-    /// `args` is empty until dropterm-scheme gives the call its
-    /// arguments.
+    /// One `dropterm.run(name)` request: the drain runs the palette row of
+    /// that id on the tab through the one place a row runs by id. `tab` is
+    /// the ctx tab; a call with none is dropped at the port, with one line.
+    /// `args` is empty: the call takes no arguments yet.
     RunRow {
         /// The tab the dispatch ran on: the row's target.
         tab: u32,
         /// The palette row's id, verbatim.
         name: String,
-        /// The row's arguments: empty at this commit.
+        /// The row's arguments, empty while the call takes none.
         args: Vec<(String, String)>,
     },
 }
@@ -809,14 +766,13 @@ pub enum HostEvent {
 /// for the first `send` to hand them to the host thread.
 type DormantChannels = Option<(Receiver<HostCommand>, Sender<HostEvent>)>;
 
-/// The rail fields' newest-text slots (panel-controls spec): per
-/// (view, field) the text of the change whose wake stands queued, and
-/// no entry when none does. The UI thread writes a slot before it
-/// sends the wake and replaces its text while the wake stands; the
-/// host thread takes the slot when it serves the wake. So one change
-/// per field is ever queued, and each dispatch reads the newest text
-/// at its start. Plain data: a poisoned lock is recovered here, never
-/// carried into the UI thread.
+/// The rail fields' newest-text slots: per (view, field) the text of the
+/// change whose wake stands queued, and no entry when none does. The UI
+/// thread writes a slot before it sends the wake and replaces its text
+/// while the wake stands; the host thread takes the slot when it serves the
+/// wake. So one change per field is ever queued, and each dispatch reads
+/// the newest text at its start. Plain data: a poisoned lock is recovered
+/// here, never carried into the UI thread.
 type InputSlots = std::collections::HashMap<(String, String), String>;
 
 fn lock_slots(slots: &Arc<Mutex<InputSlots>>) -> std::sync::MutexGuard<'_, InputSlots> {
@@ -825,43 +781,39 @@ fn lock_slots(slots: &Arc<Mutex<InputSlots>>) -> std::sync::MutexGuard<'_, Input
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The Lua host handle. Construction is free — channels, nothing
-/// else — and the first [`LuaHost::send`] materializes the thread:
-/// no command, no thread, no scan, no log (the lazy pin, spec
-/// assumption 4). One owner (the shell, task L4); the thread lives
+/// The Lua host handle. Construction is free, channels and nothing else,
+/// and the first [`LuaHost::send`] materializes the thread: no command, no
+/// thread, no scan, no log. The shell is its one owner; the thread lives
 /// until the handle drops, then takes its interpreter with it.
 pub struct LuaHost {
-    /// The plugins dir the first scan (and every future reload)
-    /// reads — one plugin dir per child, the dir-per-plugin layout.
+    /// The plugins dir the first scan (and every future reload) reads: one
+    /// plugin dir per child, the dir-per-plugin layout.
     plugins_dir: PathBuf,
-    /// The plugins the binary ships inside itself (panel-bands spec),
-    /// which every load puts in front of the dir's scan. Empty for a
-    /// host built over a dir alone: every host pin's baseline.
+    /// The plugins the binary ships inside itself, which every load puts in
+    /// front of the dir's scan. Empty for a host built over a dir alone.
     embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
-    /// The gate: the channel halves sit here until the first `send`
-    /// takes them (never replaces them); `None` is the spawned
-    /// marker. Arc-shared with the dir watcher (task L3) so its
-    /// feed can stay dormant-preserving.
+    /// The gate: the channel halves sit here until the first `send` takes
+    /// them (never replaces them); `None` is the spawned marker. Arc-shared
+    /// with the dir watcher so its feed can stay dormant-preserving.
     dormant: Arc<Mutex<DormantChannels>>,
     /// The command inlet for the host thread's life.
     commands: Mutex<Sender<HostCommand>>,
     /// The host's outbound stream, drained without blocking by
-    /// [`LuaHost::try_event`] on the shell's tick (task L4).
+    /// [`LuaHost::try_event`] on the shell's tick.
     events: Receiver<HostEvent>,
-    /// The rail fields' newest-text slots (panel-controls spec), the
-    /// one state the UI thread and the host thread share beyond the
-    /// two channels.
+    /// The rail fields' newest-text slots, the one state the UI thread and
+    /// the host thread share beyond the two channels.
     panel_inputs: Arc<Mutex<InputSlots>>,
-    /// The clipboard watch's owner (clipboard-signal spec): `None`
-    /// until [`LuaHost::watch_clipboard`] arms it, so no construction
-    /// reaches the live session.
+    /// The clipboard watch's owner: `None` until
+    /// [`LuaHost::watch_clipboard`] arms it, so no construction reaches the
+    /// live session.
     clipboard: Option<ClipboardWatcher>,
 }
 
 impl LuaHost {
-    /// Build the host handle over `plugins_dir`. Nothing spawns,
-    /// nothing scans, nothing logs — boot stays byte-identical to a
-    /// no-plugins run until the first command arrives.
+    /// Build the host handle over `plugins_dir`. Nothing spawns, nothing
+    /// scans, nothing logs, so boot stays byte-identical to a no-plugins
+    /// run until the first command arrives.
     pub fn new(plugins_dir: impl Into<PathBuf>) -> Self {
         let (commands, command_rx) = mpsc::channel();
         let (event_tx, events) = mpsc::channel();
@@ -876,11 +828,9 @@ impl LuaHost {
         }
     }
 
-    /// Build the host over `plugins_dir`, carrying the binary's
-    /// embedded plugins (panel-bands spec): each loads first at every
-    /// load, its script read from memory. `boot` builds the app's
-    /// host this way and nothing else does; [`Self::new`] is every
-    /// other construction's baseline. Lazy as `new` is.
+    /// Build the host over `plugins_dir`, carrying the binary's embedded
+    /// plugins: each loads first at every load, its script read from
+    /// memory. `boot` builds the app's host this way. Lazy as `new` is.
     pub fn with_embedded(
         plugins_dir: impl Into<PathBuf>,
         embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
@@ -891,19 +841,18 @@ impl LuaHost {
         }
     }
 
-    /// The embedded plugins the host carries (panel-bands spec): the
-    /// shell reads them back to merge into its own scans.
+    /// The embedded plugins the host carries: the shell reads them back to
+    /// merge into its own scans.
     pub fn embedded(&self) -> &'static [crate::core::plugins_manifest::EmbeddedPlugin] {
         self.embedded
     }
 
-    /// Offer one rail field's text to the host (panel-controls spec).
-    /// A change keeps its newest text in the field's slot and wakes
-    /// the host only when no change of that field stands queued, so a
-    /// burst behind a slow handler is one pending change; an Enter
-    /// always sends, its text riding the command. Fire-and-forget
-    /// like [`Self::send`], which it rides: the first call spawns the
-    /// host.
+    /// Offer one rail field's text to the host. A change keeps its newest
+    /// text in the field's slot and wakes the host only when no change of
+    /// that field stands queued, so a burst behind a slow handler is one
+    /// pending change; an Enter always sends, its text riding the command.
+    /// Fire-and-forget like [`Self::send`], which it rides: the first call
+    /// spawns the host.
     pub fn panel_input(&self, view: &str, field: &str, text: impl Into<String>, enter: bool) {
         let text = text.into();
         let key = (view.to_owned(), field.to_owned());
@@ -937,8 +886,8 @@ impl LuaHost {
         }
     }
 
-    /// A chip's press in a band (panel-bands): reaches the view's
-    /// owning plugin alone, as `chip:press`.
+    /// A chip's press in a band: reaches the view's owning plugin alone, as
+    /// `chip:press`.
     pub fn panel_chip(&self, view: &str, chip: &str) {
         self.send(HostCommand::PanelChip {
             view: view.to_owned(),
@@ -946,9 +895,8 @@ impl LuaHost {
         });
     }
 
-    /// A chip's press inside a tab row (tab-rows spec): reaches the
-    /// plugin holding the `dropterm.tab_rows` seat alone, as
-    /// `chip:press` with the tab's id.
+    /// A chip's press inside a tab row: reaches the plugin holding the
+    /// `dropterm.tab_rows` seat alone, as `chip:press` with the tab's id.
     pub fn tab_chip(&self, tab: u32, chip: &str) {
         self.send(HostCommand::TabChip {
             tab,
@@ -956,13 +904,13 @@ impl LuaHost {
         });
     }
 
-    /// Arm the clipboard watch (clipboard-signal spec): the owner is
-    /// built over `sessions`, a watch's lines print as the host's own
-    /// lines do, and a change the watch reads rides the handle's inlet
-    /// as [`HostCommand::ClipboardChange`], the host's first work item
-    /// when none came before. `run` passes
-    /// [`crate::core::clipboard::data_control_sessions`] and nothing
-    /// else may; a pin passes a fake.
+    /// Arm the clipboard watch: the owner is built over `sessions`, a
+    /// watch's lines print as the host's own lines do, and a change the
+    /// watch reads rides the handle's inlet as
+    /// [`HostCommand::ClipboardChange`], the host's first work item when
+    /// none came before. `run` passes
+    /// [`crate::core::clipboard::data_control_sessions`] and nothing else
+    /// may; a test passes a fake.
     pub fn watch_clipboard(&mut self, sessions: SessionFactory) {
         let handle = self.handle();
         self.clipboard = Some(ClipboardWatcher::new(
@@ -974,20 +922,18 @@ impl LuaHost {
         ));
     }
 
-    /// Feed the clipboard watch the permitted set (clipboard-signal
-    /// spec): the shell calls it after each of its scans, so the watch
-    /// stands while any scanned plugin declares `clipboard-watch`. A
-    /// no-op while unarmed.
+    /// Feed the clipboard watch the permitted set: the shell calls it after
+    /// each of its scans, so the watch stands while any scanned plugin
+    /// declares `clipboard-watch`. A no-op while unarmed.
     pub fn clipboard_watch_permitted(&self, permitted: &BTreeSet<String>) {
         if let Some(watch) = &self.clipboard {
             watch.reconcile(permitted);
         }
     }
 
-    /// Deliver one command, spawning the host first if it has never
-    /// been spawned. Never blocks on the answer — the command
-    /// crosses the channel and control returns (the spec's
-    /// fire-and-forget rule).
+    /// Deliver one command, spawning the host first if it has never been
+    /// spawned. Never blocks on the answer: the command crosses the channel
+    /// and control returns.
     pub fn send(&self, command: HostCommand) {
         self.spawn_if_dormant();
         let alive = self
@@ -1003,16 +949,15 @@ impl LuaHost {
         }
     }
 
-    /// Drain one outbound event without blocking — the shell's tick
-    /// calls this in a loop beside `tray_actions`/`pane_signals`. An
-    /// empty or dead channel reads as no event: the drain never
-    /// waits, so no foreign-thread wake can ever reach the UI.
+    /// Drain one outbound event without blocking; the shell's tick calls
+    /// this in a loop beside `tray_actions`/`pane_signals`. An empty or
+    /// dead channel reads as no event: the drain never waits, so no
+    /// foreign-thread wake can ever reach the UI.
     pub fn try_event(&self) -> Option<HostEvent> {
         self.events.try_recv().ok()
     }
 
-    /// Whether the first command has materialized the host thread —
-    /// the lazy pin's observation point.
+    /// Whether the first command has materialized the host thread.
     pub fn spawned(&self) -> bool {
         self.dormant
             .lock()
@@ -1020,10 +965,9 @@ impl LuaHost {
             .is_none()
     }
 
-    /// The plugins dir this host scans — the shell's gate for its
-    /// boot query (a dir that stood at launch is the feature's
-    /// signal; one that appears mid-run is the next launch's, the
-    /// watcher's own rule).
+    /// The plugins dir this host scans, the shell's gate for its boot
+    /// query: a dir that stood at launch is the feature's signal; one that
+    /// appears mid-run is the next launch's, the watcher's own rule.
     pub fn plugins_dir(&self) -> &Path {
         &self.plugins_dir
     }
@@ -1040,11 +984,10 @@ impl LuaHost {
         );
     }
 
-    /// The pane-side inlet (event-hooks spec): the command half
-    /// without the outbound stream — the shell keeps the drain on its
-    /// tick, so a handle can only speak to the host, never read its
-    /// answers. The dir-gate lives at the handoff: the shell clones
-    /// this only when the plugins dir stood at boot.
+    /// The pane-side inlet: the command half without the outbound stream.
+    /// The shell keeps the drain on its tick, so a handle can only speak to
+    /// the host, never read its answers. The dir-gate lives at the handoff:
+    /// the shell clones this only when the plugins dir stood at boot.
     pub fn handle(&self) -> LuaHostHandle {
         LuaHostHandle {
             dormant: Arc::clone(&self.dormant),
@@ -1059,21 +1002,18 @@ impl LuaHost {
         }
     }
 
-    /// Watch the plugins dir recursively — the dir-per-plugin break
-    /// (plugin-manifest spec) moved the scripts one level down
-    /// (`plugins/<id>/plugin.lua`), so a flat watch would miss every
-    /// script edit — and queue a [`HostCommand::Reload`] on any
-    /// content-changing event (task L3): the watcher feeds the host's
-    /// command channel — never the UI's event channel — and pings
-    /// `shell_wake` beside it, the shell's manifest rescan's own
-    /// signal (the advertising rows re-merge at the same reload). A
-    /// dir event is a first work item (spec assumption 4: "first
-    /// event to deliver, first query, first watcher wake"), so the
-    /// wake spawns the host if it has never spawned — the owning
-    /// wake's scan is the load, with no duplicate beside it. Returns
-    /// the watcher guard (dropping it stops watching); a dir that
-    /// cannot be watched is `None` — missing is the silent first-run
-    /// norm (the theme-files posture), anything else costs one line.
+    /// Watch the plugins dir recursively, since scripts sit one level down
+    /// (`plugins/<id>/plugin.lua`) and a flat watch would miss every script
+    /// edit, and queue a [`HostCommand::Reload`] on each content-changing
+    /// event. The watcher feeds the host's command channel, never the UI's
+    /// event channel, and pings `shell_wake` beside it, the shell's
+    /// manifest rescan's own signal (the advertising rows re-merge at the
+    /// same reload). A dir event is a first work item, so the wake spawns
+    /// the host if it has never spawned; the owning wake's scan is the
+    /// load, with no duplicate beside it. Returns the watcher guard
+    /// (dropping it stops watching). A dir that does not exist is the
+    /// silent first-run norm and returns `None`; any other failure costs
+    /// one line.
     pub fn watch_plugins_dir(&self, shell_wake: Sender<()>) -> Option<notify::RecommendedWatcher> {
         let commands = self
             .commands
@@ -1087,11 +1027,9 @@ impl LuaHost {
         let mut watcher =
             match notify::recommended_watcher(move |event: Result<notify::Event, notify::Error>| {
                 // Only content-changing events reload. notify's inotify
-                // mask includes OPEN, so the host's own scan — one
-                // read_dir plus a read_to_string per script — would feed
-                // itself a Reload per read and loop forever (found live:
-                // a self-sustaining rescan flood pinned the CPU and
-                // starved the quiet-window drain). Reads are Access
+                // mask includes OPEN, so the host's own scan (one read_dir
+                // plus a read_to_string per script) would feed itself a
+                // Reload per read and loop forever. Reads are Access
                 // events; writes, drops, and removals are
                 // Create/Modify/Remove.
                 let changes_content = match event {
@@ -1131,10 +1069,9 @@ impl LuaHost {
     }
 }
 
-/// Take the dormant channel halves and spawn the host thread — the
-/// shared spawner for the first [`LuaHost::send`] and the watcher's
-/// wake (both are first work items, spec assumption 4). A no-op once
-/// spawned: the gate is spent.
+/// Take the dormant channel halves and spawn the host thread, the shared
+/// spawner for the first [`LuaHost::send`] and the watcher's wake, both of
+/// them first work items. A no-op once spawned: the gate is spent.
 fn spawn_from_gate(
     dormant: &Arc<Mutex<DormantChannels>>,
     plugins_dir: &Path,
@@ -1158,35 +1095,34 @@ fn spawn_from_gate(
     }
 }
 
-/// The pane-side half of [`LuaHost`] (event-hooks spec): the command
-/// inlet every pane forwards terminal events through, without the
-/// outbound stream — the shell keeps [`LuaHost::try_event`] on its
-/// tick, so a handle speaks to the host and never reads it.
-/// Clone-cheap and shared freely; the quiet-by-default gate lives at
-/// the handoff, where the shell clones one only when the plugins dir
-/// stood at boot — a pane holding no handle cannot send, so a
-/// no-plugins session's channel never even materializes.
+/// The pane-side half of [`LuaHost`]: the command inlet every pane forwards
+/// terminal events through, without the outbound stream. The shell keeps
+/// [`LuaHost::try_event`] on its tick, so a handle speaks to the host and
+/// never reads it. Clone-cheap and shared freely; the quiet-by-default gate
+/// lives at the handoff, where the shell clones one only when the plugins
+/// dir stood at boot. A pane holding no handle cannot send, so a no-plugins
+/// session's channel never materializes.
 #[derive(Clone)]
 pub struct LuaHostHandle {
-    /// The gate the first send takes: a handle's first command can be
-    /// the host's spawning work item (the lazy contract).
+    /// The gate the first send takes: a handle's first command can be the
+    /// host's spawning work item.
     dormant: Arc<Mutex<DormantChannels>>,
     /// The command inlet, a clone of the owner's.
     commands: Sender<HostCommand>,
     /// The dir the first send's scan reads.
     plugins_dir: PathBuf,
-    /// The embedded plugins the first send's load puts first
-    /// (panel-bands spec), the owner's list.
+    /// The embedded plugins the first send's load puts first, the owner's
+    /// list.
     embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     /// The rail fields' newest-text slots, for the spawning wake.
     panel_inputs: Arc<Mutex<InputSlots>>,
 }
 
 impl LuaHostHandle {
-    /// Deliver one event to every handler registered under it —
-    /// fire-and-forget, spawning the host first if this is the
-    /// channel's first command. The send is the work item; the caller
-    /// never waits on an answer.
+    /// Deliver one event to every handler registered under it,
+    /// fire-and-forget, spawning the host first if this is the channel's
+    /// first command. The send is the work item; the caller never waits on
+    /// an answer.
     pub fn emit(&self, event: &str, payload: serde_json::Value) {
         self.send(HostCommand::Emit {
             event: event.to_owned(),
@@ -1194,8 +1130,8 @@ impl LuaHostHandle {
         });
     }
 
-    /// Deliver one clipboard change (clipboard-signal spec): the
-    /// watch's change enters the inlet as every event does.
+    /// Deliver one clipboard change: the watch's change enters the inlet as
+    /// every event does.
     pub(crate) fn clipboard_change(&self, text: String) {
         self.send(HostCommand::ClipboardChange { text });
     }
@@ -1211,9 +1147,8 @@ impl LuaHostHandle {
         );
         let alive = self.commands.send(command).is_ok();
         if !alive {
-            // The host thread is gone and the channel that would
-            // carry the word died with it — the same one line
-            // [`LuaHost::send`] pays.
+            // The host thread is gone and the channel that would carry the
+            // word died with it; the same one line [`LuaHost::send`] pays.
             println!("dropterm: plugins: host thread is gone; command dropped");
         }
     }
