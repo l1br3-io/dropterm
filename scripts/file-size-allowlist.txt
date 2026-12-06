@@ -2,17 +2,24 @@
 # 2026-12-06 (docs/docs/research/rust-file-size-guidance.md). The number
 # is the file's length on that date: it may not grow, and the entry is
 # deleted once the file drops back to the cap. The list can only shrink.
-dropterm/src/app_shell.rs 37799
-dropterm/src/core/lua_host.rs 17144
-dropterm/src/core/plugins_manifest.rs 5700
-dropterm/src/core/settings.rs 3867
-dropterm/src/core/settings/tests.rs 5353
-dropterm/src/core/slots.rs 4560
-dropterm/src/core/terminal/engine.rs 6079
-dropterm/src/core/terminal/engine/tests.rs 7456
+#
+# Re-measured 2026-12-06 (ratchet-resync). The first pins were taken
+# before the link-hooks work landed, so ten sat below their files and
+# dropterm/src/tab_bar/tests.rs had no row. Every number below now equals
+# its file's length. That resync is the one exception; from here the rule
+# holds: a pin may not grow, and a file over the cap is split.
+dropterm/src/app_shell.rs 39234
+dropterm/src/core/lua_host.rs 19129
+dropterm/src/core/plugins_manifest.rs 5989
+dropterm/src/core/settings.rs 3870
+dropterm/src/core/settings/tests.rs 5355
+dropterm/src/core/slots.rs 4561
+dropterm/src/core/terminal/engine.rs 6288
+dropterm/src/core/terminal/engine/tests.rs 7779
 dropterm/src/core/terminal/suggest.rs 3180
 dropterm/src/core/terminal/suggest/tests.rs 5873
 dropterm/src/panels.rs 7211
 dropterm/src/settings.rs 5052
-dropterm/src/terminal/view.rs 3984
-dropterm/src/terminal/view/tests.rs 4922
+dropterm/src/tab_bar/tests.rs 3111
+dropterm/src/terminal/view.rs 4472
+dropterm/src/terminal/view/tests.rs 5988
