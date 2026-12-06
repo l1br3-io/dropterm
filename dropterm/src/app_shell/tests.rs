@@ -1,11 +1,15 @@
 use super::*;
 use crate::panels::OverlayPanel;
 
+use crate::app_shell::pump::activation_loss_queues;
+use gpui::px;
+
 use appearance::{theme_colors, theme_identity};
 use bands::*;
 use close::{CLOSE_CONFIRM_VERBS, ModalFn, close_confirm_layer, confirm_verb};
 use dropterm::core::palette::{Command, Section, Verb};
 use dropterm::core::profile::Profile;
+use dropterm::core::slide::{self, SLIDE_DURATION_MS};
 use gpui_component::ActiveTheme as _;
 
 use dropterm::core::plugins_manifest::{CHIPS_BAND_ID, DeclaredEdge, SHELL_BAND_ID};

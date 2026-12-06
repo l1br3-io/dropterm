@@ -378,8 +378,8 @@ fn both_close_gates_and_the_bell_poll_read_the_tab_s_own_key() {
             "the gate hands the confirm gate the tab's own key:\n{body}"
         );
     }
-    let poll = root_source
-        .split("    fn poll_tab_attention(&mut self, cx: &mut Context<Self>) {")
+    let poll = include_str!("../../app_shell/pump.rs")
+        .split("    pub(super) fn poll_tab_attention(&mut self, cx: &mut Context<Self>) {")
         .nth(1)
         .expect("the attention poll stands")
         .split("\n    }\n")

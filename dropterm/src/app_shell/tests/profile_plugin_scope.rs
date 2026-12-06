@@ -213,9 +213,8 @@ fn a_deleted_profile_returns_its_tabs_to_every_plugin(cx: &mut gpui::TestAppCont
 /// `send_startup_mark`, so the pin reads the order of the calls.
 #[test]
 fn the_boot_push_precedes_the_startup_mark() {
-    let source = include_str!("../../app_shell.rs");
-    let pump = source
-        .split("    fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {")
+    let pump = include_str!("../../app_shell/pump.rs")
+        .split("    pub(super) fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {")
         .nth(1)
         .expect("pump stands")
         .split("\n    }\n")

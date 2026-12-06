@@ -2,6 +2,8 @@ use super::*;
 
 use crate::panels::OverlayPanel;
 
+use dropterm::core::slide::SLIDE_DURATION_MS;
+
 /// The shared scaffold of the paste-clearance tests below: a
 /// shell over one empty tab, its pane-signal channel wired, and
 /// the panel left standing with a row armed and a refusal verdict
