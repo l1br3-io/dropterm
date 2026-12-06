@@ -24,9 +24,9 @@ use super::{
     PromptZone, Terminal, buffer::convert_color, suggest,
 };
 
-/// The prompt truth the gates read (rich-input spec): the shell's
-/// own mark first, and otherwise the grid read's verdict — an
-/// adopted suggest anchor is a prompt the grid can see.
+/// The prompt truth the gates read: the shell's own mark first, and
+/// otherwise the grid read's verdict, because an adopted suggest anchor is
+/// a prompt the grid can see.
 pub(super) fn prompt_detection(zone: PromptZone, anchored: bool) -> suggest::PromptDetection {
     match zone {
         PromptZone::InPrompt => suggest::PromptDetection::Live,
@@ -40,11 +40,10 @@ pub(super) fn prompt_detection(zone: PromptZone, anchored: bool) -> suggest::Pro
     }
 }
 
-/// The live-prompt gates over facts the caller already read
-/// (rich-input spec, RI-3). [`Terminal::overlay_gates`] gathers them
-/// itself; `update()` needs the live answer while it holds the host
-/// buffer's mutable borrow, where the builder's own reads are out of
-/// reach.
+/// The live-prompt gates over facts the caller already read.
+/// [`Terminal::overlay_gates`] gathers them itself; `update()` needs the
+/// live answer while it holds the host buffer's mutable borrow, where the
+/// builder's own reads are out of reach.
 pub(super) fn gates_over(
     focused: bool,
     foreground_child: bool,
@@ -86,11 +85,10 @@ impl Terminal {
         )
     }
 
-    /// The overlay lane's one predicate (suggest-overlay spec): rich
-    /// mode and the four live-prompt gates, the paint, the key
-    /// routing, and the update's close all asking it, so a menu state
-    /// left open behind a running program is never consulted.
-    /// `native` is never live, whatever the gates say.
+    /// The overlay lane's one predicate: rich mode and the four live-prompt
+    /// gates, the paint, the key routing, and the update's close all asking
+    /// it, so a menu state left open behind a running program is never
+    /// consulted. `native` is never live, whatever the gates say.
     pub fn overlays_live(&self) -> bool {
         self.input_mode == InputMode::Rich && suggest::overlays_live(&self.overlay_gates())
     }
@@ -115,8 +113,8 @@ impl Terminal {
         }
     }
 
-    /// The showing's clipped display (autosuggest + ghost-fit specs), or `None`; an
-    /// empty visible draws nothing while the showing still accepts.
+    /// The showing's clipped display, or `None`; an empty visible draws
+    /// nothing while the showing still accepts.
     pub fn suggestion(&self) -> Option<&str> {
         Some(&self.suggest.showing()?.visible)
     }
@@ -153,10 +151,9 @@ impl Terminal {
     /// the shell's completion never saw the press.
     pub fn menu_open(&mut self) -> bool {
         self.menu_auto_opened = false;
-        // The generators' ruled trigger (suggest-generators spec):
-        // the menu's open moment revalidates the tab's cwd — stale
-        // serves in the rows this open collects, the fresh sets
-        // landing for the updates that follow.
+        // The generators' ruled trigger: the menu's open moment revalidates
+        // the tab's cwd, so stale serves in the rows this open collects and
+        // the fresh sets land for the updates that follow.
         self.generator
             .revalidate(self.working_directory().as_deref());
         let rows = self.menu_candidates();
@@ -181,20 +178,17 @@ impl Terminal {
         self.menu.is_open()
     }
 
-    /// The menu's displayed rows (suggest-menu spec) — the
-    /// renderer's input, in display order.
+    /// The menu's displayed rows: the renderer's input, in display order.
     pub fn menu_rows(&self) -> &[suggest::MenuCandidate] {
         self.menu.rows()
     }
 
-    /// The menu's selected row index (suggest-menu spec) — the
-    /// renderer's highlight.
+    /// The menu's selected row index: the renderer's highlight.
     pub fn menu_selected(&self) -> usize {
         self.menu.selected()
     }
 
-    /// The menu's scroll offset (suggest-menu spec) — the renderer's
-    /// visible window starts here.
+    /// The menu's scroll offset: the renderer's visible window starts here.
     pub fn menu_scroll(&self) -> usize {
         self.menu.scroll()
     }
@@ -219,15 +213,13 @@ impl Terminal {
         self.menu_open()
     }
 
-    /// One menu-scoped press (suggest-menu spec): the pure
-    /// transition, with an accept's suffix written straight through
-    /// the one funnel — typed characters via
-    /// `input_no_scroll`, never a paste. The typed segment the Tab
-    /// fill and the Enter equality read is scraped at key-press
-    /// frequency (never per frame), the same carve
-    /// [`Self::menu_candidates`] performs; an equal line's Execute
-    /// writes nothing — the caller forwards the Enter bytes through
-    /// the normal handler.
+    /// One menu-scoped press: the pure transition, with an accept's suffix
+    /// written straight through the one funnel, typed characters via
+    /// `input_no_scroll`, never a paste. The typed segment the Tab fill and
+    /// the Enter equality read is scraped at key-press frequency (never per
+    /// frame), the same carve [`Self::menu_candidates`] performs; an equal
+    /// line's Execute writes nothing, and the caller forwards the Enter
+    /// bytes through the normal handler.
     pub fn menu_press(&mut self, key: suggest::MenuKey) {
         let typed = {
             let (before_cursor, ..) = self.scrape_cursor_line();
@@ -239,8 +231,8 @@ impl Terminal {
         let visible_rows = self.menu_visible_rows();
         match self.menu.press(key, &typed, visible_rows) {
             suggest::MenuOutcome::Accepted { suffix } if !suffix.is_empty() => {
-                // The write's echo will read as a typed change — arm
-                // the one-shot suppression (suggest-parity spec).
+                // The write's echo will read as a typed change, so arm the
+                // one-shot suppression.
                 self.menu_accept_echo = true;
                 self.input_no_scroll(suffix.into_bytes());
             }
@@ -263,12 +255,11 @@ impl Terminal {
             .flatten()
     }
 
-    /// The menu's row budget for the pane as it stands
-    /// (suggest-overlay SO-10): the screen's rows by the cell height
-    /// are the pane, the density makes the row, the hint line is
-    /// paid for first ([`suggest::menu_visible_rows`]). The scroll
-    /// window and the pane's own window both read it, so a resize
-    /// moves the menu's budget with the grid.
+    /// The menu's row budget for the pane as it stands: the screen's rows
+    /// by the cell height are the pane, the density makes the row, the hint
+    /// line is paid for first ([`suggest::menu_visible_rows`]). The scroll
+    /// window and the pane's own window both read it, so a resize moves the
+    /// menu's budget with the grid.
     pub fn menu_visible_rows(&self) -> usize {
         let cell_h = self.size().cell_height;
         let screen_rows = self.term.lock().grid().screen_lines();
@@ -289,11 +280,10 @@ impl Terminal {
         )
     }
 
-    /// The typed text before the cursor on the screen's line, the
-    /// adopted anchor stripped (suggest-overlay spec): the text the
-    /// pane's overlays read, the same carve [`Self::menu_press`]
-    /// presses with. Empty at a bare prompt and on a line that left
-    /// the anchor.
+    /// The typed text before the cursor on the screen's line, the adopted
+    /// anchor stripped: the text the pane's overlays read, the same carve
+    /// [`Self::menu_press`] presses with. Empty at a bare prompt and on a
+    /// line that left the anchor.
     pub fn typed_text(&self) -> String {
         let (before_cursor, ..) = self.scrape_cursor_line();
         self.suggest
@@ -302,12 +292,11 @@ impl Terminal {
             .to_string()
     }
 
-    /// Whether the typed line already equals the menu's selected
-    /// row's label (suggest-parity spec): the two-stage Enter's
-    /// pre-check, the same carve [`Self::menu_press`] presses with —
-    /// the routing layer consults it before a bare Enter so the
-    /// equal line's bytes flow through the normal handler and run
-    /// the command.
+    /// Whether the typed line already equals the menu's selected row's
+    /// label: the two-stage Enter's pre-check, the same carve
+    /// [`Self::menu_press`] presses with. The routing layer consults it
+    /// before a bare Enter so the equal line's bytes flow through the
+    /// normal handler and run the command.
     pub fn menu_selected_equals(&self) -> bool {
         let (before_cursor, ..) = self.scrape_cursor_line();
         let Some(typed) = self.suggest.typed_segment(&before_cursor) else {
@@ -378,22 +367,19 @@ impl Terminal {
         }
     }
 
-    /// The argument hint line's content (rich-input RI-7): the
-    /// command's canonical name and its corpus description, `None`
-    /// when no spec carries the name.
+    /// The argument hint line's content: the command's canonical name and
+    /// its corpus description, `None` when no spec carries the name.
     pub fn menu_hint(&self, command: &str) -> Option<(String, Option<String>)> {
         suggest::spec_hint(&self.autosuggestions_specs_table, command)
     }
 
-    /// The candidate collection over given line facts
-    /// (suggest-overlay spec): the one collector the opener and the
-    /// re-collect both read. `typed` is the typed segment the rows
-    /// answer, `before_cursor` the line it was carved from (the
-    /// opener's is scraped off the screen, a fill's is the line the
-    /// shell is about to echo). While the completion files still
-    /// load on a background thread the menu leads with an honest
-    /// "wait" row (async-completions); history, path, catalog and
-    /// generator rows answer normally.
+    /// The candidate collection over given line facts: the one collector
+    /// the opener and the re-collect both read. `typed` is the typed
+    /// segment the rows answer, `before_cursor` the line it was carved from
+    /// (the opener's is scraped off the screen, a fill's is the line the
+    /// shell is about to echo). While the completion files still load on a
+    /// background thread the menu leads with an honest "wait" row; history,
+    /// path, catalog and generator rows answer normally.
     fn menu_candidates_over(
         &mut self,
         typed: &str,
@@ -448,12 +434,11 @@ impl Terminal {
         rows
     }
 
-    /// The cursor line's reduced facts (suggest-menu spec): the
-    /// before-cursor text (wide spacers skipped, tabs flattened,
-    /// zero-width runs carried), the after-cursor blank fact, the
-    /// display offset, and the geometry — one scrape under the term
-    /// lock, the shape [`Self::menu_candidates`] and the menu
-    /// presses both read at key-press frequency.
+    /// The cursor line's reduced facts: the before-cursor text (wide
+    /// spacers skipped, tabs flattened, zero-width runs carried), the
+    /// after-cursor blank fact, the display offset, and the geometry, one
+    /// scrape under the term lock. [`Self::menu_candidates`] and the menu
+    /// presses both read it at key-press frequency.
     pub(super) fn scrape_cursor_line(&self) -> (String, bool, usize, usize, usize) {
         let term = self.term.lock();
         let grid = term.grid();
@@ -497,12 +482,11 @@ impl Terminal {
         )
     }
 
-    /// The menu's candidate collection (suggest-menu spec): the
-    /// opener's rows, the cursor line scraped off the screen and read
-    /// through [`Self::menu_candidates_over`] — a second scrape at
-    /// key-press frequency (never per frame), so the ghost's own path
-    /// stays untouched. Ineligible is the empty set: the opener's
-    /// decline.
+    /// The menu's candidate collection: the opener's rows, the cursor line
+    /// scraped off the screen and read through
+    /// [`Self::menu_candidates_over`], a second scrape at key-press
+    /// frequency (never per frame), so the ghost's own path stays
+    /// untouched. Ineligible is the empty set: the opener's decline.
     fn menu_candidates(&mut self) -> Vec<suggest::MenuCandidate> {
         if !self.autosuggestions_menu_enabled || !self.autosuggestions_enabled || !self.is_focused {
             return Vec::new();
@@ -525,13 +509,12 @@ impl Terminal {
         self.menu_candidates_over(typed, &before_cursor, after_cursor_blank)
     }
 
-    /// The active reveal deadline (suggest-delay spec): the instant
-    /// a withheld suggestion may show — the typed segment's last
-    /// change plus the resolved delay. `None` when nothing waits (no
-    /// qualifying candidate is withheld) or the delay is zero
-    /// (nothing is ever withheld). The app sleeps until this instant
-    /// and then drives one update, so the ghost appears at the pause
-    /// with no new keystroke.
+    /// The active reveal deadline: the instant a withheld suggestion may
+    /// show, the typed segment's last change plus the resolved delay.
+    /// `None` when nothing waits (no qualifying candidate is withheld) or
+    /// the delay is zero (nothing is ever withheld). The app sleeps until
+    /// this instant and then drives one update, so the ghost appears at the
+    /// pause with no new keystroke.
     pub fn suggest_reveal_deadline(&self) -> Option<Instant> {
         if !self.suggest.withheld() || self.autosuggestions_delay_ms == 0 {
             return None;
@@ -541,16 +524,15 @@ impl Terminal {
         )
     }
 
-    /// The ghost tint (autosuggest spec, OQ-2): the scheme's fg→bg
-    /// blend, stored at construction and every `set_config`.
+    /// The ghost tint: the scheme's fg→bg blend, stored at construction and
+    /// every `set_config`.
     pub fn ghost_color(&self) -> cosmic_text::Color {
         self.ghost_color
     }
 
-    /// The scheme's foreground as a cosmic-text color
-    /// (suggest-menu spec): the completion menu's row text — the
-    /// live terminal scheme's own fg, the same conversion the
-    /// default attrs ride, never a palette index.
+    /// The scheme's foreground as a cosmic-text color: the completion
+    /// menu's row text, the live terminal scheme's own fg, the same
+    /// conversion the default attrs ride, never a palette index.
     pub fn foreground_color(&self) -> cosmic_text::Color {
         convert_color(&self.colors, Color::Named(NamedColor::Foreground))
     }
