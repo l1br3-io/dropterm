@@ -12,7 +12,6 @@ dropterm/src/app_shell.rs 39234
 dropterm/src/core/lua_host.rs 19129
 dropterm/src/core/plugins_manifest.rs 5989
 dropterm/src/core/settings.rs 3870
-dropterm/src/core/slots.rs 4561
 dropterm/src/core/terminal/engine.rs 6288
 dropterm/src/core/terminal/suggest.rs 3180
 dropterm/src/settings.rs 5052
