@@ -39,6 +39,25 @@ fn crate_source(rel: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 
+/// A module's text: its own file, then each `.rs` file directly in its
+/// directory, `tests.rs` aside, so a pin reads a function after it moves out.
+fn module_text(rel: &str) -> String {
+    let parent = Path::new(rel);
+    let own = parent.file_name().unwrap().to_string_lossy().into_owned();
+    let dir = parent.parent().unwrap();
+    let mut areas: Vec<String> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
+        .expect("read the module's directory")
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".rs") && name != "tests.rs" && name != &own)
+        .collect();
+    areas.sort();
+    let mut text = crate_source(rel);
+    for area in &areas {
+        text.push_str(&crate_source(dir.join(area).to_str().unwrap()));
+    }
+    text
+}
+
 /// The keys of one `Raw*` serde struct: every field but the
 /// `#[serde(flatten)]` catch-all, honoring `rename = "…"` attributes
 /// and, when `kebab`, converting snake_case field names the way the
@@ -484,9 +503,14 @@ const BOOKKEEPING_RECEIVERS: &[&str] = &["entry", "loaded"];
 /// The body of one top-level `fn`, from its signature line to the
 /// next top-level `fn`. The install functions are consecutive, so
 /// this spans each region whole; interior `///` lines are body text
-/// here and never end a region.
+/// here and never end a region. A header counts with or without its
+/// visibility, since an area file's install functions carry `pub(super)`.
 fn fn_region(source: &str, fn_name: &str) -> String {
-    let starts = [format!("fn {fn_name}("), format!("pub fn {fn_name}(")];
+    let starts = [
+        format!("fn {fn_name}("),
+        format!("pub fn {fn_name}("),
+        format!("pub(super) fn {fn_name}("),
+    ];
     let mut lines = source.lines().peekable();
     for line in lines.by_ref() {
         if starts.iter().any(|start| line.starts_with(start)) {
@@ -495,7 +519,10 @@ fn fn_region(source: &str, fn_name: &str) -> String {
     }
     let mut region = String::new();
     for line in lines {
-        if line.starts_with("fn ") || line.starts_with("pub fn ") {
+        if line.starts_with("fn ")
+            || line.starts_with("pub fn ")
+            || line.starts_with("pub(super) fn ")
+        {
             break;
         }
         region.push_str(line);
@@ -552,7 +579,7 @@ fn literal_set(line: &str) -> Option<(Option<String>, String)> {
 /// `dropterm` module.
 #[test]
 fn vocabulary_runtime_pin() {
-    let source = crate_source("src/core/lua_host.rs");
+    let source = module_text("src/core/lua_host.rs");
 
     // The module names: every literal module.set in lua_host.rs is a
     // table row, and every ModuleName row is a literal module.set.
