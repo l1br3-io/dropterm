@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The autosuggest pure model (autosuggest spec): fish-style ghost
-//! text computed entirely terminal-side. Everything here is policy
-//! over one [`Observation`] of the grid and the kernel's foreground
-//! truth — the anchor/ring/capture lifecycle, the eligibility guard
-//! chain, the accept splitter, and the ghost tint — with no engine or
-//! widget knowledge: the engine (Task 2) builds the observation under
-//! the term lock `update()` already holds and owns the [`Suggest`]
-//! state; the widget (Task 3) renders the resulting [`Showing`] as an
+//! The autosuggest pure model: fish-style ghost text computed entirely
+//! terminal-side. Everything here is policy over one [`Observation`] of the
+//! grid and the kernel's foreground truth — the anchor/ring/capture
+//! lifecycle, the eligibility guard chain, the accept splitter, and the
+//! ghost tint — with no engine or widget knowledge: the engine builds the
+//! observation under the term lock `update()` already holds and owns the
+//! [`Suggest`] state; the widget renders the resulting [`Showing`] as an
 //! overlay, never in the grid.
 //!
-//! Failure is always silence: a suggestion shows only when every
-//! guard is certain, so any uncertain snapshot degrades to `None`,
-//! never to a wrong suffix.
+//! Failure is always silence: a suggestion shows only when every guard is
+//! certain, so any uncertain snapshot degrades to `None`, never to a wrong
+//! suffix.
 
 use alacritty_terminal::{
     term::color::Colors,
@@ -52,29 +51,27 @@ pub(crate) use menu::{MenuOutcome, MenuState, candidates, loading_candidate, spe
 use menu::menu_source_rank;
 mod walker;
 
-/// The ring's bound (OQ-1, ruled at approval): generous for a
-/// drop-down's working set, trivially cheap in memory.
+/// The ring's bound (ruled at approval): generous for a drop-down's working
+/// set, trivially cheap in memory.
 const RING_CAP: usize = 256;
 
-/// Where a displayed suggestion came from (autosuggest spec). The
-/// provider seam, ruled at clarification: phase 1 ships exactly one
-/// variant, and the pipeline — eligibility, rendering, acceptance —
-/// talks to this enum, never to history matching directly, so `Ai`
-/// and external providers join additively behind the same match
-/// later. Never a plugin registry; never async machinery — a phase-1
-/// line the generators record superseded **for the model's inputs
-/// only** (suggest-generators spec): the [`Generator`] variant joins
-/// additively like every other, reading cached candidates
-/// synchronously through [`Observation`]; every spawn, timeout, and
-/// cache population stays engine-side, outside the model, so the
-/// model itself still spawns nothing and never clocks.
+/// Where a displayed suggestion came from. The provider seam, ruled at
+/// clarification: phase 1 ships exactly one variant, and the pipeline —
+/// eligibility, rendering, acceptance — talks to this enum, never to
+/// history matching directly, so `Ai` and external providers join
+/// additively behind the same match later. Never a plugin registry; never
+/// async machinery — a phase-1 line the generators record superseded **for
+/// the model's inputs only**: the [`Generator`] variant joins additively
+/// like every other, reading cached candidates synchronously through
+/// [`Observation`]; every spawn, timeout, and cache population stays
+/// engine-side, outside the model, so the model itself still spawns nothing
+/// and never clocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuggestionSource {
     /// The tab's own scraped command ring.
     History,
-    /// The filesystem listing of the typed token's parent directory
-    /// (path-suggest spec) — local-machine knowledge, gated on the
-    /// spawn allowlist.
+    /// The filesystem listing of the typed token's parent directory —
+    /// local-machine knowledge, gated on the spawn allowlist.
     Path,
     /// The curated-specs table (flag-specs spec): subcommands and
     /// long flags of a hand-curated command set — universal
@@ -84,22 +81,20 @@ pub enum SuggestionSource {
     /// (command-catalog spec) — local-machine knowledge, gated on
     /// the same spawn allowlist.
     Catalog,
-    /// The spawn-based git value sets (suggest-generators spec):
-    /// cached branch/tag/working-tree names, engine-populated under
-    /// the record's stricter-than-any-peer contract — DropTerm-owned
-    /// argv, scrubbed env, 5s kill, stale-while-revalidate — and
-    /// served to the model as one more pure input.
+    /// The spawn-based git value sets: cached branch/tag/working-tree
+    /// names, engine-populated under the record's stricter-than-any-peer
+    /// contract — DropTerm-owned argv, scrubbed env, 5s kill,
+    /// stale-while-revalidate — and served to the model as one more pure
+    /// input.
     Generator,
-    /// The spawn-time environment-variable names (suggest-depth
-    /// spec, LG4): a `$`-rooted fragment completes against them —
-    /// names only, values never read — local-machine knowledge
-    /// riding the shared spawn allowlist.
+    /// The spawn-time environment-variable names: a `$`-rooted fragment
+    /// completes against them — names only, values never read —
+    /// local-machine knowledge riding the shared spawn allowlist.
     Env,
 }
 
-/// How much of the showing suffix an accept key writes (autosuggest
-/// spec): the whole remainder (Right), or one fish-shaped forward
-/// word (Alt+Right).
+/// How much of the showing suffix an accept key writes: the whole remainder
+/// (Right), or one fish-shaped forward word (Alt+Right).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AcceptKind {
     /// The entire suffix — Right's accept.
@@ -109,10 +104,10 @@ pub enum AcceptKind {
     Word,
 }
 
-/// One displayed suggestion (autosuggest spec). The suffix is the
-/// exact byte string a Right-accept writes through
-/// `Terminal::input_no_scroll` — never the grid, never the
-/// cosmic-text buffer; inert pixels until an accept key sends it.
+/// One displayed suggestion. The suffix is the exact byte string a
+/// Right-accept writes through `Terminal::input_no_scroll` — never the
+/// grid, never the cosmic-text buffer; inert pixels until an accept key
+/// sends it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Showing {
     /// The full escaped suffix an accept key writes — whole, even
@@ -127,15 +122,13 @@ pub(crate) struct Showing {
     pub(crate) source: SuggestionSource,
 }
 
-/// The generator provider's cached sets (suggest-generators spec):
-/// the post-processed, already-escaped names of the tab's git
-/// context — local branches, tags, and working-tree changes — keyed
-/// to the cwd the runner resolved (the shell's live cwd:
-/// `/proc/{shell_pid}/cwd` on Linux, its kernel-reported vnode
-/// path on macOS) and
-/// cached stale-while-revalidate engine-side. Every name rode the
-/// shared escape tier at post-filter time; the model carves suffixes
-/// from the escaped forms verbatim and never escapes again.
+/// The generator provider's cached sets: the post-processed,
+/// already-escaped names of the tab's git context — local branches, tags,
+/// and working-tree changes — keyed to the cwd the runner resolved (the
+/// shell's live cwd: `/proc/{shell_pid}/cwd` on Linux, its kernel-reported
+/// vnode path on macOS) and cached stale-while-revalidate engine-side.
+/// Every name rode the shared escape tier at post-filter time; the model
+/// carves suffixes from the escaped forms verbatim and never escapes again.
 #[derive(Clone, Copy)]
 pub(crate) struct GeneratorSets<'a> {
     /// Local branch short names (`for-each-ref` over `refs/heads/`),
@@ -147,10 +140,10 @@ pub(crate) struct GeneratorSets<'a> {
     pub(crate) files: &'a [String],
 }
 
-/// One update's snapshot of everything the model may look at
-/// (autosuggest spec): pure inputs, already reduced — the engine
-/// builds it under the term lock `update()` already holds, and the
-/// model never touches the grid, the PTY, or the clock.
+/// One update's snapshot of everything the model may look at: pure inputs,
+/// already reduced — the engine builds it under the term lock `update()`
+/// already holds, and the model never touches the grid, the PTY, or the
+/// clock.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "a snapshot of independent observations; each bool is its own kernel/grid fact, not a state to reshape"
@@ -159,30 +152,27 @@ pub(crate) struct Observation<'a> {
     /// `autosuggestions_enabled` as resolved into the terminal's
     /// options.
     pub(crate) enabled: bool,
-    /// The shared spawn gate (path-suggest spec, ruled for every
-    /// static local provider): the spawned program is an allowlisted
-    /// shell. Static local knowledge — path listings, PATH
-    /// executables — describes the *local* machine: on a tab spawned
-    /// as ssh, the shell's live cwd (`/proc/{shell_pid}/cwd` on
-    /// Linux, its vnode path on macOS) and this process's `$PATH`
-    /// are the wrong machine's truth, so the providers behind this
-    /// gate stay silent there and only grid-scraped history keeps
-    /// suggesting (remote-truthful). A typed ssh session is already
-    /// silent end-to-end via the foreground guard.
+    /// The shared spawn gate (ruled for every static local provider): the
+    /// spawned program is an allowlisted shell. Static local knowledge —
+    /// path listings, PATH executables — describes the *local* machine: on
+    /// a tab spawned as ssh, the shell's live cwd (`/proc/{shell_pid}/cwd`
+    /// on Linux, its vnode path on macOS) and this process's `$PATH` are
+    /// the wrong machine's truth, so the providers behind this gate stay
+    /// silent there and only grid-scraped history keeps suggesting
+    /// (remote-truthful). A typed ssh session is already silent end-to-end
+    /// via the foreground guard.
     pub(crate) paths_eligible: bool,
-    /// The path provider's config gate (path-suggest spec):
-    /// `autosuggestions_paths_enabled` as resolved into the
-    /// terminal's options — engine-`true` until the config key lands
-    /// (PS-4); a live flip applies at the next typed prefix. History
-    /// is unaffected: `false` restores phase-1 behavior exactly.
+    /// The path provider's config gate: `autosuggestions_paths_enabled` as
+    /// resolved into the terminal's options — engine-`true` until the
+    /// config key lands; a live flip applies at the next typed prefix.
+    /// History is unaffected: `false` restores phase-1 behavior exactly.
     pub(crate) paths_enabled: bool,
-    /// The path provider's reduced listing (path-suggest spec): the
-    /// sorted (name, is-a-directory) entries of the trailing token's
-    /// canonical parent directory, read engine-side and keyed by that
-    /// parent — present only for a path-shaped token on an eligible
-    /// tab; `None` is no path-completion context (silence). Borrowed
-    /// from the engine's cache; the model never touches the
-    /// filesystem.
+    /// The path provider's reduced listing: the sorted (name,
+    /// is-a-directory) entries of the trailing token's canonical parent
+    /// directory, read engine-side and keyed by that parent — present only
+    /// for a path-shaped token on an eligible tab; `None` is no
+    /// path-completion context (silence). Borrowed from the engine's cache;
+    /// the model never touches the filesystem.
     pub(crate) path_listing: Option<&'a [(String, bool)]>,
     /// The command-name provider's config gate (command-catalog
     /// spec): `autosuggestions_commands_enabled` as resolved into
@@ -198,35 +188,32 @@ pub(crate) struct Observation<'a> {
     /// applies at the next typed prefix. History is unaffected:
     /// `false` restores the provider's absence exactly.
     pub(crate) specs_enabled: bool,
-    /// The user-declared alias map (suggest-aliases spec): alias →
-    /// expansion (`gc = "git checkout"`), engine-borrowed config
-    /// truth — the model never reads config files. Re-targets the
-    /// specs table's command word at the context carve: a mapped
-    /// alias answers what its expansion's command answers, the
-    /// seats judged on the typed line as always, and an accept
-    /// still writes only the suffix. Local truth the user declared
-    /// for their local shell — silent on a tab spawned as ssh,
-    /// riding the same `paths_eligible` gate.
+    /// The user-declared alias map: alias → expansion (`gc = "git
+    /// checkout"`), engine-borrowed config truth — the model never reads
+    /// config files. Re-targets the specs table's command word at the
+    /// context carve: a mapped alias answers what its expansion's command
+    /// answers, the seats judged on the typed line as always, and an accept
+    /// still writes only the suffix. Local truth the user declared for
+    /// their local shell — silent on a tab spawned as ssh, riding the same
+    /// `paths_eligible` gate.
     pub(crate) aliases: &'a HashMap<String, String>,
-    /// The specs provider's table (suggest-specs-data spec): the
-    /// built-in five overlaid by the user's `completions.toml`
-    /// beside the config — app-loaded, engine-borrowed config
-    /// truth like the alias map; the model never reads files. The
-    /// fallback is the built-in table itself, so the table is
-    /// always present and no file is today's five, byte for byte.
+    /// The specs provider's table: the built-in five overlaid by the user's
+    /// `completions.toml` beside the config — app-loaded, engine-borrowed
+    /// config truth like the alias map; the model never reads files. The
+    /// fallback is the built-in table itself, so the table is always
+    /// present and no file is today's five, byte for byte.
     pub(crate) specs_table: &'a [SpecCommand],
     /// The command-name provider's reduced snapshot (command-catalog
     /// spec): the sorted executable basenames of the spawn-time
     /// `$PATH`, walked once at spawn — borrowed from the engine's
     /// per-tab state; the model never touches the filesystem.
     pub(crate) command_catalog: &'a [String],
-    /// The generator provider's cached sets (suggest-generators
-    /// spec): post-processed, already-escaped branch/tag/file names
-    /// for the tab's git context, borrowed from the engine's
-    /// stale-while-revalidate cache — present only where the runner
-    /// has cached something for an eligible tab; `None` is no
-    /// generator context (silence). The cache is the model's whole
-    /// truth about the repo: no spawn, no clock, no process state.
+    /// The generator provider's cached sets: post-processed,
+    /// already-escaped branch/tag/file names for the tab's git context,
+    /// borrowed from the engine's stale-while-revalidate cache — present
+    /// only where the runner has cached something for an eligible tab;
+    /// `None` is no generator context (silence). The cache is the model's
+    /// whole truth about the repo: no spawn, no clock, no process state.
     pub(crate) generator_candidates: Option<GeneratorSets<'a>>,
     /// The terminal's focus state.
     pub(crate) focused: bool,
@@ -261,52 +248,45 @@ pub(crate) struct Observation<'a> {
     /// prompt starting, and the line is empty (the gap a command's
     /// output leaves) or is the first non-empty one since.
     pub(crate) fresh_prompt: bool,
-    /// The idle-delay display gate (suggest-delay spec):
-    /// `autosuggestions_delay_ms` as resolved into the terminal's
-    /// options — a qualifying candidate is withheld until the typed
-    /// segment has been stable this many milliseconds. `0` (the
-    /// default) is today's behavior bit-for-bit: fish parity, the
-    /// record's twice-proven ruling (VS Code's `minShowDelay`,
-    /// ble.sh's `complete_auto_delay`), the remedy opt-in.
+    /// The idle-delay display gate: `autosuggestions_delay_ms` as resolved
+    /// into the terminal's options — a qualifying candidate is withheld
+    /// until the typed segment has been stable this many milliseconds. `0`
+    /// (the default) is today's behavior bit-for-bit: fish parity, the
+    /// record's twice-proven ruling (VS Code's `minShowDelay`, ble.sh's
+    /// `complete_auto_delay`), the remedy opt-in.
     pub(crate) delay_ms: u16,
-    /// How long the typed segment has been stable, engine-resolved
-    /// against the last `before_cursor` change (suggest-delay spec):
-    /// the model never touches a clock, so stability arrives as a
-    /// number. Any keystroke that changes the line restarts it, and
-    /// a fresh-prompt anchor adoption resets it (a new line is new
-    /// typing).
+    /// How long the typed segment has been stable, engine-resolved against
+    /// the last `before_cursor` change: the model never touches a clock, so
+    /// stability arrives as a number. Any keystroke that changes the line
+    /// restarts it, and a fresh-prompt anchor adoption resets it (a new
+    /// line is new typing).
     pub(crate) typed_idle_ms: u16,
-    /// The shell's working directory at this update (suggest-depth
-    /// spec, OQ-1): the engine's `/proc/{shell_pid}/cwd` truth,
-    /// borrowed — the model never reads the filesystem. The
-    /// idle→running commit records it as the run command's context;
-    /// `None` (a cwd that cannot be read) commits contextless.
+    /// The shell's working directory at this update: the engine's
+    /// `/proc/{shell_pid}/cwd` truth, borrowed — the model never reads the
+    /// filesystem. The idle→running commit records it as the run command's
+    /// context; `None` (a cwd that cannot be read) commits contextless.
     pub(crate) working_cwd: Option<&'a str>,
-    /// The history-context config gate (suggest-depth spec, OQ-1):
-    /// `autosuggestions_history_context` as resolved into the
-    /// terminal's options. `false` restores the recency-only ring
-    /// exactly — no cwd capture, no persistence cue — a live flip
-    /// applying at the next commit.
+    /// The history-context config gate: `autosuggestions_history_context`
+    /// as resolved into the terminal's options. `false` restores the
+    /// recency-only ring exactly — no cwd capture, no persistence cue — a
+    /// live flip applying at the next commit.
     pub(crate) history_context: bool,
-    /// The menu's fuzzy rung gate (suggest-depth spec, OQ-5):
-    /// resolved engine-side (default on). `false` removes the fuzzy
-    /// rung from the ladder — exact and prefix rows stay, recency
-    /// and coalesce order untouched.
+    /// The menu's fuzzy rung gate: resolved engine-side (default on).
+    /// `false` removes the fuzzy rung from the ladder — exact and prefix
+    /// rows stay, recency and coalesce order untouched.
     pub(crate) menu_fuzzy: bool,
-    /// The spawn-time environment-variable names (suggest-depth
-    /// spec, LG4): sorted, spawn-truth, engine-borrowed — names
-    /// only, values never read. A `$`-rooted fragment completes
-    /// against them; the shared spawn gate keeps them silent on a
-    /// tab spawned as ssh (the wrong machine's env).
+    /// The spawn-time environment-variable names: sorted, spawn-truth,
+    /// engine-borrowed — names only, values never read. A `$`-rooted
+    /// fragment completes against them; the shared spawn gate keeps them
+    /// silent on a tab spawned as ssh (the wrong machine's env).
     pub(crate) env_names: &'a [String],
 }
 
-/// The engine-owned autosuggest state (autosuggest spec): the adopted
-/// prompt anchor, the bounded history ring, the continuous idle-line
-/// capture, the foreground-diff flag, the current showing, the
-/// dismiss latch, and the idle-delay withheld fact. One per terminal
-/// — it dies with the terminal, so a respawn (a fresh terminal)
-/// resets history by construction.
+/// The engine-owned autosuggest state: the adopted prompt anchor, the
+/// bounded history ring, the continuous idle-line capture, the
+/// foreground-diff flag, the current showing, the dismiss latch, and the
+/// idle-delay withheld fact. One per terminal — it dies with the terminal,
+/// so a respawn (a fresh terminal) resets history by construction.
 pub(crate) struct Suggest {
     anchor: Option<String>,
     capture: String,
@@ -319,20 +299,18 @@ pub(crate) struct Suggest {
     /// ghost dark over a line that has not changed; [`step`] releases
     /// it on any other line.
     dismissed: Option<String>,
-    /// A qualifying candidate is waiting out the idle-delay gate
-    /// (suggest-delay spec) — the engine's cue to expose a reveal
-    /// deadline and arm the one-shot tick.
+    /// A qualifying candidate is waiting out the idle-delay gate — the
+    /// engine's cue to expose a reveal deadline and arm the one-shot tick.
     withheld: bool,
-    /// The committed commands' working directories (suggest-depth
-    /// spec, OQ-1): one cwd per command — the most recent — parallel
-    /// to the ring and bounded with it (a cap-evicted command's
-    /// context dies with its seat). Absent means contextless.
+    /// The committed commands' working directories: one cwd per command —
+    /// the most recent — parallel to the ring and bounded with it (a
+    /// cap-evicted command's context dies with its seat). Absent means
+    /// contextless.
     cwd_by_command: HashMap<String, String>,
-    /// The persistence cue (suggest-depth spec, OQ-2): the command
-    /// (and its cwd, when known) the engine owes the DropTerm-side
-    /// store, set by a qualifying commit under the toggle and taken
-    /// one-shot after each step — the model never touches the
-    /// filesystem.
+    /// The persistence cue: the command (and its cwd, when known) the
+    /// engine owes the DropTerm-side store, set by a qualifying commit
+    /// under the toggle and taken one-shot after each step — the model
+    /// never touches the filesystem.
     store_commit: Option<(String, Option<String>)>,
 }
 
@@ -360,10 +338,9 @@ impl Suggest {
         self.showing.as_ref()
     }
 
-    /// Whether a qualifying candidate is waiting out the idle-delay
-    /// gate (suggest-delay spec) — the engine's cue that a reveal
-    /// deadline exists (its last-change Instant plus the resolved
-    /// delay); the model stays clock-free.
+    /// Whether a qualifying candidate is waiting out the idle-delay gate —
+    /// the engine's cue that a reveal deadline exists (its last-change
+    /// Instant plus the resolved delay); the model stays clock-free.
     pub(crate) fn withheld(&self) -> bool {
         self.withheld
     }
@@ -390,11 +367,10 @@ impl Suggest {
         Some(showing.suffix)
     }
 
-    /// The typed segment of `before_cursor` — the line minus the
-    /// adopted anchor — when the line still starts with it
-    /// (path-suggest spec): the engine's carve for the path listing,
-    /// the same strip the guard chain performs, so both sides key on
-    /// one token.
+    /// The typed segment of `before_cursor` — the line minus the adopted
+    /// anchor — when the line still starts with it: the engine's carve for
+    /// the path listing, the same strip the guard chain performs, so both
+    /// sides key on one token.
     pub(crate) fn typed_segment<'a>(&self, before_cursor: &'a str) -> Option<&'a str> {
         before_cursor.strip_prefix(self.anchor.as_deref()?)
     }
@@ -412,24 +388,22 @@ impl Suggest {
         true
     }
 
-    /// Seeds the ring before the first update (history-seed spec):
-    /// each entry commits in order, so the caller feeds oldest first
-    /// and the most recent lands at the back — the same seat live
-    /// captures take. Reuses [`commit`]'s dedupe, promote, and cap, so
-    /// a seeded ring is indistinguishable from a well-lived-in one.
+    /// Seeds the ring before the first update: each entry commits in order,
+    /// so the caller feeds oldest first and the most recent lands at the
+    /// back — the same seat live captures take. Reuses [`commit`]'s dedupe,
+    /// promote, and cap, so a seeded ring is indistinguishable from a
+    /// well-lived-in one.
     pub(crate) fn seed_history(&mut self, entries: impl IntoIterator<Item = String>) {
         for entry in entries {
             commit(&mut self.ring, &mut self.cwd_by_command, &entry, None);
         }
     }
 
-    /// Seeds the ring with `DropTerm`'s own persisted history
-    /// (suggest-depth spec, OQ-2): `(command, cwd)` pairs in
-    /// oldest-first store order, each committing with its recorded
-    /// context. The caller seeds this before the contextless
-    /// shell-history seed, so the shell file's cross-session order
-    /// wins collisions (commit's promote) while the cwds ride through
-    /// the map.
+    /// Seeds the ring with `DropTerm`'s own persisted history: `(command,
+    /// cwd)` pairs in oldest-first store order, each committing with its
+    /// recorded context. The caller seeds this before the contextless
+    /// shell-history seed, so the shell file's cross-session order wins
+    /// collisions (commit's promote) while the cwds ride through the map.
     pub(crate) fn seed_history_contexted(
         &mut self,
         entries: impl IntoIterator<Item = (String, Option<String>)>,
@@ -444,10 +418,9 @@ impl Suggest {
         }
     }
 
-    /// Takes the pending persistence cue (suggest-depth spec, OQ-2):
-    /// the committed command and its cwd, when the toggle armed one —
-    /// consumed exactly once by the engine's store write after each
-    /// step.
+    /// Takes the pending persistence cue: the committed command and its
+    /// cwd, when the toggle armed one — consumed exactly once by the
+    /// engine's store write after each step.
     pub(crate) fn take_store_commit(&mut self) -> Option<(String, Option<String>)> {
         self.store_commit.take()
     }
@@ -469,14 +442,13 @@ impl Default for Suggest {
     }
 }
 
-/// The eligibility step (autosuggest spec) — the whole lifecycle over
-/// one observation, pure: diff the foreground (idle→running commits
-/// the freshest capture to the ring), adopt the anchor at a
-/// fresh-prompt moment with the cursor at line end, refresh the
-/// capture while idle and anchored, then derive the showing through
-/// the guard chain. Every guard that cannot hold returns `None`: a
-/// suggestion shows only when every condition is certain, so failure
-/// is always silence, never a wrong suffix.
+/// The eligibility step — the whole lifecycle over one observation, pure:
+/// diff the foreground (idle→running commits the freshest capture to the
+/// ring), adopt the anchor at a fresh-prompt moment with the cursor at line
+/// end, refresh the capture while idle and anchored, then derive the
+/// showing through the guard chain. Every guard that cannot hold returns
+/// `None`: a suggestion shows only when every condition is certain, so
+/// failure is always silence, never a wrong suffix.
 pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showing> {
     // The foreground diff: idle→running is Enter — the freshest
     // captured line is the command that just ran. The finish edge is
@@ -485,10 +457,9 @@ pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showi
     let was_running = suggest.last_foreground_child;
     suggest.last_foreground_child = obs.foreground_child;
     if !was_running && obs.foreground_child {
-        // The commit's context (suggest-depth spec, OQ-1): the cwd
-        // the observation carried, only while the toggle arms it —
-        // and a qualifying commit under the toggle hands itself to
-        // the engine's store write.
+        // The commit's context: the cwd the observation carried, only while
+        // the toggle arms it — and a qualifying commit under the toggle
+        // hands itself to the engine's store write.
         let cwd = obs.history_context.then_some(obs.working_cwd).flatten();
         let recorded = commit(
             &mut suggest.ring,
@@ -551,12 +522,11 @@ pub(crate) fn step(obs: &Observation<'_>, suggest: &mut Suggest) -> Option<Showi
     suggest.showing.clone()
 }
 
-/// The guard chain's outcome (suggest-delay spec): silence, a
-/// qualifying candidate the idle-delay gate holds back, or a showing
-/// the widget may draw. The withheld fact is the model's whole answer
-/// to "does a candidate wait?" — the engine pairs it with its own
-/// last-change Instant to expose the reveal deadline, keeping every
-/// clock out of the model.
+/// The guard chain's outcome: silence, a qualifying candidate the
+/// idle-delay gate holds back, or a showing the widget may draw. The
+/// withheld fact is the model's whole answer to "does a candidate wait?" —
+/// the engine pairs it with its own last-change Instant to expose the
+/// reveal deadline, keeping every clock out of the model.
 enum Outcome {
     /// A guard failed or no provider answered: nothing exists to
     /// show, now or at any deadline.
@@ -585,22 +555,19 @@ impl Outcome {
     }
 }
 
-/// The guard chain (autosuggest spec): every condition must hold, and
-/// each one's failure alone means silence — config off, unfocused, a
-/// foreground child, scrolled back, the dismiss latch's own line,
-/// unanchored, a line that left the anchor, an empty typed segment,
-/// or no candidate from any provider.
-/// The candidate itself comes from the merged seam's dispatch; the
-/// guards apply after the merge, unchanged. A candidate younger than
-/// the idle delay is withheld, not silent (suggest-delay spec) — the
-/// outcome carries the difference so the engine can expose a reveal
-/// deadline. A too-wide suffix no longer silences (ghost-fit spec):
-/// the display clips to the free columns, and the accept stays whole.
-/// No bottom-row requirement (the 2026-10-24 fresh-terminal ruling):
-/// a new tab's first prompt sits near the top of an empty grid, the
-/// widget draws the ghost at the cursor's own row, and the chain's
-/// geometry needs — not scrolled back, the cursor at line end — are
-/// both still checked.
+/// The guard chain: every condition must hold, and each one's failure alone
+/// means silence — config off, unfocused, a foreground child, scrolled
+/// back, the dismiss latch's own line, unanchored, a line that left the
+/// anchor, an empty typed segment, or no candidate from any provider. The
+/// candidate itself comes from the merged seam's dispatch; the guards apply
+/// after the merge, unchanged. A candidate younger than the idle delay is
+/// withheld, not silent — the outcome carries the difference so the engine
+/// can expose a reveal deadline. A too-wide suffix no longer silences: the
+/// display clips to the free columns, and the accept stays whole. No
+/// bottom-row requirement (the 2026-10-24 fresh-terminal ruling): a new
+/// tab's first prompt sits near the top of an empty grid, the widget draws
+/// the ghost at the cursor's own row, and the chain's geometry needs — not
+/// scrolled back, the cursor at line end — are both still checked.
 fn showing(obs: &Observation<'_>, suggest: &Suggest) -> Outcome {
     if !obs.enabled || !obs.focused || obs.foreground_child || obs.display_offset != 0 {
         return Outcome::Silent;
@@ -631,12 +598,11 @@ fn showing(obs: &Observation<'_>, suggest: &Suggest) -> Outcome {
     let Some((suffix, source)) = merged_candidate(typed, suggest, obs) else {
         return Outcome::Silent;
     };
-    // The display gate (suggest-delay spec): the candidate still
-    // computes — the model is pure and free — but a nonzero delay
-    // withholds the showing until the typed segment has been stable
-    // for that many milliseconds; any keystroke restarts the wait by
-    // resetting the engine-resolved idle fact. Default 0 is today's
-    // behavior bit-for-bit (fish parity, the record's ruling).
+    // The display gate: the candidate still computes — the model is pure
+    // and free — but a nonzero delay withholds the showing until the typed
+    // segment has been stable for that many milliseconds; any keystroke
+    // restarts the wait by resetting the engine-resolved idle fact. Default
+    // 0 is today's behavior bit-for-bit (fish parity, the record's ruling).
     if obs.typed_idle_ms < obs.delay_ms {
         return Outcome::Withheld;
     }
@@ -652,15 +618,14 @@ fn showing(obs: &Observation<'_>, suggest: &Suggest) -> Outcome {
     })
 }
 
-/// The merge policy, ruled at clarification: history answers first —
-/// the tab's own truth — then path, then the curated specs, then the
-/// command catalog, then the generator's cached sets
-/// (suggest-generators spec: ranked with the local providers,
-/// history on top, and yielding to every live provider — a cached
-/// name may be stale, so nothing fresh ever defers to it). One pure
-/// function of the provider variant, pinned by its test, so the
-/// dispatch derives its order here and later modules cannot reorder
-/// the merge by accident.
+/// The merge policy, ruled at clarification: history answers first — the
+/// tab's own truth — then path, then the curated specs, then the command
+/// catalog, then the generator's cached sets (ranked with the local
+/// providers, history on top, and yielding to every live provider — a
+/// cached name may be stale, so nothing fresh ever defers to it). One pure
+/// function of the provider variant, pinned by its test, so the dispatch
+/// derives its order here and later modules cannot reorder the merge by
+/// accident.
 fn source_rank(source: SuggestionSource) -> usize {
     match source {
         SuggestionSource::History => 0,
@@ -672,11 +637,10 @@ fn source_rank(source: SuggestionSource) -> usize {
     }
 }
 
-/// A `$`-rooted trailing token's env-var fragment (suggest-depth
-/// spec, LG4): the name query the token carries — `$HO` → `HO`,
-/// `${HO` → `HO` — with the token's own bracket form kept, so the
-/// completion closes what the user opened. `None` is no env-var
-/// context (any other token shape).
+/// A `$`-rooted trailing token's env-var fragment: the name query the token
+/// carries — `$HO` → `HO`, `${HO` → `HO` — with the token's own bracket
+/// form kept, so the completion closes what the user opened. `None` is no
+/// env-var context (any other token shape).
 struct EnvFragment<'a> {
     braced: bool,
     query: &'a str,
@@ -708,13 +672,12 @@ fn env_suffix(name: &str, fragment: &EnvFragment<'_>) -> String {
     suffix
 }
 
-/// The env-var provider's candidate function (suggest-depth spec,
-/// LG4): the first name strictly extending the fragment's query —
-/// the ghost's single choice, in the fragment's own bracket form
-/// (`$HO` → `ME`, `${HO` → `ME}`). The ghost's no-information floor:
-/// a bare `$` or `${` carries no query, so it stays silent. Names
-/// are `[A-Za-z0-9_]`-shaped, so no escape rule applies. Silent on
-/// a tab spawned as ssh (the wrong machine's env).
+/// The env-var provider's candidate function: the first name strictly
+/// extending the fragment's query — the ghost's single choice, in the
+/// fragment's own bracket form (`$HO` → `ME`, `${HO` → `ME}`). The ghost's
+/// no-information floor: a bare `$` or `${` carries no query, so it stays
+/// silent. Names are `[A-Za-z0-9_]`-shaped, so no escape rule applies.
+/// Silent on a tab spawned as ssh (the wrong machine's env).
 fn env_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     if !obs.paths_eligible {
         return None;
@@ -730,11 +693,11 @@ fn env_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     Some(env_suffix(name, &fragment))
 }
 
-/// The env-var provider's whole set (suggest-depth spec, LG4): the
-/// ladder over the fragment's query — exact, ci, prefix, then fuzzy
-/// — each row's label carrying the fragment's own bracket form and
-/// its suffix the append-only completion (the honest-write rule: a
-/// row that does not cs-extend the query carries no suffix).
+/// The env-var provider's whole set: the ladder over the fragment's query —
+/// exact, ci, prefix, then fuzzy — each row's label carrying the fragment's
+/// own bracket form and its suffix the append-only completion (the
+/// honest-write rule: a row that does not cs-extend the query carries no
+/// suffix).
 fn env_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     if !obs.paths_eligible {
         return Vec::new();
@@ -785,13 +748,11 @@ fn env_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     ladder_order(staged)
 }
 
-/// One rung of the menu's match ladder (suggest-depth spec, LG1 /
-/// depth record findings 1-2): the bucket a candidate lands in
-/// decides its display tier — exact case-sensitive, exact
-/// case-insensitive, prefix (each tier's own coalesce order), then
-/// fuzzy by descending score. The ghost never climbs it: its
-/// completer pass stays case-sensitive (the record's explicit
-/// strategy).
+/// One rung of the menu's match ladder: the bucket a candidate lands in
+/// decides its display tier — exact case-sensitive, exact case-insensitive,
+/// prefix (each tier's own coalesce order), then fuzzy by descending score.
+/// The ghost never climbs it: its completer pass stays case-sensitive (the
+/// record's explicit strategy).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchLadder {
     ExactCs,
@@ -857,13 +818,12 @@ fn ladder_order(mut rows: Vec<(MenuCandidate, MatchLadder, Option<i64>)>) -> Vec
     rows.into_iter().map(|(row, _, _)| row).collect()
 }
 
-/// The context-first ranking key (suggest-depth spec, OQ-3): an
-/// entry whose recorded cwd equals the current one ranks ahead of
-/// the rest — Warp's similar-context preference with cwd as the
-/// whole context (OQ-9 defers `exit_code/shell_host`); recency breaks
-/// ties within each group, and contextless entries ride the second
-/// group. A `None` current (the toggle off, or a cwd that cannot be
-/// read) matches nothing — today's recency-only walk bit-for-bit.
+/// The context-first ranking key: an entry whose recorded cwd equals the
+/// current one ranks ahead of the rest — Warp's similar-context preference
+/// with cwd as the whole context (`exit_code/shell_host` deferred); recency
+/// breaks ties within each group, and contextless entries ride the second
+/// group. A `None` current (the toggle off, or a cwd that cannot be read)
+/// matches nothing — today's recency-only walk bit-for-bit.
 fn context_matches(
     entry: &str,
     cwd_by_command: &HashMap<String, String>,
@@ -876,13 +836,12 @@ fn context_matches(
     })
 }
 
-/// History's candidate function — the phase-1 ring walk moved behind
-/// the provider seam and deepened (suggest-depth spec, OQ-3): the
-/// most recent context-matching entry with the typed line as a
-/// strict prefix first, else the most recent prefix entry (fish's
-/// backbone, zsh-autosuggestions' default strategy, kept as the
-/// fallback). The match itself stays case-sensitive (the depth
-/// record's explicit strategy).
+/// History's candidate function — the phase-1 ring walk moved behind the
+/// provider seam and deepened: the most recent context-matching entry with
+/// the typed line as a strict prefix first, else the most recent prefix
+/// entry (fish's backbone, zsh-autosuggestions' default strategy, kept as
+/// the fallback). The match itself stays case-sensitive (the depth record's
+/// explicit strategy).
 fn history_candidate(
     typed: &str,
     ring: &VecDeque<String>,
@@ -898,17 +857,16 @@ fn history_candidate(
     Some(entry[typed.len()..].to_string())
 }
 
-/// The path provider's candidate function (path-suggest spec):
-/// complete the trailing token's final component from the parent's
-/// reduced listing — a unique match completes fully (directories
-/// suffixed `/`), an ambiguous field completes the **longest prefix
-/// every match shares** (the fish common-prefix rule: a guess among
-/// live alternatives is a wrong suffix half the time, the shared
-/// prefix is right always), and no shared extension is silence.
+/// The path provider's candidate function: complete the trailing token's
+/// final component from the parent's reduced listing — a unique match
+/// completes fully (directories suffixed `/`), an ambiguous field completes
+/// the **longest prefix every match shares** (the fish common-prefix rule:
+/// a guess among live alternatives is a wrong suffix half the time, the
+/// shared prefix is right always), and no shared extension is silence.
 /// Dotfiles match only a `.`-prefixed typed component (the shell
-/// convention). Gated on the config toggle, the spawn allowlist, and
-/// the listing itself; the escape rule decides the rest — an entry
-/// that cannot be safely written is silence, never a wrong suffix.
+/// convention). Gated on the config toggle, the spawn allowlist, and the
+/// listing itself; the escape rule decides the rest — an entry that cannot
+/// be safely written is silence, never a wrong suffix.
 fn path_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     if !obs.paths_enabled || !obs.paths_eligible {
         return None;
@@ -962,17 +920,15 @@ fn shared_prefix<'a>(first: &'a str, last: &'a str) -> &'a str {
     &first[..end]
 }
 
-/// The insert's trailing-space rule (suggest-depth spec, LG4 /
-/// depth finding 5): an insert that ends the line gains one space —
-/// the next word is always wanted after a completed command or
-/// argument — withheld after a path separator (the slash invites
-/// the next segment), after an `=` (an assignment's value is not a
-/// word boundary), and when nothing was inserted at all. The menu's
-/// Enter-accept rides it, and so does a Tab fill that completes the
-/// last row standing (the owner's 2026-11-29 ruling: bash's own rule
-/// for a finished word); a fill that leaves rows standing types the
-/// shared letters alone. The ghost's own accepts keep their existing
-/// behavior.
+/// The insert's trailing-space rule: an insert that ends the line gains one
+/// space — the next word is always wanted after a completed command or
+/// argument — withheld after a path separator (the slash invites the next
+/// segment), after an `=` (an assignment's value is not a word boundary),
+/// and when nothing was inserted at all. The menu's Enter-accept rides it,
+/// and so does a Tab fill that completes the last row standing (the owner's
+/// 2026-11-29 ruling: bash's own rule for a finished word); a fill that
+/// leaves rows standing types the shared letters alone. The ghost's own
+/// accepts keep their existing behavior.
 pub fn with_trailing_space(mut suffix: String) -> String {
     if !suffix.is_empty() && !suffix.ends_with('/') && !suffix.ends_with('=') {
         suffix.push(' ');
@@ -1004,10 +960,10 @@ fn catalog_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     if word.is_empty() || is_path_shaped(word) {
         return None;
     }
-    // The no-information floor (suggest-accuracy spec): a one-character
-    // strict prefix over the uncurated PATH namespace carries no intent —
-    // shortest-wins among hundreds of names is a coin flip. Two
-    // characters is the flagship's own threshold: `gi` → `git`.
+    // The no-information floor: a one-character strict prefix over the
+    // uncurated PATH namespace carries no intent — shortest-wins among
+    // hundreds of names is a coin flip. Two characters is the flagship's
+    // own threshold: `gi` → `git`.
     if word.chars().count() < 2 {
         return None;
     }
@@ -1021,18 +977,16 @@ fn catalog_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     escape_for_shell(&name[word.len()..])
 }
 
-/// One literal suggestion entry as the data file carries it
-/// (suggest-specs-data spec; kept by suggest-schema for an
-/// argument's `suggestions` — the one place the two-field shape is
-/// still exactly right): the name the seats complete, beside the
-/// description the menu renders — new cargo the format ships; the
-/// ghost ignores it (locked: single-choice text).
-// The no-scripts boundary, made structural (suggest-specs-data
-// spec, grown as deep as the tree by suggest-schema): every schema
-// type denies unknown fields, so a file that carries a `script` key
-// at any depth — the Fig format's executable half, the generators
-// record's permanent rejection — fails the whole file and falls
-// back to the built-in table. Data imports; scripts never arrive.
+/// One literal suggestion entry as the data file carries it (kept by the
+/// schema for an argument's `suggestions` — the one place the two-field
+/// shape is still exactly right): the name the seats complete, beside the
+/// description the menu renders — new cargo the format ships; the ghost
+/// ignores it (locked: single-choice text).
+// The no-scripts boundary, made structural: every schema type denies
+// unknown fields, so a file that carries a `script` key at any depth — the
+// Fig format's executable half, the generators record's permanent rejection
+// — fails the whole file and falls back to the built-in table. Data
+// imports; scripts never arrive.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SpecEntry {
@@ -1041,10 +995,9 @@ pub(crate) struct SpecEntry {
     description: Option<String>,
 }
 
-/// How a node's own candidates filter against the partial token
-/// (suggest-schema spec): strict prefix by default — the ghost's
-/// policy — or fuzzy where the spec says so (Fig's
-/// `filterStrategy`), honored per node by the walker through the
+/// How a node's own candidates filter against the partial token: strict
+/// prefix by default — the ghost's policy — or fuzzy where the spec says so
+/// (Fig's `filterStrategy`), honored per node by the walker through the
 /// pinned `filter_rank`; the parse only carries it.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -1054,10 +1007,10 @@ pub(crate) enum FilterStrategy {
     Fuzzy,
 }
 
-/// An argument's filesystem template (suggest-schema spec): the two
-/// Fig templates whose candidates the Path provider already owns —
-/// the walker hands the seat over rather than listing anything
-/// itself. No other template exists to parse.
+/// An argument's filesystem template: the two Fig templates whose
+/// candidates the Path provider already owns — the walker hands the seat
+/// over rather than listing anything itself. No other template exists to
+/// parse.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ArgTemplate {
@@ -1065,14 +1018,14 @@ pub(crate) enum ArgTemplate {
     Folders,
 }
 
-/// One positional or flag argument (suggest-schema spec): what a
-/// command or flag consumes next. `optional` lets the walker re-try
-/// the token as a flag or subcommand, `variadic` loops it, `command`
-/// restarts the walk on the token's own spec (the sudo shape) —
-/// inshellisense's `isOptional`/`isVariadic`/`isCommand`. Candidates
-/// come from `template` (the Path provider's seat) or the literal
-/// `suggestions`; a Fig generator never crosses, by type. Arguments
-/// are positional: the parse keeps their file order.
+/// One positional or flag argument: what a command or flag consumes next.
+/// `optional` lets the walker re-try the token as a flag or subcommand,
+/// `variadic` loops it, `command` restarts the walk on the token's own spec
+/// (the sudo shape) — inshellisense's
+/// `isOptional`/`isVariadic`/`isCommand`. Candidates come from `template`
+/// (the Path provider's seat) or the literal `suggestions`; a Fig generator
+/// never crosses, by type. Arguments are positional: the parse keeps their
+/// file order.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SpecArg {
@@ -1091,16 +1044,15 @@ pub(crate) struct SpecArg {
     suggestions: Vec<SpecEntry>,
 }
 
-/// One flag's completion entry (suggest-schema spec): the primary
-/// long form the surface shows, every other form Fig lists in
-/// `aliases` — short forms included, so the walker recognizes a
-/// typed `-m` and consumes its argument, while the short-flag ruling
-/// still keeps them off the surface. `persistent` rides into child
-/// subcommands (inshellisense's `isPersistent`); `exclusive_on`
-/// names the flags that hide this one once typed; `hidden` drops it
-/// unless typed exactly; `priority` orders it at the stop point.
-/// `args` is what the flag consumes next; `deny_unknown_fields` is
-/// the no-scripts boundary.
+/// One flag's completion entry: the primary long form the surface shows,
+/// every other form Fig lists in `aliases` — short forms included, so the
+/// walker recognizes a typed `-m` and consumes its argument, while the
+/// short-flag ruling still keeps them off the surface. `persistent` rides
+/// into child subcommands (inshellisense's `isPersistent`); `exclusive_on`
+/// names the flags that hide this one once typed; `hidden` drops it unless
+/// typed exactly; `priority` orders it at the stop point. `args` is what
+/// the flag consumes next; `deny_unknown_fields` is the no-scripts
+/// boundary.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SpecFlag {
@@ -1121,20 +1073,17 @@ pub(crate) struct SpecFlag {
     args: Vec<SpecArg>,
 }
 
-/// One command's completion tree, file-shaped (suggest-specs-data
-/// spec, grown recursive by suggest-schema): the command word the
-/// lookup keys on — or a subcommand's, the same shape at every
-/// depth — its other names in `aliases` (Fig's `co` for `checkout`),
-/// its `subcommands`, its `flags`, and the positional `args` it
-/// consumes; `hidden`, `priority`, and `filter_strategy` as the
-/// walker's stop point reads them. Every key beyond `name`,
-/// `description`, `subcommands`, and `flags` is optional with a
-/// default, so an entry carrying none of them is today's entry — the
-/// superset the seed and every user file parse unchanged through.
-/// `pub` for the field-type visibility `TerminalOptions` needs; the
-/// module's own `pub(crate)` keeps it crate-reach in truth, and the
-/// fields stay private to this module — only the seam's lookups read
-/// them.
+/// One command's completion tree, file-shaped: the command word the lookup
+/// keys on — or a subcommand's, the same shape at every depth — its other
+/// names in `aliases` (Fig's `co` for `checkout`), its `subcommands`, its
+/// `flags`, and the positional `args` it consumes; `hidden`, `priority`,
+/// and `filter_strategy` as the walker's stop point reads them. Every key
+/// beyond `name`, `description`, `subcommands`, and `flags` is optional
+/// with a default, so an entry carrying none of them is today's entry — the
+/// superset the seed and every user file parse unchanged through. `pub` for
+/// the field-type visibility `TerminalOptions` needs; the module's own
+/// `pub(crate)` keeps it crate-reach in truth, and the fields stay private
+/// to this module — only the seam's lookups read them.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SpecCommand {
@@ -1158,26 +1107,24 @@ pub struct SpecCommand {
 }
 
 impl SpecCommand {
-    /// Whether this spec carries a command name (rich-input RI-6,
-    /// the highlighter's known-command rule): the name or an alias.
+    /// Whether this spec carries a command name (the highlighter's
+    /// known-command rule): the name or an alias.
     pub(crate) fn carries_name(&self, command: &str) -> bool {
         self.name == command || self.aliases.iter().any(|alias| alias == command)
     }
 
-    /// The command's hint pair (rich-input RI-7): the canonical name
-    /// and its corpus description — the argument hint line's
-    /// content.
+    /// The command's hint pair: the canonical name and its corpus
+    /// description — the argument hint line's content.
     pub(crate) fn hint_pair(&self) -> (String, Option<String>) {
         (self.name.clone(), self.description.clone())
     }
 
-    /// The ruled order, recursive (suggest-schema spec): every entry
-    /// list — subcommands, flags, and the literal suggestions under a
-    /// command's or a flag's arguments — sorts by name at every
-    /// depth, stable among equals, so the shortest-wins,
-    /// ties-alphabetical policy keeps falling out of `min_by_key`.
-    /// Arguments are positional and keep their file order; `priority`
-    /// is the walker's ordering, not the parse's.
+    /// The ruled order, recursive: every entry list — subcommands, flags,
+    /// and the literal suggestions under a command's or a flag's arguments
+    /// — sorts by name at every depth, stable among equals, so the
+    /// shortest-wins, ties-alphabetical policy keeps falling out of
+    /// `min_by_key`. Arguments are positional and keep their file order;
+    /// `priority` is the walker's ordering, not the parse's.
     fn normalize(&mut self) {
         self.subcommands.sort_by(|a, b| a.name.cmp(&b.name));
         self.flags.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1201,17 +1148,16 @@ struct SpecsFile {
     commands: Vec<SpecCommand>,
 }
 
-/// The embedded completions floor (suggest-embed spec, the
-/// 2026-11-07 compressed-floor amendment): the extractor-emitted
-/// `data/completions.toml.gz` — the same bytes as the raw,
-/// human-editable `data/completions.toml` beside it, gzip-compressed
-/// with a zeroed mtime so the artifact is deterministic — inflated
-/// and parsed once per process, here inside the same `LazyLock` the
-/// in-code five used to convert in. A single-shot inflate of ~4 MiB
-/// is milliseconds beside its parse, and nothing downstream knows
-/// the floor was ever compressed: [`builtin_specs`] keeps its
-/// contract, and the corpus suite pins the `.gz` against the raw
-/// file so the two cannot drift.
+/// The embedded completions floor (the 2026-11-07 compressed-floor
+/// amendment): the extractor-emitted `data/completions.toml.gz` — the same
+/// bytes as the raw, human-editable `data/completions.toml` beside it,
+/// gzip-compressed with a zeroed mtime so the artifact is deterministic —
+/// inflated and parsed once per process, here inside the same `LazyLock`
+/// the in-code five used to convert in. A single-shot inflate of ~4 MiB is
+/// milliseconds beside its parse, and nothing downstream knows the floor
+/// was ever compressed: [`builtin_specs`] keeps its contract, and the
+/// corpus suite pins the `.gz` against the raw file so the two cannot
+/// drift.
 static BUILTIN_SPECS: LazyLock<Vec<SpecCommand>> = LazyLock::new(|| {
     use std::io::Read as _;
 
@@ -1228,20 +1174,19 @@ static BUILTIN_SPECS: LazyLock<Vec<SpecCommand>> = LazyLock::new(|| {
     parse_completions(&text).expect("the embedded floor parses under the schema")
 });
 
-/// The embedded floor (suggest-embed spec): the generated core tier —
-/// the high-traffic corpus at a pinned withfig/autocomplete version —
-/// what no data file, an unreadable data file, and an invalid data
-/// file all answer, and the floor the extended tier's installed file
-/// and the user's `completions.toml` both overlay.
+/// The embedded floor: the generated core tier — the high-traffic corpus at
+/// a pinned withfig/autocomplete version — what no data file, an unreadable
+/// data file, and an invalid data file all answer, and the floor the
+/// extended tier's installed file and the user's `completions.toml` both
+/// overlay.
 pub(crate) fn builtin_specs() -> &'static [SpecCommand] {
     &BUILTIN_SPECS
 }
 
-/// The embedded floor as a shared slice (suggest-embed spec,
-/// async-completions): the `Arc` form of [`builtin_specs`], cloned
-/// once per process so the borrowed floor rides an `Arc` pointer
-/// without a per-call table copy — the loading placeholder and every
-/// no-overlay load share this one allocation.
+/// The embedded floor as a shared slice: the `Arc` form of
+/// [`builtin_specs`], cloned once per process so the borrowed floor rides
+/// an `Arc` pointer without a per-call table copy — the loading placeholder
+/// and every no-overlay load share this one allocation.
 static BUILTIN_SPECS_ARC: LazyLock<Arc<[SpecCommand]>> =
     LazyLock::new(|| Arc::from(builtin_specs()));
 
@@ -1252,23 +1197,22 @@ pub(crate) fn builtin_specs_arc() -> Arc<[SpecCommand]> {
     Arc::clone(&BUILTIN_SPECS_ARC)
 }
 
-/// The loading placeholder (async-completions): an empty shared table
-/// the app hands down while the completion files still load on a
-/// background thread — the specs tier answers nothing until the real
-/// table lands, and the menu's loading row is the only specs surface.
+/// The loading placeholder: an empty shared table the app hands down while
+/// the completion files still load on a background thread — the specs tier
+/// answers nothing until the real table lands, and the menu's loading row
+/// is the only specs surface.
 pub fn empty_specs() -> Arc<[SpecCommand]> {
     Arc::from(&[][..])
 }
 
-/// Parses the data file's text into the normalized table
-/// (suggest-specs-data spec, recursive since suggest-schema): every
-/// schema tier rejects unknown keys (`deny_unknown_fields`), and the
-/// survivors normalize to the ruled order — commands and every entry
-/// list at every depth sorted by name, a stable sort keeping file
-/// order among equals — because the shortest-wins, ties-alphabetical
-/// policy falls out of `min_by_key` over sorted lists exactly the
-/// way the built-in's does. A file with no commands parses to an
-/// empty table (the merge answers the built-in alone).
+/// Parses the data file's text into the normalized table: every schema tier
+/// rejects unknown keys (`deny_unknown_fields`), and the survivors
+/// normalize to the ruled order — commands and every entry list at every
+/// depth sorted by name, a stable sort keeping file order among equals —
+/// because the shortest-wins, ties-alphabetical policy falls out of
+/// `min_by_key` over sorted lists exactly the way the built-in's does. A
+/// file with no commands parses to an empty table (the merge answers the
+/// built-in alone).
 fn parse_completions(contents: &str) -> Result<Vec<SpecCommand>, toml::de::Error> {
     let file: SpecsFile = toml::from_str(contents)?;
     let mut commands = file.commands;
@@ -1310,20 +1254,18 @@ pub fn nesting_within_cap(contents: &str, cap: usize) -> bool {
     true
 }
 
-/// The merge ruling (suggest-specs-data spec): the built-in five
-/// are the floor — the file's commands add beside them, and a
-/// re-declared command replaces its built-in whole (no per-entry
-/// merging: a re-declaration is the user's table for that command,
-/// the only way to describe a built-in entry). Deterministic
-/// throughout: equal names resolve by the stable sort's file
-/// order, and the merged table ends sorted by command name.
-/// The three-layer merge (suggest-embed spec): the embedded core
-/// floor; the extended tier **adding beside it** — disjoint by
-/// construction, and if a name collides anyway the floor wins, being
-/// authoritative; then the user's file **overriding whole** across
-/// both tiers, exactly as it always has. Deterministic throughout:
-/// equal names resolve by the stable sort's file order, and the
-/// merged table ends sorted by name.
+/// The merge ruling: the built-in five are the floor — the file's commands
+/// add beside them, and a re-declared command replaces its built-in whole
+/// (no per-entry merging: a re-declaration is the user's table for that
+/// command, the only way to describe a built-in entry). Deterministic
+/// throughout: equal names resolve by the stable sort's file order, and the
+/// merged table ends sorted by command name. The three-layer merge: the
+/// embedded core floor; the extended tier **adding beside it** — disjoint
+/// by construction, and if a name collides anyway the floor wins, being
+/// authoritative; then the user's file **overriding whole** across both
+/// tiers, exactly as it always has. Deterministic throughout: equal names
+/// resolve by the stable sort's file order, and the merged table ends
+/// sorted by name.
 pub fn merge_tiers(extended: &[SpecCommand], user: Vec<SpecCommand>) -> Vec<SpecCommand> {
     let mut table = BUILTIN_SPECS.clone();
     for command in extended {
@@ -1344,25 +1286,22 @@ pub fn merge_tiers(extended: &[SpecCommand], user: Vec<SpecCommand>) -> Vec<Spec
     table
 }
 
-/// The loadable spec table's whole truth (suggest-specs-data spec,
-/// three layers since suggest-embed): the user's `completions.toml`
-/// under the config directory, the installed extended tier behind
-/// its toggle, over the embedded core floor. Failure is always
-/// silence-shaped — no directory, no file, an unreadable file, or
-/// an invalid file (any unknown key, `script` included) drops its
-/// layer whole with a `debug!` log, never a half-loaded table; the
-/// caller is the app layer, engine-side and once per load point, so
-/// the model never touches the filesystem.
+/// The loadable spec table's whole truth: the user's `completions.toml`
+/// under the config directory, the installed extended tier behind its
+/// toggle, over the embedded core floor. Failure is always silence-shaped —
+/// no directory, no file, an unreadable file, or an invalid file (any
+/// unknown key, `script` included) drops its layer whole with a `debug!`
+/// log, never a half-loaded table; the caller is the app layer, engine-side
+/// and once per load point, so the model never touches the filesystem.
 pub fn load_completions(dir: Option<&Path>, extended: bool) -> Arc<[SpecCommand]> {
     let extended_path = extended.then(extended_completions_path).flatten();
     load_completions_from(dir, extended_path.as_deref())
 }
 
-/// The loader over explicit seats (suggest-embed spec): the user
-/// file under `dir`, the extended tier at `extended_path` — the
-/// XDG walk's answer in the app, a fixture's in the tests. No
-/// overlay at all keeps the floor shared: no table copy, no parse
-/// beyond the embed's own.
+/// The loader over explicit seats: the user file under `dir`, the extended
+/// tier at `extended_path` — the XDG walk's answer in the app, a fixture's
+/// in the tests. No overlay at all keeps the floor shared: no table copy,
+/// no parse beyond the embed's own.
 fn load_completions_from(dir: Option<&Path>, extended_path: Option<&Path>) -> Arc<[SpecCommand]> {
     let extended = extended_path.and_then(extended_table);
     let user = dir.and_then(user_completions);
@@ -1373,10 +1312,9 @@ fn load_completions_from(dir: Option<&Path>, extended_path: Option<&Path>) -> Ar
     Arc::from(merge_tiers(extended, user.unwrap_or_default()))
 }
 
-/// The user's `completions.toml` under the config directory
-/// (suggest-specs-data spec): `None` is no directory, no file, an
-/// unreadable file, or an invalid one — each with its one `debug!`
-/// line, silence-shaped, never a half-loaded table.
+/// The user's `completions.toml` under the config directory: `None` is no
+/// directory, no file, an unreadable file, or an invalid one — each with
+/// its one `debug!` line, silence-shaped, never a half-loaded table.
 fn user_completions(dir: &Path) -> Option<Vec<SpecCommand>> {
     let path = dir.join("completions.toml");
     match std::fs::read_to_string(&path) {
@@ -1410,18 +1348,17 @@ fn user_completions(dir: &Path) -> Option<Vec<SpecCommand>> {
     }
 }
 
-/// The extended tier's file name, seated under the app id in the
-/// XDG data dirs (suggest-embed spec).
+/// The extended tier's file name, seated under the app id in the XDG data
+/// dirs.
 const EXTENDED_FILE: &str = "completions-extended.toml";
 
-/// `$XDG_DATA_DIRS` (suggest-embed spec): the colon list, blanks
-/// dropped, with the spec's own default when unset or empty — a
-/// Flatpak sandbox lists `/app/share` here, which is how the
-/// packaged file seats inside the sandbox without `DropTerm` knowing
-/// a Flatpak exists. On mac no FHS default walks (SPEC macos-parity
-/// decision 1: the completions data seats under Application
-/// Support) — only an explicit `XDG_DATA_DIRS` adds seats beside
-/// the native base.
+/// `$XDG_DATA_DIRS`: the colon list, blanks dropped, with the spec's own
+/// default when unset or empty — a Flatpak sandbox lists `/app/share` here,
+/// which is how the packaged file seats inside the sandbox without
+/// `DropTerm` knowing a Flatpak exists. On mac no FHS default walks (SPEC
+/// macos-parity decision 1: the completions data seats under Application
+/// Support) — only an explicit `XDG_DATA_DIRS` adds seats beside the native
+/// base.
 fn xdg_data_dirs() -> Vec<PathBuf> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let unset_default = "/usr/local/share:/usr/share";
@@ -1463,15 +1400,14 @@ fn mac_data_local_root(
         .or(native)
 }
 
-/// Where the extended tier lives (suggest-embed spec): the XDG data
-/// walk — `$XDG_DATA_HOME` (`~/.local/share`) first, then every
-/// `$XDG_DATA_DIRS` entry — each joined with the app id and the
-/// file name, first existing path wins. A dev build (the `.Dev`
-/// identity) also tries the un-suffixed release id per directory,
-/// so `just dev` finds a release install's data file. `None` is
-/// "not installed": the core floor answers, the settings caption
-/// says so. On mac the walk is the same shape over the native
-/// Application Support base (the `XDG_DATA_HOME` hatch layered by
+/// Where the extended tier lives: the XDG data walk — `$XDG_DATA_HOME`
+/// (`~/.local/share`) first, then every `$XDG_DATA_DIRS` entry — each
+/// joined with the app id and the file name, first existing path wins. A
+/// dev build (the `.Dev` identity) also tries the un-suffixed release id
+/// per directory, so `just dev` finds a release install's data file. `None`
+/// is "not installed": the core floor answers, the settings caption says
+/// so. On mac the walk is the same shape over the native Application
+/// Support base (the `XDG_DATA_HOME` hatch layered by
 /// [`mac_data_local_root`]) with no FHS default behind it.
 fn extended_completions_path() -> Option<PathBuf> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -1511,12 +1447,11 @@ fn resolve_extended_in(data_local: Option<&Path>, data_dirs: &[PathBuf]) -> Opti
     candidates.into_iter().find(|path| path.is_file())
 }
 
-/// The installed tier's status for the settings caption
-/// (suggest-embed spec): the resolved path and its command count —
-/// one read of the file's bytes, counting the table marker every
-/// command of this schema seats exactly once — cached for the
-/// process like the parse (a system data file does not change under
-/// a running app). `None` is "not installed": the caption says so.
+/// The installed tier's status for the settings caption: the resolved path
+/// and its command count — one read of the file's bytes, counting the table
+/// marker every command of this schema seats exactly once — cached for the
+/// process like the parse (a system data file does not change under a
+/// running app). `None` is "not installed": the caption says so.
 pub fn extended_tier_status() -> Option<(usize, PathBuf)> {
     static STATUS: LazyLock<Option<(usize, PathBuf)>> = LazyLock::new(|| {
         let path = extended_completions_path()?;
@@ -1536,27 +1471,23 @@ fn count_commands(bytes: &[u8]) -> usize {
         .count()
 }
 
-/// The extended tier's parse cache (suggest-embed spec): one parse
-/// per process per resolved path — a system data file does not
-/// change under a running app, so a toggle flip reuses the table it
-/// already loaded (failures cached too: a broken file is not re-read
-/// per toggle). Keyed by path — the spec's once-per-process, made
+/// The extended tier's parse cache: one parse per process per resolved path
+/// — a system data file does not change under a running app, so a toggle
+/// flip reuses the table it already loaded (failures cached too: a broken
+/// file is not re-read per toggle). Keyed by path — once per process, made
 /// per-path so the walk's real answer and any test fixture stay
-/// independent.
-/// One resolved path's cached answer (suggest-embed spec): the
-/// parsed table, or `None` for an absent, unreadable, or invalid
-/// file — failures cache too, so a broken file is not re-read per
-/// toggle.
+/// independent. One resolved path's cached answer: the parsed table, or
+/// `None` for an absent, unreadable, or invalid file — failures cache too,
+/// so a broken file is not re-read per toggle.
 type ExtendedTable = Option<Arc<Vec<SpecCommand>>>;
 
 static EXTENDED_TABLES: LazyLock<Mutex<HashMap<PathBuf, ExtendedTable>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The installed tier's table (suggest-embed spec): read and parse
-/// once per path per process, cached; absent, unreadable, or
-/// invalid (the schema is the gate — any unknown key at any depth)
-/// is `None` with one `debug!` line, and the core floor and the
-/// user file answer alone. Never a partial table.
+/// The installed tier's table: read and parse once per path per process,
+/// cached; absent, unreadable, or invalid (the schema is the gate — any
+/// unknown key at any depth) is `None` with one `debug!` line, and the core
+/// floor and the user file answer alone. Never a partial table.
 fn extended_table(path: &Path) -> ExtendedTable {
     let mut cache = EXTENDED_TABLES
         .lock()
@@ -1587,20 +1518,18 @@ fn extended_table(path: &Path) -> ExtendedTable {
     parsed
 }
 
-/// The alias chain's depth cap (suggest-aliases spec, OQ-2,
-/// locked): three expansions — Warp's docs give no number, and
-/// three covers every real chain the survey found. A chain past
-/// the cap terminates as unmapped, never a guess past the user's
+/// The alias chain's depth cap, locked: three expansions — Warp's docs give
+/// no number, and three covers every real chain the survey found. A chain
+/// past the cap terminates as unmapped, never a guess past the user's
 /// declaration.
 const ALIAS_DEPTH_CAP: usize = 5;
 
-/// The alias map's resolution (suggest-aliases spec): the command
-/// word's ultimate expansion command — each hop follows the mapped
-/// expansion's first word, until an unmapped word ends the walk, a
-/// cycle terminates it, or the depth cap stops it. Unmapped returns
-/// the input; a cycle or the cap terminates as unmapped — the last
-/// word reached, so nothing is ever guessed past what the user
-/// declared.
+/// The alias map's resolution: the command word's ultimate expansion
+/// command — each hop follows the mapped expansion's first word, until an
+/// unmapped word ends the walk, a cycle terminates it, or the depth cap
+/// stops it. Unmapped returns the input; a cycle or the cap terminates as
+/// unmapped — the last word reached, so nothing is ever guessed past what
+/// the user declared.
 fn resolve_alias<'a>(word: &'a str, aliases: &'a HashMap<String, String>) -> &'a str {
     let mut current = word;
     let mut visited = HashSet::new();
@@ -1618,14 +1547,12 @@ fn resolve_alias<'a>(word: &'a str, aliases: &'a HashMap<String, String>) -> &'a
     current
 }
 
-/// The specs provider's seat carve, walker era (suggest-walker
-/// spec): lex the typed segment, take the command word through the
-/// alias map — re-target, never rewrite (suggest-aliases spec): a
-/// mapped alias answers what its expansion's command answers, and an
-/// accept still writes only the suffix — and walk the remaining
-/// tokens into the entry. `None` is command position, no command
-/// word, an unknown command, or a command-restart onto an unknown
-/// entry: silence, never a guess.
+/// The specs provider's seat carve, walker era: lex the typed segment, take
+/// the command word through the alias map — re-target, never rewrite: a
+/// mapped alias answers what its expansion's command answers, and an accept
+/// still writes only the suffix — and walk the remaining tokens into the
+/// entry. `None` is command position, no command word, an unknown command,
+/// or a command-restart onto an unknown entry: silence, never a guess.
 fn specs_stop<'o>(typed: &str, obs: &'o Observation<'_>) -> Option<walker::StopPoint<'o>> {
     if is_command_position(typed) {
         return None;
@@ -1640,14 +1567,13 @@ fn specs_stop<'o>(typed: &str, obs: &'o Observation<'_>) -> Option<walker::StopP
     walker::walk(&tokens[1..], entry, obs.specs_table)
 }
 
-/// The segment the caret's completion lives in (rich-input RI-8):
-/// the typed segment after its last segment-opening boundary — a
-/// `;`, a `|`, or an opening `$(` — with quotes and backslash
-/// escapes suppressing boundaries the shell would not split on.
-/// Substitutions, pipes, and `;`-chains complete where the cursor
-/// stands: the substitution's own line is a command line, the
-/// pipe's right side likewise, and the ranking never moves (the
-/// carve only chooses WHICH segment the seats read).
+/// The segment the caret's completion lives in: the typed segment after its
+/// last segment-opening boundary — a `;`, a `|`, or an opening `$(` — with
+/// quotes and backslash escapes suppressing boundaries the shell would not
+/// split on. Substitutions, pipes, and `;`-chains complete where the cursor
+/// stands: the substitution's own line is a command line, the pipe's right
+/// side likewise, and the ranking never moves (the carve only chooses WHICH
+/// segment the seats read).
 pub(crate) fn current_segment(typed: &str) -> &str {
     let mut start = 0;
     let mut quote: Option<char> = None;
@@ -1704,18 +1630,16 @@ fn completed_words(typed: &str) -> Vec<&str> {
     words
 }
 
-/// The curated-specs provider's candidate function, walker era
-/// (suggest-walker spec): the stop point's rows under the unchanged
-/// policy — strict prefix, must extend (the rows arrive already
-/// extended), shortest wins, ties in the rows' own order
-/// (alphabetical at equal rank). The ghost's own floors stay the
+/// The curated-specs provider's candidate function, walker era: the stop
+/// point's rows under the unchanged policy — strict prefix, must extend
+/// (the rows arrive already extended), shortest wins, ties in the rows' own
+/// order (alphabetical at equal rank). The ghost's own floors stay the
 /// ghost's: a bare trailing space is no word at all (the catalog's
-/// empty-word rule, one policy across providers), and a partial of
-/// exactly `--` is the no-information floor (suggest-accuracy spec:
-/// a bare `--` matches every flag equally; `--a` and longer
-/// discriminate) — the walker returns rows for both, the ghost
-/// declines them. Gated on the config toggle and the shared spawn
-/// allowlist (OQ 1); an unknown command is silence, never a guess.
+/// empty-word rule, one policy across providers), and a partial of exactly
+/// `--` is the no-information floor (a bare `--` matches every flag
+/// equally; `--a` and longer discriminate) — the walker returns rows for
+/// both, the ghost declines them. Gated on the config toggle and the shared
+/// spawn allowlist; an unknown command is silence, never a guess.
 fn specs_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     if !obs.specs_enabled || !obs.paths_eligible {
         return None;
@@ -1730,12 +1654,11 @@ fn specs_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
         .map(|row| row.suffix)
 }
 
-/// The generator seat's set choice (suggest-generators spec): which
-/// cached set answers the git subcommand whose argument token is
-/// being entered — checkout takes a branch or a tag, switch a local
-/// branch, add/restore a working-tree change. The mapping is this
-/// crate's own reviewed carve of the git set; every other subcommand
-/// is silence.
+/// The generator seat's set choice: which cached set answers the git
+/// subcommand whose argument token is being entered — checkout takes a
+/// branch or a tag, switch a local branch, add/restore a working-tree
+/// change. The mapping is this crate's own reviewed carve of the git set;
+/// every other subcommand is silence.
 #[derive(Clone, Copy)]
 enum GeneratorSeat {
     /// `git checkout` — a branch or a tag alike, branches first.
@@ -1746,15 +1669,14 @@ enum GeneratorSeat {
     Files,
 }
 
-/// The generator provider's context carve (suggest-generators spec):
-/// the trailing token when it holds the argument seat directly after
-/// a git subcommand — exactly two completed words, the command word
-/// resolved through the alias map to `git` (the argv set is git-only,
-/// the record's first slice; docker/systemctl are named later slices,
-/// same contract, own change). Command position, a third completed
-/// word (`git checkout -b <name>` names something new rather than
-/// completing a cached ref), an unknown subcommand, and an empty
-/// token are all silence.
+/// The generator provider's context carve: the trailing token when it holds
+/// the argument seat directly after a git subcommand — exactly two
+/// completed words, the command word resolved through the alias map to
+/// `git` (the argv set is git-only, the record's first slice;
+/// docker/systemctl are named later slices, same contract, own change).
+/// Command position, a third completed word (`git checkout -b <name>` names
+/// something new rather than completing a cached ref), an unknown
+/// subcommand, and an empty token are all silence.
 fn generator_context<'a>(
     typed: &'a str,
     aliases: &'a HashMap<String, String>,
@@ -1798,21 +1720,19 @@ fn generator_names<'a>(seat: GeneratorSeat, sets: &GeneratorSets<'a>) -> Vec<&'a
         .collect()
 }
 
-/// The generator provider's candidate function (suggest-generators
-/// spec): complete the argument token from the seat's cached,
-/// already-escaped names by the path provider's own ambiguous-field
-/// rule (the owner's 2026-11-29 ruling): among the names the token
-/// strictly prefixes, the letters every remainder shares — a unique
-/// name completes fully, several complete their common part, and no
-/// shared letter is silence. The earlier shortest-wins guess named
-/// one of two live branches (`git switch fe` ghosted `ature/blue`
-/// beside `feature/blabla`): wrong half the time, and never the
-/// letters Tab types over the same rows. The carve is the typed
-/// token's own bytes against the escaped form, so the suffix
-/// completes exactly what the user typed; the names rode the escape
-/// tier engine-side, so the remainder rides verbatim. Gated on the
-/// shared spawn allowlist (the standing ssh gate) and the cache
-/// itself.
+/// The generator provider's candidate function: complete the argument token
+/// from the seat's cached, already-escaped names by the path provider's own
+/// ambiguous-field rule (the owner's 2026-11-29 ruling): among the names
+/// the token strictly prefixes, the letters every remainder shares — a
+/// unique name completes fully, several complete their common part, and no
+/// shared letter is silence. The earlier shortest-wins guess named one of
+/// two live branches (`git switch fe` ghosted `ature/blue` beside
+/// `feature/blabla`): wrong half the time, and never the letters Tab types
+/// over the same rows. The carve is the typed token's own bytes against the
+/// escaped form, so the suffix completes exactly what the user typed; the
+/// names rode the escape tier engine-side, so the remainder rides verbatim.
+/// Gated on the shared spawn allowlist (the standing ssh gate) and the
+/// cache itself.
 fn generator_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     if !obs.paths_eligible {
         return None;
@@ -1828,14 +1748,12 @@ fn generator_candidate(typed: &str, obs: &Observation<'_>) -> Option<String> {
     (!shared.is_empty()).then(|| shared.to_string())
 }
 
-/// The generator provider's whole set (suggest-menu spec): every
-/// cached name matching the argument token, in the seat's
-/// concatenated order — branches before tags, the runner's recency
-/// order kept, no shortest-wins tiebreak a list does not need.
-/// Labels are the escaped names the cache holds; descriptions are a
-/// later module's to supply (suggest-specs-data is the named
-/// supplier). Each provider's own gates hold: the ssh gate, the
-/// cache, the seat.
+/// The generator provider's whole set: every cached name matching the
+/// argument token, in the seat's concatenated order — branches before tags,
+/// the runner's recency order kept, no shortest-wins tiebreak a list does
+/// not need. Labels are the escaped names the cache holds; descriptions are
+/// a later module's to supply. Each provider's own gates hold: the ssh
+/// gate, the cache, the seat.
 fn generator_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate> {
     if !obs.paths_eligible {
         return Vec::new();
@@ -1859,18 +1777,17 @@ fn generator_candidates(typed: &str, obs: &Observation<'_>) -> Vec<MenuCandidate
         .collect()
 }
 
-/// The characters a suggested suffix backslash-escapes (path-suggest
-/// spec, ruled at clarification): whitespace and the POSIX-and-fish
-/// shell metacharacters — the bytes that are certainly safe to write
-/// once escaped.
+/// The characters a suggested suffix backslash-escapes (ruled at
+/// clarification): whitespace and the POSIX-and-fish shell metacharacters —
+/// the bytes that are certainly safe to write once escaped.
 const ESCAPED_CHARS: [char; 19] = [
     ' ', '\t', '(', ')', '&', ';', '<', '>', '*', '?', '[', ']', '#', '$', '~', '!', '"', '\'',
     '\\',
 ];
 
-/// The conservative printable whitelist's punctuation (path-suggest
-/// spec): alongside ASCII alphanumerics, these ride verbatim —
-/// neither the shells nor fish reinterprets them inside a word.
+/// The conservative printable whitelist's punctuation: alongside ASCII
+/// alphanumerics, these ride verbatim — neither the shells nor fish
+/// reinterprets them inside a word.
 const WHITELIST_PUNCT: &str = "-_./:=,+@%^{}";
 
 /// Escapes one matched entry's remainder for the shell (the ruled
@@ -1919,9 +1836,8 @@ fn provider_candidate(
     suggest: &Suggest,
     obs: &Observation<'_>,
 ) -> Option<String> {
-    // The ranking's context (suggest-depth spec, OQ-3): the cwd,
-    // only while the toggle arms it — an off run is the recency-only
-    // walk exactly.
+    // The ranking's context: the cwd, only while the toggle arms it — an
+    // off run is the recency-only walk exactly.
     let ranking_cwd = obs.history_context.then_some(obs.working_cwd).flatten();
     match source {
         SuggestionSource::History => {
@@ -1935,11 +1851,10 @@ fn provider_candidate(
     }
 }
 
-/// The merged seam's dispatch (suggest-merge): every provider, in
-/// `source_rank` order — the sort is the priority, never a hand
-/// order — and the first non-`None` candidate wins, its provenance
-/// carried in the pair. Exactly one suggestion or none (autosuggest
-/// spec).
+/// The merged seam's dispatch: every provider, in `source_rank` order — the
+/// sort is the priority, never a hand order — and the first non-`None`
+/// candidate wins, its provenance carried in the pair. Exactly one
+/// suggestion or none.
 fn merged_candidate(
     typed: &str,
     suggest: &Suggest,
@@ -1959,11 +1874,10 @@ fn merged_candidate(
     })
 }
 
-/// What the gates concluded about the prompt (rich-input OQ-4):
-/// `Live` is a prompt the gates can see; `Unsure` is anything they
-/// cannot decide — and unsure hides (a wrongly-shown overlay can
-/// insert into a program's input on an accept key; a hidden one only
-/// costs richness).
+/// What the gates concluded about the prompt: `Live` is a prompt the gates
+/// can see; `Unsure` is anything they cannot decide — and unsure hides (a
+/// wrongly-shown overlay can insert into a program's input on an accept
+/// key; a hidden one only costs richness).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptDetection {
     Live,
@@ -2010,12 +1924,12 @@ fn is_command_position(typed: &str) -> bool {
 }
 
 /// The trailing token — the typed segment after its last unescaped
-/// whitespace, the word being entered: `git che` carves `che`;
-/// `git\ myp` carves itself (the escaped space keeps the word open);
-/// leading whitespace never survives the carve. The path provider
-/// completes this token; `pub` so the view-side Tab-while-closed
-/// decision (the bin's crate) carves the same word (suggest-parity
-/// spec) — the seam's visibility rule, `MenuKey`'s precedent.
+/// whitespace, the word being entered: `git che` carves `che`; `git\ myp`
+/// carves itself (the escaped space keeps the word open); leading
+/// whitespace never survives the carve. The path provider completes this
+/// token; `pub` so the view-side Tab-while-closed decision (the bin's
+/// crate) carves the same word — the seam's visibility rule, `MenuKey`'s
+/// precedent.
 pub fn trailing_token(typed: &str) -> &str {
     let mut token_start = 0;
     let mut escaped = false;
@@ -2038,20 +1952,19 @@ fn is_path_shaped(token: &str) -> bool {
     token == "~" || token.contains('/')
 }
 
-/// The path provider's input token (path-suggest spec): the typed
-/// segment's trailing token when it is path-shaped — the one word
-/// whose parent directory the engine lists. `None` is no
-/// path-completion context: a plain word, a flag, or nothing typed.
+/// The path provider's input token: the typed segment's trailing token when
+/// it is path-shaped — the one word whose parent directory the engine
+/// lists. `None` is no path-completion context: a plain word, a flag, or
+/// nothing typed.
 pub(crate) fn path_token(typed: Option<&str>) -> Option<&str> {
     typed
         .map(trailing_token)
         .filter(|token| is_path_shaped(token))
 }
 
-/// The accept splitter (autosuggest spec): fish's forward-word shape
-/// — one word carries the suffix's leading whitespace plus the next
-/// non-whitespace run, and the remainder stays suggestable for the
-/// next accept.
+/// The accept splitter: fish's forward-word shape — one word carries the
+/// suffix's leading whitespace plus the next non-whitespace run, and the
+/// remainder stays suggestable for the next accept.
 pub(crate) fn split_word(suffix: &str) -> (&str, &str) {
     let word_start = suffix.len() - suffix.trim_start().len();
     let word_end = word_start
@@ -2061,12 +1974,11 @@ pub(crate) fn split_word(suffix: &str) -> (&str, &str) {
     suffix.split_at(word_end)
 }
 
-/// A scraped string's conservative grid-cell count: ASCII prints one
-/// cell, anything else counts two (the wide-CJK norm). An
-/// overestimate by design — combining marks and narrow non-ASCII
-/// inflate it — so a suffix whose true width is uncertain degrades to
-/// no suggestion rather than a ghost that crosses the line end
-/// (autosuggest spec).
+/// A scraped string's conservative grid-cell count: ASCII prints one cell,
+/// anything else counts two (the wide-CJK norm). An overestimate by design
+/// — combining marks and narrow non-ASCII inflate it — so a suffix whose
+/// true width is uncertain degrades to no suggestion rather than a ghost
+/// that crosses the line end.
 fn cell_width(text: &str) -> usize {
     text.chars().map(|c| usize::from(!c.is_ascii()) + 1).sum()
 }
@@ -2104,12 +2016,12 @@ fn clip_visible(suffix: &str, remaining: usize) -> String {
     visible
 }
 
-/// The ghost tint (autosuggest spec, OQ-2): the scheme's foreground
-/// blended ~50% into its background — the plain channel average — so
-/// the ghost reads as dimmed foreground on any scheme. Never palette
-/// index 8 (the zsh-autosuggestions invisible-text lesson: bright
-/// black equals background on whole families of schemes). Computed
-/// once per theme apply and stored by the engine, never per frame.
+/// The ghost tint: the scheme's foreground blended ~50% into its background
+/// — the plain channel average — so the ghost reads as dimmed foreground on
+/// any scheme. Never palette index 8 (the zsh-autosuggestions
+/// invisible-text lesson: bright black equals background on whole families
+/// of schemes). Computed once per theme apply and stored by the engine,
+/// never per frame.
 pub(crate) fn ghost_color(colors: &Colors) -> cosmic_text::Color {
     let fg = colors[NamedColor::Foreground].unwrap_or_default();
     let bg = colors[NamedColor::Background].unwrap_or_else(|| {
