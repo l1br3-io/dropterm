@@ -15,6 +15,7 @@ use super::{
     Function, HostEvent, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, PanelSeat, Rc, RefCell,
     STATUS_REFRESH_EVENT, Sender, Table, Value, log, plugins_manifest, valid_command_name,
 };
+
 use crate::core::clipboard::DataControl;
 
 /// Install the `dropterm` port into the interpreter: the registry

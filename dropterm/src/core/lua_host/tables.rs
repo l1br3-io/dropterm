@@ -12,6 +12,7 @@ use super::{
     ProgressOpen, ProgressOptions, ProgressSeat, Rc, Sender, TabVerb, Table, Value, fmt, log,
     valid_command_name,
 };
+
 /// Install the `dropterm.progress` table (progress-slot spec): three
 /// verbs over one seat, `open(id, opts)`, `advance(id, by)`, and
 /// `finish(id)`. Every shape is validated here, so the seat only ever

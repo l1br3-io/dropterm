@@ -17,6 +17,7 @@ use super::{
     TabLabel, TabScopes, Table, Value, VmState, clipboard_watchers, fmt, leave_payload,
     link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
 };
+
 /// The settings values the shell pushed (plugin-manifest PM4), shared
 /// between the host thread's state and the interpreter's port
 /// closures — a scripted `emit`'s dispatch resolves like the
