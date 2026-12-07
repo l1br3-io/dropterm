@@ -39,7 +39,7 @@ use crate::core::clipboard::DataControl;
 /// its own worker thread, behind `dropterm.spawn`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "five params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
+    reason = "six params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
 )]
 pub(super) fn install_port(
     lua: &Lua,
