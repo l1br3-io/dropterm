@@ -55,10 +55,10 @@ local dropterm = {}
 -- `on(event, handler)` registers on the bus. `event` is any word —
 -- custom event names are legal, so the vocabulary's lint never errors
 -- over `on(<event>)` (decision 9). The terminal's own life delivers
--- under eight closed names, each with a payload class below
+-- under nine closed names, each with a payload class below
 -- (docs/plugins.md, "Terminal events"): `bell`, `title`, `title-reset`,
--- `child-exit`, `exit`, `cwd-changed`, `focus-gained`, `focus-lost`.
--- One more closed
+-- `command-started`, `child-exit`, `exit`, `cwd-changed`,
+-- `focus-gained`, `focus-lost`. One more closed
 -- name, `clipboard-change` (the same page's section by that name),
 -- reaches only the plugins declaring the `clipboard-watch` permission.
 -- Every interactive answer arrives under `slot-event` (the page's
@@ -89,6 +89,14 @@ local dropterm = {}
 ---The `title-reset` event: the title cleared (an empty OSC 0/2
 ---report), only when one was set. Pinned: the `TermEvent::ResetTitle`
 ---forward in `dropterm/src/terminal/view.rs`.
+---@field tab integer
+
+---@class dropterm.EventCommandStarted
+---The `command-started` event: a command started (the OSC 133;C
+---report), the start half of `child-exit`. Every mark is a new
+---command; the mark carries no command text, so the running name
+---stays the status mirror's `foreground` fact. Pinned: the
+---`TermEvent::CommandStart` forward in `dropterm/src/terminal/view.rs`.
 ---@field tab integer
 
 ---@class dropterm.EventChildExit

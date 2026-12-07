@@ -162,6 +162,7 @@ the surfaces its files demonstrate.
 | `bell` | [bell-notify](examples/bell-notify/README.md) (`plugin.lua`) |
 | `exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
 | `cwd-changed` | [dir-history](examples/dir-history/README.md) (`plugin.lua`) |
+| `command-started` | waived: no example carries it yet; the `event-command-start` module's example task ships `command-watch`, and this row becomes its citation |
 | `child-exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
 | `title` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |
 | `title-reset` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |

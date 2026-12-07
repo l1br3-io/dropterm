@@ -688,6 +688,15 @@ static ROWS: &[VocabRow] = &[
         note: None,
     },
     VocabRow {
+        name: "command-started",
+        group: VocabGroup::TerminalEvent,
+        pin: VocabPin::Pinned {
+            source: "forward_to_lua site in dropterm/src/terminal/view.rs (TermEvent::CommandStart, the OSC 133;C report)",
+        },
+        grammar: None,
+        note: Some("a scripted emit of the name stays a bus emit"),
+    },
+    VocabRow {
         name: "child-exit",
         group: VocabGroup::TerminalEvent,
         pin: VocabPin::Pinned {
@@ -1340,9 +1349,9 @@ mod tests {
     }
 
     /// The counts the chunk's inventory states: eleven manifest keys,
-    /// six setting kinds, two tab-menu-row keys, nine terminal events,
-    /// twenty module names. A row added or dropped in these groups
-    /// fails here before any consumer pin can.
+    /// six setting kinds, two tab-menu-row keys, eleven terminal
+    /// events, twenty module names. A row added or dropped in these
+    /// groups fails here before any consumer pin can.
     #[test]
     fn vocabulary_counts_pin_the_chunk_inventory() {
         let count = |group| rows_in(group).count();
@@ -1361,7 +1370,7 @@ mod tests {
         assert_eq!(count(VocabGroup::PermissionSlug), 2, "permission slugs");
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
-        assert_eq!(count(VocabGroup::TerminalEvent), 10, "terminal events");
+        assert_eq!(count(VocabGroup::TerminalEvent), 11, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
         assert_eq!(count(VocabGroup::ModuleName), 20, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 20, "nested calls");
