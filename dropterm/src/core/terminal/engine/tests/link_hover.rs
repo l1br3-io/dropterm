@@ -18,7 +18,7 @@ pub(super) fn feed_term(terminal: &mut Terminal, bytes: &[u8]) {
 /// The first point on screen whose cell carries a hyperlink — where
 /// the tagged-link tests query from. The screen is small and the
 /// fixture writes one link, so the first hit is the fixture's.
-fn find_hyperlink_point(terminal: &Terminal) -> Point {
+pub(super) fn find_hyperlink_point(terminal: &Terminal) -> Point {
     let term = terminal.term.lock();
     let grid = term.grid();
     for line in 0..grid.screen_lines() {

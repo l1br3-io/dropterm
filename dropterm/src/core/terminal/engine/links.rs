@@ -362,12 +362,54 @@ impl Terminal {
         self.link_under_point(point).map(|link| link.hit)
     }
 
+    /// Every link on the visible screen, in reading order: the
+    /// picker's rows. The same `link_at` answer for each cell,
+    /// gathered once: the screen's rows top to bottom, each row left
+    /// to right, `0..screen_lines` and never the history above, the
+    /// read [`Self::visible_rows`] makes, under the one lock it takes.
+    /// A run of cells answering one hit costs that hit one row; the
+    /// same hit twice apart on the screen stays two rows. A lookup
+    /// like [`Self::link_at`], so no regex runs here and no path is
+    /// checked.
+    pub fn links_on_screen(&self) -> Vec<LinkHit> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (rows, columns) = (grid.screen_lines(), grid.columns());
+        let mut links: Vec<LinkHit> = Vec::new();
+        for line in 0..rows {
+            let line = Line(
+                i32::try_from(line)
+                    .expect("grid line indices are bounded by total_lines, far below i32::MAX"),
+            );
+            for column in 0..columns {
+                let point = Point::new(line, Column(column));
+                let Some(under) = self.link_under_point_locked(&term, point) else {
+                    continue;
+                };
+                if links.last() != Some(&under.hit) {
+                    links.push(under.hit);
+                }
+            }
+        }
+        links
+    }
+
     /// What [`Self::link_at`] answers, plus what the underline
     /// draws: the tagged link's id or the spotted match's range.
     /// The two draw hooks stay the single place the underline is
     /// decided — [`Self::set_hovered_link`] is only their writer.
     pub fn link_under_point(&self, point: Point) -> Option<LinkUnderPointer> {
         let term = self.term.lock();
+        self.link_under_point_locked(&term, point)
+    }
+
+    /// [`Self::link_under_point`] over a term the caller already
+    /// locked, so a read of many points takes the lock once.
+    fn link_under_point_locked(
+        &self,
+        term: &Term<TaggedEventProxy>,
+        point: Point,
+    ) -> Option<LinkUnderPointer> {
         let grid = term.grid();
 
         // Tagged first: the cell's OSC 8 hyperlink — and a wide
@@ -387,7 +429,7 @@ impl Terminal {
             let hit = LinkHit {
                 kind: LinkKind::Tagged,
                 url: link.uri().to_string(),
-                text: tagged_link_text(&term, point, link.id()),
+                text: tagged_link_text(term, point, link.id()),
                 path: None,
                 line: None,
                 col: None,
@@ -404,7 +446,7 @@ impl Terminal {
                 let hit = LinkHit {
                     kind: LinkKind::Spotted,
                     url: entry.address.clone(),
-                    text: grid_range_text(&term, &entry.range),
+                    text: grid_range_text(term, &entry.range),
                     path: None,
                     line: None,
                     col: None,
@@ -423,7 +465,7 @@ impl Terminal {
         if let Some(spot) = self.path_links.confirmed_at(point) {
             let hit = spot
                 .candidate
-                .to_hit(&spot.resolved, &grid_range_text(&term, &spot.range));
+                .to_hit(&spot.resolved, &grid_range_text(term, &spot.range));
             return Some(LinkUnderPointer {
                 hit,
                 tagged_id: None,

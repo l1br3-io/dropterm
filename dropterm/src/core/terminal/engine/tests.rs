@@ -681,6 +681,7 @@ mod command_timer;
 mod custom_rules;
 mod dropterm_link;
 mod link_hover;
+mod link_picker;
 mod menu_toggle;
 mod overlay_pins;
 mod paste_image;
