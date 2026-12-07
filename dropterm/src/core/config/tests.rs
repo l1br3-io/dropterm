@@ -2685,3 +2685,92 @@ fn the_next_write_drops_a_stale_pairing_line() {
     assert_eq!(again.height_percent, 70, "the untouched value stayed");
     assert_eq!(again.opacity, 60, "and the written one landed");
 }
+
+/// The `link_rules` key (link-rules Task 1), alone in a module so the
+/// chunk's `just test link_rules` reaches exactly these.
+mod link_rules {
+    use super::*;
+
+    /// A config from a version before the key: the section's
+    /// `#[serde(default)]` backfills the empty list, so no rule
+    /// stands until the user writes one.
+    #[test]
+    fn missing_link_rules_key_loads_as_an_empty_list() {
+        let dir = TempDir::new("missing-link-rules");
+        write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+        let loaded = load_config(&dir);
+        assert!(loaded.link_rules.is_empty());
+        // The file is live, not ignored: the written key comes back.
+        assert_eq!(loaded.height_percent, 70);
+    }
+
+    /// The list survives a write→load cycle with equality: the spec's
+    /// own two rules, a web address and a `dropterm://` one.
+    #[test]
+    fn link_rules_round_trips_through_the_store() {
+        let dir = TempDir::new("link-rules-roundtrip");
+        let stored = DropTermConfig {
+            link_rules: vec![
+                LinkRule {
+                    name: "issue".to_owned(),
+                    pattern: "#(\\d+)".to_owned(),
+                    template: "https://github.com/l1br3-io/dropterm/issues/$1".to_owned(),
+                },
+                LinkRule {
+                    name: "deploy-ticket".to_owned(),
+                    pattern: "DEP-([0-9]+)".to_owned(),
+                    template: "dropterm://agent.ticket?id=$1".to_owned(),
+                },
+            ],
+            ..DropTermConfig::default()
+        };
+        save_sections(&dir, &stored);
+
+        let loaded = load_config(&dir);
+        assert_eq!(loaded, stored);
+    }
+
+    /// A pattern the regex engine will reject is data like any other:
+    /// the config loads and the rule is kept whole, the good rule
+    /// beside it too. Compiling is the engine's step, and a bad rule
+    /// costs one warn line there, never the config.
+    #[test]
+    fn a_config_carrying_a_bad_rule_still_parses_and_keeps_it() {
+        let dir = TempDir::new("link-rules-bad-pattern");
+        write_section(
+            &dir,
+            store::SETTINGS_FILE,
+            r##"(link_rules: [
+                (
+                    name: "broken",
+                    pattern: "#(",
+                    template: "https://example.org/$1",
+                ),
+                (
+                    name: "issue",
+                    pattern: "#(\\d+)",
+                    template: "https://github.com/l1br3-io/dropterm/issues/$1",
+                ),
+            ])"##,
+        );
+
+        let loaded = load_config(&dir);
+        assert_eq!(
+            loaded.link_rules,
+            vec![
+                LinkRule {
+                    name: "broken".to_owned(),
+                    pattern: "#(".to_owned(),
+                    template: "https://example.org/$1".to_owned(),
+                },
+                LinkRule {
+                    name: "issue".to_owned(),
+                    pattern: "#(\\d+)".to_owned(),
+                    template: "https://github.com/l1br3-io/dropterm/issues/$1".to_owned(),
+                },
+            ],
+            "a bad pattern is kept as data, and the good rule beside it"
+        );
+    }
+}

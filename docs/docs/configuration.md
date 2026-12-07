@@ -119,6 +119,7 @@ The remaining keys default to unset or empty:
 | `panel_rail_sections` | unset - every standing section shows, in the rail's own order |
 | `left_rail_sections` | unset - every standing left-rail view shows, in registration order |
 | `context_menu_rows` | unset - every plugin's menu rows show, as declared |
+| `link_rules` | empty - no custom link rules |
 | `profiles`, `default_profile` | in `profiles.ron` |
 | `custom_key_binds` | in `keybinds.ron` |
 
