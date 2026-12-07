@@ -1839,7 +1839,7 @@ fn a_directory_with_no_profile_keeps_the_default_profile(cx: &mut gpui::TestAppC
         shell.update(cx, |shell, _| {
             config_over_a_preset(shell, &preset);
             shell.config.default_profile = Some("work".to_owned());
-        })
+        });
     });
     run_go(&shell, cx);
     assert!(
@@ -1985,7 +1985,7 @@ fn a_fleet_change_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
         shell.update(cx, |shell, _| {
             shell.tabs.spawn(false);
             Shell::push_tabs_snapshot(shell);
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 2),
@@ -2002,7 +2002,7 @@ fn a_fleet_change_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
         shell.update(cx, |shell, _| {
             assert!(shell.tabs.close(TabId(1)).is_some());
             Shell::push_tabs_snapshot(shell);
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 3),
@@ -2018,7 +2018,7 @@ fn a_fleet_change_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
         shell.update(cx, |shell, cx| {
             shell.tab_moved(TabId(3), 0, cx);
             Shell::push_tabs_snapshot(shell);
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 4),
@@ -2048,7 +2048,7 @@ fn a_moved_row_fact_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
                     .sync_title(TabId(1), Some("ssh ops".to_owned()), None)
             );
             Shell::push_tabs_snapshot(shell);
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 1),
@@ -2068,7 +2068,7 @@ fn a_moved_row_fact_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
                 Some(std::path::PathBuf::from("/srv/app")),
             ));
             Shell::push_tabs_snapshot(shell);
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 2),
@@ -2084,7 +2084,7 @@ fn a_moved_row_fact_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
         shell.update(cx, |shell, _| {
             assert!(shell.tabs.commit_rename(TabId(1), "work"));
             Shell::push_tabs_snapshot(shell);
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 3),
@@ -2106,7 +2106,7 @@ fn a_moved_row_fact_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
                 }),
             ));
             Shell::push_tabs_snapshot(shell);
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 4),
@@ -2163,7 +2163,7 @@ fn an_unchanged_fleet_pushes_nothing_tick_after_tick(cx: &mut gpui::TestAppConte
             for _ in 0..3 {
                 Shell::push_tabs_snapshot(shell);
             }
-        })
+        });
     });
     assert_eq!(
         snapshot_read(&shell, cx, 2),

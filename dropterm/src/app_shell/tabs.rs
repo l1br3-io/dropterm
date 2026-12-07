@@ -304,29 +304,21 @@ impl Shell {
     /// owns the spawn (a set, existing `default_profile` runs its
     /// preset), and the cwd composes the libcosmic `open_new_tab`
     /// way — the preset's live cwd over the active tab's cwd for a
-    /// profile, the mode-threaded plain composition otherwise.
-    pub(super) fn open_new_tab(&mut self, cx: &mut Context<Self>) -> Option<TabId> {
-        self.open_new_tab_in(None, cx)
-    }
-
-    /// The same spawn with a directory the caller named: the spawn is
-    /// still the one the configured default resolves to, and a named
-    /// directory takes the place of the composition's, over the
-    /// preset's own and the active tab's, as the remote `new-tab`'s
-    /// explicit `--cwd` does.
+    /// profile, the mode-threaded plain composition otherwise. A
+    /// directory the caller named takes the place of that
+    /// composition's, over the preset's own and the active tab's, as
+    /// the remote `new-tab`'s explicit `--cwd` does; the spawn stays
+    /// the one the configured default resolves to.
     pub(super) fn open_new_tab_in(
         &mut self,
         cwd: Option<std::path::PathBuf>,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
         let command = spawn::default_spawn_command(&self.config);
-        let cwd = match cwd {
-            Some(cwd) => Some(cwd),
-            None => {
-                let inherited = self.active_cwd(cx);
-                self.default_cwd_for(&command, inherited)
-            }
-        };
+        let cwd = cwd.or_else(|| {
+            let inherited = self.active_cwd(cx);
+            self.default_cwd_for(&command, inherited)
+        });
         self.spawn_command_tab(cx, &command, cwd)
     }
 
@@ -340,7 +332,7 @@ impl Shell {
     }
 
     /// The cwd a plain default spawn opens in — the libcosmic
-    /// `ensure_tabs`/`open_new_tab` chain: the preset's live
+    /// `ensure_tabs`/`open_new_tab_in` chain: the preset's live
     /// cwd when the default resolved to a profile, else the
     /// mode-threaded plain composition over `inherited`.
     pub(super) fn default_cwd_for(
@@ -800,7 +792,7 @@ impl Shell {
     /// the submenu pick resolves through core's `profile_pick` — a
     /// stale index (a config edited while the menu was open) warns and
     /// no-ops — and the spawn composes the preset's live cwd over the
-    /// active tab's, the `open_new_tab` chain's profile arm.
+    /// active tab's, the `open_new_tab_in` chain's profile arm.
     pub(super) fn open_profile_tab(&mut self, profile_index: usize, cx: &mut Context<Self>) {
         self.open_profile_tab_in(profile_index, None, cx);
     }
@@ -824,19 +816,16 @@ impl Shell {
             );
             return;
         };
-        let cwd = match cwd {
-            Some(cwd) => Some(cwd),
-            None => {
-                let inherited = self.active_cwd(cx);
-                match &command {
-                    spawn::SpawnCommand::Profile {
-                        name, cwd: preset, ..
-                    } => spawn::live_preset_cwd(name, preset.as_ref()).or(inherited),
-                    // profile_pick only ever builds the Profile arm.
-                    _ => inherited,
-                }
+        let cwd = cwd.or_else(|| {
+            let inherited = self.active_cwd(cx);
+            match &command {
+                spawn::SpawnCommand::Profile {
+                    name, cwd: preset, ..
+                } => spawn::live_preset_cwd(name, preset.as_ref()).or(inherited),
+                // profile_pick only ever builds the Profile arm.
+                _ => inherited,
             }
-        };
+        });
         if let Some(id) = self.spawn_command_tab(cx, &command, cwd) {
             println!(
                 "dropterm: profile tab -> {id:?} ({} tabs) at +{}ms",
