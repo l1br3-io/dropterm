@@ -184,6 +184,16 @@ pub const THAT_FILE_IS_ON_ANOTHER_MACHINE: &str = "That file is on another machi
 /// The verdict when the system's opener refuses an address.
 pub const NOTHING_OPENS_THIS_KIND: &str = "Nothing on this system opens this kind of link";
 
+/// The verdict for a `dropterm://` link run that carries arguments
+/// against a palette row that takes none: a script row that did not
+/// opt in (`link_args`), or a row of any other kind (dropterm-scheme).
+pub const THIS_ACTION_TAKES_NO_ARGUMENTS: &str = "This action takes no arguments";
+
+/// The start of the verdict for a palette row id no row carries, the
+/// decoded name after it: `run_palette_row`'s and the core rules'
+/// `RunRow` end at the same seat.
+pub const NO_ACTION_NAMED: &str = "There is no action named ";
+
 /// The host's own namespace: the address prefix that names a palette row.
 const OWN_ACTION: &str = "dropterm://dropterm.";
 
@@ -215,10 +225,10 @@ pub fn default_rule(hit: &LinkHit) -> DefaultAction {
     DefaultAction::Open(url.clone())
 }
 
-/// The verdict for a palette row id no row carries — `run`'s and the
-/// core rules' `RunRow` end at the same seat.
+/// The verdict for a palette row id no row carries: the one constant
+/// and the name.
 pub fn no_action_named(name: &str) -> String {
-    format!("There is no action named {name}")
+    format!("{NO_ACTION_NAMED}{name}")
 }
 
 /// One spotted link the engine's scan found: the on-screen range it
@@ -1013,7 +1023,7 @@ mod default_rule {
 
     #[test]
     fn each_verdict_is_the_one_constant() {
-        // The three texts the docs quote, each spelled once.
+        // The texts the docs quote, each spelled once.
         assert_eq!(NO_PLUGIN_HANDLES_THIS_LINK, "No plugin handles this link");
         assert_eq!(
             THAT_FILE_IS_ON_ANOTHER_MACHINE,
@@ -1023,6 +1033,11 @@ mod default_rule {
             NOTHING_OPENS_THIS_KIND,
             "Nothing on this system opens this kind of link"
         );
+        assert_eq!(
+            THIS_ACTION_TAKES_NO_ARGUMENTS,
+            "This action takes no arguments"
+        );
+        assert_eq!(NO_ACTION_NAMED, "There is no action named ");
         // And the unknown row's verdict is a function of its name.
         assert_eq!(
             no_action_named("no-such-row"),

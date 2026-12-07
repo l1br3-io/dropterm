@@ -287,8 +287,16 @@ impl Shell {
     /// the landing needs one, the pending-dialog's own split. `run`
     /// calls it now; the shell's drains call it through
     /// [`HostEvent::RunRow`]. No row with that id: the verdict
-    /// names it and nothing is sent. The arguments ride unused
-    /// until dropterm-scheme's rule lands.
+    /// names it and nothing is sent.
+    ///
+    /// The arguments are a `dropterm://` link's query, and only a
+    /// script row that opted in (`link_args`) takes them
+    /// (dropterm-scheme): its run goes straight to the host as a
+    /// `RunLinkCommand`, which needs no window and activates
+    /// nothing. Any other row handed arguments, a script row that
+    /// did not opt in among them, shows "This action takes no
+    /// arguments" and sends nothing. Without arguments the run parks
+    /// as ever, the chord press's own road.
     pub(super) fn run_palette_row(
         &mut self,
         tab: TabId,
@@ -296,7 +304,6 @@ impl Shell {
         args: &[(String, String)],
         cx: &mut Context<Self>,
     ) {
-        let _ = args;
         let command = self
             .palette_catalog()
             .into_iter()
@@ -310,6 +317,33 @@ impl Shell {
             cx.notify();
             return;
         };
+        if !args.is_empty() {
+            // The flag is the registry's, the merged runtime row's:
+            // what the dispatch will hold the handler to.
+            let link_run = match &command.verb {
+                dropterm::core::palette::Verb::ScriptCommand(script) => self
+                    .script_commands
+                    .iter()
+                    .any(|row| row.name == *script && row.link_args)
+                    .then(|| script.clone()),
+                _ => None,
+            };
+            match link_run {
+                Some(slug) => {
+                    self.lua_host
+                        .send(dropterm::core::lua_host::HostCommand::RunLinkCommand {
+                            name: slug,
+                            tab: tab.0,
+                            args: args.to_vec(),
+                        });
+                }
+                None => {
+                    self.show_link_verdict(dropterm::core::links::THIS_ACTION_TAKES_NO_ARGUMENTS);
+                }
+            }
+            cx.notify();
+            return;
+        }
         self.pending_row_run = Some((tab, command));
         cx.notify();
     }
