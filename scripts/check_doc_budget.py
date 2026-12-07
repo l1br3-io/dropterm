@@ -168,9 +168,14 @@ PAGE_CLASSES = {
 # plugins.md stood at 1,498 words, two under its bar, when the jobs
 # module added the Background jobs row to its capability table
 # (criterion 10); the page is exempt with the row, at the owner's
-# ruling of 2026-12-08 (plugin-jobs task 5). All
-# are measured and classed, and exempt from failing their bars.
-# DR32 does not touch this set.
+# ruling of 2026-12-08 (plugin-jobs task 5); plugin-runtime.md stood
+# at 1,121 words on main when the jobs module gave it its Background
+# jobs section, 429 words in the spec's own placement, and the lane
+# alone measured 1,499, one under its bar, until its rebase onto main
+# set the page at 1,550; the page is exempt with the section, at the
+# owner's ruling of 2026-12-08 (the rebase onto main, before the
+# merge). All are measured and classed, and exempt from failing their
+# bars. DR32 does not touch this set.
 OVER_BAR_ALLOWED = frozenset(
     {
         "settings.md",
@@ -183,6 +188,7 @@ OVER_BAR_ALLOWED = frozenset(
         "plugin-manifest.md",
         "links.md",
         "plugins.md",
+        "plugin-runtime.md",
     }
 )
 
