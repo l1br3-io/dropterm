@@ -369,18 +369,21 @@ pub(super) fn install_port(
     // `spawn` starts a command on its own worker thread and answers its
     // id at once (plugin-jobs spec): the job is the host's, its result
     // riding back as an ordinary bus event under the name the options
-    // gave. Validated at the port like the three calls above, so a bad
-    // shape costs one line and starts nothing.
+    // gave, under the scope of the tab the dispatch runs for, the way
+    // `send_text` reads it. Validated at the port like the three calls
+    // above, so a bad shape costs one line and starts nothing.
     let spawn_jobs = Rc::clone(jobs);
     let spawn_events = events.clone();
+    let spawn_frame = Rc::clone(frame);
     let spawn = lua.create_function(move |_lua, (command, opts): (Value, Value)| {
+        let tab = spawn_frame.ctx_tab.get();
         let started = link_call_string("command", &command).and_then(|command| {
             spawn_options(opts).map(|(event, timeout)| (command, event, timeout))
         });
         let answer: Value = match started {
             Ok((command, event, timeout)) => spawn_jobs
                 .borrow_mut()
-                .start(command, event, timeout)
+                .start(command, event, timeout, tab)
                 .map_or(Value::Nil, |id| Value::Integer(i64::from(id))),
             Err(reason) => {
                 log(&spawn_events, format!("spawn {reason}"));

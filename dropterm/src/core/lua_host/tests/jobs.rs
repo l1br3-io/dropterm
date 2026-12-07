@@ -416,3 +416,172 @@ fn a_timed_out_jobs_children_end_with_it() {
         drained.try_iter().count()
     );
 }
+
+/// Emit `event` for `tab`, the engine events' payload shape: the
+/// dispatch a job's `spawn` reads its tab from.
+fn emit_tab(host: &LuaHost, event: &str, tab: u32) {
+    host.send(HostCommand::Emit {
+        event: event.to_owned(),
+        payload: serde_json::json!({ "tab": tab }),
+    });
+}
+
+/// Two plugins that each start a job on `go` and each print on `done`.
+fn two_job_plugins(dir: &TempDir) {
+    for name in ["a", "b"] {
+        script(
+            dir,
+            &format!("{name}.lua"),
+            &format!(
+                "{PORT}\n\
+                 d.on('go', function() d.spawn('echo hi', {{ event = 'done' }}) end)\n\
+                 d.on('done', function() print('{name}', 'done') end)"
+            ),
+        );
+    }
+}
+
+/// The lines up to the first one matching `wanted`, then what follows
+/// before the host goes quiet: a dispatch's later prints land with the
+/// first, and a handler that must not run would print after it.
+fn logs_through(host: &LuaHost, wanted: &str) -> Vec<String> {
+    let mut lines = logs_until(host, |line| line.contains(wanted), LONG_WAIT);
+    lines.extend(logs_until_quiet(host));
+    lines
+}
+
+#[test]
+fn a_job_started_in_a_scoped_dispatch_delivers_under_that_tabs_scope() {
+    // Criterion 5: a job started by a handler running under a scoped
+    // dispatch of tab 7 delivers under that tab's scope. Tab 7 is
+    // scoped to `a` alone, so `go` reaches a's handler alone and the
+    // result reaches a's alone: `b`'s handler for the same event never
+    // runs.
+    let dir = TempDir::new("job-scope");
+    two_job_plugins(&dir);
+    let host = LuaHost::new(&dir.0);
+    scope(&host, 7, &["a"]);
+    emit_tab(&host, "go", 7);
+    let lines = logs_through(&host, "done");
+    assert_eq!(
+        prints(&lines),
+        ["a\tdone"],
+        "the result stays under tab 7's scope: {lines:?}"
+    );
+}
+
+#[test]
+fn a_job_started_with_no_tab_delivers_on_the_bus() {
+    // Criterion 5, the control: a `spawn` from a dispatch with no ctx
+    // tab delivers on the bus, so both plugins' handlers print, in
+    // registration order. Only `a` starts a job, so one result lands.
+    let dir = TempDir::new("job-bus");
+    script(
+        &dir,
+        "a.lua",
+        &format!(
+            "{PORT}\n\
+             d.on('go', function() d.spawn('echo hi', {{ event = 'done' }}) end)\n\
+             d.on('done', function() print('a', 'done') end)"
+        ),
+    );
+    script(
+        &dir,
+        "b.lua",
+        &format!("{PORT}\nd.on('done', function() print('b', 'done') end)"),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let lines = logs_through(&host, "done");
+    assert_eq!(prints(&lines), ["a\tdone", "b\tdone"], "the bus: {lines:?}");
+}
+
+#[test]
+fn a_scripted_emit_of_the_jobs_event_name_stays_an_ordinary_bus_emit() {
+    // Criterion 6: nothing reserves the event name. A scripted emit of
+    // the name a result would arrive under is an ordinary bus emit: both
+    // handlers run, with no translation and no extra line. One
+    // unrelated emit wakes the host, whose first load runs the three
+    // scripts in dir order: `a` and `b` register, `c` emits.
+    let dir = TempDir::new("job-name");
+    for name in ["a", "b"] {
+        script(
+            &dir,
+            &format!("{name}.lua"),
+            &format!(
+                "{PORT}\n\
+                 d.on('done', function(p) print('{name}', p.where) end)"
+            ),
+        );
+    }
+    script(
+        &dir,
+        "c.lua",
+        &format!("{PORT}\nd.emit('done', {{ where = 'scripted' }})"),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "unrelated");
+    let events = events_until_quiet(&host);
+    let lines: Vec<String> = log_lines(&events).into_iter().cloned().collect();
+    assert_eq!(
+        prints(&lines),
+        ["a\tscripted", "b\tscripted"],
+        "the scripted emit dispatches over the bus: {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| bare(line).contains("done")),
+        "no line of the host's names the event: {lines:?}"
+    );
+}
+
+#[test]
+fn a_slow_result_handler_runs_under_the_usual_bounds() {
+    // Criterion 9: the result's dispatch is a dispatch like any other.
+    // A handler that runs past the soft bound costs exactly the stale
+    // line, no hard cap, and the host moves on. The handler sleeps
+    // wall-clock time (os.clock counts the whole process's CPU, which
+    // the parallel suite's other threads advance), then spins a few
+    // instructions so the debug hook gets its look past the bound.
+    let dir = TempDir::new("job-slow-handler");
+    script(
+        &dir,
+        "worker.lua",
+        &format!(
+            "{PORT}\n\
+             d.on('go', function() d.spawn('echo hi', {{ event = 'done' }}) end)\n\
+             d.on('done', function()\n\
+               io.popen('sleep 0.2'):close()\n\
+               local i = 0\n\
+               while i < 200000 do i = i + 1 end\n\
+               print('slow', 'finished')\n\
+             end)\n\
+             d.on('after', function() print('after', 'ok') end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let lines = logs_until(&host, |line| line.contains("finished"), LONG_WAIT);
+    let bare = bare_lines(&lines);
+    let stale: Vec<&str> = bare
+        .iter()
+        .filter(|line| line.contains("going stale"))
+        .copied()
+        .collect();
+    assert_eq!(
+        stale,
+        ["a handler for 'done' ran past the soft bound (100ms), going stale"],
+        "the slow result handler costs exactly the stale line: {bare:?}"
+    );
+    assert!(
+        !bare.iter().any(|line| line.contains("hard cap")),
+        "a slow handler trips no hard cap: {bare:?}"
+    );
+    emit(&host, "after");
+    let after = logs_until(&host, |line| line.contains("after\tok"), LONG_WAIT);
+    assert!(
+        after
+            .iter()
+            .any(|line| line.ends_with("dropterm: plugins: after\tok")),
+        "the host moves on: {after:?}"
+    );
+}

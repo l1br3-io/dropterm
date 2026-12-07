@@ -541,8 +541,15 @@ impl JobTable {
     /// once: the host thread never waits on the job. `None` is a refusal
     /// at exactly one line, no job started. The job holds one of the
     /// [`JOB_LIMIT`] places until its result is delivered
-    /// ([`Self::finished`]).
-    fn start(&mut self, command: String, event: String, timeout: Option<f64>) -> Option<u32> {
+    /// ([`Self::finished`]). `tab` is the ctx tab of the dispatch that
+    /// called: the result delivers under its scope, on the bus for `None`.
+    fn start(
+        &mut self,
+        command: String,
+        event: String,
+        timeout: Option<f64>,
+        tab: Option<u32>,
+    ) -> Option<u32> {
         if self.running >= JOB_LIMIT {
             log(
                 &self.events,
@@ -563,11 +570,7 @@ impl JobTable {
                 let result = run_job(id, JOB_SHELL.0, &[JOB_SHELL.1], &command, limit, &events);
                 // A dead inlet (shutdown) drops the result with it, as it
                 // drops every command; the job was never the drain's.
-                let _ = inlet.send(HostCommand::JobDone {
-                    event,
-                    tab: None,
-                    result,
-                });
+                let _ = inlet.send(HostCommand::JobDone { event, tab, result });
             });
         if let Err(err) = worker {
             log(

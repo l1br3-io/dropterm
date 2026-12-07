@@ -544,11 +544,7 @@ pub(super) fn host_thread(
                         break;
                     }
                 }
-                HostCommand::JobDone {
-                    event,
-                    tab: _,
-                    result,
-                } => {
+                HostCommand::JobDone { event, tab, result } => {
                     // A delivered result frees the job's place, the count
                     // the ceiling keeps: one held across a reload burst
                     // holds its place until it is served here.
@@ -563,9 +559,15 @@ pub(super) fn host_thread(
                     match generation.lua.to_value(&result) {
                         Ok(value) => {
                             frame.begin(true, format_args!("a handler for '{event}'"));
-                            // An ordinary bus event: every handler
-                            // registered under the name receives it, the
-                            // bounds the same as any dispatch's.
+                            // The job's ctx is the tab its `spawn` ran
+                            // for, so a handler's calls act on that tab;
+                            // the audience resolves after it is set and
+                            // before the dispatch, the Emit arm's order.
+                            // A tab with no scope, or no tab, is the bus.
+                            if let Some(tab) = tab {
+                                frame.ctx_tab.set(Some(tab));
+                            }
+                            let scopes = tab_scopes.borrow();
                             dispatch(
                                 &generation.lua,
                                 events,
@@ -575,7 +577,7 @@ pub(super) fn host_thread(
                                 &frame,
                                 &generation.settings,
                                 &generation.manifests,
-                                Audience::Bus,
+                                Audience::under_ctx_tab(&scopes, &frame),
                             );
                         }
                         Err(err) => log(
