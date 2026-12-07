@@ -220,11 +220,14 @@ local dropterm = {}
 ---@field finish fun(id: string): nil
 
 ---@class dropterm.Tabs
----The eight tab verbs (docs/bands.md, "Acting on tabs"; `install_tabs` in
----`lua_host/tables.rs`). Every verb is checked at the call against the tab
----list the shell last pushed: a good call answers `true` and rides one event
----to the shell, a wrong-shaped argument or an unknown id answers `false` at
----one log line. A `move` index is counted from 1, as Lua counts.
+---The nine tab verbs (docs/bands.md, "Acting on tabs"; `install_tabs` in
+---`lua_host/tables.rs`): eight act on the strip, and `list` reads it. Every
+---acting verb is checked at the call against the tab list the shell last
+---pushed: a good call answers `true` and rides one event to the shell, a
+---wrong-shaped argument or an unknown id answers `false` at one log line.
+---A `move` index is counted from 1, as Lua counts. `list` answers the
+---fleet's rows as the shell last pushed them, in strip order, each shaped
+---as the tab-rows ask carries its rows, and rides no event.
 ---@field new fun(profile?: string): boolean
 ---@field select fun(id: integer): boolean
 ---@field close fun(id: integer): boolean
@@ -233,6 +236,7 @@ local dropterm = {}
 ---@field move fun(id: integer, index: integer): boolean
 ---@field pin fun(id: integer): boolean
 ---@field label fun(id: integer, text: string, color?: string): boolean
+---@field list fun(): dropterm.TabRowsInfo[]
 
 ---One tab's label (docs/bands.md, "Acting on tabs"; `core/tabs.rs`):
 ---the marker painted beside the title, a short text and the palette
@@ -367,11 +371,11 @@ local dropterm = {}
 ---@field class? string
 ---@field tip? string
 
----One row of the tab-rows ask's list (docs/bands.md, "Filling a tab:
----`dropterm.tab_rows`"; `query_tab_rows` in `lua_host/dispatch.rs`): the
----badge ask's row plus `name`, the title the strip shows on the tab
----(a user rename first, without the pin and attention marks), and
----`label` when the tab has one.
+---One row of the tab-rows ask's list, and of `tabs.list()`'s answer
+---(docs/bands.md, "Filling a tab: `dropterm.tab_rows`"; `tab_rows_ctx` in
+---`lua_host/dispatch.rs`): the badge ask's row plus `name`, the title the
+---strip shows on the tab (a user rename first, without the pin and
+---attention marks), and `label` when the tab has one.
 ---@class dropterm.TabRowsInfo
 ---@field id integer
 ---@field title string

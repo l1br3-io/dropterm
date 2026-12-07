@@ -222,6 +222,7 @@ the surfaces its files demonstrate.
 | `tabs.move` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `tabs.pin` | [tab-tools](examples/tab-tools/README.md) (`plugin.lua`) |
 | `tabs.label` | [tab-menu](examples/tab-menu/README.md) (`plugin.lua`) |
+| `tabs.list` | waived: no example carries it yet; the `tab-verbs` module's Task 5 ships `project-go`, and this row becomes its citation |
 | `panels.open` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.float` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
 | `panels.dock` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |

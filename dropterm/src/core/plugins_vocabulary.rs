@@ -1116,6 +1116,15 @@ static ROWS: &[VocabRow] = &[
         note: None,
     },
     VocabRow {
+        name: "tabs.list",
+        group: VocabGroup::NestedCall,
+        pin: VocabPin::Pinned {
+            source: "table.set in lua_host.rs (install_tabs)",
+        },
+        grammar: None,
+        note: None,
+    },
+    VocabRow {
         name: "panels.open",
         group: VocabGroup::NestedCall,
         pin: VocabPin::Pinned {
@@ -1384,7 +1393,7 @@ mod tests {
         assert_eq!(count(VocabGroup::TerminalEvent), 12, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
         assert_eq!(count(VocabGroup::ModuleName), 20, "module names");
-        assert_eq!(count(VocabGroup::NestedCall), 20, "nested calls");
+        assert_eq!(count(VocabGroup::NestedCall), 21, "nested calls");
         assert_eq!(count(VocabGroup::ContainerWord), 3, "container words");
         assert_eq!(count(VocabGroup::IdGrammar), 2, "id grammar rows");
     }

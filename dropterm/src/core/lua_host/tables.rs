@@ -2,9 +2,9 @@
 
 //! The tables installed beside the port: progress, tabs, panels, clipboard, link, output, state.
 
-use super::dispatch::display_value;
+use super::dispatch::{display_value, tab_rows_ctx};
 use super::host_thread::{
-    SharedChannels, SharedManifests, SharedPanels, SharedProgress, SharedTabs,
+    SharedChannels, SharedManifests, SharedPanels, SharedProgress, SharedTabSnapshot, SharedTabs,
 };
 use super::{
     CLIPBOARD_CAP, ClipboardOptions, ClipboardRefusal, ClipboardTransport, HostEvent, ItemMissing,
@@ -133,7 +133,8 @@ pub(super) fn install_progress(
     Ok(progress)
 }
 
-/// Install the `dropterm.tabs` table: the eight tab verbs, each argument
+/// Install the `dropterm.tabs` table: the nine tab verbs, eight that act
+/// on the strip and `list`, which reads it. Each acting verb's argument is
 /// checked at the port against the tab mirror the shell pushed. A
 /// wrong-shaped argument, an id the mirror does not hold, or a `move` index
 /// outside the row costs one line and answers `false`, never a raise. A
@@ -141,11 +142,14 @@ pub(super) fn install_progress(
 /// the shell applies it through the path the strip's own callback takes,
 /// and a refusal only the shell can know is said there. None is gated. A
 /// `move` index is counted from 1, as Lua counts, and crosses as the
-/// 0-based row.
+/// 0-based row. `list` answers the tab snapshot's rows in strip order, in
+/// the shape the tab rows ask carries ([`tab_rows_ctx`]), rides no event,
+/// and never refuses.
 pub(super) fn install_tabs(
     lua: &Lua,
     events: &Sender<HostEvent>,
     mirror: &SharedTabs,
+    snapshot: &SharedTabSnapshot,
 ) -> mlua::Result<Table> {
     let new_events = events.clone();
     let new = lua.create_function(move |_, (profile,): (mlua::Value,)| {
@@ -263,6 +267,10 @@ pub(super) fn install_tabs(
         },
     )?;
 
+    let list_snapshot = Rc::clone(snapshot);
+    let list = lua
+        .create_function(move |lua, (): ()| lua.to_value(&tab_rows_ctx(&list_snapshot.borrow())))?;
+
     let table = lua.create_table()?;
     table.set("new", new)?;
     table.set("select", select)?;
@@ -272,6 +280,7 @@ pub(super) fn install_tabs(
     table.set("move", move_tab)?;
     table.set("pin", pin)?;
     table.set("label", label)?;
+    table.set("list", list)?;
     Ok(table)
 }
 

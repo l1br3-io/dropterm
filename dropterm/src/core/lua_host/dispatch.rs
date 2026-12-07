@@ -1031,18 +1031,7 @@ pub(super) fn query_tab_rows(
     let Some(source) = read_provider(&generation.tab_rows, "the tab rows seat", events) else {
         return;
     };
-    let list: Vec<serde_json::Value> = tabs
-        .iter()
-        .map(|ask| {
-            let mut row =
-                serde_json::json!({ "id": ask.tab, "title": ask.title, "name": ask.name });
-            if let Some(object) = row.as_object_mut() {
-                put_tab_facts(object, ask);
-                put_tab_label(object, ask.label.as_ref());
-            }
-            row
-        })
-        .collect();
+    let list = tab_rows_ctx(tabs);
     let reply = |values: Vec<TabRowValue>| {
         let stale = frame.started.get().elapsed() >= SOFT_BOUND;
         let _ = events.send(HostEvent::TabRows {
@@ -1105,6 +1094,24 @@ pub(super) fn query_tab_rows(
         }
     }
     reply(values);
+}
+
+/// The rows a tab rows ask carries: per tab its `id`, `title` and `name`,
+/// then its folder, profile and label, each only when the tab has it. The
+/// tab rows query's ctx and `tabs.list()`'s answer are both built here, so
+/// a handler reads one row shape from either.
+pub(super) fn tab_rows_ctx(tabs: &[TabRowsAsk]) -> Vec<serde_json::Value> {
+    tabs.iter()
+        .map(|ask| {
+            let mut row =
+                serde_json::json!({ "id": ask.tab, "title": ask.title, "name": ask.name });
+            if let Some(object) = row.as_object_mut() {
+                put_tab_facts(object, ask);
+                put_tab_label(object, ask.label.as_ref());
+            }
+            row
+        })
+        .collect()
 }
 
 /// One asked tab's entry off the tab rows source's answer: `Ok(None)` is

@@ -1381,3 +1381,203 @@ fn a_tabs_push_riding_a_reload_burst_is_held() {
         "the push behind the reload lands on the reloaded generation: {after:?}"
     );
 }
+
+// --- the tab snapshot and `tabs.list()` (tab-verbs) ---
+
+/// A fixture whose handlers call `show(tag)`: one print per
+/// `tabs.list()` read, the row count then each row as its sorted keys
+/// and `id|title|name|cwd|profile|label`. A fact the tab lacks reads
+/// as an absent key, the way the `tab_rows` rows carry it.
+fn list_reader(handlers: &str) -> String {
+    format!(
+        "{PORT}\n\
+         local function show(tag)\n\
+           local out = {{}}\n\
+           for i, row in ipairs(d.tabs.list()) do\n\
+             local keys = {{}}\n\
+             for key in pairs(row) do keys[#keys + 1] = key end\n\
+             table.sort(keys)\n\
+             local label = row.label\n\
+             out[i] = table.concat(keys, ',') .. ' ' .. row.id .. '|' .. row.title .. '|' .. row.name\n\
+               .. '|' .. tostring(row.cwd) .. '|' .. tostring(row.profile)\n\
+               .. '|' .. (label and (label.text .. '/' .. label.color) or 'none')\n\
+           end\n\
+           print(tag, #out, table.concat(out, ' ; '))\n\
+         end\n\
+         {handlers}"
+    )
+}
+
+/// What a `show(tag)` read printed after its tag.
+fn shown(events: &[HostEvent], tag: &str) -> Option<String> {
+    let marker = format!("{tag}\t");
+    log_lines(events)
+        .into_iter()
+        .map(|line| bare(line))
+        .find_map(|line| Some(line.strip_prefix(&marker)?.to_owned()))
+}
+
+/// Three tabs in strip order, the first carrying every optional fact.
+fn fleet() -> Vec<TabRowsAsk> {
+    vec![
+        TabRowsAsk {
+            tab: 0,
+            title: "ssh".to_owned(),
+            name: "ops".to_owned(),
+            cwd: Some("/srv/app".to_owned()),
+            profile: Some("ops".to_owned()),
+            label: Some(TabLabel {
+                text: "prod".to_owned(),
+                color: "red".to_owned(),
+            }),
+        },
+        rows_row(1, ""),
+        TabRowsAsk {
+            tab: 2,
+            title: "vim".to_owned(),
+            name: "Terminal 3".to_owned(),
+            cwd: Some("/tmp".to_owned()),
+            profile: None,
+            label: None,
+        },
+    ]
+}
+
+/// `tabs.list()` answers the pushed rows in strip order, each key as
+/// the `tab_rows` rows carry it: every fact the tab has, and only one
+/// it has. The push is passive: the first work item loads nothing.
+#[test]
+fn tabs_list_answers_the_pushed_rows_in_strip_order() {
+    let dir = TempDir::new("tabs-list");
+    script(
+        &dir,
+        "tabs.lua",
+        &list_reader("d.on('go', function() show('fleet') end)"),
+    );
+    let host = LuaHost::new(&dir.0);
+    host.send(HostCommand::TabsSnapshot { tabs: fleet() });
+    let passive = events_until_quiet(&host);
+    assert!(
+        line_with(&passive, "host thread up").is_some(),
+        "the first work item spawns the host: {passive:?}"
+    );
+    assert!(
+        line_with(&passive, "loaded tabs").is_none(),
+        "no load rides the push: {passive:?}"
+    );
+    emit(&host, "go");
+    let events = events_until_quiet(&host);
+    assert_eq!(
+        shown(&events, "fleet"),
+        Some(
+            "3\tcwd,id,label,name,profile,title 0|ssh|ops|/srv/app|ops|prod/red \
+             ; id,name,title 1||Terminal 2|nil|nil|none \
+             ; cwd,id,name,title 2|vim|Terminal 3|/tmp|nil|none"
+                .to_owned()
+        ),
+        "the pushed rows, in strip order, each key as the tab_rows rows carry it: {events:?}"
+    );
+}
+
+/// No push, no rows: before the first snapshot crosses, `tabs.list()`
+/// answers the empty table.
+#[test]
+fn tabs_list_is_empty_before_a_push() {
+    let dir = TempDir::new("tabs-list-empty");
+    script(
+        &dir,
+        "tabs.lua",
+        &list_reader("d.on('go', function() show('unpushed') end)"),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let events = events_until_quiet(&host);
+    assert_eq!(
+        shown(&events, "unpushed"),
+        Some("0\t".to_owned()),
+        "the empty table: {events:?}"
+    );
+}
+
+/// Each push replaces the rows: a read after a later push answers
+/// that push alone.
+#[test]
+fn a_later_tabs_snapshot_push_replaces_the_rows() {
+    let dir = TempDir::new("tabs-list-replaced");
+    script(
+        &dir,
+        "tabs.lua",
+        &list_reader(
+            "d.on('go', function() show('first') end)\n\
+             d.on('again', function() show('second') end)",
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    host.send(HostCommand::TabsSnapshot { tabs: fleet() });
+    let _ = events_until_quiet(&host);
+    emit(&host, "go");
+    let first = events_until_quiet(&host);
+    assert!(
+        shown(&first, "first").is_some_and(|line| line.starts_with("3\t")),
+        "the first push stands: {first:?}"
+    );
+    host.send(HostCommand::TabsSnapshot {
+        tabs: vec![TabRowsAsk {
+            tab: 9,
+            title: "vim".to_owned(),
+            name: "Terminal 10".to_owned(),
+            cwd: Some("/tmp".to_owned()),
+            profile: None,
+            label: None,
+        }],
+    });
+    let _ = events_until_quiet(&host);
+    emit(&host, "again");
+    let second = events_until_quiet(&host);
+    assert_eq!(
+        shown(&second, "second"),
+        Some("1\tcwd,id,name,title 9|vim|Terminal 10|/tmp|nil|none".to_owned()),
+        "the carry replaces: the rows the last push left out are gone: {second:?}"
+    );
+}
+
+/// A snapshot push riding a reload burst is held, as the tab mirror's
+/// is, and served on the reloaded generation: the rows are the pushed
+/// ones once the burst is over.
+#[test]
+fn a_tabs_snapshot_push_riding_a_reload_burst_is_held() {
+    let dir = TempDir::new("tabs-list-reload");
+    script(
+        &dir,
+        "tabs.lua",
+        &list_reader("d.on('go', function() show('first') end)"),
+    );
+    let host = LuaHost::new(&dir.0);
+    host.send(HostCommand::TabsSnapshot {
+        tabs: vec![rows_row(0, "")],
+    });
+    emit(&host, "go");
+    let first = events_until_quiet(&host);
+    assert_eq!(
+        shown(&first, "first"),
+        Some("1\tid,name,title 0||Terminal 1|nil|nil|none".to_owned()),
+        "the snapshot holds one tab, and the generation is live: {first:?}"
+    );
+    // The burst: the reload, then the push right behind it.
+    host.send(HostCommand::Reload);
+    host.send(HostCommand::TabsSnapshot {
+        tabs: vec![rows_row(0, ""), rows_row(5, "")],
+    });
+    let _ = events_until_quiet(&host);
+    emit(&host, "go");
+    let after = events_until_quiet(&host);
+    assert_eq!(
+        shown(&after, "first"),
+        Some(
+            "2\tid,name,title 0||Terminal 1|nil|nil|none \
+             ; id,name,title 5||Terminal 6|nil|nil|none"
+                .to_owned()
+        ),
+        "the push behind the reload lands on the reloaded generation: {after:?}"
+    );
+}
