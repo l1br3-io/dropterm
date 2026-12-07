@@ -295,8 +295,10 @@ pub enum Forwarded {
     /// (`Toggle`).
     Activate,
     /// `Open` — open URIs. `DropTerm` defines no openable target, so
-    /// the payload is carried raw and the app ignores the message;
-    /// the member stays served for contract completeness.
+    /// the payload is carried raw and the words are read on the decode
+    /// side, where the `dropterm://` ones become the links' action and
+    /// the rest is dropped; the member stays served for contract
+    /// completeness.
     Open { uris: Vec<String> },
     /// `ActivateAction` — the verb's `Display` name plus its argument
     /// words, re-parsed by the receiving instance through the same
@@ -344,7 +346,7 @@ impl Activation {
 impl Forwarded {
     /// The verb's own name, for the queue-full warning — `Activate`
     /// for the bare summon, the action name for `ActivateAction`,
-    /// nothing worth reporting for the ignored `Open`.
+    /// `Open` for the URI words.
     fn action_name(&self) -> &str {
         match self {
             Self::Activate => "Activate",

@@ -37,7 +37,14 @@ use crate::cli::{self, Action};
 /// clap definitions (the libcosmic receiver's `parse_forwarded_action`
 /// shape, so either frontend's sender decodes here) — a malformed
 /// payload degrades to the plain Toggle, never an error surface.
-/// `Open` is served for contract completeness and ignored.
+/// `Open` carries URI words: the `dropterm://` ones among them become
+/// the links' action, the same one door one sends for them, built by
+/// the CLI's own helper, which prints one line a word it drops; with
+/// no link left there is no action, and the drainer's ignore line
+/// answers the payload. The outside gate is not applied here: decode
+/// runs on the serve thread with no config, and the queued action
+/// passes through the shell's handoff, where the allow-list lives
+/// (scheme-registration).
 fn decode(forwarded: &Forwarded) -> Option<Action> {
     match forwarded {
         Forwarded::Activate => Some(Action::Toggle),
@@ -55,7 +62,7 @@ fn decode(forwarded: &Forwarded) -> Option<Action> {
                 Some,
             )
         }
-        Forwarded::Open { .. } => None,
+        Forwarded::Open { uris } => cli::uri_action(uris),
     }
 }
 
@@ -699,9 +706,60 @@ mod tests {
     }
 
     #[test]
-    fn open_stays_ignored() {
-        // `Open` is served for contract completeness and ignored.
+    fn open_with_a_dropterm_uri_decodes_to_the_link_action() {
+        // Door two (scheme-registration): the `dropterm://` words of an
+        // `Open` become the same action door one builds for them, the
+        // one the shell's outside gate then decides.
+        let uri = "dropterm://dropterm.toggle_status_bar".to_owned();
+        assert_eq!(
+            decode(&Forwarded::Open {
+                uris: vec![uri.clone()]
+            }),
+            Some(Action::OpenLinks {
+                uris: vec![uri.clone()]
+            })
+        );
+        assert_eq!(
+            decode(&Forwarded::Open {
+                uris: vec![uri.clone()]
+            }),
+            cli::uri_action(&[uri]),
+            "the same action door one builds"
+        );
+    }
+
+    #[test]
+    fn open_with_a_non_dropterm_uri_stays_ignored() {
+        // A URI that is not a `dropterm://` link is dropped, and with
+        // no link left there is no action: the drainer's ignore line
+        // covers the payload, as it covers an empty one.
+        assert_eq!(
+            decode(&Forwarded::Open {
+                uris: vec!["https://example.org/x".into()]
+            }),
+            None
+        );
         assert_eq!(decode(&Forwarded::Open { uris: vec![] }), None);
+    }
+
+    #[test]
+    fn open_with_mixed_words_decodes_only_the_dropterm_links() {
+        // The links ride in their order; the other URI is dropped.
+        assert_eq!(
+            decode(&Forwarded::Open {
+                uris: vec![
+                    "https://example.org/x".into(),
+                    "dropterm://dropterm.toggle_status_bar".into(),
+                    "dropterm://agent.ping".into(),
+                ]
+            }),
+            Some(Action::OpenLinks {
+                uris: vec![
+                    "dropterm://dropterm.toggle_status_bar".into(),
+                    "dropterm://agent.ping".into(),
+                ]
+            })
+        );
     }
 
     // --- the served-state mirror's poll (gnome-extension Task 3) ---

@@ -49,7 +49,7 @@ You call the interface to make DropTerm act - a second launch, or your program s
 | Member | Signature | Meaning |
 |---|---|---|
 | `Activate` | `(a{sv} platform_data) → ()` | Summon with no verb; the instance applies its default (a toggle). |
-| `Open` | `(as uris, a{sv} platform_data) → ()` | Carried and ignored: DropTerm defines no openable target. Served for contract completeness - call it, get a normal reply, nothing happens. |
+| `Open` | `(as uris, a{sv} platform_data) → ()` | Carries URI words, the same ones a bare `dropterm dropterm://…` launch carries: the `dropterm://` ones among them enter the outside-link gate, where `outside_link_namespaces` decides ([DropTerm links](dropterm-links.md)), and every other URI is dropped with one line. An `Open` holding no link queues nothing. The member's shape is unchanged: call it, get a normal reply. |
 | `ActivateAction` | `(s action_name, as args, a{sv} platform_data) → ()` | Run a verb: `action_name` is the CLI verb's own name, `args` its argument words (the table below). The receiving instance re-parses both through the same definitions the CLI uses. |
 
 - The `a{sv} platform_data` dictionary (activation token, startup id) is accepted on the wire and dropped: DropTerm's surface is a layer surface, not the main window token handling would unminimize.
