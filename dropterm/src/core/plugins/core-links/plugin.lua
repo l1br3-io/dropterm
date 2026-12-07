@@ -5,15 +5,121 @@
 
 local d = require('dropterm')
 
--- The palette row id a `dropterm://dropterm.<name>` address names:
--- the text after the host's own namespace, cut at the arguments.
--- dropterm-scheme gives this the full parser once arguments exist.
-local function name_of(url)
-  local rest = string.match(url, '^dropterm://dropterm%.(.*)$')
-  if not rest then
+-- The scheme's prefix (`ACTION_PREFIX` in `core/links.rs`), and the
+-- caps: the most arguments a link may carry, and the most bytes one
+-- argument's decoded value may hold (`MAX_LINK_ARGS` and
+-- `MAX_LINK_ARG_BYTES` there).
+local PREFIX = 'dropterm://'
+local MAX_ARGS = 16
+local MAX_ARG_BYTES = 256
+
+-- True when `text` begins with `prefix`, byte for byte.
+local function starts_with(text, prefix)
+  return text:sub(1, #prefix) == prefix
+end
+
+-- `text` cut at its first `sep`: what stands before it, and the rest
+-- after it, nil when `sep` never comes.
+local function cut(text, sep)
+  local at = text:find(sep, 1, true)
+  if not at then
+    return text, nil
+  end
+  return text:sub(1, at - 1), text:sub(at + 1)
+end
+
+-- Percent-decode a link's part (`Solarized%20(dark)` becomes `Solarized
+-- (dark)`): an escape is exactly two hex digits, a decode that is not
+-- UTF-8 refuses whole, and `+` is a plus, never a space. Nil when
+-- refused.
+local function percent_decode(text)
+  local out = {}
+  local at = 1
+  while at <= #text do
+    if text:byte(at) ~= 0x25 then
+      out[#out + 1] = text:sub(at, at)
+      at = at + 1
+    else
+      local hex = text:sub(at + 1, at + 2)
+      if #hex ~= 2 or not hex:match('^%x%x$') then
+        return nil
+      end
+      out[#out + 1] = string.char(tonumber(hex, 16))
+      at = at + 3
+    end
+  end
+  local decoded = table.concat(out)
+  if not utf8.len(decoded) then
     return nil
   end
-  return string.match(rest, '^([^?]*)')
+  return decoded
+end
+
+-- A `dropterm.` link's query, `key=value&key2=value2`, into the row's
+-- arguments: each side decoded, a part without an `=` and an empty key
+-- refused, sixteen seats and 256 bytes a decoded value at the most, a
+-- key that comes again keeping its seat and taking the later value.
+-- Nil when refused.
+local function parse_query(query)
+  local args = {}
+  local seats = 0
+  local rest = query
+  while true do
+    local part
+    part, rest = cut(rest, '&')
+    local key_text, value_text = cut(part, '=')
+    if not value_text then
+      return nil
+    end
+    local key = percent_decode(key_text)
+    if not key or key == '' then
+      return nil
+    end
+    local value = percent_decode(value_text)
+    if not value or #value > MAX_ARG_BYTES then
+      return nil
+    end
+    if args[key] == nil then
+      if seats >= MAX_ARGS then
+        return nil
+      end
+      seats = seats + 1
+    end
+    args[key] = value
+    if not rest then
+      return args
+    end
+  end
+end
+
+-- Take `dropterm://<namespace>.<rest>` apart, the grammar
+-- `parse_action` in `core/links.rs` restates: the namespace ends at
+-- the first dot, and only the `dropterm` namespace is looked inside,
+-- its rest a palette row's name and an optional query. Answers the
+-- name and its arguments, nil for anything else. A foreign namespace
+-- and a malformed one answer alike here, since both pass to the
+-- floor, which refuses them with one verdict.
+local function parse_action(url)
+  if not starts_with(url, PREFIX) then
+    return nil
+  end
+  local namespace, rest = cut(url:sub(#PREFIX + 1), '.')
+  if not rest or namespace ~= 'dropterm' then
+    return nil
+  end
+  local name_text, query = cut(rest, '?')
+  local name = percent_decode(name_text)
+  if not name or name == '' then
+    return nil
+  end
+  if query == nil then
+    return name, {}
+  end
+  local args = parse_query(query)
+  if not args then
+    return nil
+  end
+  return name, args
 end
 
 -- True for a `file://` address naming another machine: the host part
@@ -25,16 +131,19 @@ end
 
 d.on('link-open', function(link)
   local url = link.url
-  local ns = string.match(url, '^dropterm://([%a%d%-]+)%.')
-  if ns == 'dropterm' then
-    d.run(name_of(url))
-    return { handled = true }
+  if starts_with(url, PREFIX) then
+    local name, args = parse_action(url)
+    if name then
+      d.run(name, { args = args })
+      return { handled = true }
+    end
+    -- Any other dropterm:// address, another namespace, a malformed
+    -- one or a query past the caps, passes: nothing runs before the
+    -- caps are met, its owner answers, and where no owner does the
+    -- host's own floor refuses it. The scheme never leaves for the
+    -- desktop from here.
+    return
   end
-  -- Any other dropterm:// address, another namespace or a malformed
-  -- one, passes: its owner answers, and where no owner does the
-  -- host's own floor refuses it. The scheme never leaves for the
-  -- desktop from here.
-  if url:match('^dropterm://') then return end
   if foreign_file(url) then
     return { warn = 'That file is on another machine' }
   end

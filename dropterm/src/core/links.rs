@@ -164,8 +164,9 @@ pub enum DefaultAction {
     /// The images panel's open path — the system's opener, detached —
     /// and the hide once it lands.
     Open(String),
-    /// A palette row by id: the name the address carries, and the
-    /// arguments (none until dropterm-scheme parses them).
+    /// A palette row by id: the name the `dropterm://` address
+    /// carries and the query's arguments, both decoded
+    /// (dropterm-scheme).
     RunRow {
         name: String,
         args: Vec<(String, String)>,
@@ -194,27 +195,22 @@ pub const THIS_ACTION_TAKES_NO_ARGUMENTS: &str = "This action takes no arguments
 /// `RunRow` end at the same seat.
 pub const NO_ACTION_NAMED: &str = "There is no action named ";
 
-/// The host's own namespace: the address prefix that names a palette row.
-const OWN_ACTION: &str = "dropterm://dropterm.";
-
 /// The core rules, pure, a function of the address alone (whatever the
 /// hit's kind): an action of the host's own namespace runs its palette
-/// row, the name cut at `?`; any other `dropterm://` address — another
-/// namespace, a malformed one — is refused, so the scheme never reaches
-/// the system's opener from here; a `file://` address whose host is
-/// neither empty nor `localhost` names another machine and is refused;
-/// anything else opens as it stands.
+/// row, taken apart by [`parse_action`], the decoded name and the
+/// query's arguments riding the run; any other `dropterm://` address —
+/// another namespace, a malformed one, a query past the caps — is
+/// refused, so the scheme never reaches the system's opener from here;
+/// a `file://` address whose host is neither empty nor `localhost`
+/// names another machine and is refused; anything else opens as it
+/// stands.
 pub fn default_rule(hit: &LinkHit) -> DefaultAction {
     let url = &hit.url;
-    if let Some(rest) = url.strip_prefix(OWN_ACTION) {
-        let name = rest.split('?').next().unwrap_or_default();
-        return DefaultAction::RunRow {
-            name: name.to_owned(),
-            args: Vec::new(),
+    if url.starts_with(ACTION_PREFIX) {
+        return match parse_action(url) {
+            Ok(ActionLink::Dropterm { name, args }) => DefaultAction::RunRow { name, args },
+            _ => DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
         };
-    }
-    if url.starts_with("dropterm://") {
-        return DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned());
     }
     if let Some(after_scheme) = url.strip_prefix("file://") {
         let host = after_scheme.split('/').next().unwrap_or_default();
@@ -902,8 +898,8 @@ mod tests {
 }
 
 /// The core rules' pins (link-open Task 3), one module: the chunk's
-/// `just test default_rule` reaches these and the parity pin in
-/// `lua_host`, whose name carries the filter the same way.
+/// `just test default_rule` reaches these and the parity pins in
+/// `lua_host`, whose module names carry the filter the same way.
 #[cfg(test)]
 mod default_rule {
     use super::*;
@@ -921,17 +917,24 @@ mod default_rule {
 
     #[test]
     fn a_dropterm_action_runs_its_palette_row() {
-        // The name is the text after the host's own namespace, cut at
-        // the arguments; none ride at this commit.
-        for (url, name) in [
-            ("dropterm://dropterm.quit", "quit"),
-            ("dropterm://dropterm.tabs.move?index=2", "tabs.move"),
+        // The name is the text after the host's own namespace; the
+        // query's one pair rides along beside it.
+        for (url, name, args) in [
+            ("dropterm://dropterm.quit", "quit", vec![]),
+            (
+                "dropterm://dropterm.tabs.move?index=2",
+                "tabs.move",
+                vec![("index", "2")],
+            ),
         ] {
             assert_eq!(
                 default_rule(&hit(LinkKind::Tagged, url)),
                 DefaultAction::RunRow {
                     name: name.to_owned(),
-                    args: Vec::new(),
+                    args: args
+                        .into_iter()
+                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                        .collect(),
                 },
                 "{url}"
             );
@@ -958,6 +961,104 @@ mod default_rule {
                 default_rule(&hit(LinkKind::Tagged, url)),
                 DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
                 "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_rule_runs_a_dropterm_action_through_the_parser() {
+        // The name and the query both decode, and the query's pairs
+        // ride the row run in the link's order. The hit's kind and
+        // the row's own kind are nothing to the rule: a registry row
+        // handed a query is still the run action, the row runner's
+        // refusal being Task 5's.
+        let cases = [
+            ("dropterm://dropterm.quit", "quit", vec![]),
+            (
+                "dropterm://dropterm.toggle_tab_strip",
+                "toggle_tab_strip",
+                vec![],
+            ),
+            (
+                "dropterm://dropterm.Solarized%20(dark)?colour=blue&zone=eu",
+                "Solarized (dark)",
+                vec![("colour", "blue"), ("zone", "eu")],
+            ),
+            (
+                "dropterm://dropterm.toggle_status_bar?env=prod",
+                "toggle_status_bar",
+                vec![("env", "prod")],
+            ),
+        ];
+        for (url, name, args) in cases {
+            let args: Vec<(String, String)> = args
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect();
+            assert_eq!(
+                default_rule(&hit(LinkKind::Tagged, url)),
+                DefaultAction::RunRow {
+                    name: name.to_owned(),
+                    args
+                },
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_rule_refuses_a_foreign_namespace_with_the_verdict() {
+        // Looking inside no namespace but `dropterm`: a foreign rest
+        // is never taken apart, whatever it holds.
+        for url in [
+            "dropterm://agent.review",
+            "dropterm://agent.review?env=prod",
+            "dropterm://agent.diff/a/b",
+            "dropterm://agent.diff/a/b?x=%zz&",
+            "dropterm://plugin-x.run",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Spotted, url)),
+                DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_dropterm_address_is_refused_not_handed_to_the_desktop() {
+        // Each shape `parse_action` refuses: no dot, an empty
+        // namespace, a namespace outside the slug set, an empty name,
+        // a part with no `=`, a broken escape, a decode that is not
+        // UTF-8, and a query past either cap.
+        let seats = (1..=17)
+            .map(|seat| format!("k{seat}=v"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let over_cap = [
+            format!("dropterm://dropterm.deploy?{seats}"),
+            format!("dropterm://dropterm.deploy?k={}", "v".repeat(257)),
+        ];
+        let mut urls = vec![
+            "dropterm://x".to_owned(),
+            "dropterm://".to_owned(),
+            "dropterm://.run".to_owned(),
+            "dropterm://Dropterm.run".to_owned(),
+            "dropterm://dropterm.".to_owned(),
+            "dropterm://dropterm.run?x".to_owned(),
+            "dropterm://dropterm.run?x=%zz".to_owned(),
+            "dropterm://dropterm.run?x=%ff".to_owned(),
+            "dropterm://dropterm.run?a=1&".to_owned(),
+            "dropterm://dropterm.run?=1".to_owned(),
+            "dropterm://dropterm.run?a=%2".to_owned(),
+        ];
+        urls.extend(over_cap);
+        for url in urls {
+            let answer = default_rule(&hit(LinkKind::Tagged, &url));
+            assert_eq!(
+                answer,
+                DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
+                "{url}: refused, never the opener"
             );
         }
     }
