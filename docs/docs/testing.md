@@ -285,6 +285,7 @@ Against an installed release build, the plugins dir being the release config dir
 - [x] SE-w2 - styled content and the live theme flip: a script returns a styled span with a class (`{ text = ' 1.2 MB/s', class = 'net metric', style = { ['font-weight'] = 'bold', color = 'green', icon = '↓' } }`), a `.net metric { color: yellow; icon: '▲' }` rule rides the manifest - the class rule and the inline table resolve together (the inline wins on shared properties), the glyph prepends; flip the color scheme mid-session - every styled run re-resolves to the new scheme's words live; a span still carrying the removed `color`/`icon` keys costs exactly one `dropterm:` line each and renders by hooks alone [Windows: applies]
 - [x] PM-w4 - the carry in every surface: with a plugin declaring a settings row and handlers for a segment, a tab title, a panel view, and an event (`function(payload, ctx)`), change the row's value on the Plugins page - the next segment answer, retitled tab, rail repaint, and event log all reflect the new value (the ctx carry per dispatch kind, one live verdict) [Windows: applies]
 - [x] Application theme: pin wins, frosted glass never restyles the chrome, a theme flip repaints whole with no stale wash, bogus names fall back silently [Windows: applies]
+- [ ] With the `job-spawn` example: its command starts `sleep 2; echo done`. During the two seconds the chips keep ticking and another plugin's command answers at once; about two seconds later the result line lands in the example's output channel [Windows: applies]
 
 ### The command palette
 

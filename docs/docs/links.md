@@ -57,7 +57,7 @@ A verdict is one short line in the chips band, in the seat a refused paste uses,
 Hovering tells a plugin where you point, and a plugin gets the first say on what a click does.
 
 - **Watching.** A plugin that declares the `link-watch` permission is told each link the pointer comes onto - its address, its text, its kind - and once more when the pointer leaves. It cannot change the hover: the underline, the hand and the tooltip stay the terminal's.
-- **Answering a click.** Before a link opens, the plugins' `link-open` handlers are asked in order. One may take the link (`{ handled = true }`), or refuse it with a message (`{ warn = 'text' }`) that shows as a brief verdict in the chips band. A handler that returns nothing passes the link on.
+- **Answering a click.** Before a link opens, the plugins' `link-open` handlers are asked in order. One may take the link (`{ handled = true }`), or refuse it with a message (`{ warn = 'text' }`) that shows as a brief verdict in the chips band. A handler that returns nothing passes the link on. A handler that needs a command's answer cannot wait for it here: its answer has to land inside the 100 ms, so one that calls out starts the command with `dropterm.spawn` and acts on the result when its event arrives ([background jobs](plugin-runtime.md#background-jobs)).
 - **Replacing the core rules.** What a link does when no plugin of yours answers is itself a plugin, `core-links`, embedded in the app and asked after every plugin of your own. A folder in `plugins/` named `core-links` replaces it whole.
 
 The events, their payloads and the three answers: [Link events](plugin-runtime.md#link-events).
