@@ -7,6 +7,9 @@
 //! these names. This module admits no toolkit dependency, like the
 //! rest of `core`.
 
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
 use alacritty_terminal::term::search::RegexSearch;
 
 use crate::core::config::LinkRule;
@@ -138,12 +141,19 @@ pub fn leave_payload(tab: u32) -> serde_json::Value {
     serde_json::json!({ "tab": tab })
 }
 
-/// What the hover shows for a link. Every kind answers its address
-/// today — the tooltip's job at this commit is to say what a click
-/// will act on, never the label dressed up as one. path-links and
-/// dropterm-scheme add their own wording later.
+/// What the hover shows for a link: its address, the better to say what
+/// a click will act on, never the label dressed up as one. A path
+/// answers the resolved path, with its position when the text carried
+/// one (path-links spec, criterion 8).
 pub fn tooltip(hit: &LinkHit) -> String {
-    hit.url.clone()
+    match hit.kind {
+        LinkKind::Path => match (hit.line, hit.col) {
+            (Some(line), Some(col)) => format!("{}:{line}:{col}", hit.url),
+            (Some(line), None) => format!("{}:{line}", hit.url),
+            _ => hit.url.clone(),
+        },
+        LinkKind::Tagged | LinkKind::Spotted => hit.url.clone(),
+    }
 }
 
 /// What the core rules do with a link (clickable-text spec, link-open):
@@ -400,6 +410,166 @@ fn fill_template(template: &str, captures: &regex::Captures<'_>) -> String {
     }
     filled.push_str(rest);
     filled
+}
+
+// --- file paths (path-links spec) ---
+
+/// One run of a row's text shaped like a file path (path-links spec,
+/// criterion 1): the path as written, the sentence's punctuation off,
+/// and the position the text carried after it. Whether the file exists
+/// is not asked here; that is the engine's worker's question, asked off
+/// the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathCandidate {
+    /// The path as written on screen.
+    pub path: String,
+    /// The line the text carried after the path, when it carried one.
+    pub line: Option<u32>,
+    /// The column the text carried after the line, when it carried one.
+    pub col: Option<u32>,
+    /// Where in the row's text the link stands, in bytes: the path and
+    /// its position, never the punctuation after them.
+    pub span: Range<usize>,
+}
+
+/// The URL schemes the built-in scan knows: the thirteen words its
+/// pattern opens a link with (`url_regex_search`, the engine's). A run
+/// that opens with one of them and a colon is the scan's, never a path
+/// candidate's.
+const URL_SCHEMES: [&str; 13] = [
+    "ipfs", "ipns", "magnet", "mailto", "gemini", "gopher", "https", "http", "news", "file", "git",
+    "ssh", "ftp",
+];
+
+/// The punctuation a sentence puts after a path, which is no part of it.
+const TRAILING_PUNCTUATION: [char; 4] = [':', '.', ',', ';'];
+
+impl PathCandidate {
+    /// The link a candidate becomes once the engine's worker confirmed
+    /// the file where it stands (criterion 5): the kind `Path`, `url`
+    /// and `path` the absolute path, the text as it stood on screen, and
+    /// the position when the text carried one.
+    pub fn to_hit(&self, resolved: &Path, text: &str) -> LinkHit {
+        LinkHit {
+            kind: LinkKind::Path,
+            url: resolved.display().to_string(),
+            text: text.to_owned(),
+            path: Some(resolved.to_path_buf()),
+            line: self.line,
+            col: self.col,
+        }
+    }
+}
+
+/// Every path candidate in one row's text (path-links spec, criterion
+/// 1): each run of non-blank characters that carries a slash, a run
+/// being ended by whitespace, by `<`, `>`, `"`, a backtick or a control
+/// character. The sentence's trailing `:`, `.`, `,` and `;` stay off, a
+/// `:` followed by digits being the position instead; a run carrying
+/// `://`, or opening with a URL scheme and a colon, is no candidate; and
+/// a run without a slash is none either. Whether anything exists is not
+/// asked here.
+pub fn path_candidates(row: &str) -> Vec<PathCandidate> {
+    let mut candidates = Vec::new();
+    let mut run_start = 0;
+    for (at, c) in row.char_indices() {
+        if c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`') {
+            if let Some(candidate) = candidate_in(&row[run_start..at], run_start) {
+                candidates.push(candidate);
+            }
+            run_start = at + c.len_utf8();
+        }
+    }
+    if let Some(candidate) = candidate_in(&row[run_start..], run_start) {
+        candidates.push(candidate);
+    }
+    candidates
+}
+
+/// The candidate one run holds, `at` bytes into the row: `None` for the
+/// built-in scan's token, for a run without a slash, and for one the
+/// punctuation leaves empty.
+fn candidate_in(run: &str, at: usize) -> Option<PathCandidate> {
+    if is_url_token(run) {
+        return None;
+    }
+    let token = run.trim_end_matches(TRAILING_PUNCTUATION);
+    let (path, line, col) = split_position(token);
+    if !path.contains('/') {
+        return None;
+    }
+    // The link covers the path, and the position when there is one:
+    // never the punctuation after them.
+    let covered = if line.is_some() {
+        token.len()
+    } else {
+        path.len()
+    };
+    Some(PathCandidate {
+        path: path.to_owned(),
+        line,
+        col,
+        span: at..at + covered,
+    })
+}
+
+/// Whether a run is the built-in scan's token (criterion 6): it carries
+/// `://`, or opens with a URL scheme and a colon.
+fn is_url_token(run: &str) -> bool {
+    run.contains("://")
+        || URL_SCHEMES.iter().any(|scheme| {
+            run.strip_prefix(scheme)
+                .is_some_and(|rest| rest.starts_with(':'))
+        })
+}
+
+/// The position suffix of a path token, and the token without it:
+/// `src/main.rs:42:7` is the path and both numbers, `10:30` is no
+/// suffix at all, and a lone trailing `:` belongs to the sentence.
+///
+/// The suffix opens at the first colon after the token's last slash:
+/// the digits after it are the line, the digits after a second colon the
+/// column. A colon followed by anything else is dropped with whatever
+/// follows it, since `a/b:12x` names the path `a/b`. A token with no
+/// slash is no path token, and comes back whole.
+pub fn split_position(token: &str) -> (&str, Option<u32>, Option<u32>) {
+    let Some(slash) = token.rfind('/') else {
+        return (token, None, None);
+    };
+    let Some(colon) = token[slash + 1..].find(':') else {
+        return (token, None, None);
+    };
+    let (path, after) = token.split_at(slash + 1 + colon);
+    let after = &after[1..];
+    let position = match after.split_once(':') {
+        Some((line, col)) => match (line.parse::<u32>(), col.parse::<u32>()) {
+            (Ok(line), Ok(col)) => Some((Some(line), Some(col))),
+            _ => None,
+        },
+        None => after.parse::<u32>().ok().map(|line| (Some(line), None)),
+    };
+    let (line, col) = position.unwrap_or((None, None));
+    (path, line, col)
+}
+
+/// Where a candidate's path stands on this machine (path-links spec,
+/// criterion 2): `~/` from the home, an absolute path as written, and
+/// `./`, `../` or a bare name joined onto the tab's folder. The join is
+/// lexical: a `..` is left for the disk to answer. `None` when the
+/// form's base is missing, `~/` with no home and a relative path with no
+/// folder. Nothing is read from disk here.
+pub fn resolve(path: &str, home: Option<&str>, folder: Option<&Path>) -> Option<PathBuf> {
+    let path = if let Some(rest) = path.strip_prefix("~/") {
+        let home = home?.trim_end_matches('/');
+        PathBuf::from(format!("{home}/{rest}"))
+    } else {
+        Path::new(path.strip_prefix("./").unwrap_or(path)).to_path_buf()
+    };
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        folder.map(|folder| folder.join(path))
+    }
 }
 
 #[cfg(test)]
@@ -1046,5 +1216,304 @@ mod overlapping {
         let single = entry("single", 1, 0, 9);
         let chosen = resolve_overlaps(vec![(0, single), (1, wrapped)], 10);
         assert_eq!(names(&chosen), ["wrapped", "single"]);
+    }
+}
+
+#[cfg(test)]
+mod paths {
+    use super::*;
+
+    use std::path::{Path, PathBuf};
+
+    /// The candidates' paths, in the order the row carries them.
+    fn paths_of(candidates: &[PathCandidate]) -> Vec<&str> {
+        candidates
+            .iter()
+            .map(|candidate| candidate.path.as_str())
+            .collect()
+    }
+
+    /// The one candidate a row yields, with the row's bytes it covers.
+    fn one(row: &str) -> (PathCandidate, &str) {
+        let mut candidates = path_candidates(row);
+        let candidate = match candidates.len() {
+            1 => candidates.pop().expect("one candidate was just counted"),
+            found => panic!("{row:?} yields {found} candidates, one expected"),
+        };
+        let covered = &row[candidate.span.clone()];
+        (candidate, covered)
+    }
+
+    /// The link the row's one candidate becomes once its file is
+    /// confirmed where it stands under the project folder.
+    fn hit_of(row: &str) -> LinkHit {
+        let (candidate, covered) = one(row);
+        candidate.to_hit(Path::new("/home/me/proj/src/main.rs"), covered)
+    }
+
+    // --- the token (path-links Task 1, criterion 1) ---
+
+    #[test]
+    fn the_token_grammar_reads_ls_output_and_relative_forms() {
+        // An `ls -la` listing names its entries bare, and a bare name
+        // carries no slash; neither do the permissions or the dates.
+        // The rows yield nothing until a row carries a path.
+        let listing = "-rw-r--r--  1 me me 2200 Dec  7 09:56 Cargo.toml\r\n\
+                       drwxr-xr-x 24 me me 4096 Dec  7 09:56 src\r\n\
+                       -rw-r--r--  1 me me  312 Dec  7 09:56 TODO";
+        assert!(path_candidates(listing).is_empty());
+
+        // `ls -F` marks a folder with a slash: each is a candidate, as
+        // written, the slash kept.
+        let classified = path_candidates("src/  docs/  Cargo.toml  TODO");
+        assert_eq!(paths_of(&classified), ["src/", "docs/"]);
+
+        // The forms a shell prints: from the folder, from its parent,
+        // from home, absolute, and a bare `and/or`, a candidate by its
+        // shape alone, since whether anything exists is not asked here.
+        let forms = path_candidates("cd ./a/b && cp ../c ~/d /etc/hosts and/or");
+        assert_eq!(
+            paths_of(&forms),
+            ["./a/b", "../c", "~/d", "/etc/hosts", "and/or"]
+        );
+        // A candidate knows where it stands: `./a/b` is the row's
+        // bytes 3 to 8.
+        assert_eq!(forms[0].span, 3..8);
+    }
+
+    #[test]
+    fn the_terminators_end_a_run_like_whitespace() {
+        // A path in angle brackets, the way a compiler or a rewrite
+        // prints it.
+        let found = path_candidates("see <src/main.rs> for");
+        assert_eq!(paths_of(&found), ["src/main.rs"]);
+        assert_eq!(found[0].span, 5..16);
+        // A quote and a backtick end the run.
+        assert_eq!(paths_of(&path_candidates("\"a/b`c/d")), ["a/b", "c/d"]);
+        // A control character does too.
+        assert_eq!(paths_of(&path_candidates("a/b\u{7}c/d")), ["a/b", "c/d"]);
+    }
+
+    #[test]
+    fn a_token_with_a_space_is_no_candidate() {
+        // A space splits the run: `a path/b` yields `path/b` alone,
+        // never a token spanning the space.
+        let found = path_candidates("a path/b");
+        assert_eq!(paths_of(&found), ["path/b"]);
+        assert_eq!(found[0].span, 2..8);
+        // A path with a space in it is two runs, its second half alone
+        // the candidate.
+        assert_eq!(
+            paths_of(&path_candidates("\"my docs/x.txt\"")),
+            ["docs/x.txt"]
+        );
+        // A tab splits the run the same way.
+        assert_eq!(paths_of(&path_candidates("a\tb/c")), ["b/c"]);
+    }
+
+    #[test]
+    fn a_url_is_no_candidate_at_the_grammar() {
+        // A token carrying `://`, and one opening with a scheme word
+        // and a colon: the built-in scan's links, never paths.
+        for url in [
+            "https://a/b",
+            "http://a/b.",
+            "mailto:x/y@z",
+            "file:/etc/hosts",
+            "ssh:user@host/x",
+            "news:a/b",
+            "git://host/x",
+            "ftp://host/x",
+            "magnet:?xt=urn:btih:x/y",
+            "gopher://host/x",
+            "gemini://host/x",
+            "ipfs://host/x",
+            "ipns://host/x",
+        ] {
+            assert!(path_candidates(url).is_empty(), "{url}: no candidate");
+        }
+        // A path that merely starts like a scheme word is a candidate.
+        assert_eq!(
+            paths_of(&path_candidates("file/x git/config news/ today")),
+            ["file/x", "git/config", "news/"]
+        );
+    }
+
+    // --- the position suffix (criterion 1) ---
+
+    #[test]
+    fn trailing_punctuation_stays_out_except_a_position_suffix() {
+        struct Case(
+            &'static str,
+            &'static str,
+            Option<u32>,
+            Option<u32>,
+            &'static str,
+        );
+        let cases = [
+            // The sentence's punctuation comes off.
+            Case("a/b,", "a/b", None, None, "a/b"),
+            Case("a/b.", "a/b", None, None, "a/b"),
+            Case("a/b:", "a/b", None, None, "a/b"),
+            Case("a/b;", "a/b", None, None, "a/b"),
+            Case("a/b.:", "a/b", None, None, "a/b"),
+            // A colon followed by digits is the position, and stays.
+            Case("a/b:12", "a/b", Some(12), None, "a/b:12"),
+            Case("a/b:12:7", "a/b", Some(12), Some(7), "a/b:12:7"),
+            // Punctuation after the position comes off; the position
+            // stays.
+            Case("a/b:12,", "a/b", Some(12), None, "a/b:12"),
+            Case("a/b:12.", "a/b", Some(12), None, "a/b:12"),
+            Case("a/b:12:7:", "a/b", Some(12), Some(7), "a/b:12:7"),
+            // A colon followed by more than a position is dropped with
+            // whatever follows it.
+            Case("a/b:x", "a/b", None, None, "a/b"),
+            Case("a/b:12x", "a/b", None, None, "a/b"),
+            Case("a/b:12:7x", "a/b", None, None, "a/b"),
+            // A number past what a line can be is no position.
+            Case("a/b:99999999999", "a/b", None, None, "a/b"),
+        ];
+        for Case(row, path, line, col, covered) in cases {
+            let (candidate, text) = one(row);
+            assert_eq!(candidate.path, path, "{row}: the path");
+            assert_eq!(
+                (candidate.line, candidate.col),
+                (line, col),
+                "{row}: the position"
+            );
+            assert_eq!(text, covered, "{row}: the bytes the link covers");
+        }
+    }
+
+    #[test]
+    fn split_position_reads_line_and_col_and_leaves_10_30_alone() {
+        assert_eq!(split_position("a/b:12"), ("a/b", Some(12), None));
+        assert_eq!(split_position("a/b:12:7"), ("a/b", Some(12), Some(7)));
+        assert_eq!(
+            split_position("src/main.rs:42:7"),
+            ("src/main.rs", Some(42), Some(7))
+        );
+        // A clock is no suffix at all: a token with no slash is no path
+        // token, and the whole of it comes back. No candidate either.
+        assert_eq!(split_position("10:30"), ("10:30", None, None));
+        assert!(
+            path_candidates("10:30").is_empty(),
+            "no slash, no candidate"
+        );
+        // A lone trailing colon belongs to the sentence.
+        assert_eq!(split_position("a/b:"), ("a/b", None, None));
+    }
+
+    // --- where a candidate stands (criterion 2) ---
+
+    #[test]
+    fn resolve_answers_each_form_from_home_and_folder() {
+        let home = Some("/home/me");
+        let folder = Some(Path::new("/home/me/proj"));
+        for (written, stands) in [
+            ("~/d", "/home/me/d"),
+            ("/etc/hosts", "/etc/hosts"),
+            ("./a/b", "/home/me/proj/a/b"),
+            ("../c", "/home/me/proj/../c"),
+            ("a/b", "/home/me/proj/a/b"),
+            // The position is not part of the path.
+            ("src/main.rs:42", "/home/me/proj/src/main.rs"),
+        ] {
+            let (candidate, _) = one(written);
+            assert_eq!(
+                resolve(&candidate.path, home, folder),
+                Some(PathBuf::from(stands)),
+                "{written}: where it stands"
+            );
+        }
+        // A home written with its own slash keeps one separator.
+        assert_eq!(
+            resolve("~/d", Some("/home/me/"), folder),
+            Some(PathBuf::from("/home/me/d"))
+        );
+        // A missing base is no answer: `~/` with no home, a relative
+        // path with no folder.
+        assert_eq!(resolve("~/d", None, folder), None);
+        assert_eq!(resolve("a/b", home, None), None);
+        // An absolute path stands with no base at all.
+        assert_eq!(
+            resolve("/etc/hosts", None, None),
+            Some(PathBuf::from("/etc/hosts"))
+        );
+    }
+
+    // --- the hit (criterion 5) and the tooltip (criterion 8) ---
+
+    #[test]
+    fn the_path_tooltip_shows_the_resolved_path_with_its_position() {
+        assert_eq!(
+            tooltip(&hit_of("src/main.rs:42")),
+            "/home/me/proj/src/main.rs:42"
+        );
+        assert_eq!(
+            tooltip(&hit_of("src/main.rs:42:7")),
+            "/home/me/proj/src/main.rs:42:7"
+        );
+        // With no position, the resolved path alone.
+        assert_eq!(tooltip(&hit_of("src/main.rs")), "/home/me/proj/src/main.rs");
+    }
+
+    #[test]
+    fn a_path_hit_carries_path_line_and_col_and_others_do_not() {
+        // The payload pin's Rust half: `url` is the absolute path and
+        // `path` the same, the text as written, and the position present
+        // exactly when the text carried it.
+        let both = hit_of("src/main.rs:42:7");
+        assert_eq!(both.kind, LinkKind::Path);
+        let stands = "/home/me/proj/src/main.rs";
+        assert_eq!(both.url, stands);
+        assert_eq!(both.text, "src/main.rs:42:7");
+        assert_eq!(both.path, Some(PathBuf::from(stands)));
+        assert_eq!((both.line, both.col), (Some(42), Some(7)));
+        let line_only = hit_of("src/main.rs:42");
+        assert_eq!((line_only.line, line_only.col), (Some(42), None));
+        let bare = hit_of("src/main.rs");
+        assert_eq!(bare.path, Some(PathBuf::from(stands)));
+        assert_eq!((bare.line, bare.col), (None, None));
+
+        // What Lua sees follows: the three keys ride the path hit alone,
+        // each only when it has a value.
+        let keys = |hit: &LinkHit| -> Vec<String> {
+            let mut keys: Vec<String> = hit
+                .payload(1, None)
+                .as_object()
+                .expect("a payload is a JSON object")
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort_unstable();
+            keys
+        };
+        let all = ["col", "kind", "line", "path", "tab", "text", "url"].map(str::to_owned);
+        assert_eq!(keys(&both), all);
+        assert_eq!(
+            keys(&line_only),
+            ["kind", "line", "path", "tab", "text", "url"].map(str::to_owned)
+        );
+        assert_eq!(
+            keys(&bare),
+            ["kind", "path", "tab", "text", "url"].map(str::to_owned)
+        );
+        // A tagged and a spotted hit carry all three as None.
+        for kind in [LinkKind::Tagged, LinkKind::Spotted] {
+            let other = LinkHit {
+                kind,
+                url: "https://example.org".to_owned(),
+                text: "click me".to_owned(),
+                path: None,
+                line: None,
+                col: None,
+            };
+            assert_eq!((&other.path, other.line, other.col), (&None, None, None));
+            assert_eq!(
+                keys(&other),
+                ["kind", "tab", "text", "url"].map(str::to_owned)
+            );
+        }
     }
 }
