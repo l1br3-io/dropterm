@@ -11,11 +11,12 @@ use super::port::install_port;
 use super::{
     Activation, Arc, BTreeSet, CLIPBOARD_CHANGE_EVENT, Cell, Duration, HARD_CAP,
     HOOK_EVERY_N_INSTRUCTIONS, HookTriggers, HostCommand, HostEvent, IDLE_POLL, InputSlots,
-    Instant, JobTable, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path, PathBuf,
-    PluginScan, ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell, SOFT_BOUND,
-    STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, SharedJobs, StateValues, StdLib,
-    StoreValues, TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState, clipboard_watchers, fmt,
-    leave_payload, link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
+    Instant, JobRegistry, JobTable, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path,
+    PathBuf, PluginScan, ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell,
+    SOFT_BOUND, STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, SharedJobs, StateValues,
+    StdLib, StoreValues, TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState,
+    clipboard_watchers, end_running_jobs, fmt, leave_payload, link_watchers, lock_slots, log,
+    plugins_manifest, read_state, slots,
 };
 
 /// The settings values the shell pushed, shared between the host thread's
@@ -115,6 +116,23 @@ struct FlushOnExit {
 impl Drop for FlushOnExit {
     fn drop(&mut self) {
         flush_state(&self.state, &self.path, &self.events);
+    }
+}
+
+/// Ends every job still running when the host thread leaves the loop,
+/// on whatever path: the guard is for an exit that comes early, a panic
+/// or a return added later. By the loop's own exit, a command channel
+/// every sender has left, every job has ended already, since a worker
+/// holds a sender until its job has. Every exit path drops this on the
+/// way out, the rule `FlushOnExit` follows.
+struct EndJobsOnExit {
+    registry: JobRegistry,
+    events: Sender<HostEvent>,
+}
+
+impl Drop for EndJobsOnExit {
+    fn drop(&mut self) {
+        end_running_jobs(&self.registry, &self.events);
     }
 }
 
@@ -354,6 +372,11 @@ pub(super) fn host_thread(
         inlet.clone(),
         events.clone(),
     )));
+    // What still runs when the loop exits ends here, on every exit path.
+    let _end_jobs_on_exit = EndJobsOnExit {
+        registry: jobs.borrow().registry(),
+        events: events.clone(),
+    };
     // The resident state: loaded once, before the first generation, its
     // lines sent out here and never again. Every generation's port closures
     // share this one cell, so no teardown touches what the scripts stored.

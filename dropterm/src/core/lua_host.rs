@@ -64,7 +64,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -511,7 +511,8 @@ const JOB_POLL: Duration = Duration::from_millis(25);
 /// The host thread's job table (plugin-jobs spec): the id the next
 /// `spawn` hands out, how many jobs stand started and undelivered (what
 /// the ceiling counts), the inlet a finished job's result posts back
-/// through, and the outbound stream its lines ride. Host-thread state
+/// through, the outbound stream its lines ride, and the registry of the
+/// commands still running, which a shutdown ends. Host-thread state
 /// like the tab scopes: born before the first generation and lived in
 /// across every one, so a job is the host's and never the
 /// interpreter's. Single-threaded host: interior mutability, no locks
@@ -521,6 +522,7 @@ pub(super) struct JobTable {
     running: usize,
     inlet: Sender<HostCommand>,
     events: Sender<HostEvent>,
+    registry: JobRegistry,
 }
 
 /// The job table, shared between the host thread and every generation's
@@ -534,7 +536,14 @@ impl JobTable {
             running: 0,
             inlet,
             events,
+            registry: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Every job still running, for the guard that ends them when the
+    /// host's loop exits.
+    fn registry(&self) -> JobRegistry {
+        Arc::clone(&self.registry)
     }
 
     /// Start `command` on its own worker thread and answer its id at
@@ -564,10 +573,19 @@ impl JobTable {
         let (limit, clamp) = job_limit(timeout);
         let inlet = self.inlet.clone();
         let events = self.events.clone();
+        let registry = self.registry();
         let worker = thread::Builder::new()
             .name(format!("dropterm-job-{id}"))
             .spawn(move || {
-                let result = run_job(id, JOB_SHELL.0, &[JOB_SHELL.1], &command, limit, &events);
+                let result = run_job(
+                    id,
+                    JOB_SHELL.0,
+                    &[JOB_SHELL.1],
+                    &command,
+                    limit,
+                    &events,
+                    &registry,
+                );
                 // A dead inlet (shutdown) drops the result with it, as it
                 // drops every command; the job was never the drain's.
                 let _ = inlet.send(HostCommand::JobDone { event, tab, result });
@@ -621,35 +639,87 @@ fn job_limit(timeout: Option<f64>) -> (Duration, Option<String>) {
     }
 }
 
-/// Run one job to its end, on the worker thread that calls it: the
-/// command through the shell `program` with `args`, stdin closed and the
-/// two streams read at the same time, the first [`JOB_STREAM_CAP`] bytes
-/// of each kept and the rest read and dropped, so a command writing to
-/// both never blocks on a full pipe. Past `limit` the command is killed
-/// and the result says so. A job that cannot start, or whose status would
-/// not read, is the `-1` shape (`exit_code` of -1, an empty `stdout`, the
-/// error in `stderr`, `timed_out` of false) at exactly one line, so its
-/// event still arrives and a handler waiting on it never waits for good.
-/// Its own function over program and arguments, so a test can pass a
-/// shell path that does not exist.
-fn run_job(
+/// One job as its runner stands it in the registry: the id its result
+/// will carry and the command's child, behind the lock every holder
+/// shares it through (the runner asks it whether it ended, a shutdown
+/// ends it).
+struct RunningJob {
     id: u32,
-    program: &str,
-    args: &[&str],
-    command: &str,
-    limit: Duration,
-    events: &Sender<HostEvent>,
-) -> JobResult {
-    let failed = |what: &str, err: std::io::Error| {
-        log(events, format!("job {id} {what}: {err}"));
-        JobResult {
-            id,
-            exit_code: -1,
-            stdout: String::new(),
-            stderr: err.to_string(),
-            timed_out: false,
-        }
-    };
+    child: Arc<Mutex<Child>>,
+}
+
+/// Every job still running (plugin-jobs spec): the runner enters its job
+/// once the shell has started it and removes it once the command has
+/// ended, so the list is exactly what a shutdown has to end. Shared
+/// between the worker threads and the host thread, so behind a lock;
+/// plain data, like the input slots: a poisoned lock is recovered and
+/// never carried on.
+type JobRegistry = Arc<Mutex<Vec<RunningJob>>>;
+
+/// Take the registry, or one registered child, whatever a panicking
+/// holder left behind: both are plain data, true after a panic too.
+fn lock_registry(registry: &JobRegistry) -> std::sync::MutexGuard<'_, Vec<RunningJob>> {
+    registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn lock_child(child: &Arc<Mutex<Child>>) -> std::sync::MutexGuard<'_, Child> {
+    child
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Stand job `id`'s child in the registry, and take the job out again.
+fn register_job(registry: &JobRegistry, id: u32, child: &Arc<Mutex<Child>>) {
+    lock_registry(registry).push(RunningJob {
+        id,
+        child: Arc::clone(child),
+    });
+}
+
+fn unregister_job(registry: &JobRegistry, id: u32) {
+    lock_registry(registry).retain(|job| job.id != id);
+}
+
+/// End every job still running when the host thread leaves its loop
+/// (plugin-jobs spec, best effort): the registry is emptied at once, so
+/// no kill lands twice, each registered command is ended the way the
+/// deadline ends one (the whole process group on Unix), and one line says
+/// how many. An empty registry costs no line. Each runner reaps its own
+/// child: its next question, or its reap after a deadline, sees the end.
+fn end_running_jobs(registry: &JobRegistry, events: &Sender<HostEvent>) {
+    let running = std::mem::take(&mut *lock_registry(registry));
+    if running.is_empty() {
+        return;
+    }
+    for job in &running {
+        kill_job(&mut lock_child(&job.child));
+    }
+    log(
+        events,
+        format!(
+            "job shutdown: {} running job{} ended",
+            running.len(),
+            if running.len() == 1 { "" } else { "s" }
+        ),
+    );
+}
+
+/// A job's command as the shell started it: the child, behind the lock
+/// the registry shares it through, and the two threads reading its
+/// streams.
+struct SpawnedJob {
+    child: Arc<Mutex<Child>>,
+    stdout: Option<thread::JoinHandle<Vec<u8>>>,
+    stderr: Option<thread::JoinHandle<Vec<u8>>>,
+}
+
+/// Start `command` through the shell `program` with `args`, stdin closed
+/// and both pipes read from the first moment. The command leads a
+/// process group of its own, so a kill takes the children it started
+/// with it.
+fn spawn_job(program: &str, args: &[&str], command: &str) -> std::io::Result<SpawnedJob> {
     let mut shell = Command::new(program);
     shell
         .args(args)
@@ -657,58 +727,111 @@ fn run_job(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // The command leads a process group of its own, so the kill at the
-    // deadline takes the children it started with it.
     #[cfg(unix)]
     shell.process_group(0);
-    let mut child = match shell.spawn() {
-        Ok(child) => child,
-        Err(err) => return failed("could not start", err),
-    };
+    let mut child = shell.spawn()?;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
+    Ok(SpawnedJob {
+        child: Arc::new(Mutex::new(child)),
+        stdout,
+        stderr,
+    })
+}
+
+/// Run one job to its end, on the worker thread that calls it: the
+/// command through the shell `program` with `args`, stdin closed and the
+/// two streams read at the same time, the first [`JOB_STREAM_CAP`] bytes
+/// of each kept and the rest read and dropped, so a command writing to
+/// both never blocks on a full pipe. Past `limit` the command is killed
+/// and the result says so. The job stands in the `registry` from its
+/// start to its end, so a shutdown can end it meanwhile, and its entry
+/// goes with its end, a timeout's included. A job that cannot start, or
+/// whose status would not read, is the `-1` shape (`exit_code` of -1, an
+/// empty `stdout`, the error in `stderr`, `timed_out` of false) at
+/// exactly one line, so its event still arrives and a handler waiting on
+/// it never waits for good. Its own function over program and arguments,
+/// so a test can pass a shell path that does not exist.
+fn run_job(
+    id: u32,
+    program: &str,
+    args: &[&str],
+    command: &str,
+    limit: Duration,
+    events: &Sender<HostEvent>,
+    registry: &JobRegistry,
+) -> JobResult {
+    let started = match spawn_job(program, args, command) {
+        Ok(started) => started,
+        Err(err) => return unfinished(id, "could not start", &err, events),
+    };
+    register_job(registry, id, &started.child);
+    let ended = supervise_job(&started, limit);
+    unregister_job(registry, id);
+    // The readers end when every writer closed: the command's own end,
+    // or the group's.
+    let stdout = stream_text(started.stdout);
+    let stderr = stream_text(started.stderr);
+    match ended {
+        Ok((status, timed_out)) => JobResult {
+            id,
+            exit_code: status.code().unwrap_or(-1),
+            stdout,
+            stderr,
+            timed_out,
+        },
+        Err(err) => unfinished(id, "would not finish", &err, events),
+    }
+}
+
+/// The `-1` shape of a job that got no status to report, at the one line
+/// that says what went wrong.
+fn unfinished(id: u32, what: &str, err: &std::io::Error, events: &Sender<HostEvent>) -> JobResult {
+    log(events, format!("job {id} {what}: {err}"));
+    JobResult {
+        id,
+        exit_code: -1,
+        stdout: String::new(),
+        stderr: err.to_string(),
+        timed_out: false,
+    }
+}
+
+/// Wait for a started job to end, asking its child every [`JOB_POLL`]
+/// until it has. Past `limit` the job is killed and reaped, and the
+/// answer says it timed out. The child's lock is held for one question at
+/// a time, so a shutdown's kill takes it between two. The error is a
+/// question that could not be answered: the job is killed and reaped all
+/// the same, so no command outlives it.
+fn supervise_job(started: &SpawnedJob, limit: Duration) -> std::io::Result<(ExitStatus, bool)> {
     let deadline = Instant::now() + limit;
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
+    loop {
+        let asked = lock_child(&started.child).try_wait();
+        match asked {
+            Ok(Some(status)) => return Ok((status, false)),
             Ok(None) if Instant::now() < deadline => thread::sleep(JOB_POLL),
             Ok(None) => {
-                timed_out = true;
+                let mut child = lock_child(&started.child);
                 kill_job(&mut child);
-                break child.wait();
+                return child.wait().map(|status| (status, true));
             }
             Err(err) => {
                 // The question itself failed: end what was started all
                 // the same, so no command outlives its job.
+                let mut child = lock_child(&started.child);
                 kill_job(&mut child);
                 let _ = child.wait();
-                break Err(err);
+                return Err(err);
             }
         }
-    };
-    // The readers end when every writer closed: the command's own end,
-    // or the group's.
-    let stdout = stream_text(stdout);
-    let stderr = stream_text(stderr);
-    let status = match status {
-        Ok(status) => status,
-        Err(err) => return failed("would not finish", err),
-    };
-    JobResult {
-        id,
-        exit_code: status.code().unwrap_or(-1),
-        stdout,
-        stderr,
-        timed_out,
     }
 }
 
 /// Read one of a job's streams on its own thread: the first
 /// [`JOB_STREAM_CAP`] bytes are kept and the rest is read and dropped,
-/// so the command never blocks on a full pipe. Answers `None` when
-/// there was no pipe to read (std's shape for a stream the shell was
-/// asked for), and otherwise the thread gathering it.
+/// so the command never blocks on a full pipe. Answers `None` when there
+/// was no pipe to read (std's shape for a stream the shell was asked
+/// for), and otherwise the thread gathering it.
 fn drain(stream: Option<impl io::Read + Send + 'static>) -> Option<thread::JoinHandle<Vec<u8>>> {
     let mut stream = stream?;
     Some(thread::spawn(move || {
@@ -742,12 +865,12 @@ fn stream_text(reader: Option<thread::JoinHandle<Vec<u8>>>) -> String {
     text
 }
 
-/// End a running job at its deadline. On Unix the command leads a
-/// process group of its own and the whole group is signalled, so the
-/// children it started end with it; on Windows the child alone is, a
-/// limit the docs state. A signal that fails (the group already gone)
-/// is an outcome this path accepts: the reap that follows is what
-/// counts.
+/// End a running job's command. On Unix the command leads a process
+/// group of its own and the whole group is signalled, so the children it
+/// started end with it; on Windows the child alone is, a limit the docs
+/// state. A signal that fails (the group already gone) is an outcome
+/// this path accepts: the reap that follows is what counts, at the
+/// deadline the runner's own.
 #[cfg(unix)]
 fn kill_job(child: &mut Child) {
     let Ok(pid) = i32::try_from(child.id()) else {
@@ -755,8 +878,11 @@ fn kill_job(child: &mut Child) {
     };
     // SAFETY: `kill` reads no memory; it delivers a signal to one
     // process group, the negative id says which. The group is the one
-    // `run_job` gave its own child to lead, spawned one frame up and not
-    // reaped yet, so no other process stands in it.
+    // `spawn_job` gave the job's own child to lead, and nothing else was
+    // ever put in it. At the deadline the child is not reaped yet. At a
+    // shutdown the registry holds a job until its runner has reaped it,
+    // so the id can have been handed on only in the moment between that
+    // reap and the removal: the best effort the spec names.
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }

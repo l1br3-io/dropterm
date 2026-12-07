@@ -184,6 +184,7 @@ fn a_job_that_cannot_start_reports_the_minus_one_shape() {
         "echo hi",
         Duration::from_secs(30),
         &events,
+        &JobRegistry::default(),
     );
     assert_eq!(result.id, 7);
     assert_eq!(result.exit_code, -1, "{result:?}");
@@ -400,6 +401,7 @@ fn a_timed_out_jobs_children_end_with_it() {
         "sleep 5 & sleep 5 & wait",
         Duration::from_secs(1),
         &events,
+        &JobRegistry::default(),
     );
     assert!(result.timed_out, "{result:?}");
     assert_eq!(result.exit_code, -1, "{result:?}");
@@ -583,5 +585,117 @@ fn a_slow_result_handler_runs_under_the_usual_bounds() {
             .iter()
             .any(|line| line.ends_with("dropterm: plugins: after\tok")),
         "the host moves on: {after:?}"
+    );
+}
+
+/// A plugin that starts `sleep 1` on `go`, prints the id it was given,
+/// and prints `generation` when the result arrives.
+fn job_script(generation: &str) -> String {
+    format!(
+        "{PORT}\n\
+         d.on('go', function() print('started', d.spawn('sleep 1', {{ event = 'done' }})) end)\n\
+         d.on('done', function() print('result', '{generation}') end)"
+    )
+}
+
+#[test]
+fn a_reload_while_a_job_runs_still_delivers_to_the_reloaded_handlers() {
+    // Criterion 8: a job is the host's, not the interpreter's. While
+    // `sleep 1` runs the script is rewritten and the host reloads: the
+    // reload's lines land, the interpreter is recreated whole, and the
+    // result then arrives to the reloaded generation's handler, printed
+    // exactly once. The first generation's registration died with it,
+    // so `one` never prints.
+    let dir = TempDir::new("job-reload");
+    script(&dir, "worker.lua", &job_script("one"));
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let mut lines = logs_until(&host, |line| line.contains("started\t"), LONG_WAIT);
+    script(&dir, "worker.lua", &job_script("two"));
+    host.send(HostCommand::Reload);
+    lines.extend(logs_through(&host, "result\t"));
+    assert_eq!(
+        prints(&lines),
+        ["started\t1", "result\ttwo"],
+        "the reloaded generation's handler prints, once: {lines:?}"
+    );
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| bare(line) == "loaded worker")
+            .count(),
+        2,
+        "the reload's lines land, one load a generation: {lines:?}"
+    );
+}
+
+/// How many jobs the registry holds.
+fn running_jobs(registry: &JobRegistry) -> usize {
+    lock_registry(registry).len()
+}
+
+#[test]
+fn the_shutdown_kill_ends_a_running_jobs_process_group() {
+    // Criterion 8: the app's exit kills running jobs. The registry holds
+    // each job's own child; the shutdown kill ends every entry still
+    // standing, the whole process group on Unix, and empties the
+    // registry. The fixture's two background sleeps hold the job's pipes
+    // open, so the readers finish only once the group is gone: a kill of
+    // the child alone would keep them reading for the sleeps' five
+    // seconds. The same test reads the other rule: a job that ended by
+    // its timeout leaves nothing registered.
+    let (events, drained) = mpsc::channel();
+    let registry = JobRegistry::default();
+    let started = spawn_job(JOB_SHELL.0, &[JOB_SHELL.1], "sleep 5 & sleep 5 & wait")
+        .expect("the shell starts");
+    register_job(&registry, 5, &started.child);
+    assert_eq!(
+        running_jobs(&registry),
+        1,
+        "the running job stands registered"
+    );
+    let before = Instant::now();
+    end_running_jobs(&registry, &events);
+    assert_eq!(running_jobs(&registry), 0, "the kill empties the registry");
+    let reaped = lock_child(&started.child).wait();
+    let text = stream_text(started.stdout);
+    let _ = stream_text(started.stderr);
+    assert!(text.is_empty(), "the sleeps wrote nothing: {text:?}");
+    assert!(
+        reaped.is_ok(),
+        "the child is reaped after the kill: {reaped:?}"
+    );
+    assert!(
+        before.elapsed() < Duration::from_secs(3),
+        "the group ended well inside its own five seconds: {:?}",
+        before.elapsed()
+    );
+    let lines: Vec<String> = drained
+        .try_iter()
+        .filter_map(|event| match event {
+            HostEvent::Log(line) => Some(line),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        ["dropterm: plugins: job shutdown: 1 running job ended"],
+        "one summary line for the lot: {lines:?}"
+    );
+
+    let result = run_job(
+        6,
+        JOB_SHELL.0,
+        &[JOB_SHELL.1],
+        "sleep 5",
+        Duration::from_secs(1),
+        &events,
+        &registry,
+    );
+    assert!(result.timed_out, "{result:?}");
+    assert_eq!(
+        running_jobs(&registry),
+        0,
+        "the timeout kill removes its job's entry"
     );
 }
