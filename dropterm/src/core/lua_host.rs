@@ -36,7 +36,8 @@
 //! serves like any other command, as one ordinary bus dispatch. Three
 //! guards bound a job: a timeout, thirty seconds unless `spawn` names
 //! another and six hundred at most; the first 64 KiB of each stream, the
-//! rest read and dropped; and sixteen jobs at once.
+//! rest read and dropped; and sixteen jobs at once. An end, the host
+//! loop's exit or its owner's drop, kills what still runs, best effort.
 //!
 //! Every unit of Lua work runs under a soft bound and a hard cap, enforced
 //! by a debug hook that counts VM instructions. Past the soft bound a
@@ -512,11 +513,12 @@ const JOB_POLL: Duration = Duration::from_millis(25);
 /// `spawn` hands out, how many jobs stand started and undelivered (what
 /// the ceiling counts), the inlet a finished job's result posts back
 /// through, the outbound stream its lines ride, and the registry of the
-/// commands still running, which a shutdown ends. Host-thread state
-/// like the tab scopes: born before the first generation and lived in
-/// across every one, so a job is the host's and never the
-/// interpreter's. Single-threaded host: interior mutability, no locks
-/// (the `TimeoutFrame` rule).
+/// commands still running, the owner's from its construction, so an end
+/// reaches it wherever the host thread is. Host-thread state like the
+/// tab scopes: born before the first generation and lived in across
+/// every one, so a job is the host's and never the interpreter's.
+/// Single-threaded host: interior mutability, no locks (the `TimeoutFrame`
+/// rule).
 pub(super) struct JobTable {
     next_id: u32,
     running: usize,
@@ -530,20 +532,17 @@ pub(super) struct JobTable {
 pub(super) type SharedJobs = Rc<RefCell<JobTable>>;
 
 impl JobTable {
-    fn new(inlet: Sender<HostCommand>, events: Sender<HostEvent>) -> Self {
+    /// `registry` is the owner's ([`LuaHost`]'s): the host thread and
+    /// every worker enter their jobs into the one list, so the guard at
+    /// the loop's exit and the owner's drop end the same jobs.
+    fn new(inlet: Sender<HostCommand>, events: Sender<HostEvent>, registry: JobRegistry) -> Self {
         Self {
             next_id: 0,
             running: 0,
             inlet,
             events,
-            registry: Arc::new(Mutex::new(Vec::new())),
+            registry,
         }
-    }
-
-    /// Every job still running, for the guard that ends them when the
-    /// host's loop exits.
-    fn registry(&self) -> JobRegistry {
-        Arc::clone(&self.registry)
     }
 
     /// Start `command` on its own worker thread and answer its id at
@@ -573,7 +572,7 @@ impl JobTable {
         let (limit, clamp) = job_limit(timeout);
         let inlet = self.inlet.clone();
         let events = self.events.clone();
-        let registry = self.registry();
+        let registry = Arc::clone(&self.registry);
         let worker = thread::Builder::new()
             .name(format!("dropterm-job-{id}"))
             .spawn(move || {
@@ -586,6 +585,14 @@ impl JobTable {
                     &events,
                     &registry,
                 );
+                // After an end there is no result to post. The host's
+                // owner is gone, and the thread that serves commands
+                // outlives it: a handler woken to the result could only
+                // spawn again into the same end, and nothing would stop
+                // the loop. The job itself was killed at its entry.
+                if jobs_ended(&registry) {
+                    return;
+                }
                 // A dead inlet (shutdown) drops the result with it, as it
                 // drops every command; the job was never the drain's.
                 let _ = inlet.send(HostCommand::JobDone { event, tab, result });
@@ -650,15 +657,26 @@ struct RunningJob {
 
 /// Every job still running (plugin-jobs spec): the runner enters its job
 /// once the shell has started it and removes it once the command has
-/// ended, so the list is exactly what a shutdown has to end. Shared
-/// between the worker threads and the host thread, so behind a lock;
-/// plain data, like the input slots: a poisoned lock is recovered and
-/// never carried on.
-type JobRegistry = Arc<Mutex<Vec<RunningJob>>>;
+/// ended, so the list is exactly what an end has to end. `closed` is the
+/// end's mark, set before the end's first kill: from then on a job that
+/// enters the list is one whose start only raced the end, and it is
+/// killed as it enters ([`register_job`]).
+#[derive(Default)]
+struct JobList {
+    running: Vec<RunningJob>,
+    closed: bool,
+}
+
+/// The registry: the owner's ([`LuaHost`]) from its construction and
+/// shared with the worker threads and the host thread, so behind a
+/// lock; plain data, like the input slots: a poisoned lock is recovered
+/// and never carried on. Two ends empty it, the host thread's exit and
+/// the owner's drop, which is the app's own exit.
+type JobRegistry = Arc<Mutex<JobList>>;
 
 /// Take the registry, or one registered child, whatever a panicking
 /// holder left behind: both are plain data, true after a panic too.
-fn lock_registry(registry: &JobRegistry) -> std::sync::MutexGuard<'_, Vec<RunningJob>> {
+fn lock_registry(registry: &JobRegistry) -> std::sync::MutexGuard<'_, JobList> {
     registry
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -671,39 +689,66 @@ fn lock_child(child: &Arc<Mutex<Child>>) -> std::sync::MutexGuard<'_, Child> {
 }
 
 /// Stand job `id`'s child in the registry, and take the job out again.
+/// On a registry that has ended there is no standing: the job is one
+/// the end meant to cover and its start only raced the end, so it is
+/// killed as it enters and the list stays as the end left it. The
+/// registry's lock is let go before the child's is taken.
 fn register_job(registry: &JobRegistry, id: u32, child: &Arc<Mutex<Child>>) {
-    lock_registry(registry).push(RunningJob {
-        id,
-        child: Arc::clone(child),
-    });
+    let ended = {
+        let mut list = lock_registry(registry);
+        if list.closed {
+            true
+        } else {
+            list.running.push(RunningJob {
+                id,
+                child: Arc::clone(child),
+            });
+            false
+        }
+    };
+    if ended {
+        kill_job(&mut lock_child(child));
+    }
+}
+
+/// Whether an end came: nothing registers from here, and a job that
+/// ends here has no result to post.
+fn jobs_ended(registry: &JobRegistry) -> bool {
+    lock_registry(registry).closed
 }
 
 fn unregister_job(registry: &JobRegistry, id: u32) {
-    lock_registry(registry).retain(|job| job.id != id);
+    lock_registry(registry).running.retain(|job| job.id != id);
 }
 
-/// End every job still running when the host thread leaves its loop
-/// (plugin-jobs spec, best effort): the registry is emptied at once, so
-/// no kill lands twice, each registered command is ended the way the
-/// deadline ends one (the whole process group on Unix), and one line says
-/// how many. An empty registry costs no line. Each runner reaps its own
-/// child: its next question, or its reap after a deadline, sees the end.
-fn end_running_jobs(registry: &JobRegistry, events: &Sender<HostEvent>) {
-    let running = std::mem::take(&mut *lock_registry(registry));
-    if running.is_empty() {
-        return;
-    }
+/// End every job still running (plugin-jobs spec, best effort). The end
+/// is marked first, so a job still on its way in is killed at its
+/// entry ([`register_job`]); the registry is emptied at once, so no
+/// kill lands twice; each registered command is ended the way the
+/// deadline ends one (the whole process group on Unix); and the count
+/// is the caller's, for its line. Each runner reaps its own child: its
+/// next question, or its reap after a deadline, sees the end. Two
+/// callers, the host thread's exit guard and the owner's drop, and
+/// neither waits for a reap.
+fn end_running_jobs(registry: &JobRegistry) -> usize {
+    let running = {
+        let mut list = lock_registry(registry);
+        list.closed = true;
+        std::mem::take(&mut list.running)
+    };
     for job in &running {
         kill_job(&mut lock_child(&job.child));
     }
-    log(
-        events,
-        format!(
-            "job shutdown: {} running job{} ended",
-            running.len(),
-            if running.len() == 1 { "" } else { "s" }
-        ),
-    );
+    running.len()
+}
+
+/// The line an end costs when it ended anything: how many jobs, in the
+/// host's words. The caller adds the `dropterm: plugins:` prefix.
+fn job_shutdown_line(ended: usize) -> String {
+    format!(
+        "job shutdown: {ended} running job{} ended",
+        if ended == 1 { "" } else { "s" }
+    )
 }
 
 /// A job's command as the shell started it: the child, behind the lock
@@ -879,10 +924,11 @@ fn kill_job(child: &mut Child) {
     // SAFETY: `kill` reads no memory; it delivers a signal to one
     // process group, the negative id says which. The group is the one
     // `spawn_job` gave the job's own child to lead, and nothing else was
-    // ever put in it. At the deadline the child is not reaped yet. At a
-    // shutdown the registry holds a job until its runner has reaped it,
-    // so the id can have been handed on only in the moment between that
-    // reap and the removal: the best effort the spec names.
+    // ever put in it. At the deadline the child is not reaped yet. At an
+    // end, the loop's exit or the owner's drop, the registry holds a job
+    // until its runner has reaped it, so the id can have been handed on
+    // only in the moment between that reap and the removal: the best
+    // effort the spec names.
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }
@@ -1266,7 +1312,9 @@ fn lock_slots(slots: &Arc<Mutex<InputSlots>>) -> std::sync::MutexGuard<'_, Input
 /// The Lua host handle. Construction is free, channels and nothing else,
 /// and the first [`LuaHost::send`] materializes the thread: no command, no
 /// thread, no scan, no log. The shell is its one owner; the thread lives
-/// until the handle drops, then takes its interpreter with it.
+/// until the handle drops, then takes its interpreter with it. The jobs
+/// still running are the handle's from construction, and its drop ends
+/// them: the app's exit.
 pub struct LuaHost {
     /// The plugins dir the first scan (and every future reload) reads: one
     /// plugin dir per child, the dir-per-plugin layout.
@@ -1290,6 +1338,10 @@ pub struct LuaHost {
     /// [`LuaHost::watch_clipboard`] arms it, so no construction reaches the
     /// live session.
     clipboard: Option<ClipboardWatcher>,
+    /// Every job still running, the registry from construction: the host
+    /// thread's table and every worker enter their jobs into it, and
+    /// dropping the host ends what stands (plugin-jobs spec).
+    jobs: JobRegistry,
 }
 
 impl LuaHost {
@@ -1307,6 +1359,7 @@ impl LuaHost {
             events,
             panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
             clipboard: None,
+            jobs: JobRegistry::default(),
         }
     }
 
@@ -1317,10 +1370,9 @@ impl LuaHost {
         plugins_dir: impl Into<PathBuf>,
         embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     ) -> Self {
-        Self {
-            embedded,
-            ..Self::new(plugins_dir)
-        }
+        let mut host = Self::new(plugins_dir);
+        host.embedded = embedded;
+        host
     }
 
     /// The embedded plugins the host carries: the shell reads them back to
@@ -1457,6 +1509,7 @@ impl LuaHost {
             events,
             panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
             clipboard: None,
+            jobs: JobRegistry::default(),
         }
     }
 
@@ -1497,6 +1550,7 @@ impl LuaHost {
             &self.panel_inputs,
             self.embedded,
             &commands,
+            &self.jobs,
         );
     }
 
@@ -1515,6 +1569,7 @@ impl LuaHost {
             plugins_dir: self.plugins_dir.clone(),
             embedded: self.embedded,
             panel_inputs: Arc::clone(&self.panel_inputs),
+            jobs: Arc::clone(&self.jobs),
         }
     }
 
@@ -1539,6 +1594,7 @@ impl LuaHost {
         let dormant = Arc::clone(&self.dormant);
         let plugins_dir = self.plugins_dir.clone();
         let panel_inputs = Arc::clone(&self.panel_inputs);
+        let jobs = Arc::clone(&self.jobs);
         let embedded = self.embedded;
         let mut watcher =
             match notify::recommended_watcher(move |event: Result<notify::Event, notify::Error>| {
@@ -1558,7 +1614,14 @@ impl LuaHost {
                     Err(_) => false, // a watcher error is not a change; the next real event reloads
                 };
                 if changes_content {
-                    spawn_from_gate(&dormant, &plugins_dir, &panel_inputs, embedded, &commands);
+                    spawn_from_gate(
+                        &dormant,
+                        &plugins_dir,
+                        &panel_inputs,
+                        embedded,
+                        &commands,
+                        &jobs,
+                    );
                     let _ = commands.send(HostCommand::Reload);
                     let _ = shell_wake.send(());
                 }
@@ -1585,17 +1648,39 @@ impl LuaHost {
     }
 }
 
+/// The owner's exit ends what still runs (plugin-jobs spec, best effort;
+/// the owner's ruling of 2026-12-08). The registry is the host's from its
+/// construction, so the jobs that stand when the shell drops it, the
+/// app's own exit, end here: one kill call a job, no wait for a reap,
+/// which is each runner's own. One line says how many, on stdout: the
+/// outbound channel's reading end is a field of this struct, and nothing
+/// drains it any more. A raw write over `println!`, since a panic inside
+/// `drop` at the app's exit would cost more than a line nobody reads.
+impl Drop for LuaHost {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let ended = end_running_jobs(&self.jobs);
+        if ended == 0 {
+            return;
+        }
+        let mut out = io::stdout().lock();
+        let _ = writeln!(out, "dropterm: plugins: {}", job_shutdown_line(ended));
+    }
+}
+
 /// Take the dormant channel halves and spawn the host thread, the shared
 /// spawner for the first [`LuaHost::send`] and the watcher's wake, both of
 /// them first work items. A no-op once spawned: the gate is spent.
 /// `inlet` is the command sender, which the host hands a job's worker so
-/// its result can post back.
+/// its result can post back, and `jobs` the owner's registry, which the
+/// host's job table enters its jobs into.
 fn spawn_from_gate(
     dormant: &Arc<Mutex<DormantChannels>>,
     plugins_dir: &Path,
     panel_inputs: &Arc<Mutex<InputSlots>>,
     embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     inlet: &Sender<HostCommand>,
+    jobs: &JobRegistry,
 ) {
     let Some((commands, events)) = dormant
         .lock()
@@ -1607,6 +1692,7 @@ fn spawn_from_gate(
     let plugins_dir = plugins_dir.to_owned();
     let panel_inputs = Arc::clone(panel_inputs);
     let inlet = inlet.clone();
+    let jobs = Arc::clone(jobs);
     let spawned = thread::Builder::new()
         .name("dropterm-lua-host".to_owned())
         .spawn(move || {
@@ -1617,6 +1703,7 @@ fn spawn_from_gate(
                 &panel_inputs,
                 embedded,
                 &inlet,
+                jobs,
             );
         });
     if let Err(err) = spawned {
@@ -1645,6 +1732,8 @@ pub struct LuaHostHandle {
     embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     /// The rail fields' newest-text slots, for the spawning wake.
     panel_inputs: Arc<Mutex<InputSlots>>,
+    /// The owner's job registry, for the same spawning.
+    jobs: JobRegistry,
 }
 
 impl LuaHostHandle {
@@ -1674,6 +1763,7 @@ impl LuaHostHandle {
             &self.panel_inputs,
             self.embedded,
             &self.commands,
+            &self.jobs,
         );
         let alive = self.commands.send(command).is_ok();
         if !alive {

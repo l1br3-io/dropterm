@@ -175,6 +175,7 @@ fn state_calls_with_no_owner_on_the_frame_drop_with_one_line() {
     let jobs: SharedJobs = Rc::new(std::cell::RefCell::new(JobTable::new(
         mpsc::channel().0,
         events_tx.clone(),
+        JobRegistry::default(),
     )));
     let Some(generation) = Generation::build(
         &events_tx,

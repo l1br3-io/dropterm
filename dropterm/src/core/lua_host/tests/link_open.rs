@@ -207,6 +207,7 @@ mod stale_call {
             events: mpsc::channel().1,
             panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
             clipboard: None,
+            jobs: JobRegistry::default(),
         };
         assert!(
             !host.try_send(HostCommand::Reload),

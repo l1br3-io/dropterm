@@ -15,8 +15,8 @@ use super::{
     PathBuf, PluginScan, ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell,
     SOFT_BOUND, STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, SharedJobs, StateValues,
     StdLib, StoreValues, TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState,
-    clipboard_watchers, end_running_jobs, fmt, leave_payload, link_watchers, lock_slots, log,
-    plugins_manifest, read_state, slots,
+    clipboard_watchers, end_running_jobs, fmt, job_shutdown_line, leave_payload, link_watchers,
+    lock_slots, log, plugins_manifest, read_state, slots,
 };
 
 /// The settings values the shell pushed, shared between the host thread's
@@ -124,7 +124,9 @@ impl Drop for FlushOnExit {
 /// or a return added later. By the loop's own exit, a command channel
 /// every sender has left, every job has ended already, since a worker
 /// holds a sender until its job has. Every exit path drops this on the
-/// way out, the rule `FlushOnExit` follows.
+/// way out, the rule `FlushOnExit` follows. The registry is the owner's
+/// (`LuaHost`'s), so this end and its drop reach the same jobs; one
+/// line says how many ended, when any did.
 struct EndJobsOnExit {
     registry: JobRegistry,
     events: Sender<HostEvent>,
@@ -132,7 +134,10 @@ struct EndJobsOnExit {
 
 impl Drop for EndJobsOnExit {
     fn drop(&mut self) {
-        end_running_jobs(&self.registry, &self.events);
+        let ended = end_running_jobs(&self.registry);
+        if ended > 0 {
+            log(&self.events, job_shutdown_line(ended));
+        }
     }
 }
 
@@ -333,6 +338,7 @@ pub(super) fn host_thread(
     panel_inputs: &Arc<Mutex<InputSlots>>,
     embedded: &[crate::core::plugins_manifest::EmbeddedPlugin],
     inlet: &Sender<HostCommand>,
+    registry: JobRegistry,
 ) {
     let frame = Rc::new(TimeoutFrame::new());
     let mut first_generation = true;
@@ -368,13 +374,16 @@ pub(super) fn host_thread(
     // first generation and lived in across every one, so a job is the
     // host's and a reload leaves it running. Its inlet is the host's own
     // command sender: a worker's post queues like any other command.
+    // Its registry is the owner's, passed in, so an end reaches a job
+    // wherever the thread is.
     let jobs: SharedJobs = Rc::new(std::cell::RefCell::new(JobTable::new(
         inlet.clone(),
         events.clone(),
+        Arc::clone(&registry),
     )));
     // What still runs when the loop exits ends here, on every exit path.
     let _end_jobs_on_exit = EndJobsOnExit {
-        registry: jobs.borrow().registry(),
+        registry,
         events: events.clone(),
     };
     // The resident state: loaded once, before the first generation, its

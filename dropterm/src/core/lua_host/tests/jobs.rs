@@ -631,7 +631,7 @@ fn a_reload_while_a_job_runs_still_delivers_to_the_reloaded_handlers() {
 
 /// How many jobs the registry holds.
 fn running_jobs(registry: &JobRegistry) -> usize {
-    lock_registry(registry).len()
+    lock_registry(registry).running.len()
 }
 
 #[test]
@@ -655,7 +655,8 @@ fn the_shutdown_kill_ends_a_running_jobs_process_group() {
         "the running job stands registered"
     );
     let before = Instant::now();
-    end_running_jobs(&registry, &events);
+    let ended = end_running_jobs(&registry);
+    assert_eq!(ended, 1, "the end answers how many jobs it ended");
     assert_eq!(running_jobs(&registry), 0, "the kill empties the registry");
     let reaped = lock_child(&started.child).wait();
     let text = stream_text(started.stdout);
@@ -677,12 +678,20 @@ fn the_shutdown_kill_ends_a_running_jobs_process_group() {
             _ => None,
         })
         .collect();
+    assert!(
+        lines.is_empty(),
+        "the end costs no line itself: the line is its caller's: {lines:?}"
+    );
     assert_eq!(
-        lines,
-        ["dropterm: plugins: job shutdown: 1 running job ended"],
-        "one summary line for the lot: {lines:?}"
+        job_shutdown_line(ended),
+        "job shutdown: 1 running job ended",
+        "one summary line for the lot, in the host's words"
     );
 
+    // A registry that has ended takes no job again (the rule
+    // `a_job_entering_an_ended_registry_is_killed_as_it_enters` pins), so
+    // the timeout's job runs on a fresh one.
+    let registry = JobRegistry::default();
     let result = run_job(
         6,
         JOB_SHELL.0,
@@ -697,5 +706,155 @@ fn the_shutdown_kill_ends_a_running_jobs_process_group() {
         running_jobs(&registry),
         0,
         "the timeout kill removes its job's entry"
+    );
+}
+
+/// Wait for a started job's command to end and be reaped, asking the
+/// child the way its runner does, and answer its status: a reaped status
+/// is the one `try_wait` hands back from then on, so the runner's own
+/// next question reads the same one. `None` after three seconds, long
+/// against a kill that needs none and short against the `sleep 5` the
+/// pins start.
+fn ended_status(child: &Arc<Mutex<Child>>) -> Option<ExitStatus> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Ok(Some(status)) = lock_child(child).try_wait() {
+            return Some(status);
+        }
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        thread::sleep(remaining.min(Duration::from_millis(10)));
+    }
+}
+
+/// The child of the one job the registry holds, waiting for the runner
+/// to enter the job: a `spawn` answers before its shell starts.
+fn registered_child(registry: &JobRegistry) -> Arc<Mutex<Child>> {
+    let deadline = Instant::now() + LONG_WAIT;
+    loop {
+        {
+            let list = lock_registry(registry);
+            if let Some(job) = list.running.first() {
+                return Arc::clone(&job.child);
+            }
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            panic!("no job entered the registry");
+        };
+        thread::sleep(remaining.min(Duration::from_millis(5)));
+    }
+}
+
+#[test]
+fn the_hosts_drop_ends_its_running_jobs() {
+    // Criterion 8, the app's exit (the owner's ruling of 2026-12-08): the
+    // host owns the registry from its construction, and its drop ends what
+    // still runs, best effort and without a wait. A real `sleep 5` stands
+    // when the host is dropped: the registry is empty at once, the command
+    // is reaped well inside its own five seconds, and no result reaches a
+    // handler afterwards, whose mark would land in a file of its own.
+    let dir = TempDir::new("job-drop");
+    let mark = dir.join("landed");
+    let mark_text = mark.to_string_lossy();
+    script(
+        &dir,
+        "worker.lua",
+        &format!(
+            "{PORT}\n\
+             d.on('go', function() print('started', d.spawn('sleep 5', {{ event = 'done' }})) end)\n\
+             d.on('done', function()\n\
+               local f = assert(io.open([[{mark_text}]], 'a'))\n\
+               f:write('result\\n')\n\
+               f:close()\n\
+             end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let lines = logs_until(&host, |line| line.contains("started\t"), LONG_WAIT);
+    assert_eq!(
+        prints(&lines),
+        ["started\t1"],
+        "the job stands started: {lines:?}"
+    );
+    let registry = Arc::clone(&host.jobs);
+    let child = registered_child(&registry);
+    drop(host);
+    assert_eq!(running_jobs(&registry), 0, "the drop empties the registry");
+    let status =
+        ended_status(&child).expect("the command is reaped inside three seconds of its five");
+    assert!(!status.success(), "killed, not finished: {status}");
+    // The worker builds its result once the readers end, right after the
+    // reap, and would post it at once. A second is far past that.
+    thread::sleep(Duration::from_secs(1));
+    assert!(!mark.exists(), "no result reaches a handler after the end");
+}
+
+#[test]
+fn a_job_entering_an_ended_registry_is_killed_as_it_enters() {
+    // Criterion 8, the end's reach (the owner's ruling of 2026-12-08). An
+    // end closes the registry. A job whose start only raced the end, its
+    // worker between the shell's start and its entry, is killed as it
+    // enters and never stands. The end answers how many jobs it ended.
+    let registry = JobRegistry::default();
+    assert_eq!(
+        end_running_jobs(&registry),
+        0,
+        "an empty registry ends nothing"
+    );
+    let started = spawn_job(JOB_SHELL.0, &[JOB_SHELL.1], "sleep 5").expect("the shell starts");
+    register_job(&registry, 9, &started.child);
+    assert_eq!(
+        running_jobs(&registry),
+        0,
+        "the job never stands in an ended registry"
+    );
+    let status =
+        ended_status(&started.child).expect("the job is reaped inside three seconds of its five");
+    assert!(!status.success(), "killed, not finished: {status}");
+}
+
+#[test]
+fn a_job_ending_after_the_end_posts_no_result() {
+    // Criterion 8, the end's reach. After an end a job's result has no
+    // reader worth waking: the host's owner is gone, and a handler woken
+    // to it could only spawn again into the same end, a loop nothing
+    // would stop, since the thread that serves commands outlives its
+    // owner. Through the job table's own `start`, on an ended registry:
+    // `echo hi` needs no kill to end, the command inlet stays empty past
+    // the moment its result would have posted, and the kill at entry, no
+    // event of the job's own, costs no line.
+    let (inlet, commands) = mpsc::channel();
+    let (events, drained) = mpsc::channel();
+    let registry = JobRegistry::default();
+    assert_eq!(end_running_jobs(&registry), 0);
+    let mut jobs = JobTable::new(inlet, events, Arc::clone(&registry));
+    assert_eq!(
+        jobs.start("echo hi".to_owned(), "done".to_owned(), None, None),
+        Some(1),
+        "the call still answers an id: nothing refused it at the table"
+    );
+    match commands.recv_timeout(Duration::from_secs(1)) {
+        Err(RecvTimeoutError::Timeout) => {}
+        Err(RecvTimeoutError::Disconnected) => panic!("the table dropped its inlet"),
+        Ok(HostCommand::JobDone { event, result, .. }) => {
+            panic!("a result was posted after the end: {event} {result:?}")
+        }
+        Ok(_) => panic!("something other than a result was posted"),
+    }
+    assert_eq!(
+        running_jobs(&registry),
+        0,
+        "nothing stands in an ended registry"
+    );
+    let lines: Vec<String> = drained
+        .try_iter()
+        .filter_map(|event| match event {
+            HostEvent::Log(line) => Some(line),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        lines.is_empty(),
+        "the kill at entry costs no line: {lines:?}"
     );
 }
