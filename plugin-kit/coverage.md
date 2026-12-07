@@ -37,7 +37,7 @@ the surfaces its files demonstrate.
 | `tab-menu` | [tab-menu](examples/tab-menu/README.md) (`plugin.json`) |
 | `permissions` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.json`) |
 | `styles` | [accent-styles](examples/accent-styles/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.json`) |
-| `activation` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [bell-notify](examples/bell-notify/README.md), [bottom-band](examples/bottom-band/README.md), [clipboard-history](examples/clipboard-history/README.md), [job-exit](examples/job-exit/README.md), [remote-chip](examples/remote-chip/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md), [tab-menu](examples/tab-menu/README.md), [link-guard](examples/link-guard/README.md), [dir-history](examples/dir-history/README.md) (`plugin.json`)
+| `activation` | [paste-uptime](examples/paste-uptime/README.md), [selection-tools](examples/selection-tools/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [tasks-panel](examples/tasks-panel/README.md), [accent-styles](examples/accent-styles/README.md), [build-log](examples/build-log/README.md), [deploy-panel](examples/deploy-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [toggle-greet](examples/toggle-greet/README.md), [bell-notify](examples/bell-notify/README.md), [bottom-band](examples/bottom-band/README.md), [clipboard-history](examples/clipboard-history/README.md), [job-exit](examples/job-exit/README.md), [remote-chip](examples/remote-chip/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md), [tab-menu](examples/tab-menu/README.md), [link-guard](examples/link-guard/README.md), [dir-history](examples/dir-history/README.md), [command-watch](examples/command-watch/README.md) (`plugin.json`)
 
 ## Command keys
 
@@ -144,7 +144,7 @@ the surfaces its files demonstrate.
 
 | Name | Demonstrated by |
 |---|---|
-| `on_startup` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [bottom-band](examples/bottom-band/README.md), [job-exit](examples/job-exit/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md), [link-guard](examples/link-guard/README.md), [dir-history](examples/dir-history/README.md) (`plugin.json`) |
+| `on_startup` | [bell-notify](examples/bell-notify/README.md), [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tab-titles-by-dir](examples/tab-titles-by-dir/README.md), [bottom-band](examples/bottom-band/README.md), [job-exit](examples/job-exit/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md), [link-guard](examples/link-guard/README.md), [dir-history](examples/dir-history/README.md), [command-watch](examples/command-watch/README.md) (`plugin.json`) |
 | `on_startup_finished` | waived: a load-timing variant of `on_startup`; bell-notify teaches loading at startup |
 | `on_command:<id>` | [paste-uptime](examples/paste-uptime/README.md) and every example declaring `commands` (`plugin.json`): each declared command derives one |
 
@@ -162,8 +162,8 @@ the surfaces its files demonstrate.
 | `bell` | [bell-notify](examples/bell-notify/README.md) (`plugin.lua`) |
 | `exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
 | `cwd-changed` | [dir-history](examples/dir-history/README.md) (`plugin.lua`) |
-| `command-started` | waived: no example carries it yet; the `event-command-start` module's example task ships `command-watch`, and this row becomes its citation |
-| `child-exit` | [job-exit](examples/job-exit/README.md) (`plugin.lua`) |
+| `command-started` | [command-watch](examples/command-watch/README.md) (`plugin.lua`) |
+| `child-exit` | [job-exit](examples/job-exit/README.md), [command-watch](examples/command-watch/README.md) (`plugin.lua`) |
 | `title` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |
 | `title-reset` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |
 | `focus-gained` | waived: the registration pattern is bell-notify's |
@@ -183,7 +183,7 @@ the surfaces its files demonstrate.
 
 | Name | Demonstrated by |
 |---|---|
-| `on` | [bell-notify](examples/bell-notify/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [deploy-where](examples/deploy-where/README.md), [job-exit](examples/job-exit/README.md), [tab-tools](examples/tab-tools/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md), [link-guard](examples/link-guard/README.md), [dir-history](examples/dir-history/README.md) (`plugin.lua`) |
+| `on` | [bell-notify](examples/bell-notify/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [deploy-where](examples/deploy-where/README.md), [job-exit](examples/job-exit/README.md), [tab-tools](examples/tab-tools/README.md), [tab-rows](examples/tab-rows/README.md), [color-showcase](examples/color-showcase/README.md), [link-guard](examples/link-guard/README.md), [dir-history](examples/dir-history/README.md), [command-watch](examples/command-watch/README.md) (`plugin.lua`) |
 | `emit` | [tasks-panel](examples/tasks-panel/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `styles` | [accent-styles](examples/accent-styles/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `status_segment` | waived: retired; a status chip in the `chips` band replaces it, as [remote-chip](examples/remote-chip/README.md) shows |
@@ -196,7 +196,7 @@ the surfaces its files demonstrate.
 | `hide` | waived: no example calls it |
 | `run` | waived: no example calls it; the host's own floor is the caller (the embedded `core-links` plugin, a host file and no kit example) |
 | `dialog` | [pomodoro](examples/pomodoro/README.md), [tasks-panel](examples/tasks-panel/README.md), [deploy-where](examples/deploy-where/README.md), [tab-tools](examples/tab-tools/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
-| `panel_view` | [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [bottom-band](examples/bottom-band/README.md), [deploy-panel](examples/deploy-panel/README.md), [tab-tools](examples/tab-tools/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
+| `panel_view` | [remote-chip](examples/remote-chip/README.md), [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [bottom-band](examples/bottom-band/README.md), [deploy-panel](examples/deploy-panel/README.md), [tab-tools](examples/tab-tools/README.md), [color-showcase](examples/color-showcase/README.md), [command-watch](examples/command-watch/README.md) (`plugin.lua`) |
 | `output` | [build-log](examples/build-log/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `state` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [pomodoro](examples/pomodoro/README.md), [deploy-progress](examples/deploy-progress/README.md), [color-showcase](examples/color-showcase/README.md), [dir-history](examples/dir-history/README.md) (`plugin.lua`) |
 | `progress` | [deploy-progress](examples/deploy-progress/README.md) (`plugin.lua`) |
@@ -237,7 +237,7 @@ fault.
 
 | Name | Demonstrated by |
 |---|---|
-| `chips` | [remote-chip](examples/remote-chip/README.md), [pomodoro](examples/pomodoro/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
+| `chips` | [remote-chip](examples/remote-chip/README.md), [pomodoro](examples/pomodoro/README.md), [color-showcase](examples/color-showcase/README.md), [command-watch](examples/command-watch/README.md) (`plugin.lua`) |
 | `right-rail` | [clipboard-history](examples/clipboard-history/README.md), [tasks-panel](examples/tasks-panel/README.md), [deploy-progress](examples/deploy-progress/README.md), [deploy-panel](examples/deploy-panel/README.md), [tab-tools](examples/tab-tools/README.md), [color-showcase](examples/color-showcase/README.md) (`plugin.lua`) |
 | `left-rail` | waived: the mirror of the rail the five right-rail examples teach |
 

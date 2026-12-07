@@ -47,6 +47,7 @@ the brief that teaches the surface.
 | the plugin's own visible log | [build-log](build-log/README.md) | [output channels](../../docs/docs/plugins.md#output-channels) |
 | a desktop notification per event | [bell-notify](bell-notify/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
 | to know when a job or shell ends | [job-exit](job-exit/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
+| to see that a command is running | [command-watch](command-watch/README.md) | [terminal events](../../docs/docs/plugin-runtime.md#terminal-events) |
 | a step back to the directory a tab left | [dir-history](dir-history/README.md) | [terminal events](../../docs/docs/plugin-runtime.md#terminal-events) |
 | settings rows that steer a command | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
 | tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
@@ -82,6 +83,7 @@ the brief that teaches the surface.
 | [tab-rows](tab-rows/README.md) | a remote shell's tab wearing two buttons, its name, and a color | `tab_rows`, a tab button's `copy` and its press, manifest `styles` on a `tab.<class>` rule |
 | [build-log](build-log/README.md) | the plugin's own log in the rail | the `output` module, `output.line`, `output.clear` |
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
+| [command-watch](command-watch/README.md) | a chip while a command runs | the `command-started` and `child-exit` terminal events, a chips `panel_view` |
 | [dir-history](dir-history/README.md) | a step back to the directory a tab left | the `cwd-changed` terminal event, `send_text` from a command, `state` |
 | [accent-styles](accent-styles/README.md) | restyling from manifest and script | manifest `styles`, the style-rule keys, the `styles` module |
 | [color-showcase](color-showcase/README.md) | every color-bearing surface painted at once, three palettes one chord away | manifest `styles`, `panel_view` in `chips` and `right-rail`, `tab_rows`, `command`, `dialog`, `output`, `state` |
@@ -1410,6 +1412,113 @@ end)
 -- then stands alone; whatever state remembers is handed back at load.
 local remembered = dropterm.state.get('palette')
 if remembered and remembered ~= 'candy' then flip(remembered) end
+```
+
+
+## command-watch
+
+### README.md
+
+```markdown
+# Command watch
+
+A chip in the chips band that stands while a command runs - in any
+tab, shown or hidden - and clears the moment it ends. It demonstrates
+the start half of the command lifecycle: `command-started` and
+`child-exit` bracket every command the shell integration marks, so a
+long build in a hidden tab is visible from the band the moment the
+drop-down opens.
+
+**What you should see:** copy the folder into your plugins dir - the
+manifest carries `on_startup`, so the listeners stand from launch.
+Start any command (`sleep 30`): the `▶ running` chip appears the
+moment the command starts, whether or not the drop-down is open. When
+the command ends, the chip is gone. Without shell integration no mark
+arrives, nothing fires, and the chip stays silent - DropTerm guesses
+nothing from a prompt.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. No command, no settings:
+`activation: ["on_startup"]`, because an event never activates a lazy
+plugin - the listeners have to stand before the first prompt.
+
+**`plugin.lua`** - the script. `dropterm.on('command-started', …)`
+raises one plugin-local flag and `dropterm.on('child-exit', …)`
+clears it; the flag tracks one command at a time across the fleet -
+every start raises it, every exit clears it. The band view answers a
+chip while the flag stands and `nil` otherwise, so the chip's whole
+life is the command's own: raised at the start mark, cleared at the
+exit mark.
+
+## Surfaces this demonstrates
+
+- the terminal event `command-started` - a command started, `{ tab }`
+- the terminal event `child-exit` - the same command's end, clearing the flag
+- `dropterm.on` - registering the two listeners
+- `dropterm.panel_view` seated in the `chips` container - the chip the flag raises
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
+
+## Customize
+
+- Track one flag per tab instead: keep a table keyed by the payloads'
+  `tab`, raise it on `command-started`, clear it on `child-exit`, and
+  the chip can show how many tabs are running something.
+- Name the command: the mark carries no command text, so read
+  `ctx.foreground` in the view - the status mirror's fact for the
+  pane's running program - or set `copy` on the chip so a click
+  carries something away.
+
+## Reading further
+
+- [Terminal events](../../docs/docs/plugin-runtime.md#terminal-events) - the events and their payloads
+- [Bands and chips](../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
+```
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Command watch",
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+-- A chip in the chips band that stands while a command runs - in any
+-- tab, shown or hidden - and clears the moment it ends.
+--
+-- The whole plugin is two events and one view: `command-started`
+-- raises a plugin-local flag, `child-exit` clears it, and a band view
+-- answers a chip while the flag stands. One flag serves the fleet:
+-- the chip says a command is running, not which one - the status
+-- mirror's `foreground` fact names the program per pane.
+
+local dropterm = require('dropterm')
+
+-- The manifest carries `activation: ["on_startup"]`: an event
+-- listener has to stand before the first prompt, and an event never
+-- activates a lazy plugin.
+local running = false
+
+dropterm.on('command-started', function()
+  running = true
+end)
+
+dropterm.on('child-exit', function()
+  running = false
+end)
+
+dropterm.panel_view('command-watch', { container = 'chips', title = 'Running' }, function()
+  if not running then return nil end   -- nothing running: no chip this round
+  return { rows = {
+    { chip = 'command-watch', text = '▶ running',
+      tip = 'A command is running somewhere. It clears when the command ends' },
+  } }
+end)
 ```
 
 
