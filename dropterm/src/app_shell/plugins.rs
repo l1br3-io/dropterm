@@ -432,6 +432,23 @@ impl Shell {
         }
     }
 
+    /// The tab snapshot's push, [`Self::push_tabs_mirror`]'s shape: the
+    /// fleet's rows in strip order cross to the host whenever they
+    /// differ from the last push, one passive command on the tick's
+    /// apply point, and `tabs.list()` answers them. Empty by
+    /// construction, which is the host's own starting snapshot, so a
+    /// session with no tabs never pushes over it.
+    pub(super) fn push_tabs_snapshot(&mut self) {
+        let tabs = self.tabs.rows_asks();
+        if tabs != self.tabs_snapshot {
+            self.tabs_snapshot = tabs;
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::TabsSnapshot {
+                    tabs: self.tabs_snapshot.clone(),
+                });
+        }
+    }
+
     /// The labels mirror's push, `push_tabs_mirror`'s shape:
     /// each labelled tab's id and label cross to the host
     /// whenever the set changes, so a command run's ctx reads the
