@@ -26,8 +26,9 @@ pub mod suggest;
 pub mod mouse_reporter;
 
 // The OSC 1337 `SetUserVar` grammar, consumer-side like the image
-// grammar the engine owns; the pane's InlineImage arm routes by it.
-pub(crate) mod user_var;
+// grammar the engine owns; the bin's pane routes its InlineImage arm
+// by it, so the module is the lib's public surface.
+pub mod user_var;
 
 mod host;
 

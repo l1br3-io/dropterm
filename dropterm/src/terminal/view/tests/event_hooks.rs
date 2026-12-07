@@ -110,8 +110,178 @@ d.on('title', function(p) say('EH title', p, {'tab', 'title'}) end)
 d.on('title-reset', function(p) say('EH title-reset', p, {'tab'}) end)
 d.on('child-exit', function(p) say('EH child-exit', p, {'tab', 'code'}) end)
 d.on('command-started', function(p) say('EH command-started', p, {'tab'}) end)
+d.on('user-var-changed', function(p) say('EH user', p, {'tab', 'name', 'value'}) end)
 d.on('exit', function(p) say('EH exit', p, {'tab'}) end)
 ";
+
+/// A `File=` body carrying a tiny PNG, the engine's image tests' own
+/// shape: `name=<base64 name>:<base64 payload>`.
+fn tiny_png_file_body() -> Vec<Vec<u8>> {
+    use base64::Engine as _;
+
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 60, 60, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("encode the test png");
+    let wire = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    let mut name = b"name=aGk=".to_vec();
+    name.push(b':');
+    name.extend_from_slice(wire.as_bytes());
+    vec![b"File=inline=1".to_vec(), b"width=4".to_vec(), name]
+}
+
+#[gpui::test]
+fn a_set_user_var_report_forwards_name_and_value(cx: &mut gpui::TestAppContext) {
+    // OSC 1337 SetUserVar onto the bus: the arm parses the fork's
+    // slices and forwards the report as `user-var-changed` with the tab
+    // and the decoded value. `ZGVwbG95aW5n` is `deploying`.
+    let dir = PluginsDir::new("uservar", EH_PROBE);
+    let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
+    let (pane, _events) = boot_quiet_pane(cx);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| {
+            pane.on_event(
+                TermEvent::InlineImage(vec![b"SetUserVar=NOTE=ZGVwbG95aW5n".to_vec()]),
+                cx,
+            );
+        });
+    });
+    let lines = lua_lines_until(&host, |line| {
+        line.contains("EH user tab=0 name=NOTE value=deploying")
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("EH user tab=0 name=NOTE value=deploying")),
+        "the report must reach the handler with tab, name and value; saw {lines:?}"
+    );
+}
+
+#[gpui::test]
+fn an_empty_value_is_delivered_as_the_empty_string(cx: &mut gpui::TestAppContext) {
+    // An empty base64 body is the empty string delivered, the plugin's
+    // own clear: the payload key stands, with nothing after it.
+    let dir = PluginsDir::new("uservarclear", EH_PROBE);
+    let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
+    let (pane, _events) = boot_quiet_pane(cx);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| {
+            pane.on_event(
+                TermEvent::InlineImage(vec![b"SetUserVar=NOTE=".to_vec()]),
+                cx,
+            );
+        });
+    });
+    let lines = lua_lines_until(&host, |line| {
+        line.contains("EH user tab=0 name=NOTE value=")
+    });
+    let value = lines
+        .iter()
+        .find_map(|line| line.split("EH user tab=0 name=NOTE value=").nth(1))
+        .map(str::trim_end);
+    assert_eq!(
+        value,
+        Some(""),
+        "the empty body is delivered as the empty string; saw {lines:?}"
+    );
+}
+
+#[gpui::test]
+fn a_file_body_reaches_the_engine_image_note_and_forwards_nothing(cx: &mut gpui::TestAppContext) {
+    // The arm's third way: a body of the image grammar still takes the
+    // engine's image note, seen as the placed pixels in the store, and
+    // no handler hears a var. The bell ends the wait.
+    let dir = PluginsDir::new("filebody", EH_PROBE);
+    let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
+    let (pane, _events) = boot_quiet_pane(cx);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| {
+            pane.on_event(TermEvent::InlineImage(tiny_png_file_body()), cx);
+            pane.on_event(TermEvent::Bell, cx);
+        });
+    });
+    let lines = lua_lines_until(&host, |line| line.contains("EH bell"));
+    assert!(
+        lines.iter().any(|line| line.contains("EH bell tab=0")),
+        "the funnel is alive; saw {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("EH user")),
+        "a File= body must forward no var; saw {lines:?}"
+    );
+    cx.update(|cx| {
+        pane.update(cx, |pane, _| {
+            let placed = pane
+                .terminal
+                .lock()
+                .expect("engine lock")
+                .images
+                .lock()
+                .unwrap()
+                .get(1)
+                .is_some();
+            assert!(
+                placed,
+                "the File= body must still place its image through the arm"
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn a_refused_report_forwards_nothing(cx: &mut gpui::TestAppContext) {
+    // Two refused reports, one on each side of the grammar: a name with
+    // a space, and a body that is not base64. The refusal line is a
+    // println!, which the harness cannot read back on a stable
+    // toolchain, so the leg is pinned as no event line. The bell ends
+    // the wait, and a good report after it still delivers.
+    let dir = PluginsDir::new("uservarrefused", EH_PROBE);
+    let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
+    let (pane, _events) = boot_quiet_pane(cx);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| {
+            pane.on_event(
+                TermEvent::InlineImage(vec![b"SetUserVar=NO TE=dmFsdWU=".to_vec()]),
+                cx,
+            );
+            pane.on_event(
+                TermEvent::InlineImage(vec![b"SetUserVar=NOTE=not*base64".to_vec()]),
+                cx,
+            );
+            pane.on_event(TermEvent::Bell, cx);
+        });
+    });
+    let lines = lua_lines_until(&host, |line| line.contains("EH bell"));
+    assert!(
+        lines.iter().any(|line| line.contains("EH bell tab=0")),
+        "the funnel is alive; saw {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("EH user")),
+        "a refused report must forward nothing; saw {lines:?}"
+    );
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| {
+            pane.on_event(
+                TermEvent::InlineImage(vec![b"SetUserVar=NOTE=aGk=".to_vec()]),
+                cx,
+            );
+        });
+    });
+    let after = lua_lines_until(&host, |line| {
+        line.contains("EH user tab=0 name=NOTE value=hi")
+    });
+    assert!(
+        after
+            .iter()
+            .any(|line| line.contains("EH user tab=0 name=NOTE value=hi")),
+        "the funnel must carry on past a refusal; saw {after:?}"
+    );
+}
 
 #[gpui::test]
 fn the_six_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppContext) {
@@ -279,6 +449,12 @@ fn a_gate_closed_pane_forwards_nothing_into_the_channel(cx: &mut gpui::TestAppCo
             pane.on_event(TermEvent::Title("alpha".into()), cx);
         });
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::CommandStart, cx));
+        pane.update(cx, |pane, cx| {
+            pane.on_event(
+                TermEvent::InlineImage(vec![b"SetUserVar=NOTE=aGk=".to_vec()]),
+                cx,
+            );
+        });
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::Exit, cx));
     });
     assert!(

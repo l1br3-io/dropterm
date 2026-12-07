@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The OSC 1337 `SetUserVar` grammar, on DropTerm's side of the fork's
+//! The OSC 1337 `SetUserVar` grammar, the consumer's side of the fork's
 //! rule: the fork splits the sequence's OSC framing and the slices cross
 //! verbatim, so the name's charset, the caps and the UTF-8 check are
 //! decided here. A program in a pane declares a variable with
@@ -30,7 +30,7 @@ const PREFIX: &[u8] = b"SetUserVar=";
 
 /// What one OSC 1337 body is to the user-var grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Parsed {
+pub enum Parsed {
     /// A well-formed report: the declared name and the decoded value, the
     /// empty string included.
     Var { name: String, value: String },
@@ -45,7 +45,7 @@ pub(crate) enum Parsed {
 /// variant carries report bytes: a program must not put its own text on
 /// the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     /// The body split into more than one slice.
     ExtraSlice,
     /// No `=` separates the name from the value.
@@ -82,7 +82,22 @@ impl fmt::Display for Refusal {
 /// Parse the fork's slices of one OSC 1337 body under the `SetUserVar`
 /// grammar. The caps are checked before anything is decoded or copied, so
 /// no allocation grows with a report that stands to be refused.
-pub(crate) fn parse(params: &[Vec<u8>]) -> Parsed {
+///
+/// # Examples
+///
+/// ```
+/// use dropterm::core::terminal::user_var::{self, Parsed};
+///
+/// let report = vec![b"SetUserVar=NOTE=dmFsdWU=".to_vec()];
+/// assert_eq!(
+///     user_var::parse(&report),
+///     Parsed::Var {
+///         name: "NOTE".to_owned(),
+///         value: "value".to_owned(),
+///     }
+/// );
+/// ```
+pub fn parse(params: &[Vec<u8>]) -> Parsed {
     let Some(first) = params.first() else {
         return Parsed::NotAVar;
     };

@@ -42,6 +42,7 @@ use dropterm::core::terminal::TerminalOptions;
 use dropterm::core::terminal::mouse_reporter::{
     self, MouseReporter, PointerButton, PointerEvent, PointerModifiers, PointerScrollDelta,
 };
+use dropterm::core::terminal::user_var;
 
 use alacritty_terminal::index::Column;
 
@@ -662,10 +663,27 @@ impl TerminalPane {
                 terminal.input_no_scroll(answer.into_bytes());
             }
             TermEvent::InlineImage(params) => {
-                self.terminal
-                    .lock()
-                    .expect("engine lock")
-                    .note_inline_image(&params);
+                // OSC 1337 carries the image opcodes and SetUserVar down
+                // one event, so the arm sorts them: a report forwards or
+                // is refused with one line, and every other body stays
+                // with the engine's image note.
+                match user_var::parse(&params) {
+                    user_var::Parsed::Var { name, value } => forward_to_lua(
+                        self.lua_bus.as_ref(),
+                        self.id,
+                        "user-var-changed",
+                        serde_json::json!({ "name": name, "value": value }),
+                    ),
+                    user_var::Parsed::Refused(reason) => {
+                        println!("dropterm: user var refused - {reason}");
+                    }
+                    user_var::Parsed::NotAVar => {
+                        self.terminal
+                            .lock()
+                            .expect("engine lock")
+                            .note_inline_image(&params);
+                    }
+                }
             }
             TermEvent::ApcPayload(payload) => {
                 self.terminal
