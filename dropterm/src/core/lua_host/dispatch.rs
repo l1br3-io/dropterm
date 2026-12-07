@@ -653,13 +653,17 @@ pub(super) fn sync_commands(commands: &Table, events: &Sender<HostEvent>) {
                 entry.get::<String>("name")?,
                 entry.get::<String>("description")?,
                 entry.get::<Option<String>>("owner")?,
+                // Absent on an entry the port never stamped (a handler
+                // registered from inside a handler): off.
+                entry.get::<Option<bool>>("link_args")?,
             ))
         });
         match read {
-            Ok((name, description, plugin)) => rows.push(CommandRow {
+            Ok((name, description, plugin, link_args)) => rows.push(CommandRow {
                 name,
                 description,
                 plugin,
+                link_args: link_args.unwrap_or(false),
             }),
             Err(err) => log(
                 events,

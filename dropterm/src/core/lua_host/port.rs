@@ -8,8 +8,9 @@ use super::host_thread::{
     SharedTabScopes, SharedTabSnapshot, SharedTabs, TimeoutFrame,
 };
 use super::tables::{
-    install_clipboard, install_panels, install_progress, install_tabs, link_call_string,
-    not_a_slug, open_url_options, output_panel, set_refusal, state_key, state_value_json,
+    command_options, install_clipboard, install_panels, install_progress, install_tabs,
+    link_call_string, not_a_slug, open_url_options, output_panel, set_refusal, state_key,
+    state_value_json,
 };
 use super::{
     Function, HostEvent, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, PanelSeat, Rc, RefCell,
@@ -218,47 +219,60 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The command registry: an array of `{name, description, handler}`
-    // entries, the segment registry's shape, with a repeated name replacing
-    // its slot's description and handler in place (one live seat per name,
-    // the first position kept). Names are slugs (the persisted id's
+    // The command registry: an array of `{name, description, handler,
+    // link_args}` entries, the segment registry's shape, with a repeated
+    // name replacing its slot's description, handler and flag in place (one
+    // live seat per name, the first position kept). The fourth argument is
+    // optional, an options table whose one known key is `link_args`
+    // (dropterm-scheme spec). Names are slugs (the persisted id's
     // charset); an invalid name rejects with one line, never a raise.
     let command_table = lua.create_table()?;
     let commands_for_register = command_table.clone();
     let command_owner = Rc::clone(current_plugin);
     let command_events = events.clone();
-    let command = lua.create_function(
-        move |lua, (name, description, handler): (String, String, Function)| {
-            if !valid_command_name(&name) {
-                log(
-                    &command_events,
-                    format!(
-                        "command '{name}' would not register: names are lowercase slugs \
+    let command =
+        lua.create_function(
+            move |lua,
+                  (name, description, handler, options): (
+                String,
+                String,
+                Function,
+                Option<Value>,
+            )| {
+                if !valid_command_name(&name) {
+                    log(
+                        &command_events,
+                        format!(
+                            "command '{name}' would not register: names are lowercase slugs \
                          (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters"
-                    ),
-                );
-                return Ok(());
-            }
-            for slot in 1..=commands_for_register.raw_len() {
-                let entry: Table = commands_for_register.get(slot)?;
-                if entry.get::<String>("name")? == name {
-                    entry.set("description", description)?;
-                    entry.set("handler", handler)?;
-                    entry.set("owner", command_owner.borrow().clone())?;
-                    log(&command_events, format!("command '{name}' replaced"));
+                        ),
+                    );
                     return Ok(());
                 }
-            }
-            let entry = lua.create_table()?;
-            entry.set("name", name.clone())?;
-            entry.set("description", description)?;
-            entry.set("handler", handler)?;
-            entry.set("owner", command_owner.borrow().clone())?;
-            commands_for_register.set(commands_for_register.raw_len() + 1, entry)?;
-            log(&command_events, format!("command '{name}' registered"));
-            Ok(())
-        },
-    )?;
+                let link_args =
+                    command_options(options.unwrap_or(Value::Nil), &name, &command_events);
+                for slot in 1..=commands_for_register.raw_len() {
+                    let entry: Table = commands_for_register.get(slot)?;
+                    if entry.get::<String>("name")? == name {
+                        entry.set("description", description)?;
+                        entry.set("handler", handler)?;
+                        entry.set("link_args", link_args)?;
+                        entry.set("owner", command_owner.borrow().clone())?;
+                        log(&command_events, format!("command '{name}' replaced"));
+                        return Ok(());
+                    }
+                }
+                let entry = lua.create_table()?;
+                entry.set("name", name.clone())?;
+                entry.set("description", description)?;
+                entry.set("handler", handler)?;
+                entry.set("link_args", link_args)?;
+                entry.set("owner", command_owner.borrow().clone())?;
+                commands_for_register.set(commands_for_register.raw_len() + 1, entry)?;
+                log(&command_events, format!("command '{name}' registered"));
+                Ok(())
+            },
+        )?;
 
     // Push an outbound [`HostEvent::SendText`] and return, fire-and-forget
     // both directions: the host thread never blocks on the UI. The verb is

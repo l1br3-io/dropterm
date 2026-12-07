@@ -110,6 +110,7 @@ pub(super) fn declared_command_rows_of(
                     name: command.id.clone(),
                     description: command.description.clone(),
                     plugin: Some(plugin.id.clone()),
+                    link_args: false,
                 })
         })
         .collect()
@@ -119,17 +120,20 @@ pub(super) fn declared_command_rows_of(
 /// host's runtime registrations unify one seat per slug, the
 /// manifest winning the row when a slug stands in both
 /// (advertising is the manifest's job; dispatch is the
-/// runtime's gate). Declared rows lead in dir order, the
-/// runtime-only seats follow in registration order,
-/// deterministic both ways.
+/// runtime's gate). The one field the runtime row lends that
+/// seat is `link_args` (dropterm-scheme spec): the manifest has
+/// no such key, and the registration is the dispatch-time truth.
+/// Declared rows lead in dir order, the runtime-only seats follow
+/// in registration order, deterministic both ways.
 pub(super) fn merge_script_command_rows(
     declared: &[dropterm::core::keybinds::CommandRow],
     runtime: Vec<dropterm::core::keybinds::CommandRow>,
 ) -> Vec<dropterm::core::keybinds::CommandRow> {
     let mut merged: Vec<dropterm::core::keybinds::CommandRow> = declared.to_vec();
     for row in runtime {
-        if !merged.iter().any(|seat| seat.name == row.name) {
-            merged.push(row);
+        match merged.iter_mut().find(|seat| seat.name == row.name) {
+            Some(seat) => seat.link_args = row.link_args,
+            None => merged.push(row),
         }
     }
     merged

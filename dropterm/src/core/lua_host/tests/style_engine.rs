@@ -146,6 +146,7 @@ fn a_duplicate_command_registration_replaces_with_one_line() {
             name: "greet".to_owned(),
             description: "second description".to_owned(),
             plugin: Some("twice".to_owned()),
+            link_args: false,
         }],
         "one live seat per name, the last registration's description: {events:?}"
     );
@@ -195,6 +196,7 @@ fn invalid_command_names_reject_at_the_port_with_one_line() {
             name: "good-name".to_owned(),
             description: "the one that lands".to_owned(),
             plugin: Some("bad".to_owned()),
+            link_args: false,
         }],
         "only the valid name registers: {events:?}"
     );

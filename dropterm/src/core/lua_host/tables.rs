@@ -785,6 +785,68 @@ pub(super) fn open_url_options(opts: Value) -> Result<bool, String> {
     Ok(hide)
 }
 
+/// `dropterm.command`'s options: an absent argument or nil answers
+/// `false`; a table's `link_args` is the flag when it is a boolean.
+/// A key that is not `link_args`, a flag that is not a boolean, a key
+/// that is not a string and options that are not a table each cost
+/// one line through `log` and change nothing else: the command still
+/// registers, its known keys applied (dropterm-scheme spec).
+pub(super) fn command_options(options: Value, name: &str, events: &Sender<HostEvent>) -> bool {
+    if matches!(options, Value::Nil) {
+        return false;
+    }
+    let Value::Table(table) = options else {
+        log(
+            events,
+            format!(
+                "command '{name}': the options are a {}, not a table",
+                options.type_name()
+            ),
+        );
+        return false;
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .unwrap_or_default();
+    let mut link_args = false;
+    for (key, value) in entries {
+        let Value::String(key) = key else {
+            log(
+                events,
+                format!(
+                    "command '{name}': an option key is of type {}, not string",
+                    key.type_name()
+                ),
+            );
+            continue;
+        };
+        let Ok(key) = key.to_str() else {
+            log(
+                events,
+                format!("command '{name}': an option key is not UTF-8 text"),
+            );
+            continue;
+        };
+        let key: &str = &key;
+        match (key, value) {
+            ("link_args", Value::Boolean(set)) => link_args = set,
+            ("link_args", other) => log(
+                events,
+                format!(
+                    "command '{name}': link_args is of type {}, not boolean",
+                    other.type_name()
+                ),
+            ),
+            (other, _) => log(
+                events,
+                format!("command '{name}': unknown option '{other}' (link_args)"),
+            ),
+        }
+    }
+    link_args
+}
+
 /// The rest of a "not a slug" line, in the manifest's own words: the
 /// rule a Panel id shares with command and channel names.
 pub(super) fn not_a_slug() -> String {

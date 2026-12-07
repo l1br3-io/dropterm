@@ -35,6 +35,7 @@ fn declared_commands_advertise_at_launch_before_the_host_wakes(cx: &mut gpui::Te
                     name: "go".to_owned(),
                     description: "Go places".to_owned(),
                     plugin: Some("lazy".to_owned()),
+                    link_args: false,
                 }],
                 "the declared row renders from launch"
             );
@@ -239,11 +240,13 @@ fn the_declared_and_runtime_merge_is_one_seat_per_slug(cx: &mut gpui::TestAppCon
                 name: "go".to_owned(),
                 description: "manifest one".to_owned(),
                 plugin: Some("declared".to_owned()),
+                link_args: false,
             },
             dropterm::core::keybinds::CommandRow {
                 name: "other".to_owned(),
                 description: "runtime only".to_owned(),
                 plugin: Some("declared".to_owned()),
+                link_args: false,
             },
         ],
         "declared rows lead, runtime-only seats follow, the both-seat slug reads the manifest"
@@ -279,6 +282,44 @@ fn a_manifest_removal_drops_its_rows_on_the_next_rescan(cx: &mut gpui::TestAppCo
     });
 }
 
+/// The chunk's filter (`just test link_args`) finds the flag's merge
+/// pin through the module's name, as the host's three are found
+/// through theirs (dropterm-scheme spec, criterion 6).
+mod link_args {
+    use super::*;
+
+    /// A command a manifest advertises and the script registers with
+    /// `link_args` accepts arguments: the seat keeps the manifest's
+    /// row, its description and its plugin, and takes the flag from
+    /// the runtime row, the dispatch-time truth.
+    #[test]
+    fn the_merge_takes_the_runtime_row_s_flag_when_a_slug_stands_in_both() {
+        let row = |name: &str, description: &str, plugin: &str, link_args: bool| {
+            dropterm::core::keybinds::CommandRow {
+                name: name.to_owned(),
+                description: description.to_owned(),
+                plugin: Some(plugin.to_owned()),
+                link_args,
+            }
+        };
+        let merged = merge_script_command_rows(
+            &[row("go", "manifest one", "declared", false)],
+            vec![
+                row("go", "runtime one", "rival", true),
+                row("quiet", "runtime only", "rival", false),
+            ],
+        );
+        assert_eq!(
+            merged,
+            vec![
+                row("go", "manifest one", "declared", true),
+                row("quiet", "runtime only", "rival", false),
+            ],
+            "the manifest's row keeps its seat and takes the runtime's flag; a runtime-only row keeps its own"
+        );
+    }
+}
+
 /// Each declared row names the plugin whose manifest declares it
 /// (plugin-audience): the dir id, the scope vocabulary.
 #[test]
@@ -301,11 +342,13 @@ fn declared_command_rows_carry_their_plugin() {
                 name: "deploy".to_owned(),
                 description: "Ship the build".to_owned(),
                 plugin: Some("toolkit".to_owned()),
+                link_args: false,
             },
             dropterm::core::keybinds::CommandRow {
                 name: "rollback".to_owned(),
                 description: "Undo the last deploy".to_owned(),
                 plugin: Some("toolkit".to_owned()),
+                link_args: false,
             },
         ],
         "every declared row carries its declaring plugin's id"
@@ -322,6 +365,7 @@ fn the_merge_keeps_the_manifest_row_and_its_plugin() {
         name: name.to_owned(),
         description: description.to_owned(),
         plugin: Some(plugin.to_owned()),
+        link_args: false,
     };
     let merged = merge_script_command_rows(
         &[row("go", "manifest one", "declared")],

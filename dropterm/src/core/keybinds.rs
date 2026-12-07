@@ -154,6 +154,11 @@ pub struct CommandRow {
     /// handler), which stands in no scope: representable, never an
     /// error.
     pub plugin: Option<String>,
+    /// Whether the command takes arguments from a `dropterm://` link
+    /// (dropterm-scheme spec): the `link_args` option of its
+    /// `dropterm.command` call, so a link's query reaches its handler.
+    /// A command that did not opt in is never handed one.
+    pub link_args: bool,
 }
 
 impl CommandRow {
@@ -1042,6 +1047,7 @@ mod registry_tests {
             name: "paste-uptime".to_owned(),
             description: "Paste system uptime into the pane".to_owned(),
             plugin: Some("uptime".to_owned()),
+            link_args: false,
         }];
         // The command row ships no defaults: unbound displays None,
         // and its custom entry is as owned as any builtin's.

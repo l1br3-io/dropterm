@@ -1059,6 +1059,7 @@ fn the_palette_s_catalog_lists_one_row_per_band_under_bands(cx: &mut gpui::TestA
                     name: "greet".to_owned(),
                     description: "Say hello".to_owned(),
                     plugin: Some("greeter".to_owned()),
+                    link_args: false,
                 }],
                 cx,
             );
