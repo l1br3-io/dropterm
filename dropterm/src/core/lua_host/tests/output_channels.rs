@@ -283,6 +283,10 @@ fn an_output_with_no_owner_on_the_frame_drops_with_one_line() {
     let tab_snapshot: SharedTabSnapshot = Rc::new(std::cell::RefCell::new(Vec::new()));
     let panels: SharedPanels = Rc::new(std::cell::RefCell::new(Vec::new()));
     let tab_scopes: SharedTabScopes = Rc::new(std::cell::RefCell::new(TabScopes::new()));
+    let jobs: SharedJobs = Rc::new(std::cell::RefCell::new(JobTable::new(
+        mpsc::channel().0,
+        events_tx.clone(),
+    )));
     let Some(generation) = Generation::build(
         &events_tx,
         &frame,
@@ -294,6 +298,7 @@ fn an_output_with_no_owner_on_the_frame_drops_with_one_line() {
         &tab_snapshot,
         &panels,
         &tab_scopes,
+        &jobs,
     ) else {
         panic!("the port installs");
     };

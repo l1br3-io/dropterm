@@ -110,6 +110,14 @@ fn stub_shapes_the_event_payload_classes_carry_the_documented_keys() {
             "value",
         ],
     );
+    // A job's result (plugin-jobs): the five keys the event carries,
+    // and `spawn`'s options beside it.
+    assert_fields(
+        &stub,
+        "dropterm.JobResult",
+        &["id", "exit_code", "stdout", "stderr", "timed_out"],
+    );
+    assert_fields(&stub, "dropterm.SpawnOptions", &["event", "timeout"]);
 }
 
 /// The ctx shapes the handlers receive: the command run's keys
@@ -418,7 +426,7 @@ const TABLE_CLASSES: &[(&str, &str)] = &[
 ];
 
 /// The stub's module surface and the vocabulary's module names are
-/// held equal, both directions (chunk Task 3): the twenty names the
+/// held equal, both directions (chunk Task 3): the twenty-one names the
 /// port installs, and not one beside them. A name added to the stub
 /// without the table — or dropped from either — fails here.
 #[test]
@@ -552,6 +560,7 @@ fn stub_pin_the_shapes_are_exact_and_the_module_is_bound_and_returned() {
         "dropterm.ClipboardOptions",
         "dropterm.ProgressOptions",
         "dropterm.OpenUrlOptions",
+        "dropterm.SpawnOptions",
         "dropterm.CommandOptions",
         "dropterm.RunOptions",
         "dropterm.PanelBounds",

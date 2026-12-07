@@ -204,6 +204,7 @@ the surfaces its files demonstrate.
 | `tabs` | [tab-tools](examples/tab-tools/README.md), [tab-rows](examples/tab-rows/README.md), [tab-menu](examples/tab-menu/README.md), [project-go](examples/project-go/README.md) (`plugin.lua`)
 | `clipboard` | [clipboard-history](examples/clipboard-history/README.md) (`plugin.lua`) |
 | `panels` | [deploy-panel](examples/deploy-panel/README.md) (`plugin.lua`) |
+| `spawn` | waived: no example calls it yet; the `job-spawn` example of the plugin-jobs module cites it when it lands |
 
 ## Nested calls
 

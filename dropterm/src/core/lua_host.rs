@@ -29,6 +29,12 @@
 //! change it reads enters as [`HostCommand::ClipboardChange`] through the
 //! handle's inlet.
 //!
+//! Background jobs (plugin-jobs spec): `dropterm.spawn` starts a command
+//! through the system shell on its own worker thread and answers its id
+//! at once. The job is the host's, never the interpreter's: the worker
+//! posts its result back as [`HostCommand::JobDone`], which the host
+//! serves like any other command, as one ordinary bus dispatch.
+//!
 //! Every unit of Lua work runs under a soft bound and a hard cap, enforced
 //! by a debug hook that counts VM instructions. Past the soft bound a
 //! dispatch is stale: one log line at the moment, its eventual result
@@ -55,6 +61,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -424,6 +431,19 @@ pub enum HostCommand {
         /// The link now under the pointer, or `None` for the leave.
         link: Option<LinkHit>,
     },
+    /// One finished job (plugin-jobs spec): the worker thread's post
+    /// into the inlet. The interpreter may have been recreated since the
+    /// job started; the event is the job's, so the reloaded handlers
+    /// receive it.
+    JobDone {
+        /// The event name `spawn` was given.
+        event: String,
+        /// The tab the job was started for: its scope at delivery. `None`
+        /// is the bus.
+        tab: Option<u32>,
+        /// The closed result keyset, as the payload carries it.
+        result: JobResult,
+    },
 }
 
 /// What the `link-open` chain decided: the first decided answer of the
@@ -439,6 +459,141 @@ pub enum LinkAnswer {
     /// Nothing decided: every handler passed, every handler was out
     /// of scope, or no handler stood for the event at all.
     Pass,
+}
+
+/// One finished job's result (plugin-jobs spec): the closed keyset the
+/// event `spawn` was told to deliver under carries, exactly `id`,
+/// `exit_code`, `stdout`, `stderr` and `timed_out`. Pinned on both sides
+/// of the bridge: here, the stub's `dropterm.JobResult`, and a Lua
+/// fixture that counts the payload's keys.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct JobResult {
+    /// The job's id, the number `spawn` returned.
+    pub id: u32,
+    /// The command's exit status; `-1` when the job could not start or
+    /// ended without one.
+    pub exit_code: i32,
+    /// What the command wrote to stdout.
+    pub stdout: String,
+    /// The same for its errors, or the error that kept it from starting.
+    pub stderr: String,
+    /// `true` when the job's timeout ended the command.
+    pub timed_out: bool,
+}
+
+/// The shell every job runs through, what `os.execute` uses: `/bin/sh -c`
+/// on Unix and `cmd /C` on Windows. The program and its one flag.
+#[cfg(unix)]
+const JOB_SHELL: (&str, &str) = ("/bin/sh", "-c");
+#[cfg(windows)]
+const JOB_SHELL: (&str, &str) = ("cmd", "/C");
+
+/// The host thread's job table (plugin-jobs spec): the id the next
+/// `spawn` hands out, the inlet a finished job's result posts back
+/// through, and the outbound stream its one line rides when a job cannot
+/// start. Host-thread state like the tab scopes: born before the first
+/// generation and lived in across every one, so a job is the host's and
+/// never the interpreter's. Single-threaded host: interior mutability, no
+/// locks (the `TimeoutFrame` rule).
+pub(super) struct JobTable {
+    next_id: u32,
+    inlet: Sender<HostCommand>,
+    events: Sender<HostEvent>,
+}
+
+/// The job table, shared between the host thread and every generation's
+/// port closures the other carries' way.
+pub(super) type SharedJobs = Rc<RefCell<JobTable>>;
+
+impl JobTable {
+    fn new(inlet: Sender<HostCommand>, events: Sender<HostEvent>) -> Self {
+        Self {
+            next_id: 0,
+            inlet,
+            events,
+        }
+    }
+
+    /// Start `command` on its own worker thread and answer its id at
+    /// once: the host thread never waits on the job. `None` is a refusal
+    /// at exactly one line, no job started.
+    fn start(&mut self, command: String, event: String) -> Option<u32> {
+        let Some(id) = self.next_id.checked_add(1) else {
+            log(&self.events, "spawn rejected: every job id is spent");
+            return None;
+        };
+        let inlet = self.inlet.clone();
+        let events = self.events.clone();
+        let worker = thread::Builder::new()
+            .name(format!("dropterm-job-{id}"))
+            .spawn(move || {
+                let result = run_job(id, JOB_SHELL.0, &[JOB_SHELL.1], &command, &events);
+                // A dead inlet (shutdown) drops the result with it, as it
+                // drops every command; the job was never the drain's.
+                let _ = inlet.send(HostCommand::JobDone {
+                    event,
+                    tab: None,
+                    result,
+                });
+            });
+        if let Err(err) = worker {
+            log(
+                &self.events,
+                format!("spawn rejected: job {id} would not start a thread: {err}"),
+            );
+            return None;
+        }
+        self.next_id = id;
+        Some(id)
+    }
+}
+
+/// Run one job to its end, on the worker thread that calls it: the
+/// command through the shell `program` with `args`, stdin closed and the
+/// two streams gathered. A job that cannot start, or whose streams would
+/// not read to the end, is the `-1` shape (`exit_code` of -1, an empty
+/// `stdout`, the error in `stderr`, `timed_out` of false) at exactly one
+/// line, so its event still arrives and a handler waiting on it never
+/// waits for good. Its own function over program and arguments, so a
+/// test can pass a shell path that does not exist.
+fn run_job(
+    id: u32,
+    program: &str,
+    args: &[&str],
+    command: &str,
+    events: &Sender<HostEvent>,
+) -> JobResult {
+    let failed = |what: &str, err: std::io::Error| {
+        log(events, format!("job {id} {what}: {err}"));
+        JobResult {
+            id,
+            exit_code: -1,
+            stdout: String::new(),
+            stderr: err.to_string(),
+            timed_out: false,
+        }
+    };
+    let child = Command::new(program)
+        .args(args)
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let child = match child {
+        Ok(child) => child,
+        Err(err) => return failed("could not start", err),
+    };
+    match child.wait_with_output() {
+        Ok(output) => JobResult {
+            id,
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            timed_out: false,
+        },
+        Err(err) => failed("would not finish", err),
+    }
 }
 
 /// The startup budget the `on_startup_finished` activation measures
@@ -1035,11 +1190,16 @@ impl LuaHost {
     /// command pays the interpreter. Taking the dormant halves under
     /// the lock makes the first caller the only spawner.
     fn spawn_if_dormant(&self) {
+        let commands = self
+            .commands
+            .lock()
+            .expect("the lua host gate is only contended briefly");
         spawn_from_gate(
             &self.dormant,
             &self.plugins_dir,
             &self.panel_inputs,
             self.embedded,
+            &commands,
         );
     }
 
@@ -1101,7 +1261,7 @@ impl LuaHost {
                     Err(_) => false, // a watcher error is not a change; the next real event reloads
                 };
                 if changes_content {
-                    spawn_from_gate(&dormant, &plugins_dir, &panel_inputs, embedded);
+                    spawn_from_gate(&dormant, &plugins_dir, &panel_inputs, embedded, &commands);
                     let _ = commands.send(HostCommand::Reload);
                     let _ = shell_wake.send(());
                 }
@@ -1131,11 +1291,14 @@ impl LuaHost {
 /// Take the dormant channel halves and spawn the host thread, the shared
 /// spawner for the first [`LuaHost::send`] and the watcher's wake, both of
 /// them first work items. A no-op once spawned: the gate is spent.
+/// `inlet` is the command sender, which the host hands a job's worker so
+/// its result can post back.
 fn spawn_from_gate(
     dormant: &Arc<Mutex<DormantChannels>>,
     plugins_dir: &Path,
     panel_inputs: &Arc<Mutex<InputSlots>>,
     embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
+    inlet: &Sender<HostCommand>,
 ) {
     let Some((commands, events)) = dormant
         .lock()
@@ -1146,9 +1309,19 @@ fn spawn_from_gate(
     };
     let plugins_dir = plugins_dir.to_owned();
     let panel_inputs = Arc::clone(panel_inputs);
+    let inlet = inlet.clone();
     let spawned = thread::Builder::new()
         .name("dropterm-lua-host".to_owned())
-        .spawn(move || host_thread(&plugins_dir, &commands, &events, &panel_inputs, embedded));
+        .spawn(move || {
+            host_thread(
+                &plugins_dir,
+                &commands,
+                &events,
+                &panel_inputs,
+                embedded,
+                &inlet,
+            );
+        });
     if let Err(err) = spawned {
         println!("dropterm: plugins: host thread failed to spawn: {err}");
     }
@@ -1203,6 +1376,7 @@ impl LuaHostHandle {
             &self.plugins_dir,
             &self.panel_inputs,
             self.embedded,
+            &self.commands,
         );
         let alive = self.commands.send(command).is_ok();
         if !alive {

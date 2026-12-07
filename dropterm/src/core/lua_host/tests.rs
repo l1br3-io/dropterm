@@ -485,6 +485,7 @@ mod clipboard_signal;
 mod clipboard_verb;
 mod context_menu_rows;
 mod host_lifecycle;
+mod jobs;
 mod link_hooks;
 mod link_open;
 mod output_channels;

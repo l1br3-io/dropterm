@@ -785,6 +785,72 @@ pub(super) fn open_url_options(opts: Value) -> Result<bool, String> {
     Ok(hide)
 }
 
+/// `dropterm.spawn`'s options (plugin-jobs spec): an exact table whose
+/// keys are `event`, a string the call must give (the name the result
+/// arrives under), and `timeout`, a number of seconds it may leave out.
+/// A call without the table, a table that is not one, a key that is
+/// neither, a key that is not a string, a missing or non-string `event`
+/// and a non-number `timeout` each answer the first problem found, in
+/// that order, as the rest of the call's one log line (after `spawn `).
+/// Answers the event name.
+pub(super) fn spawn_options(opts: Value) -> Result<String, String> {
+    if matches!(opts, Value::Nil) {
+        return Err("rejected: the options are missing".to_owned());
+    }
+    let Value::Table(table) = opts else {
+        return Err(format!(
+            "rejected: the options are a {}, not a table",
+            opts.type_name()
+        ));
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .map_err(|err| format!("rejected: the options would not read: {err}"))?;
+    // The walk checks the keys alone; the two values are judged after
+    // it, so an unknown key is named before a missing `event` is.
+    let mut event = Value::Nil;
+    let mut timeout = Value::Nil;
+    for (key, value) in entries {
+        let Value::String(key) = key else {
+            return Err(format!(
+                "rejected: an option key is of type {}, not string",
+                key.type_name()
+            ));
+        };
+        let Ok(key) = key.to_str() else {
+            return Err("rejected: an option key is not UTF-8 text".to_owned());
+        };
+        let key: &str = &key;
+        match key {
+            "event" => event = value,
+            "timeout" => timeout = value,
+            other => {
+                return Err(format!(
+                    "rejected: unknown option '{other}' (event, timeout)"
+                ));
+            }
+        }
+    }
+    let event = match event {
+        Value::String(_) => link_call_string("event", &event)?,
+        Value::Nil => return Err("rejected: the event is missing".to_owned()),
+        other => {
+            return Err(format!(
+                "rejected: the event is of type {}, not string",
+                other.type_name()
+            ));
+        }
+    };
+    if !matches!(timeout, Value::Nil | Value::Number(_)) {
+        return Err(format!(
+            "rejected: timeout is of type {}, not number",
+            timeout.type_name()
+        ));
+    }
+    Ok(event)
+}
+
 /// `dropterm.command`'s options: an absent argument or nil answers
 /// `false`; a table's `link_args` is the flag when it is a boolean.
 /// A key that is not `link_args`, a flag that is not a boolean, a key

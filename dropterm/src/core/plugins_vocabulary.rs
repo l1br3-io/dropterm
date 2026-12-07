@@ -997,6 +997,17 @@ static ROWS: &[VocabRow] = &[
         grammar: None,
         note: Some("name repeats as a manifest key"),
     },
+    VocabRow {
+        name: "spawn",
+        group: VocabGroup::ModuleName,
+        pin: VocabPin::Pinned {
+            source: "module.set line in lua_host.rs",
+        },
+        grammar: None,
+        note: Some(
+            "a handler's call: starts a command off the host thread and answers its id; the result comes back as a bus event under the name its opts table gives",
+        ),
+    },
     // ── Nested calls (the runtime pin enforces the whole set) ──
     VocabRow {
         name: "state.get",
@@ -1369,9 +1380,9 @@ mod tests {
     }
 
     /// The counts the chunk's inventory states: eleven manifest keys,
-    /// six setting kinds, two tab-menu-row keys, twelve terminal
-    /// events, twenty module names. A row added or dropped in these
-    /// groups fails here before any consumer pin can.
+    /// six setting kinds, two tab-menu-row keys, twelve terminal events,
+    /// twenty-one module names. A row added or dropped in these groups fails
+    /// here before any consumer pin can.
     #[test]
     fn vocabulary_counts_pin_the_chunk_inventory() {
         let count = |group| rows_in(group).count();
@@ -1392,7 +1403,7 @@ mod tests {
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
         assert_eq!(count(VocabGroup::TerminalEvent), 12, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
-        assert_eq!(count(VocabGroup::ModuleName), 20, "module names");
+        assert_eq!(count(VocabGroup::ModuleName), 21, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 21, "nested calls");
         assert_eq!(count(VocabGroup::ContainerWord), 3, "container words");
         assert_eq!(count(VocabGroup::IdGrammar), 2, "id grammar rows");

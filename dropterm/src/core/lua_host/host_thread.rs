@@ -11,11 +11,11 @@ use super::port::install_port;
 use super::{
     Activation, Arc, BTreeSet, CLIPBOARD_CHANGE_EVENT, Cell, Duration, HARD_CAP,
     HOOK_EVERY_N_INSTRUCTIONS, HookTriggers, HostCommand, HostEvent, IDLE_POLL, InputSlots,
-    Instant, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path, PathBuf, PluginScan,
-    ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell, SOFT_BOUND,
-    STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, StateValues, StdLib, StoreValues,
-    TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState, clipboard_watchers, fmt, leave_payload,
-    link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
+    Instant, JobTable, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path, PathBuf,
+    PluginScan, ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell, SOFT_BOUND,
+    STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, SharedJobs, StateValues, StdLib,
+    StoreValues, TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState, clipboard_watchers, fmt,
+    leave_payload, link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
 };
 
 /// The settings values the shell pushed, shared between the host thread's
@@ -314,6 +314,7 @@ pub(super) fn host_thread(
     events: &Sender<HostEvent>,
     panel_inputs: &Arc<Mutex<InputSlots>>,
     embedded: &[crate::core::plugins_manifest::EmbeddedPlugin],
+    inlet: &Sender<HostCommand>,
 ) {
     let frame = Rc::new(TimeoutFrame::new());
     let mut first_generation = true;
@@ -345,6 +346,14 @@ pub(super) fn host_thread(
     // labelled tab's pair, every command run reads it, and a reload keeps
     // it.
     let tab_labels: SharedTabLabels = Rc::new(std::cell::RefCell::new(Vec::new()));
+    // The job table is host-thread state the same way: born before the
+    // first generation and lived in across every one, so a job is the
+    // host's and a reload leaves it running. Its inlet is the host's own
+    // command sender: a worker's post queues like any other command.
+    let jobs: SharedJobs = Rc::new(std::cell::RefCell::new(JobTable::new(
+        inlet.clone(),
+        events.clone(),
+    )));
     // The resident state: loaded once, before the first generation, its
     // lines sent out here and never again. Every generation's port closures
     // share this one cell, so no teardown touches what the scripts stored.
@@ -369,9 +378,9 @@ pub(super) fn host_thread(
     // plugins activate at the first idle window the queue drains
     // into (the poll in [`pull_command`] observes it).
     let mut deferred_activation = false;
-    // An Emit or a clipboard change found while folding a Reload burst:
-    // served first on the reloaded generation. The host is serial, nothing
-    // reorders, nothing drops.
+    // An Emit, a clipboard change or a job's result found while folding a
+    // Reload burst: served first on the reloaded generation. The host is
+    // serial, nothing reorders, nothing drops.
     let mut held: Option<HostCommand> = None;
     // The item that stood when the last generation died: its successor's
     // birth clears the seat and names it once.
@@ -392,6 +401,7 @@ pub(super) fn host_thread(
             &tab_snapshot,
             &panel_mirror,
             &tab_scopes,
+            &jobs,
         ) else {
             return;
         };
@@ -528,6 +538,45 @@ pub(super) fn host_thread(
                         Err(err) => log(
                             events,
                             format!("payload for '{event}' would not convert: {err}"),
+                        ),
+                    }
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
+                HostCommand::JobDone {
+                    event,
+                    tab: _,
+                    result,
+                } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    match generation.lua.to_value(&result) {
+                        Ok(value) => {
+                            frame.begin(true, format_args!("a handler for '{event}'"));
+                            // An ordinary bus event: every handler
+                            // registered under the name receives it, the
+                            // bounds the same as any dispatch's.
+                            dispatch(
+                                &generation.lua,
+                                events,
+                                &generation.registry,
+                                &event,
+                                &value,
+                                &frame,
+                                &generation.settings,
+                                &generation.manifests,
+                                Audience::Bus,
+                            );
+                        }
+                        Err(err) => log(
+                            events,
+                            format!("the result of job {} would not convert: {err}", result.id),
                         ),
                     }
                     if frame.hard_tripped.get() {
@@ -1111,16 +1160,18 @@ pub(super) fn host_thread(
                     // One edit lands as a burst of events (a truncate-write
                     // is two Modifys on inotify): fold the burst into this
                     // one reload. The rescan reads current disk, so every
-                    // queued follower is redundant, and an Emit or a
-                    // clipboard change hiding among them is held and served
-                    // on the reloaded generation. The short window catches
-                    // followers still crossing the channel.
+                    // queued follower is redundant, and an Emit, a
+                    // clipboard change or a job's result hiding among them
+                    // is held and served on the reloaded generation. The
+                    // short window catches followers still crossing the
+                    // channel.
                     loop {
                         match commands.recv_timeout(Duration::from_millis(10)) {
                             Ok(HostCommand::Reload) => {}
                             Ok(
                                 event @ (HostCommand::Emit { .. }
                                 | HostCommand::ClipboardChange { .. }
+                                | HostCommand::JobDone { .. }
                                 | HostCommand::LinkHover { .. }),
                             ) => {
                                 held = Some(event);
@@ -1337,7 +1388,7 @@ impl Generation {
     /// the host thread.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, the two mirrors, the tab snapshot, and the tab scopes"
+        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, the two mirrors, the tab snapshot, the tab scopes, and the jobs"
     )]
     pub(super) fn build(
         events: &Sender<HostEvent>,
@@ -1350,6 +1401,7 @@ impl Generation {
         tab_snapshot: &SharedTabSnapshot,
         panels: &SharedPanels,
         tab_scopes: &SharedTabScopes,
+        jobs: &SharedJobs,
     ) -> Option<Generation> {
         // SAFETY: `StdLib::ALL` loads the unsafe io/os/debug libraries.
         // That is the ratified trust model: plugins are the user's own
@@ -1372,6 +1424,7 @@ impl Generation {
             tab_snapshot,
             panels,
             tab_scopes,
+            jobs,
             &progress,
         ) {
             Ok(registries) => registries,

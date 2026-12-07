@@ -24,7 +24,7 @@
 ---@meta
 
 -- ── The module ──────────────────────────────────────────────────────
--- The twenty names the port installs, in the vocabulary's own
+-- The twenty-one names the port installs, in the vocabulary's own
 -- declaration order (`module.set`, `dropterm/src/core/lua_host/port.rs`).
 
 ---@class dropterm
@@ -49,6 +49,7 @@
 ---@field tabs dropterm.Tabs
 ---@field clipboard dropterm.Clipboard
 ---@field panels dropterm.Panels
+---@field spawn fun(command: string, opts: dropterm.SpawnOptions): integer|nil
 
 local dropterm = {}
 
@@ -674,5 +675,24 @@ local dropterm = {}
 ---one hides nothing.
 ---@class (exact) dropterm.OpenUrlOptions
 ---@field hide? boolean
+
+---`dropterm.spawn`'s options (`spawn_options` in `lua_host/tables.rs`):
+---`event` names the event the result arrives under, any word, and
+---`timeout` is a number of seconds the command may run.
+---@class (exact) dropterm.SpawnOptions
+---@field event string
+---@field timeout? number
+
+---A job's result: the payload of the event `dropterm.spawn` was told to
+---deliver under (`JobResult` in `lua_host.rs`). `id` is the number
+---`spawn` returned; `exit_code` is -1 when the job could not start;
+---`stdout` and `stderr` are what the command wrote; `timed_out` is true
+---when the job's timeout ended it.
+---@class dropterm.JobResult
+---@field id integer
+---@field exit_code integer
+---@field stdout string
+---@field stderr string
+---@field timed_out boolean
 
 return dropterm

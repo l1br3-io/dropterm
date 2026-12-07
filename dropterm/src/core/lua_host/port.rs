@@ -10,11 +10,12 @@ use super::host_thread::{
 use super::tables::{
     command_options, install_clipboard, install_panels, install_progress, install_tabs,
     link_call_string, not_a_slug, open_url_options, output_panel, run_options, set_refusal,
-    state_key, state_value_json,
+    spawn_options, state_key, state_value_json,
 };
 use super::{
     Function, HostEvent, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, PanelSeat, Rc, RefCell,
-    STATUS_REFRESH_EVENT, Sender, Table, Value, log, plugins_manifest, valid_command_name,
+    STATUS_REFRESH_EVENT, Sender, SharedJobs, Table, Value, log, plugins_manifest,
+    valid_command_name,
 };
 
 use crate::core::clipboard::DataControl;
@@ -33,8 +34,9 @@ use crate::core::clipboard::DataControl;
 /// The progress table behind `dropterm.progress` is built by
 /// [`install_progress`], the tab verbs behind `dropterm.tabs` by
 /// [`install_tabs`], the clipboard verbs behind `dropterm.clipboard` by
-/// [`install_clipboard`], and the Panel calls behind `dropterm.panels` by
-/// [`install_panels`].
+/// [`install_clipboard`], the Panel calls behind `dropterm.panels` by
+/// [`install_panels`], and the `spawn` call, which starts a command on
+/// its own worker thread, behind `dropterm.spawn`.
 #[expect(
     clippy::too_many_arguments,
     reason = "five params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
@@ -51,6 +53,7 @@ pub(super) fn install_port(
     tab_snapshot: &SharedTabSnapshot,
     panels: &SharedPanels,
     tab_scopes: &SharedTabScopes,
+    jobs: &SharedJobs,
     progress: &SharedProgress,
 ) -> mlua::Result<(Table, Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
@@ -361,6 +364,29 @@ pub(super) fn install_port(
             Err(reason) => log(&run_events, format!("run {reason}")),
         }
         Ok(())
+    })?;
+
+    // `spawn` starts a command on its own worker thread and answers its
+    // id at once (plugin-jobs spec): the job is the host's, its result
+    // riding back as an ordinary bus event under the name the options
+    // gave. Validated at the port like the three calls above, so a bad
+    // shape costs one line and starts nothing.
+    let spawn_jobs = Rc::clone(jobs);
+    let spawn_events = events.clone();
+    let spawn = lua.create_function(move |_lua, (command, opts): (Value, Value)| {
+        let started = link_call_string("command", &command)
+            .and_then(|command| spawn_options(opts).map(|event| (command, event)));
+        let answer: Value = match started {
+            Ok((command, event)) => spawn_jobs
+                .borrow_mut()
+                .start(command, event)
+                .map_or(Value::Nil, |id| Value::Integer(i64::from(id))),
+            Err(reason) => {
+                log(&spawn_events, format!("spawn {reason}"));
+                Value::Nil
+            }
+        };
+        Ok(answer)
     })?;
 
     let dialog_events = events.clone();
@@ -877,6 +903,7 @@ pub(super) fn install_port(
     module.set("tabs", tabs)?;
     module.set("clipboard", clipboard)?;
     module.set("panels", panels)?;
+    module.set("spawn", spawn)?;
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
     loaded.set("dropterm", module)?;
