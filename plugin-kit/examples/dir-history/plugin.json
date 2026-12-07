@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Dir history",
+  "commands": [
+    { "id": "dir-back", "description": "Return this tab to the directory it left" }
+  ],
+  "activation": ["on_startup"]
+}
