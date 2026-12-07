@@ -53,6 +53,7 @@ the brief that teaches the surface.
 | settings rows that steer a command | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
 | tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
 | to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
+| to go to a project's tab, or open it there | [project-go](project-go/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
 | a row on a tab's own right-click menu | [tab-menu](tab-menu/README.md) | [tab menu rows](../../docs/docs/plugin-manifest.md#tab-menu-rows) |
 | to fill a tab with rows in place of its title | [tab-rows](tab-rows/README.md) | [filling a tab](../../docs/docs/bands.md#filling-a-tab-droptermtab_rows) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
@@ -2897,6 +2898,185 @@ end)
 
 dropterm.command('pomodoro-stop', 'Stop the focus timer', function()
   stop()
+end)
+```
+
+
+## project-go
+
+### README.md
+
+````markdown
+# Project go
+
+A palette command that jumps to a project. A pick dialog lists your
+projects; the one you pick either selects the tab already working
+there or opens a new tab in it. It demonstrates `dropterm.tabs.list()`,
+which reads the tabs' rows from script, and `dropterm.tabs.new` with a
+directory.
+
+**What you should see:** the list at the top of `plugin.lua` holds
+three placeholder paths - put your own there first
+([Customize](#customize)). Copy the folder into your plugins dir and
+palette-pick `project-go` (`Ctrl+Shift+P`). A **Go to project**
+dialog opens with one row per project, named by its last path segment.
+Pick one with Enter or a click: a tab already working in that
+directory comes to the front, and when none is there a new tab opens
+in it. Pick the same project again and the tab comes to the front this
+time. Escape or the scrim dismisses the dialog and nothing moves.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. One command, `project-go`, and
+`activation: []`: the plugin loads on its first press.
+
+**`plugin.lua`** - the script, in three parts.
+
+The project list is a table of absolute paths at the top of the
+script, the one place to edit:
+
+```lua
+local projects = {
+  '/home/me/src/app',
+  '/home/me/src/dropterm',
+  '/home/me/notes',
+}
+```
+
+The command builds one row per project for the pick dialog - `id` is
+the directory itself and `label` its last path segment - and opens it
+through `dropterm.dialog` with `kind = 'pick'` and a `request_id`.
+
+The handler is the trip's second half. `dropterm.on('slot-event', …)`
+answers that `request_id` alone, and `pick:select` alone; the chosen
+row's `id` comes back as `element_id`, here the directory:
+
+```lua
+for _, tab in ipairs(dropterm.tabs.list()) do
+  if tab.cwd == dir then
+    dropterm.tabs.select(tab.id)
+    return
+  end
+end
+dropterm.tabs.new(nil, dir)
+```
+
+`dropterm.tabs.list()` answers the tabs in strip order, each row
+`{ id, title, name, cwd, profile, label }`, as the shell last pushed
+them; `cwd` stands only when the tab has one, so a tab without it is
+skipped. The match is a plain string comparison. `tabs.new` gets no
+profile, so the `+`'s own spawn opens the tab, in that directory in
+place of the spawn's own. Both verbs work from a `slot-event` handler,
+where a pane-writing verb such as `send_text` would drop.
+
+## Surfaces this demonstrates
+
+- `dropterm.tabs.list()` - the tabs' rows in strip order, read at the call
+- `dropterm.tabs.new` with a directory - `tabs.new(nil, dir)` opens a tab there, through the `+`'s spawn
+- `dropterm.tabs.select` - the tab already working there, brought to the front
+- the `pick` dialog kind - one row per project, the chosen row's `id` arriving as `element_id`
+- `dropterm.command` - `project-go` opens the pick
+- `dropterm.dialog` - raising the pick dialog
+- `dropterm.on` and the `slot-event` answer - the pick's select, behind its `request_id` guard
+- the manifest's `name` key; `commands` - `project-go`, its `id` and `description`; `activation: []`, a plugin that loads on its first press
+
+## Customize
+
+- **Your projects:** put them in the list: absolute paths, one per
+  row, with no trailing slash (the label is the last path segment). A
+  path that is not a directory is refused at one log line, and nothing
+  opens.
+- **The same last segment:** two projects that end in the same name
+  show the same label. The rows keep the list's order, and each still
+  goes to its own directory.
+- **A symbolic link:** a tab reports the directory the shell stands
+  in, which is the link's target. List the path `pwd` prints inside
+  the project, or every pick opens a new tab.
+- **A profile's command:** `dropterm.tabs.new('work', dir)` opens the
+  directory through that profile instead.
+- **A long list:** a pick carries one to fifty rows.
+
+## Reading further
+
+- [Acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) - the nine verbs, `tabs.list()`'s rows, and `tabs.new`'s directory
+- [Input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) - both asking kinds, the per-kind keysets, the answer words
+- [Dialogs](../../docs/docs/plugins.md#dialogs) - the one live seat, `request_id`, presses and dismisses
+- [Script commands](../../docs/docs/script-commands.md) - binding and dispatch
+````
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Project go",
+  "commands": [
+    { "id": "project-go", "description": "Go to a project: its tab, or a new one" }
+  ],
+  "activation": []
+}
+```
+
+### plugin.lua
+
+```lua
+-- Go to a project: the tab already working there, or a new one in it.
+--
+-- The command opens a pick dialog over the project list. The answer
+-- arrives as a `slot-event`, and the handler matches the chosen
+-- directory against `dropterm.tabs.list()` - the tabs' rows in strip
+-- order, read at the call. A tab whose `cwd` is the directory is
+-- selected; when none works there, `dropterm.tabs.new(nil, dir)`
+-- opens a tab in it, through the `+`'s own spawn.
+--
+-- `request_id` is echoed on every event the dialog emits, so this
+-- handler answers this dialog alone - the guard deploy-where uses.
+
+local dropterm = require('dropterm')
+
+-- The projects: absolute paths, one per row, with no trailing slash.
+-- `tabs.new` refuses a relative path, and the label is the last path
+-- segment.
+local projects = {
+  '/home/me/src/app',
+  '/home/me/src/dropterm',
+  '/home/me/notes',
+}
+
+local function go(dir)
+  for _, tab in ipairs(dropterm.tabs.list()) do
+    if tab.cwd == dir then
+      -- A tab works there already: bring it to the front.
+      dropterm.tabs.select(tab.id)
+      return
+    end
+  end
+  -- No tab works there: open one in the directory. No profile is
+  -- named, so the `+`'s own spawn runs, in that directory.
+  dropterm.tabs.new(nil, dir)
+end
+
+dropterm.command('project-go', 'Go to a project: its tab, or a new one', function()
+  local items = {}
+  for i, dir in ipairs(projects) do
+    -- The row's `id` is the directory itself: it comes back as the
+    -- answer's `element_id`.
+    items[i] = { id = dir, label = dir:match('([^/]+)$') }
+  end
+  dropterm.dialog({
+    kind = 'pick',
+    title = 'Go to project',
+    items = items,
+    request_id = 'project-go',
+  })
+end)
+
+dropterm.on('slot-event', function(p)
+  if p.request_id ~= 'project-go' then return end
+  if p.kind == 'pick:select' then
+    go(p.element_id)
+  end
+  -- `pick:dismiss` adds nothing: no pick, no move.
 end)
 ```
 

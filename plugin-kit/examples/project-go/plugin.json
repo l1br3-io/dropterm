@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Project go",
+  "commands": [
+    { "id": "project-go", "description": "Go to a project: its tab, or a new one" }
+  ],
+  "activation": []
+}
