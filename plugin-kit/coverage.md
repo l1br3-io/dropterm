@@ -166,6 +166,7 @@ the surfaces its files demonstrate.
 | `child-exit` | [job-exit](examples/job-exit/README.md), [command-watch](examples/command-watch/README.md) (`plugin.lua`) |
 | `title` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |
 | `title-reset` | waived: the registration pattern is bell-notify's; the provider side of titles is tab-titles-by-dir |
+| `user-var-changed` | waived: no example carries it yet; the `event-user-var` module's example task ships `pane-note`, and this row becomes its citation |
 | `focus-gained` | waived: the registration pattern is bell-notify's |
 | `focus-lost` | waived: the registration pattern is bell-notify's |
 | `link-open` | [link-guard](examples/link-guard/README.md) (`plugin.lua`) |

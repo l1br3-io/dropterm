@@ -90,6 +90,7 @@ fn stub_shapes_the_event_payload_classes_carry_the_documented_keys() {
     assert_fields(&stub, "dropterm.EventBell", &["tab"]);
     assert_fields(&stub, "dropterm.EventTitle", &["tab", "title"]);
     assert_fields(&stub, "dropterm.EventTitleReset", &["tab"]);
+    assert_fields(&stub, "dropterm.EventUserVar", &["tab", "name", "value"]);
     assert_fields(&stub, "dropterm.EventCommandStarted", &["tab"]);
     assert_fields(&stub, "dropterm.EventChildExit", &["tab", "code"]);
     assert_fields(&stub, "dropterm.EventExit", &["tab"]);
@@ -341,7 +342,7 @@ fn stub_shapes_the_comments_name_the_closed_words() {
 
 /// The `on()` comment's closed terminal words: the count word and the
 /// name list move together (docs/plugins.md, "Terminal events" —
-/// nine names today, the window's pair and the link pair included by
+/// ten names today, the window's pair and the link pair included by
 /// their own sections). A name added to the table without the
 /// comment — or a comment naming a word the table dropped — fails
 /// here.
@@ -353,13 +354,14 @@ fn stub_pin_the_on_comment_names_the_closed_terminal_words() {
         .filter(|line| line.trim_start().starts_with("--"))
         .collect();
     assert!(
-        comments.contains("under nine closed names"),
-        "the on() comment's count word follows the table's nine terminal events"
+        comments.contains("under ten closed names"),
+        "the on() comment's count word follows the table's ten terminal events"
     );
     for word in [
         "bell",
         "title",
         "title-reset",
+        "user-var-changed",
         "command-started",
         "child-exit",
         "exit",

@@ -55,10 +55,10 @@ local dropterm = {}
 -- `on(event, handler)` registers on the bus. `event` is any word —
 -- custom event names are legal, so the vocabulary's lint never errors
 -- over `on(<event>)` (decision 9). The terminal's own life delivers
--- under nine closed names, each with a payload class below
+-- under ten closed names, each with a payload class below
 -- (docs/plugins.md, "Terminal events"): `bell`, `title`, `title-reset`,
--- `command-started`, `child-exit`, `exit`, `cwd-changed`,
--- `focus-gained`, `focus-lost`. One more closed
+-- `user-var-changed`, `command-started`, `child-exit`, `exit`,
+-- `cwd-changed`, `focus-gained`, `focus-lost`. One more closed
 -- name, `clipboard-change` (the same page's section by that name),
 -- reaches only the plugins declaring the `clipboard-watch` permission.
 -- Every interactive answer arrives under `slot-event` (the page's
@@ -90,6 +90,16 @@ local dropterm = {}
 ---report), only when one was set. Pinned: the `TermEvent::ResetTitle`
 ---forward in `dropterm/src/terminal/view.rs`.
 ---@field tab integer
+
+---@class dropterm.EventUserVar
+---The `user-var-changed` event: a program in the pane declared a
+---variable (the OSC 1337 SetUserVar report). `name` and `value` are
+---program-declared text, the trust class of an OSC 0/2 title; an
+---empty `value` is the empty string, and there is no unset. Pinned:
+---the `TermEvent::InlineImage` forward in `dropterm/src/terminal/view.rs`.
+---@field tab integer
+---@field name string
+---@field value string
 
 ---@class dropterm.EventCommandStarted
 ---The `command-started` event: a command started (the OSC 133;C

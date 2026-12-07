@@ -168,6 +168,26 @@ printf '\e]7501;state=clear\e\\'                  # clear - gone, the protocol's
 
 A real emitter reports from inside the program. Terraform and claude-code already speak it (the protocol's own early adopters), and anything built for libghostty's or kitty's 7501 support works as-is.
 
+### A program's own variables: OSC 1337 SetUserVar
+
+`OSC 1337 ; SetUserVar=name=base64(value)` is iTerm2's user-defined-variable report (WezTerm reads it too, as its `user-var-changed` event; references: iTerm2's [escape codes](https://iterm2.com/documentation-escape-codes.html) and WezTerm's [user-var-changed](https://wezterm.org/config/lua/window-events/user-var-changed.html)). A program inside a pane writes it to tell the plugin layer something, and every well-formed report reaches the bus as `user-var-changed` with `{ tab, name, value }` ([Terminal events](plugin-runtime.md#terminal-events)).
+
+DropTerm's rule has five parts:
+
+- The report is one body. It starts with `SetUserVar=`, exactly and case-sensitive, and nothing follows it after a further `;`.
+- The first `=` after that splits the name from the value, so a report with no second `=` is refused; a padding `=` at the end of the value stays with it.
+- The name is 1 to 64 bytes, each an ASCII letter, digit, `_`, `-` or `.`.
+- The value is standard base64 that decodes to UTF-8 of at most 4,096 bytes.
+- An empty body is the empty string. There is no unset: a plugin takes the empty value as its own clear.
+
+A report that breaks a rule forwards nothing and costs one line in the log: `dropterm: user var refused - <reason>`.
+
+To set a value from a shell by hand:
+
+```sh
+printf '\e]1337;SetUserVar=NOTE=%s\e\\' "$(printf 'deploying' | base64)"   # NOTE is deploying
+```
+
 ### What stands without them
 
-Without a `D` mark, DropTerm never guesses a verdict: a bell is not failure, a title is not a status. Without an OSC 7 report the directory chip reads the working directory DropTerm derives itself. Without an OSC 9;4 or an OSC 7501 report nothing stands for a plugin to read.
+Without a `D` mark, DropTerm never guesses a verdict: a bell is not failure, a title is not a status. Without an OSC 7 report the directory chip reads the working directory DropTerm derives itself. Without an OSC 9;4 or an OSC 7501 report nothing stands for a plugin to read. Without an OSC 1337 `SetUserVar` report no variable stands for a plugin to read.
