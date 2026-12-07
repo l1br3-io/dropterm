@@ -40,6 +40,7 @@ Every app-level shortcut appears below with its default chords, grouped the way 
 | Open settings | `Ctrl+Shift+I` | `settings` |
 | Open the command palette | `Ctrl+Shift+P` | `command_palette` |
 | Toggle the images panel | `Ctrl+Shift+O` | `images_panel` |
+| Open a link from a list | `Ctrl+Shift+E` | `link_picker` |
 | Toggle the chips band | `Ctrl+Shift+B` | `toggle_status_bar` |
 | Toggle the tab bar | `Ctrl+Shift+J` | `toggle_tab_strip` |
 | Toggle the side panel | *None* - ships unbound | `toggle_panel_rail` |

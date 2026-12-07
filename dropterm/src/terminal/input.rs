@@ -85,6 +85,11 @@ pub(crate) enum TermAction {
     /// shell-owned toggle (command-palette spec): the verb hands up
     /// like every shell verb, the shell decides open vs. dismiss.
     CommandPalette,
+    /// Open or dismiss the link picker (`Ctrl+Shift+E`), the
+    /// shell-owned toggle's shape again (link-picker spec): the list
+    /// of every link on the visible screen, its Enter opening through
+    /// the one open path.
+    LinkPicker,
     /// End the event loop — the palette's Quit row and the context
     /// menu's Quit `DropTerm` hand up here; the shell queues the tray
     /// Quit's verb, so the session persists first. Ships with no
@@ -119,6 +124,7 @@ impl TermAction {
                 | TermAction::ToggleLeftRail
                 | TermAction::ScriptCommand(_)
                 | TermAction::CommandPalette
+                | TermAction::LinkPicker
                 | TermAction::Quit
         )
     }
@@ -175,6 +181,7 @@ pub(crate) fn action_id(action: &TermAction) -> Option<String> {
         TermAction::ToggleLeftRail => Some("toggle_left_rail".into()),
         TermAction::ScriptCommand(name) => Some(dropterm::core::keybinds::script_command_id(name)),
         TermAction::CommandPalette => Some("command_palette".into()),
+        TermAction::LinkPicker => Some("link_picker".into()),
         TermAction::Quit => Some("quit".into()),
     }
 }
@@ -223,6 +230,7 @@ pub(crate) fn action_from_id(id: &str) -> Option<TermAction> {
         "toggle_panel_rail" => Some(TermAction::TogglePanelRail),
         "toggle_left_rail" => Some(TermAction::ToggleLeftRail),
         "command_palette" => Some(TermAction::CommandPalette),
+        "link_picker" => Some(TermAction::LinkPicker),
         "quit" => Some(TermAction::Quit),
         // The numbered seats (`activate_tab_1` … `activate_tab_9`);
         // a seat past 9 is not this table's.
@@ -313,7 +321,7 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     // (core `keybinds::BINDING_ROWS`), one chord for one verb, the
     // pane matching and the shell executing. The pair audit against
     // the pane's own fifteen above: every letter seat (t h d w r i
-    // p b o j) is fresh, the numbered seats ride Primary+Shift+1..9
+    // p b o j e) is fresh, the numbered seats ride Primary+Shift+1..9
     // with the last-tab seat on Primary+Shift+0 — all outside the
     // Primary-held 0/-/=/+ zoom cluster, whose Shift-held forms
     // carry only +/=/- — and the PageUp/Down
@@ -338,6 +346,9 @@ pub(crate) fn default_key_binds() -> HashMap<Chord, TermAction> {
     map.insert(chord(cs, "0"), TermAction::ActivateLastTab);
     map.insert(chord(cs, "i"), TermAction::Settings);
     map.insert(chord(cs, "o"), TermAction::ImagesPanel);
+    // The link picker (link-picker spec), the palette's shape: the
+    // shell decides open vs. dismiss.
+    map.insert(chord(cs, "e"), TermAction::LinkPicker);
     map.insert(chord(cs, "b"), TermAction::ToggleStatusBar);
     // The tab bar's toggle is the strip band's own verb under its
     // registry row, the way back once the strip's menu hid it.
@@ -916,6 +927,7 @@ mod tests {
             TermAction::TogglePanelRail,
             TermAction::ToggleLeftRail,
             TermAction::CommandPalette,
+            TermAction::LinkPicker,
             TermAction::Quit,
         ] {
             let id = action_id(&action).expect("the payload-less verbs carry ids");
@@ -1146,6 +1158,55 @@ mod tests {
         );
     }
 
+    /// The link picker's verb (link-picker spec, criterion 1): the
+    /// registry id `link_picker` round-trips, the verb is the shell's,
+    /// and the default chord `Ctrl+Shift+E` fires it.
+    #[test]
+    fn the_link_picker_is_a_shell_verb_on_ctrl_shift_e() {
+        assert_eq!(
+            action_id(&TermAction::LinkPicker).as_deref(),
+            Some("link_picker")
+        );
+        assert_eq!(action_from_id("link_picker"), Some(TermAction::LinkPicker));
+        assert!(TermAction::LinkPicker.is_shell_verb());
+        let pressed = key(primary_shift(), "e", None);
+        assert_eq!(
+            translate(&pressed, &default_key_binds(), plain_modes()),
+            KeyInput::Action(TermAction::LinkPicker),
+            "the default chord fires the picker"
+        );
+    }
+
+    /// The link picker's rebind (link-picker spec, criterion 7): a
+    /// stored binding under `link_picker` retires the default chord and
+    /// matches its own through the effective map.
+    #[test]
+    fn a_custom_overlay_moves_the_link_picker_chord() {
+        let mut custom = BTreeMap::new();
+        custom.insert(
+            "link_picker".to_owned(),
+            Binding {
+                modifiers: vec![ModifierName::Ctrl, ModifierName::Alt],
+                key: "E".to_owned(),
+            },
+        );
+        let binds = effective_key_binds(&custom);
+        let mut mods = ctrl();
+        mods.alt = true;
+        let moved = key(mods, "e", None);
+        assert_eq!(
+            matched_action(&binds, &moved),
+            Some(TermAction::LinkPicker),
+            "the custom chord fires the picker"
+        );
+        let old = key(primary_shift(), "e", None);
+        assert_eq!(
+            matched_action(&binds, &old),
+            None,
+            "the default chord retired with the rebind"
+        );
+    }
+
     /// A Panel's summon (panel-float decision 15): its id is
     /// `panel/<id>`, round-trips, is a shell verb, a gone Panel's id
     /// still parses (the shell answers the press with one line), no
@@ -1202,11 +1263,12 @@ mod tests {
         // And the counts stay honest: the pane's fourteen (the
         // clipboard pair, the primary paste, select-all,
         // clear-scrollback, the scroll-to-bottom jump, the zoom
-        // cluster's six, the hide) plus the shell family's
-        // twenty-six (the six letter verbs, the cycle pair's four,
-        // the moves' two, the nine numbered seats, the last seat,
-        // settings, images, the band, the tab bar, the palette).
-        assert_eq!(default_key_binds().len(), 40);
+        // cluster's six, zoom reset, the hide) plus the shell family's
+        // twenty-seven (the tab verbs t h d w r, the palette, the link
+        // picker, settings, images, the chips band, the tab bar, the
+        // cycle pair's four, the moves' two, the nine numbered seats,
+        // the last seat).
+        assert_eq!(default_key_binds().len(), 41);
     }
 
     #[test]
