@@ -58,6 +58,7 @@ The docs live at [l1br3-io.github.io/dropterm/docs/](https://l1br3-io.github.io/
 - [Rich input](docs/docs/rich-input.md) - suggestions over the shell's own line
 - [Command palette](docs/docs/command-palette.md) - every app verb, one keystroke away
 - [Links](docs/docs/links.md) - hover a link to see where it really points
+- [DropTerm links](docs/docs/dropterm-links.md) - a printed `dropterm://` address runs the palette row it names
 - [Shell integration](docs/docs/shell-integration.md) - emitter scripts for bash, zsh, and fish
 - [Sessions](docs/docs/sessions.md) - what is saved, and how restore behaves
 - [Theming](docs/docs/theming.md) - the 12 built-in schemes and your own

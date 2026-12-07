@@ -314,6 +314,7 @@ GOLDEN_LABELS = [
     "Shell integration",
     "Inline images",
     "Links",
+    "DropTerm links",
     "Bell notifications",
     "Configuration",
     "Keybindings",

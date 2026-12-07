@@ -31,7 +31,7 @@ order. Typing replaces the sections with one flat list of the matches, best
 first.
 
 Every row has an id, and the id is the row's name in a
-[DropTerm link](links.md): `dropterm://dropterm.scheme:Dracula` runs the row
+[DropTerm link](dropterm-links.md): `dropterm://dropterm.scheme:Dracula` runs the row
 the list shows as **Scheme: Dracula**, `dropterm://dropterm.script/deploy` a
 plugin's command `deploy` ([script commands](script-commands.md)).
 

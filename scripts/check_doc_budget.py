@@ -67,6 +67,7 @@ FEATURE_PAGES = frozenset(
         "autosuggestions.md",
         "bell.md",
         "command-palette.md",
+        "dropterm-links.md",
         "faq.md",
         "howto.md",
         "images.md",

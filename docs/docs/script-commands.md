@@ -41,13 +41,13 @@ Five ways in:
 - **The palette** - every live command sits in the palette's **Script commands** section, bound or not.
 - **The context menu** - a manifest's [`menu` rows](plugins.md#menu-rows) place declared commands at the pointer. A pick runs the command through the same dispatch, and which rows show is your say through `context_menu_rows` ([configuration](configuration.md#context-menu)).
 - **A tab's own right-click menu** - a manifest's [`tab-menu`](plugin-manifest.md#tab-menu-rows) rows stand on every tab under one `Plugins` entry. A pick runs the command on the clicked tab, active or not, and nothing activates it - through the same dispatch, a lazy plugin loading for it the way a chord press does.
-- **A link** - a `dropterm://dropterm.script/<name>` address printed in the pane ([links](links.md)), run by `Ctrl+click` with the terminal left open. A query on the link rides in as `args` ([below](#link-arguments)).
+- **A link** - a `dropterm://dropterm.script/<name>` address printed in the pane ([DropTerm links](dropterm-links.md)), run by `Ctrl+click` with the terminal left open. A query on the link rides in as `args` ([below](#link-arguments)).
 
 All five dispatch the same: fire-and-forget - the handler runs under the same one-second cap as any plugin call ([plugins](plugins.md)) - and nothing waits on it. A chord run's handler receives `{ tab }`, the id of the pane the chord landed in: the same opaque number the [terminal events](plugins.md#terminal-events) carry. A `tab-menu` run receives the chord-run keys, its `tab` the clicked tab's id. A menu run receives those keys plus three more, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), `cwd` (the pane's working directory). A link run receives the chord-run keys plus `args`, the link's query as a table of strings, its `tab` the tab the link sits on. A handler that raises costs one log line, and the terminal and every other command are unaffected. When the tab the command ran on wears a [label](bands.md#the-core-labels), the ctx carries it as `label`, a `{ text, color }` table, on chord, palette, terminal-menu, tab-menu, and link runs alike; a tab with no label has no key. A press on a command that is no longer registered - or never was - dispatches to nobody, with one log line.
 
 ## Link arguments
 
-A command can take its input from a [DropTerm link](links.md), which carries a query after the row's name: `dropterm://dropterm.script/deploy?env=prod`. The call's fourth argument opts the command in:
+A command can take its input from a [DropTerm link](dropterm-links.md), which carries a query after the row's name: `dropterm://dropterm.script/deploy?env=prod`. The call's fourth argument opts the command in:
 
 ```lua
 dropterm.command('deploy', 'Deploy the pane', function(p)
