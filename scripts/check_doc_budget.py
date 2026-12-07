@@ -156,9 +156,14 @@ PAGE_CLASSES = {
 # Tab menu rows section - the tab-menu key's example, key table, and
 # fault table, on a page that stood 44 words under its bar - floors
 # at ~1,659 words with every fact kept (Reference class), at the
-# owner's ruling of 2026-12-05 (plugin-tab-menu PTM-1). All are
-# measured and classed, and exempt from failing their bars. DR32 does
-# not touch this set.
+# owner's ruling of 2026-12-05 (plugin-tab-menu PTM-1); links.md's
+# sections for hovering, opening, the plugins' say, file paths and
+# custom rules stood at 1,499 words, one under its bar, when the
+# clickable-text modules gave the page more to carry, the keyboard
+# picker's section first; it floors at ~1,630 words with every fact
+# kept (Feature class), at the owner's ruling of 2026-12-08
+# (link-picker task 5). All are measured and classed, and exempt
+# from failing their bars. DR32 does not touch this set.
 OVER_BAR_ALLOWED = frozenset(
     {
         "settings.md",
@@ -169,6 +174,7 @@ OVER_BAR_ALLOWED = frozenset(
         "faq.md",
         "howto.md",
         "plugin-manifest.md",
+        "links.md",
     }
 )
 

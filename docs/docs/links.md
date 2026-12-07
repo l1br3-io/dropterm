@@ -48,6 +48,10 @@ The same four branches are written a second time, in Rust, as the floor under th
 
 A verdict is one short line in the chips band, in the seat a refused paste uses, and it retires on its own after three seconds. Nothing else moves: the terminal stays where it is.
 
+## The keyboard picker
+
+`Ctrl+Shift+E` (`Cmd+Shift+E` on macOS) lists every link on the visible screen of the active tab, in reading order: each link's text, and its address dimmer beside it. It is a binding - the `link_picker` row on the Keybindings page ([keybindings](keybindings.md#the-defaults)) - so you can rebind it. Type to narrow the list over the text and the address, `Up` and `Down` to move, `Enter` to open the highlighted link, `Escape` to close it and give the keyboard back to the shell. On a screen with no link the list says `No links on this screen`. `Enter` opens the way a click does: your plugins are asked first and the core rules decide, the floor and the verdicts included. The chord again, or the command palette's own, closes it.
+
 ## What a plugin can change
 
 Hovering tells a plugin where you point, and a plugin gets the first say on what a click does.
