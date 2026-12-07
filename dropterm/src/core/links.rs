@@ -741,6 +741,72 @@ fn percent_decode(input: &str) -> Result<String, ActionError> {
     String::from_utf8(out).map_err(|_| ActionError::BadEscape)
 }
 
+// --- The outside gate (scheme-registration spec) ---
+
+/// The verdict for a link another program sent whose namespace is not
+/// on the user's list (scheme-registration spec): the one sentence,
+/// with the namespace's slot in its middle, which
+/// [`outside_link_not_allowed`] fills.
+pub const OUTSIDE_LINK_NOT_ALLOWED: &str = "Outside links from '<namespace>' are not allowed";
+
+/// The verdict for an outside link the gate refused: the one constant
+/// with the namespace in its slot. The replacement is not read again,
+/// so a namespace carrying the slot's own words is filled once.
+pub fn outside_link_not_allowed(namespace: &str) -> String {
+    OUTSIDE_LINK_NOT_ALLOWED.replace("<namespace>", namespace)
+}
+
+/// Decide one link that came from another program. Outside the
+/// terminal there is no Ctrl+click and no hover, so the list stands
+/// in for them: a namespace the user did not name does not run
+/// (scheme-registration spec, criterion 4). The address is taken
+/// apart by [`parse_action`] alone, and the namespace read there is
+/// the one looked up; `dropterm` is on the list or off it like any
+/// other, so palette actions pass from outside only when the user
+/// listed it. An accepted link is the hit the chain opens: the
+/// address as sent in both its fields, the tagged kind (the source
+/// gave the address whole, as an OSC 8 mark does, and `via` says it
+/// came from outside) and no path fields. A refused link is the one
+/// verdict, naming the namespace; an address the parser refuses gets
+/// the same verdict and is never a hit. Pure: no config, no shell,
+/// no I/O, so the two doors share it.
+pub fn outside_link(url: &str, allowed: &[String]) -> Result<LinkHit, String> {
+    let parsed = parse_action(url);
+    let namespace = match &parsed {
+        Ok(ActionLink::Dropterm { .. }) => OWN_NAMESPACE,
+        Ok(ActionLink::Foreign { namespace, .. }) => namespace.as_str(),
+        Err(_) => return Err(outside_link_not_allowed(refused_namespace(url))),
+    };
+    if !allowed.iter().any(|listed| listed == namespace) {
+        return Err(outside_link_not_allowed(namespace));
+    }
+    Ok(LinkHit {
+        kind: LinkKind::Tagged,
+        url: url.to_owned(),
+        text: url.to_owned(),
+        path: None,
+        line: None,
+        col: None,
+    })
+}
+
+/// The verdict's slot for an address the parser refused: the slug that
+/// leads the address, when a dot ends it, and the whole address as
+/// written when it does not (one that has no dot, whose leading name
+/// is no slug, or that is no `dropterm://` address at all). The
+/// refusal's road alone: nothing is decided here, the parser has
+/// already refused, and the line that logs the refusal names the raw
+/// address.
+fn refused_namespace(url: &str) -> &str {
+    let Some((lead, _)) = url
+        .strip_prefix(ACTION_PREFIX)
+        .and_then(|after| after.split_once('.'))
+    else {
+        return url;
+    };
+    if is_slug(lead) { lead } else { url }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2143,5 +2209,147 @@ mod tooltip {
         for url in urls {
             assert_eq!(tooltip(&hit(LinkKind::Tagged, &url)), url, "{url}");
         }
+    }
+}
+
+#[cfg(test)]
+mod outside_link {
+    use super::*;
+
+    fn listed(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// The hit the gate answers an allowed link with: the address as
+    /// sent in both fields, the kind of a link its source gave whole,
+    /// and no path fields.
+    fn the_hit(url: &str) -> LinkHit {
+        LinkHit {
+            kind: LinkKind::Tagged,
+            url: url.to_owned(),
+            text: url.to_owned(),
+            path: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    fn not_allowed(namespace: &str) -> Result<LinkHit, String> {
+        Err(format!("Outside links from '{namespace}' are not allowed"))
+    }
+
+    /// A namespace the user listed passes, whatever its rest carries,
+    /// as the address was sent.
+    #[test]
+    fn an_allowed_outside_namespace_passes_the_gate() {
+        let allowed = listed(&["agent", "tool-2"]);
+        for url in [
+            "dropterm://agent.ping",
+            "dropterm://agent.open?file=a%20b&line=3",
+            "dropterm://tool-2.run",
+        ] {
+            assert_eq!(outside_link(url, &allowed), Ok(the_hit(url)), "{url}");
+        }
+    }
+
+    /// A namespace the user did not list is refused, the verdict
+    /// naming it, beside other names and with no list at all; a listed
+    /// name passes its namespace alone, never a longer one it begins.
+    #[test]
+    fn an_unlisted_outside_namespace_is_refused_with_the_outside_verdict() {
+        assert_eq!(
+            outside_link("dropterm://agent.ping", &listed(&["tool-2"])),
+            not_allowed("agent")
+        );
+        assert_eq!(
+            outside_link("dropterm://agent.ping", &[]),
+            not_allowed("agent")
+        );
+        assert_eq!(
+            outside_link("dropterm://tool-9.run", &listed(&["agent"])),
+            not_allowed("tool-9")
+        );
+        assert_eq!(
+            outside_link("dropterm://agents.ping", &listed(&["agent"])),
+            not_allowed("agents")
+        );
+    }
+
+    /// Each shape the parser refuses is refused by the gate too, its
+    /// namespace listed or not, and never is a hit: no dot, an empty
+    /// rest, a bad escape, a query past the caps. The verdict's slot is
+    /// the slug that leads the address, when a dot ends it, and the
+    /// address as written when it does not.
+    #[test]
+    fn a_malformed_outside_uri_is_refused_by_the_gate() {
+        let allowed = listed(&["agent", "dropterm"]);
+        for (url, slot) in [
+            ("dropterm://agent", "dropterm://agent"),
+            ("dropterm://agent.", "agent"),
+            ("dropterm://dropterm.to%zz", "dropterm"),
+            ("dropterm://dropterm.run?x=%e2%28%a1", "dropterm"),
+            ("dropterm://Agent.ping", "dropterm://Agent.ping"),
+            ("https://example.org/x", "https://example.org/x"),
+        ] {
+            assert_eq!(outside_link(url, &allowed), not_allowed(slot), "{url}");
+        }
+        let long_value = format!(
+            "dropterm://dropterm.run?x={}",
+            "a".repeat(MAX_LINK_ARG_BYTES + 1)
+        );
+        assert_eq!(outside_link(&long_value, &allowed), not_allowed("dropterm"));
+        let seventeen_keys = format!(
+            "dropterm://dropterm.run?{}",
+            (0..=MAX_LINK_ARGS)
+                .map(|at| format!("k{at}=v"))
+                .collect::<Vec<_>>()
+                .join("&")
+        );
+        assert_eq!(
+            outside_link(&seventeen_keys, &allowed),
+            not_allowed("dropterm")
+        );
+    }
+
+    /// `DropTerm`'s own namespace is on the list or off it like any
+    /// other: a palette action passes from outside only when the user
+    /// listed `dropterm`, and it passes as sent, a query included.
+    #[test]
+    fn dropterm_passes_only_when_it_is_listed() {
+        let url = "dropterm://dropterm.toggle_status_bar";
+        assert_eq!(outside_link(url, &[]), not_allowed("dropterm"));
+        assert_eq!(
+            outside_link(url, &listed(&["agent"])),
+            not_allowed("dropterm")
+        );
+        assert_eq!(outside_link(url, &listed(&["dropterm"])), Ok(the_hit(url)));
+        let with_query = "dropterm://dropterm.script/deploy?env=prod&dry=true";
+        assert_eq!(
+            outside_link(with_query, &listed(&["dropterm"])),
+            Ok(the_hit(with_query))
+        );
+    }
+
+    /// The verdict is the one sentence, the spec's, with the namespace
+    /// in its slot; every refusal the gate answers is built from it,
+    /// and a slot carrying the slot's own words is filled once.
+    #[test]
+    fn the_outside_verdict_text_is_the_one_constant() {
+        assert_eq!(
+            OUTSIDE_LINK_NOT_ALLOWED,
+            "Outside links from '<namespace>' are not allowed"
+        );
+        assert_eq!(
+            outside_link_not_allowed("agent"),
+            "Outside links from 'agent' are not allowed"
+        );
+        assert_eq!(
+            outside_link("dropterm://agent.ping", &[]),
+            Err(outside_link_not_allowed("agent"))
+        );
+        assert_eq!(
+            outside_link_not_allowed("a<namespace>b"),
+            "Outside links from 'a<namespace>b' are not allowed"
+        );
     }
 }
