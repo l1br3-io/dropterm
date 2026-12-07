@@ -92,6 +92,7 @@ fn stub_shapes_the_event_payload_classes_carry_the_documented_keys() {
     assert_fields(&stub, "dropterm.EventTitleReset", &["tab"]);
     assert_fields(&stub, "dropterm.EventChildExit", &["tab", "code"]);
     assert_fields(&stub, "dropterm.EventExit", &["tab"]);
+    assert_fields(&stub, "dropterm.EventCwd", &["tab", "cwd"]);
     assert_fields(&stub, "dropterm.EventFocusGained", &["tab"]);
     assert_fields(&stub, "dropterm.EventFocusLost", &["tab"]);
     assert_fields(&stub, "dropterm.EventClipboardChange", &["text"]);

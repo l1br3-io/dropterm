@@ -55,9 +55,10 @@ local dropterm = {}
 -- `on(event, handler)` registers on the bus. `event` is any word —
 -- custom event names are legal, so the vocabulary's lint never errors
 -- over `on(<event>)` (decision 9). The terminal's own life delivers
--- under seven closed names, each with a payload class below
+-- under eight closed names, each with a payload class below
 -- (docs/plugins.md, "Terminal events"): `bell`, `title`, `title-reset`,
--- `child-exit`, `exit`, `focus-gained`, `focus-lost`. One more closed
+-- `child-exit`, `exit`, `cwd-changed`, `focus-gained`, `focus-lost`.
+-- One more closed
 -- name, `clipboard-change` (the same page's section by that name),
 -- reaches only the plugins declaring the `clipboard-watch` permission.
 -- Every interactive answer arrives under `slot-event` (the page's
@@ -100,6 +101,15 @@ local dropterm = {}
 ---The `exit` event: the tab's shell exited, as the pane tears down.
 ---Pinned: the teardown forward in `dropterm/src/terminal/view.rs`.
 ---@field tab integer
+
+---@class dropterm.EventCwd
+---The `cwd-changed` event: a tab's working directory moved. The tick
+---that polls each pane latches it (a standing OSC 7 report, else the
+---`/proc` read) and speaks only for a known directory that differs
+---from the last value latched for the tab. Pinned: the title sync in
+---`dropterm/src/app_shell/tabs.rs`.
+---@field tab integer
+---@field cwd string
 
 ---@class dropterm.EventFocusGained
 ---The `focus-gained` event: the DropTerm window became

@@ -706,6 +706,18 @@ static ROWS: &[VocabRow] = &[
         note: None,
     },
     VocabRow {
+        name: "cwd-changed",
+        group: VocabGroup::TerminalEvent,
+        pin: VocabPin::Pinned {
+            source: "the tick's title sync in dropterm/src/app_shell/tabs.rs (Shell::sync_tab_titles)",
+        },
+        grammar: None,
+        note: Some(
+            "change-gated: only when the latched working directory moves to a different known one; \
+             a scripted emit of the name stays a bus emit",
+        ),
+    },
+    VocabRow {
         name: "focus-gained",
         group: VocabGroup::TerminalEvent,
         pin: VocabPin::Pinned {
@@ -1349,7 +1361,7 @@ mod tests {
         assert_eq!(count(VocabGroup::PermissionSlug), 2, "permission slugs");
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
-        assert_eq!(count(VocabGroup::TerminalEvent), 9, "terminal events");
+        assert_eq!(count(VocabGroup::TerminalEvent), 10, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
         assert_eq!(count(VocabGroup::ModuleName), 20, "module names");
         assert_eq!(count(VocabGroup::NestedCall), 20, "nested calls");
