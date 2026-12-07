@@ -374,12 +374,13 @@ pub(super) fn install_port(
     let spawn_jobs = Rc::clone(jobs);
     let spawn_events = events.clone();
     let spawn = lua.create_function(move |_lua, (command, opts): (Value, Value)| {
-        let started = link_call_string("command", &command)
-            .and_then(|command| spawn_options(opts).map(|event| (command, event)));
+        let started = link_call_string("command", &command).and_then(|command| {
+            spawn_options(opts).map(|(event, timeout)| (command, event, timeout))
+        });
         let answer: Value = match started {
-            Ok((command, event)) => spawn_jobs
+            Ok((command, event, timeout)) => spawn_jobs
                 .borrow_mut()
-                .start(command, event)
+                .start(command, event, timeout)
                 .map_or(Value::Nil, |id| Value::Integer(i64::from(id))),
             Err(reason) => {
                 log(&spawn_events, format!("spawn {reason}"));

@@ -792,8 +792,9 @@ pub(super) fn open_url_options(opts: Value) -> Result<bool, String> {
 /// neither, a key that is not a string, a missing or non-string `event`
 /// and a non-number `timeout` each answer the first problem found, in
 /// that order, as the rest of the call's one log line (after `spawn `).
-/// Answers the event name.
-pub(super) fn spawn_options(opts: Value) -> Result<String, String> {
+/// Answers the event name and the timeout's seconds, `None` when the
+/// call left the key out.
+pub(super) fn spawn_options(opts: Value) -> Result<(String, Option<f64>), String> {
     if matches!(opts, Value::Nil) {
         return Err("rejected: the options are missing".to_owned());
     }
@@ -842,13 +843,27 @@ pub(super) fn spawn_options(opts: Value) -> Result<String, String> {
             ));
         }
     };
-    if !matches!(timeout, Value::Nil | Value::Number(_)) {
-        return Err(format!(
-            "rejected: timeout is of type {}, not number",
-            timeout.type_name()
-        ));
-    }
-    Ok(event)
+    let timeout = match timeout {
+        Value::Nil => None,
+        // Lua's two kinds of number: `timeout = 1` is an integer, and
+        // `type(1)` is "number" all the same.
+        Value::Integer(secs) => {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a Lua integer of seconds: f64 is exact far past the 600 cap"
+            )]
+            let secs = secs as f64;
+            Some(secs)
+        }
+        Value::Number(secs) => Some(secs),
+        other => {
+            return Err(format!(
+                "rejected: timeout is of type {}, not number",
+                other.type_name()
+            ));
+        }
+    };
+    Ok((event, timeout))
 }
 
 /// `dropterm.command`'s options: an absent argument or nil answers

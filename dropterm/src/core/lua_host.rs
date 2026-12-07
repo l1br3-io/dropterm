@@ -33,7 +33,10 @@
 //! through the system shell on its own worker thread and answers its id
 //! at once. The job is the host's, never the interpreter's: the worker
 //! posts its result back as [`HostCommand::JobDone`], which the host
-//! serves like any other command, as one ordinary bus dispatch.
+//! serves like any other command, as one ordinary bus dispatch. Three
+//! guards bound a job: a timeout, thirty seconds unless `spawn` names
+//! another and six hundred at most; the first 64 KiB of each stream, the
+//! rest read and dropped; and sixteen jobs at once.
 //!
 //! Every unit of Lua work runs under a soft bound and a hard cap, enforced
 //! by a debug hook that counts VM instructions. Past the soft bound a
@@ -61,13 +64,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 use notify::Watcher as _;
 
@@ -473,7 +479,7 @@ pub struct JobResult {
     /// The command's exit status; `-1` when the job could not start or
     /// ended without one.
     pub exit_code: i32,
-    /// What the command wrote to stdout.
+    /// The first 64 KiB of what the command wrote to stdout.
     pub stdout: String,
     /// The same for its errors, or the error that kept it from starting.
     pub stderr: String,
@@ -488,15 +494,31 @@ const JOB_SHELL: (&str, &str) = ("/bin/sh", "-c");
 #[cfg(windows)]
 const JOB_SHELL: (&str, &str) = ("cmd", "/C");
 
+/// The guards over a job (plugin-jobs spec): the time a command may run
+/// when `spawn` gives none and the most it may give, in seconds; how many
+/// jobs may stand at once; and how much of each stream is kept, in
+/// bytes, the rest read and dropped.
+const JOB_TIMEOUT_SECS: u32 = 30;
+const JOB_TIMEOUT_MAX_SECS: u32 = 600;
+const JOB_LIMIT: usize = 16;
+const JOB_STREAM_CAP: usize = 64 * 1024;
+
+/// How often a running job is asked whether it ended, between the
+/// deadline's checks: a small step, so a command that finished is
+/// gathered soon and one that overruns is killed near its deadline.
+const JOB_POLL: Duration = Duration::from_millis(25);
+
 /// The host thread's job table (plugin-jobs spec): the id the next
-/// `spawn` hands out, the inlet a finished job's result posts back
-/// through, and the outbound stream its one line rides when a job cannot
-/// start. Host-thread state like the tab scopes: born before the first
-/// generation and lived in across every one, so a job is the host's and
-/// never the interpreter's. Single-threaded host: interior mutability, no
-/// locks (the `TimeoutFrame` rule).
+/// `spawn` hands out, how many jobs stand started and undelivered (what
+/// the ceiling counts), the inlet a finished job's result posts back
+/// through, and the outbound stream its lines ride. Host-thread state
+/// like the tab scopes: born before the first generation and lived in
+/// across every one, so a job is the host's and never the
+/// interpreter's. Single-threaded host: interior mutability, no locks
+/// (the `TimeoutFrame` rule).
 pub(super) struct JobTable {
     next_id: u32,
+    running: usize,
     inlet: Sender<HostCommand>,
     events: Sender<HostEvent>,
 }
@@ -509,6 +531,7 @@ impl JobTable {
     fn new(inlet: Sender<HostCommand>, events: Sender<HostEvent>) -> Self {
         Self {
             next_id: 0,
+            running: 0,
             inlet,
             events,
         }
@@ -516,18 +539,28 @@ impl JobTable {
 
     /// Start `command` on its own worker thread and answer its id at
     /// once: the host thread never waits on the job. `None` is a refusal
-    /// at exactly one line, no job started.
-    fn start(&mut self, command: String, event: String) -> Option<u32> {
+    /// at exactly one line, no job started. The job holds one of the
+    /// [`JOB_LIMIT`] places until its result is delivered
+    /// ([`Self::finished`]).
+    fn start(&mut self, command: String, event: String, timeout: Option<f64>) -> Option<u32> {
+        if self.running >= JOB_LIMIT {
+            log(
+                &self.events,
+                format!("spawn rejected: {JOB_LIMIT} jobs already run"),
+            );
+            return None;
+        }
         let Some(id) = self.next_id.checked_add(1) else {
             log(&self.events, "spawn rejected: every job id is spent");
             return None;
         };
+        let (limit, clamp) = job_limit(timeout);
         let inlet = self.inlet.clone();
         let events = self.events.clone();
         let worker = thread::Builder::new()
             .name(format!("dropterm-job-{id}"))
             .spawn(move || {
-                let result = run_job(id, JOB_SHELL.0, &[JOB_SHELL.1], &command, &events);
+                let result = run_job(id, JOB_SHELL.0, &[JOB_SHELL.1], &command, limit, &events);
                 // A dead inlet (shutdown) drops the result with it, as it
                 // drops every command; the job was never the drain's.
                 let _ = inlet.send(HostCommand::JobDone {
@@ -543,24 +576,65 @@ impl JobTable {
             );
             return None;
         }
+        // A clamp's line rides once the job stands: a refusal above is
+        // the call's one line, and this is the started job's.
+        if let Some(clamp) = clamp {
+            log(&self.events, clamp);
+        }
         self.next_id = id;
+        self.running += 1;
         Some(id)
+    }
+
+    /// A job's result was delivered: its place is the next `spawn`'s.
+    fn finished(&mut self) {
+        self.running = self.running.saturating_sub(1);
+    }
+}
+
+/// The time a job may run, from what `spawn` was given: nothing is the
+/// default; a number inside zero to [`JOB_TIMEOUT_MAX_SECS`] is the
+/// job's own; one outside clamps to the bound it crossed, and NaN,
+/// which is a number to Lua and to no bound, to the default. Answers
+/// the limit and, when a clamp happened, the one line that says so.
+fn job_limit(timeout: Option<f64>) -> (Duration, Option<String>) {
+    let Some(given) = timeout else {
+        return (Duration::from_secs(u64::from(JOB_TIMEOUT_SECS)), None);
+    };
+    let clamped = match given {
+        secs if secs.is_nan() => Some(JOB_TIMEOUT_SECS),
+        secs if secs < 0.0 => Some(0),
+        secs if secs > f64::from(JOB_TIMEOUT_MAX_SECS) => Some(JOB_TIMEOUT_MAX_SECS),
+        _ => None,
+    };
+    match clamped {
+        None => (Duration::from_secs_f64(given), None),
+        Some(secs) => (
+            Duration::from_secs(u64::from(secs)),
+            Some(format!(
+                "spawn: timeout {given} is outside 0 to {JOB_TIMEOUT_MAX_SECS} seconds, {secs} used"
+            )),
+        ),
     }
 }
 
 /// Run one job to its end, on the worker thread that calls it: the
 /// command through the shell `program` with `args`, stdin closed and the
-/// two streams gathered. A job that cannot start, or whose streams would
-/// not read to the end, is the `-1` shape (`exit_code` of -1, an empty
-/// `stdout`, the error in `stderr`, `timed_out` of false) at exactly one
-/// line, so its event still arrives and a handler waiting on it never
-/// waits for good. Its own function over program and arguments, so a
-/// test can pass a shell path that does not exist.
+/// two streams read at the same time, the first [`JOB_STREAM_CAP`] bytes
+/// of each kept and the rest read and dropped, so a command writing to
+/// both never blocks on a full pipe. Past `limit` the command is killed
+/// and the result says so. A job that cannot start, or whose status would
+/// not read, is the `-1` shape (`exit_code` of -1, an empty `stdout`, the
+/// error in `stderr`, `timed_out` of false) at exactly one line, so its
+/// event still arrives and a handler waiting on it never waits for good.
+/// Its own function over program and arguments, so a test can pass a
+/// shell path that does not exist.
 fn run_job(
     id: u32,
     program: &str,
     args: &[&str],
     command: &str,
+    limit: Duration,
     events: &Sender<HostEvent>,
 ) -> JobResult {
     let failed = |what: &str, err: std::io::Error| {
@@ -573,27 +647,121 @@ fn run_job(
             timed_out: false,
         }
     };
-    let child = Command::new(program)
+    let mut shell = Command::new(program);
+    shell
         .args(args)
         .arg(command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let child = match child {
+        .stderr(Stdio::piped());
+    // The command leads a process group of its own, so the kill at the
+    // deadline takes the children it started with it.
+    #[cfg(unix)]
+    shell.process_group(0);
+    let mut child = match shell.spawn() {
         Ok(child) => child,
         Err(err) => return failed("could not start", err),
     };
-    match child.wait_with_output() {
-        Ok(output) => JobResult {
-            id,
-            exit_code: output.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            timed_out: false,
-        },
-        Err(err) => failed("would not finish", err),
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let deadline = Instant::now() + limit;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if Instant::now() < deadline => thread::sleep(JOB_POLL),
+            Ok(None) => {
+                timed_out = true;
+                kill_job(&mut child);
+                break child.wait();
+            }
+            Err(err) => {
+                // The question itself failed: end what was started all
+                // the same, so no command outlives its job.
+                kill_job(&mut child);
+                let _ = child.wait();
+                break Err(err);
+            }
+        }
+    };
+    // The readers end when every writer closed: the command's own end,
+    // or the group's.
+    let stdout = stream_text(stdout);
+    let stderr = stream_text(stderr);
+    let status = match status {
+        Ok(status) => status,
+        Err(err) => return failed("would not finish", err),
+    };
+    JobResult {
+        id,
+        exit_code: status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+        timed_out,
     }
+}
+
+/// Read one of a job's streams on its own thread: the first
+/// [`JOB_STREAM_CAP`] bytes are kept and the rest is read and dropped,
+/// so the command never blocks on a full pipe. Answers `None` when
+/// there was no pipe to read (std's shape for a stream the shell was
+/// asked for), and otherwise the thread gathering it.
+fn drain(stream: Option<impl io::Read + Send + 'static>) -> Option<thread::JoinHandle<Vec<u8>>> {
+    let mut stream = stream?;
+    Some(thread::spawn(move || {
+        let mut kept = Vec::new();
+        // A read that fails keeps what it had: the stream is the
+        // command's, and the command is gone.
+        let mut head = io::Read::take(&mut stream, JOB_STREAM_CAP as u64);
+        let _ = io::Read::read_to_end(&mut head, &mut kept);
+        let _ = io::copy(&mut stream, &mut io::sink());
+        kept
+    }))
+}
+
+/// One stream's gathered text: what its reader kept, decoded lossy, and
+/// never more than [`JOB_STREAM_CAP`] bytes, so a character the cap
+/// split is left out whole. A reader that is missing, or that ended by
+/// panicking, gathered nothing.
+fn stream_text(reader: Option<thread::JoinHandle<Vec<u8>>>) -> String {
+    let Some(reader) = reader else {
+        return String::new();
+    };
+    let kept = reader.join().unwrap_or_default();
+    let mut text = String::from_utf8_lossy(&kept).into_owned();
+    if text.len() > JOB_STREAM_CAP {
+        let mut end = JOB_STREAM_CAP;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
+}
+
+/// End a running job at its deadline. On Unix the command leads a
+/// process group of its own and the whole group is signalled, so the
+/// children it started end with it; on Windows the child alone is, a
+/// limit the docs state. A signal that fails (the group already gone)
+/// is an outcome this path accepts: the reap that follows is what
+/// counts.
+#[cfg(unix)]
+fn kill_job(child: &mut Child) {
+    let Ok(pid) = i32::try_from(child.id()) else {
+        return;
+    };
+    // SAFETY: `kill` reads no memory; it delivers a signal to one
+    // process group, the negative id says which. The group is the one
+    // `run_job` gave its own child to lead, spawned one frame up and not
+    // reaped yet, so no other process stands in it.
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+}
+
+#[cfg(windows)]
+fn kill_job(child: &mut Child) {
+    let _ = child.kill();
 }
 
 /// The startup budget the `on_startup_finished` activation measures

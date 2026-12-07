@@ -549,6 +549,10 @@ pub(super) fn host_thread(
                     tab: _,
                     result,
                 } => {
+                    // A delivered result frees the job's place, the count
+                    // the ceiling keeps: one held across a reload burst
+                    // holds its place until it is served here.
+                    jobs.borrow_mut().finished();
                     if !scanned {
                         load(&mut state);
                         scanned = true;

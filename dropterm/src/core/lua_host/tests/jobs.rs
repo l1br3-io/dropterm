@@ -177,7 +177,14 @@ fn a_job_that_cannot_start_reports_the_minus_one_shape() {
     // of false, at exactly one line. The runner is its own function
     // over program and arguments, so the dead shell is passed in.
     let (events, drained) = mpsc::channel();
-    let result = run_job(7, "/dropterm-not-a-real-shell", &["-c"], "echo hi", &events);
+    let result = run_job(
+        7,
+        "/dropterm-not-a-real-shell",
+        &["-c"],
+        "echo hi",
+        Duration::from_secs(30),
+        &events,
+    );
     assert_eq!(result.id, 7);
     assert_eq!(result.exit_code, -1, "{result:?}");
     assert_eq!(result.stdout, "", "{result:?}");
@@ -203,5 +210,209 @@ fn a_job_that_cannot_start_reports_the_minus_one_shape() {
         lines[0].starts_with("dropterm: plugins: job 7 could not start: "),
         "{}",
         lines[0]
+    );
+}
+
+#[test]
+fn a_job_past_its_timeout_reports_timed_out_and_ends_near_it() {
+    // Criterion 7: a fired timeout ends the command, so `sleep 5` under
+    // a limit of one second reports `timed_out` of true near its limit,
+    // well short of the command's own five. The wait gives a loaded
+    // machine three seconds; a timeout that never fired would keep it
+    // waiting for the sleep to end.
+    let dir = TempDir::new("job-timeout");
+    script(
+        &dir,
+        "worker.lua",
+        &format!(
+            "{PORT}\n\
+             d.on('go', function() d.spawn('sleep 5', {{ event = 'done', timeout = 1 }}) end)\n\
+             d.on('done', function(p)\n\
+               print('result', p.exit_code, p.timed_out, #p.stdout, #p.stderr)\n\
+             end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let lines = logs_until(
+        &host,
+        |line| line.contains("result"),
+        Duration::from_secs(3),
+    );
+    assert_eq!(
+        prints(&lines),
+        ["result\t-1\ttrue\t0\t0"],
+        "the timeout ended sleep 5: {lines:?}"
+    );
+}
+
+#[test]
+fn a_job_writing_to_both_streams_finishes_and_each_stream_is_cut_at_the_cap() {
+    // Criterion 7: both streams are read at the same time, so two
+    // writers of 200 KiB each finish, and each delivers the first
+    // 65536 bytes whole. The command is a Lua long string, so the
+    // backslash `tr` reads reaches the shell as written.
+    let dir = TempDir::new("job-stream-cap");
+    script(
+        &dir,
+        "worker.lua",
+        &format!(
+            r"{PORT}
+d.on('go', function()
+  d.spawn([[( head -c 204800 /dev/zero | tr '\0' a ) & ( head -c 204800 /dev/zero | tr '\0' b >&2 ) & wait]], {{ event = 'done' }})
+end)
+d.on('done', function(p)
+  print('cut', #p.stdout, #p.stderr, p.stdout:match('^a+$') ~= nil, p.stderr:match('^b+$') ~= nil, p.exit_code, p.timed_out)
+end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let lines = logs_until(&host, |line| line.contains("cut\t"), LONG_WAIT);
+    assert_eq!(
+        prints(&lines),
+        ["cut\t65536\t65536\ttrue\ttrue\t0\tfalse"],
+        "each stream is cut at 64 KiB: {lines:?}"
+    );
+}
+
+#[test]
+fn the_seventeenth_concurrent_job_returns_nil_with_one_line() {
+    // Criterion 7: at most 16 jobs run at once. With 16 `sleep 1` jobs
+    // standing the seventeenth `spawn` answers nil at exactly one line,
+    // and the count frees when a result is delivered: the first `done`
+    // lets the next spawn through, whose result then arrives.
+    let dir = TempDir::new("job-ceiling");
+    script(
+        &dir,
+        "worker.lua",
+        &format!(
+            "{PORT}\n\
+             d.on('go', function()\n\
+               local ids = {{}}\n\
+               for i = 1, 16 do ids[i] = d.spawn('sleep 1', {{ event = 'done' }}) end\n\
+               local seventeenth = d.spawn('echo late', {{ event = 'done' }})\n\
+               print('standing', #ids, seventeenth)\n\
+             end)\n\
+             local freed = false\n\
+             d.on('done', function()\n\
+               if freed then return end\n\
+               freed = true\n\
+               print('freed', d.spawn('echo next', {{ event = 'later' }}) ~= nil)\n\
+             end)\n\
+             d.on('later', function(p) print('later', p.stdout == 'next\\n') end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let lines = logs_until(
+        &host,
+        |line| line.ends_with("dropterm: plugins: later\ttrue"),
+        LONG_WAIT,
+    );
+    assert_eq!(
+        prints(&lines),
+        ["standing\t16\tnil", "freed\ttrue", "later\ttrue"],
+        "the seventeenth is refused, and a delivered result frees a place: {lines:?}"
+    );
+    let bare = bare_lines(&lines);
+    let refusals: Vec<&str> = bare
+        .iter()
+        .filter(|line| line.starts_with("spawn "))
+        .copied()
+        .collect();
+    assert_eq!(
+        refusals,
+        ["spawn rejected: 16 jobs already run"],
+        "the refusal is exactly one line: {bare:?}"
+    );
+}
+
+#[test]
+fn a_timeout_outside_the_range_clamps_with_one_line() {
+    // Criterion 7: 900 clamps to 600 and the job still runs, 900's
+    // line naming the clamp; -5 clamps to 0 and the job is killed at
+    // once. The two results land in either order.
+    let dir = TempDir::new("job-clamp");
+    script(
+        &dir,
+        "worker.lua",
+        &format!(
+            "{PORT}\n\
+             d.on('go', function()\n\
+               d.spawn('echo hi', {{ event = 'high', timeout = 900 }})\n\
+               d.spawn('sleep 30', {{ event = 'low', timeout = -5 }})\n\
+             end)\n\
+             d.on('high', function(p) print('high', p.exit_code, p.timed_out, #p.stdout) end)\n\
+             d.on('low', function(p) print('low', p.timed_out, #p.stdout, #p.stderr) end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    emit(&host, "go");
+    let seen = Cell::new([false; 2]);
+    let lines = logs_until(
+        &host,
+        |line| {
+            let mut arrived = seen.get();
+            arrived[0] |= line.contains("plugins: high\t");
+            arrived[1] |= line.contains("plugins: low\t");
+            seen.set(arrived);
+            arrived.iter().all(|here| *here)
+        },
+        LONG_WAIT,
+    );
+    let mut results = prints(&lines);
+    results.sort_unstable();
+    assert_eq!(
+        results,
+        ["high\t0\tfalse\t3", "low\ttrue\t0\t0"],
+        "900 still runs, -5 is killed at once: {lines:?}"
+    );
+    let mut clamps: Vec<&str> = bare_lines(&lines)
+        .into_iter()
+        .filter(|line| line.starts_with("spawn: "))
+        .collect();
+    clamps.sort_unstable();
+    assert_eq!(
+        clamps,
+        [
+            "spawn: timeout -5 is outside 0 to 600 seconds, 0 used",
+            "spawn: timeout 900 is outside 0 to 600 seconds, 600 used",
+        ],
+        "one line a clamp, naming the value used: {lines:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_timed_out_jobs_children_end_with_it() {
+    // Criterion 7, the Unix kill: the command's children end with it.
+    // The two sleeps hold the job's pipes open, so the streams read to
+    // their end only once the whole group is gone: a kill of the child
+    // alone would keep `run_job` reading until the sleeps end, at
+    // five seconds.
+    let (events, drained) = mpsc::channel();
+    let before = Instant::now();
+    let result = run_job(
+        11,
+        JOB_SHELL.0,
+        &[JOB_SHELL.1],
+        "sleep 5 & sleep 5 & wait",
+        Duration::from_secs(1),
+        &events,
+    );
+    assert!(result.timed_out, "{result:?}");
+    assert_eq!(result.exit_code, -1, "{result:?}");
+    let elapsed = before.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "the children outlived the kill: {elapsed:?}"
+    );
+    assert!(
+        drained
+            .try_iter()
+            .all(|event| !matches!(event, HostEvent::Log(_))),
+        "a timed-out job costs no line: {:?}",
+        drained.try_iter().count()
     );
 }
