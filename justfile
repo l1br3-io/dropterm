@@ -198,8 +198,124 @@ dev-desktop := dev-data-dir / 'applications' / (appid + '.Dev.desktop')
 # code otherwise never compiles and breaks invisibly.
 check: fmt-check clippy test size-check docs-check ext-check
 
-fmt:
-    cargo fmt --all
+# Format the whole workspace, or only the files a change touched.
+# With no arguments this is `cargo fmt --all` — the module's closing
+# run, once, at its checkpoint before `just check`. With arguments,
+# only the named files are formatted, so a change that needs
+# formatting formats what it touched and leaves every other file
+# alone:
+#
+#   just fmt dropterm/src/core/terminal/suggest.rs  -> that file
+#   just fmt src/core/terminal                      -> every .rs under it
+#   just fmt dropterm/tests/plugin_schema_pins.rs
+#
+# A path may be repo-relative or crate-relative (`dropterm/` and
+# `src/` both optional), resolved the way `test` resolves one, and a
+# directory formats every `.rs` file under it. A path that does not
+# exist, lies outside the crate, or is not Rust is refused rather
+# than skipped: `cargo fmt --all` formats dropterm/ alone and never
+# carried/, whose sources stay as carried.
+#
+# `cargo fmt` cannot be narrowed — a file after its `--` joins the
+# whole run, it never replaces it — so the targeted run is rustfmt
+# itself: the command `cargo fmt` builds for the crate (its `-v` line
+# is `rustfmt --edition 2024 …`) with a shorter file list. The
+# edition is read from the crate's manifest, as `release` reads the
+# version, so an edition bump cannot leave the two runs disagreeing
+# at fmt-check. rustfmt formats a file together with the out-of-line
+# modules it declares, so a module's parent file carries its
+# children. Bare, the whole workspace; with paths, only those files.
+fmt *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    j="{{just_executable()}}"
+
+    # Script recipes are handed their parameters only as interpolation,
+    # not as positional arguments, so materialise them here (see `test`).
+    set -- {{args}}
+
+    # No paths: the whole workspace, as before.
+    if [ "$#" -eq 0 ]; then
+        "$j" quietly 'cargo fmt --all'
+        exit 0
+    fi
+
+    files=()
+    for p in "$@"; do
+        case "$p" in
+            --) continue ;;    # just's separator; the path branch needs none
+            -*)
+                echo "fmt: '$p' is not a source path - the targeted run takes paths alone, and the whole-workspace check is just fmt-check" >&2
+                exit 1
+                ;;
+        esac
+
+        # Normalise to the repo-relative path, accepting the crate's own
+        # spelling too (`src/x.rs`, `dropterm/src/x.rs`, `x.rs`), as
+        # `test` does; a trailing slash on a directory is stripped first.
+        p="${p%/}"
+        if [ -e "$p" ]; then
+            :
+        elif [ -e "dropterm/$p" ]; then
+            p="dropterm/$p"
+        elif [ -e "dropterm/src/$p" ]; then
+            p="dropterm/src/$p"
+        else
+            echo "fmt: no such path: $p" >&2
+            exit 1
+        fi
+
+        case "$p" in
+            dropterm | dropterm/*) ;;
+            *)
+                echo "fmt: '$p' is outside dropterm/ - cargo fmt --all formats the crate alone, never carried/" >&2
+                exit 1
+                ;;
+        esac
+
+        if [ -d "$p" ]; then
+            found=0
+            while IFS= read -r f; do
+                files+=("$f")
+                found=1
+            done < <(find "$p" -name '*.rs' | sort)
+            if [ "$found" -eq 0 ]; then
+                echo "fmt: no .rs file under '$p'" >&2
+                exit 1
+            fi
+        elif [ -f "$p" ]; then
+            case "$p" in
+                *.rs) files+=("$p") ;;
+                *)
+                    echo "fmt: '$p' is not a Rust source file" >&2
+                    exit 1
+                    ;;
+            esac
+        else
+            echo "fmt: '$p' is neither a file nor a directory" >&2
+            exit 1
+        fi
+    done
+
+    if [ "${#files[@]}" -eq 0 ]; then
+        echo "fmt: no path given - name the files to format, or run bare for the whole workspace" >&2
+        exit 1
+    fi
+
+    # The edition `cargo fmt` passes the crate: the manifest's
+    # `edition = "…"` line, its first, read the way `release` reads the
+    # version. Anything but a four-digit year stops the run rather than
+    # formatting to a guessed edition.
+    edition="$(sed -n 's/^edition = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+    case "$edition" in
+        [0-9][0-9][0-9][0-9]) ;;
+        *)
+            echo "fmt: cannot read dropterm/Cargo.toml's edition line" >&2
+            exit 1
+            ;;
+    esac
+
+    "$j" quietly "rustfmt --edition $edition $(printf '%q ' "${files[@]}")"
 
 fmt-check:
     cargo fmt --check --all

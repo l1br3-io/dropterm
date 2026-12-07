@@ -18,6 +18,12 @@ its scope, and a question wherever a real decision is left open.
   before the chunk is marked complete. The serialized legs
   (`just test -- --test-threads=1`) run at a chunk's checkpoints,
   where the chunk names them.
+- **Formatting is called on the change.** When a task touched Rust
+  source and the edit needs it, `just fmt <path>` on the files it
+  changed, before the task's tests; a task that touched no Rust file
+  runs no format (owner ruling, 2026-12-07). The whole-workspace
+  `just fmt` (`cargo fmt --all`) is the module's closing run: once,
+  at its checkpoint, right before `just check`.
 - **Proof is the red test.** The Definition of Done's line is the
   whole of it: a test that fails without the change and passes with
   it. Any check beyond the gate list, mutation testing included, is
