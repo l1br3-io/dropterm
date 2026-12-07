@@ -49,6 +49,12 @@ pub enum Section {
     /// appended through the same `extra` seam, after the script
     /// commands.
     PluginPanels,
+    /// The link picker's rows (link-picker spec, criterion 6): one row
+    /// per link on the visible screen, the label its text and the
+    /// subtitle its address. The picker mounts the palette's list over
+    /// a catalog of these alone, so the section never meets the
+    /// command palette's.
+    Links,
 }
 
 impl Section {
@@ -63,6 +69,7 @@ impl Section {
             Section::ScriptCommands => "Script commands",
             Section::Bands => "Bands",
             Section::PluginPanels => "Plugin panels",
+            Section::Links => "Links",
         }
     }
 }
@@ -127,6 +134,12 @@ pub enum Verb {
 pub struct Command {
     pub id: String,
     pub label: String,
+    /// The row's dimmer second field (link-picker spec, criterion 2):
+    /// the link's address on the picker's rows. `None` on every
+    /// command row, so no existing row changes. The scorer reads it
+    /// with the label ([`score`]); the surface paints it on the row's
+    /// right.
+    pub subtitle: Option<String>,
     pub section: Section,
     /// The human chord hint, pre-resolved through the keybind
     /// registry's effective display — `None` for unbound rows.
@@ -171,6 +184,7 @@ pub fn compose(
         commands.push(Command {
             id: registry_row.id.to_string(),
             label: registry_row.label.to_string(),
+            subtitle: None,
             section: Section::Actions(registry_row.group),
             chord: effective_binding(registry_row.id, custom_binds),
             verb: Verb::Action(registry_row.id),
@@ -190,6 +204,7 @@ pub fn compose(
             Command {
                 id: "close-others".to_string(),
                 label: "Close Other Tabs".to_string(),
+                subtitle: None,
                 section: Section::Actions("Tabs"),
                 chord: None,
                 verb: Verb::CloseOtherTabs,
@@ -197,6 +212,7 @@ pub fn compose(
             Command {
                 id: "close-right".to_string(),
                 label: "Close Tabs to the Right".to_string(),
+                subtitle: None,
                 section: Section::Actions("Tabs"),
                 chord: None,
                 verb: Verb::CloseTabsRight,
@@ -209,6 +225,7 @@ pub fn compose(
         commands.push(Command {
             id: format!("new-tab:{}", profile.name),
             label: format!("New tab: {}", profile.name),
+            subtitle: None,
             section: Section::Profiles,
             chord: None,
             verb: Verb::NewProfileTab(profile.name.clone()),
@@ -216,6 +233,7 @@ pub fn compose(
         commands.push(Command {
             id: format!("switch-profile:{}", profile.name),
             label: format!("Switch to profile: {}", profile.name),
+            subtitle: None,
             section: Section::Profiles,
             chord: None,
             verb: Verb::SwitchProfile(profile.name.clone()),
@@ -229,6 +247,7 @@ pub fn compose(
         commands.push(Command {
             id: format!("go-to-tab:{one_based}"),
             label: format!("Go to tab: {title}"),
+            subtitle: None,
             section: Section::OpenTabs,
             chord: None,
             verb: Verb::SelectTab(one_based),
@@ -240,6 +259,7 @@ pub fn compose(
         commands.push(Command {
             id: format!("settings:{}", page_title(page).to_lowercase()),
             label: format!("Settings: {}", page_title(page)),
+            subtitle: None,
             section: Section::Settings,
             chord: None,
             verb: Verb::OpenSettings(page),
@@ -251,6 +271,7 @@ pub fn compose(
         commands.push(Command {
             id: format!("scheme:{name}"),
             label: format!("Scheme: {name}"),
+            subtitle: None,
             section: Section::ColorSchemes,
             chord: None,
             verb: Verb::ApplyScheme(name.clone()),
@@ -278,6 +299,7 @@ pub fn panel_rows<'a>(
                 verb: Verb::PanelSummon(panel.to_owned()),
                 id,
                 label: title.to_owned(),
+                subtitle: None,
                 section: Section::PluginPanels,
             }
         })
@@ -320,22 +342,27 @@ pub fn band_rows<B: AsRef<str>>(
                 verb: Verb::ToggleBand(band.to_owned()),
                 id,
                 label,
+                subtitle: None,
                 section: Section::Bands,
             }
         })
         .collect()
 }
 
-/// Scores every row's label against the query: nucleo multi-word
-/// fuzzy (`Pattern::new` — each whitespace-separated word matches
+/// Scores every row against the query: nucleo multi-word fuzzy
+/// (`Pattern::new` — each whitespace-separated word matches
 /// individually, no `fzf`-style atom syntax), `CaseMatching::Ignore`
 /// so `drac` and `DRAC` score alike, `Normalization::Smart` for the
-/// accented query. A row scores only when every word lands; the
-/// hits come back score-descending with ties in registry order (the
-/// stable sort keeps the composer's order), as `(index, score)`
-/// pairs into `rows`. The empty query is the composer's job: every
-/// row scores 0 in composition order, so the caller renders the
-/// catalog instead of a scored list.
+/// accented query. A row's haystack is its label, joined with its
+/// subtitle by one space when it carries one (link-picker spec,
+/// criterion 2: a link's text and its address are one thing to find),
+/// and the label alone otherwise, so a command row scores exactly as
+/// it did. A row scores only when every word lands; the hits come
+/// back score-descending with ties in registry order (the stable sort
+/// keeps the composer's order), as `(index, score)` pairs into `rows`.
+/// The empty query is the composer's job: every row scores 0 in
+/// composition order, so the caller renders the catalog instead of a
+/// scored list.
 pub fn score(query: &str, rows: &[Command]) -> Vec<(usize, u32)> {
     let pattern = Pattern::new(
         query,
@@ -349,8 +376,14 @@ pub fn score(query: &str, rows: &[Command]) -> Vec<(usize, u32)> {
         .iter()
         .enumerate()
         .filter_map(|(index, command)| {
+            // Built for the rows that carry a subtitle, and no others.
+            let joined = command
+                .subtitle
+                .as_deref()
+                .map(|subtitle| format!("{} {subtitle}", command.label));
+            let text = joined.as_deref().unwrap_or(command.label.as_str());
             pattern
-                .score(Utf32Str::new(&command.label, &mut haystack), &mut matcher)
+                .score(Utf32Str::new(text, &mut haystack), &mut matcher)
                 .map(|points| (index, points))
         })
         .collect();
@@ -435,10 +468,30 @@ mod tests {
         Command {
             id: id.to_string(),
             label: label.to_string(),
+            subtitle: None,
             section: Section::Actions("Other"),
             chord: None,
             verb: Verb::Action("select_all"),
         }
+    }
+
+    /// A link-shaped row (link-picker spec, criterion 2): the label is
+    /// the link's text, the subtitle its address, under `Links`. The
+    /// verb is any registry row's here: core's scorer never reads it.
+    fn link_row(id: &str, label: &str, address: &str) -> Command {
+        Command {
+            id: id.to_string(),
+            label: label.to_string(),
+            subtitle: Some(address.to_string()),
+            section: Section::Links,
+            chord: None,
+            verb: Verb::Action("select_all"),
+        }
+    }
+
+    /// The hits' row indices, in hit order.
+    fn indices(hits: &[(usize, u32)]) -> Vec<usize> {
+        hits.iter().map(|(index, _)| *index).collect()
     }
 
     // --- composition pins ---
@@ -644,6 +697,7 @@ mod tests {
         let plugin_row = Command {
             id: "plugin:hello".to_string(),
             label: "Say hello".to_string(),
+            subtitle: None,
             section: Section::ColorSchemes,
             chord: None,
             verb: Verb::ApplyScheme("Dracula".to_string()),
@@ -673,6 +727,7 @@ mod tests {
                 Command {
                     id: "toggle_band_build".to_owned(),
                     label: "Toggle the build band".to_owned(),
+                    subtitle: None,
                     section: Section::Bands,
                     chord: None,
                     verb: Verb::ToggleBand("build".to_owned()),
@@ -680,6 +735,7 @@ mod tests {
                 Command {
                     id: "toggle_band_logs".to_owned(),
                     label: "Toggle the logs band".to_owned(),
+                    subtitle: None,
                     section: Section::Bands,
                     chord: None,
                     verb: Verb::ToggleBand("logs".to_owned()),
@@ -700,6 +756,7 @@ mod tests {
             vec![Command {
                 id: "toggle_status_bar".to_owned(),
                 label: "Toggle the chips band".to_owned(),
+                subtitle: None,
                 section: Section::Bands,
                 chord: effective_binding("toggle_status_bar", &no_binds()),
                 verb: Verb::ToggleBand("chips".to_owned()),
@@ -731,6 +788,7 @@ mod tests {
             vec![Command {
                 id: "toggle_tab_strip".to_owned(),
                 label: "Toggle the tab bar".to_owned(),
+                subtitle: None,
                 section: Section::Bands,
                 chord: effective_binding("toggle_tab_strip", &no_binds()),
                 verb: Verb::ToggleBand("tab-strip".to_owned()),
@@ -776,6 +834,7 @@ mod tests {
         let chips_row = Command {
             id: "toggle_status_bar".to_owned(),
             label: "Toggle the chips band".to_owned(),
+            subtitle: None,
             section: Section::Bands,
             chord: Some("Ctrl + Shift + B".to_owned()),
             verb: Verb::ToggleBand("chips".to_owned()),
@@ -853,6 +912,141 @@ mod tests {
         );
     }
 
+    // --- the link picker's rows (link-picker) ---
+
+    /// A row's subtitle scores with its label (link-picker spec,
+    /// criterion 2): a query only the address matches finds the row,
+    /// one only the text matches still does, one word on each side is
+    /// one match, and a row with no subtitle scores over its label
+    /// alone, exactly as before. The join is one space with the label
+    /// first: a needle that spans it takes the scorer's own points for
+    /// exactly that string.
+    #[test]
+    fn a_query_scores_a_row_s_subtitle_with_its_label() {
+        let rows = [
+            link_row("link:0", "Read the docs", "https://example.org/guide"),
+            row("plain", "Clear scrollback"),
+        ];
+        assert_eq!(
+            indices(&score("guide", &rows)),
+            [0],
+            "a query only the address matches finds the row"
+        );
+        assert_eq!(
+            indices(&score("docs", &rows)),
+            [0],
+            "a query only the text matches still does"
+        );
+        assert_eq!(
+            indices(&score("docs guide", &rows)),
+            [0],
+            "one word on the text and one on the address is one match"
+        );
+        assert_eq!(
+            indices(&score("scroll", &rows)),
+            [1],
+            "a row with no subtitle scores as it did"
+        );
+
+        // The scorer's own points, over the strings the join builds.
+        let mut matcher = Matcher::new(Config::DEFAULT);
+        let mut haystack = Vec::new();
+        let mut own = |query: &str, text: &str| {
+            Pattern::new(
+                query,
+                CaseMatching::Ignore,
+                Normalization::Smart,
+                AtomKind::Fuzzy,
+            )
+            .score(Utf32Str::new(text, &mut haystack), &mut matcher)
+            .expect("the query matches")
+        };
+        assert_eq!(
+            score("guide", &rows),
+            [(0, own("guide", "Read the docs https://example.org/guide"))],
+            "a word on the address scores over the joined string"
+        );
+        // The seam itself. A word query cannot read it: the scorer
+        // matches each word on the whole haystack, so no word query
+        // tells one space from none, two or a dash, nor which field
+        // stands first. An escaped space is the one needle that does.
+        assert_eq!(
+            score("docs\\ https", &rows),
+            [(
+                0,
+                own("docs\\ https", "Read the docs https://example.org/guide")
+            )],
+            "the label, one space, the address, in that order, is the haystack"
+        );
+        let plain = row("plain", "Clear scrollback");
+        assert_eq!(
+            score("scroll clear", std::slice::from_ref(&plain)),
+            [(0, own("scroll clear", "Clear scrollback"))],
+            "a row with no subtitle scores over its label alone"
+        );
+    }
+
+    /// The link rows' header (link-picker spec, criterion 6): the list
+    /// the command palette uses gains one section, titled "Links", and
+    /// a catalog of only link rows is that one section, whole.
+    #[test]
+    fn the_links_section_titles_itself() {
+        assert_eq!(Section::Links.title(), "Links");
+        let catalog = [
+            link_row("link:0", "Read the docs", "https://example.org/guide"),
+            link_row("link:1", "src/main.rs", "/home/me/src/main.rs"),
+            link_row("link:2", "the issue", "dropterm://dropterm.open_url/issue"),
+        ];
+        assert!(
+            catalog
+                .iter()
+                .all(|command| command.section == Section::Links),
+            "every link row stands in the Links section"
+        );
+        let mut seen: Vec<Section> = Vec::new();
+        for command in &catalog {
+            if seen.last() != Some(&command.section) {
+                assert!(
+                    !seen.contains(&command.section),
+                    "section {:?} is not contiguous",
+                    command.section
+                );
+                seen.push(command.section);
+            }
+        }
+        assert_eq!(seen, [Section::Links], "one section, contiguous");
+    }
+
+    /// No command row carries a subtitle (link-picker spec, criterion
+    /// 2): the registry rows, the close verbs, the profiles, the tabs,
+    /// the settings pages, the schemes, the bands and the panels all
+    /// build `None`, so no existing row scores or paints differently.
+    /// The subtitle is the link picker's alone.
+    #[test]
+    fn no_command_row_carries_a_subtitle() {
+        let mut rows = catalog();
+        let composed = rows.len();
+        rows.extend(band_rows(
+            ["build", CHIPS_BAND_ID, SHELL_BAND_ID],
+            &no_binds(),
+        ));
+        rows.extend(panel_rows([("review", "Review")], &no_binds()));
+        assert_eq!(
+            rows.len(),
+            composed + 4,
+            "the bands' three rows and the panel's joined the composed ones"
+        );
+        let carrying: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.subtitle.is_some())
+            .map(|row| row.id.as_str())
+            .collect();
+        assert!(
+            carrying.is_empty(),
+            "command rows carrying a subtitle: {carrying:?}"
+        );
+    }
+
     // --- the Panels' rows (panel-float, PF6) ---
 
     /// One row per standing Panel, in the order given, under the
@@ -869,6 +1063,7 @@ mod tests {
                 Command {
                     id: "panel/review".to_owned(),
                     label: "Review".to_owned(),
+                    subtitle: None,
                     section: Section::PluginPanels,
                     chord: None,
                     verb: Verb::PanelSummon("review".to_owned()),
@@ -876,6 +1071,7 @@ mod tests {
                 Command {
                     id: "panel/walk".to_owned(),
                     label: "Walk".to_owned(),
+                    subtitle: None,
                     section: Section::PluginPanels,
                     chord: None,
                     verb: Verb::PanelSummon("walk".to_owned()),
@@ -911,6 +1107,7 @@ mod tests {
         let script = Command {
             id: "script/greet".to_owned(),
             label: "Greet".to_owned(),
+            subtitle: None,
             section: Section::ScriptCommands,
             chord: None,
             verb: Verb::ScriptCommand("greet".to_owned()),

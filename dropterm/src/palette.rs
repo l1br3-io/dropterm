@@ -29,7 +29,7 @@ use gpui::{
 };
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{List, ListDelegate, ListItem, ListState};
-use gpui_component::{ActiveTheme as _, IndexPath};
+use gpui_component::{ActiveTheme as _, Icon, IconName, IndexPath, h_flex};
 
 use crate::app_shell::DismissPalette;
 use crate::terminal::input::{
@@ -208,12 +208,22 @@ struct PaletteDelegate {
     /// The scored shape: catalog indices in score order for `query`.
     hits: Vec<usize>,
     selected: Option<IndexPath>,
+    /// The line the list shows when no row stands, when its builder
+    /// handed one (link-picker spec, criterion 6): the link picker's
+    /// "No links on this screen". `None` leaves the Kit's own empty
+    /// state, the command palette's.
+    empty: Option<&'static str>,
     on_pick: PickFn,
     on_dismiss: DismissFn,
 }
 
 impl PaletteDelegate {
-    fn from_catalog(catalog: Vec<Command>, on_pick: PickFn, on_dismiss: DismissFn) -> Self {
+    fn from_catalog(
+        catalog: Vec<Command>,
+        empty: Option<&'static str>,
+        on_pick: PickFn,
+        on_dismiss: DismissFn,
+    ) -> Self {
         let mut sections: Vec<(Section, std::ops::Range<usize>)> = Vec::new();
         for (index, command) in catalog.iter().enumerate() {
             match sections.last_mut() {
@@ -227,6 +237,7 @@ impl PaletteDelegate {
             query: String::new(),
             hits: Vec::new(),
             selected: None,
+            empty,
             on_pick,
             on_dismiss,
         }
@@ -364,7 +375,7 @@ impl ListDelegate for PaletteDelegate {
         &mut self,
         ix: IndexPath,
         _window: &mut gpui::Window,
-        _cx: &mut Context<ListState<Self>>,
+        cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
         let command = self.command_at(ix)?.clone();
         // The chord chip: the Kit's Kbd over the row's effective
@@ -374,6 +385,19 @@ impl ListDelegate for PaletteDelegate {
             .as_deref()
             .and_then(chord_keystroke)
             .map(|stroke| Kbd::new(stroke).into_any_element());
+        // The row's second field (link-picker spec, criterion 2): the
+        // link's address, dim as the section headers, truncated, on
+        // the row's right half and before the chord chip.
+        let has_subtitle = command.subtitle.is_some();
+        let subtitle = command.subtitle.as_deref().map(|subtitle| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.))
+                .text_color(cx.theme().muted_foreground)
+                .truncate()
+                .child(subtitle.to_owned())
+        });
         // The row id is the catalog index — unique across every
         // section and every scored position, the ElementId's own
         // usize form.
@@ -385,7 +409,10 @@ impl ListDelegate for PaletteDelegate {
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
+                        // With a subtitle the two fields split the row
+                        // in halves; without one the label and the chip
+                        // stand at the two ends, as before.
+                        .when(!has_subtitle, gpui::Styled::justify_between)
                         .gap_2()
                         .flex_1()
                         .overflow_hidden()
@@ -393,11 +420,44 @@ impl ListDelegate for PaletteDelegate {
                             div()
                                 .text_size(px(13.))
                                 .truncate()
+                                .when(has_subtitle, |this| this.flex_1().min_w_0())
                                 .child(command.label.clone()),
                         )
+                        .when_some(subtitle, gpui::ParentElement::child)
                         .when_some(chip, gpui::ParentElement::child),
                 ),
         )
+    }
+
+    /// The list with no row to show: the builder's line, muted and
+    /// centered, when it handed one (link-picker spec, criterion 6: "No
+    /// links on this screen"); the Kit's own empty state otherwise, the
+    /// command palette's. The Kit asks on every paint the list shows
+    /// no rows, a query with no hits included.
+    fn render_empty(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        match self.empty {
+            Some(line) => div()
+                .size_full()
+                .flex()
+                .justify_center()
+                .items_center()
+                .text_size(px(13.))
+                .text_color(cx.theme().muted_foreground)
+                .child(line)
+                .into_any_element(),
+            // The Kit's default, restated: a trait method's own body is
+            // not callable from the method that overrides it.
+            None => h_flex()
+                .size_full()
+                .justify_center()
+                .text_color(cx.theme().muted_foreground.opacity(0.6))
+                .child(Icon::new(IconName::Inbox).size_12())
+                .into_any_element(),
+        }
     }
 
     fn set_selected_index(
@@ -473,16 +533,20 @@ impl Palette {
     /// The palette over a fresh catalog. The shell hands in the two
     /// callbacks every path ends in — the pick and the dismissal —
     /// so the surface holds no shell reference and the same
-    /// construction mounts it headless.
+    /// construction mounts it headless. `empty` is the line the list
+    /// shows when no row stands; the link picker hands its own, the
+    /// command palette `None`.
     pub(crate) fn new(
         catalog: Vec<Command>,
+        empty: Option<&'static str>,
         toggle: Option<Chord>,
         on_pick: PickFn,
         on_dismiss: DismissFn,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let delegate = PaletteDelegate::from_catalog(catalog, on_pick, Rc::clone(&on_dismiss));
+        let delegate =
+            PaletteDelegate::from_catalog(catalog, empty, on_pick, Rc::clone(&on_dismiss));
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
         // The List's own handle, read while the list is still
         // unsearchable: once it is, the List's focus API hands out
@@ -853,6 +917,28 @@ mod tests {
         Entity<Palette>,
         Rc<RefCell<Vec<String>>>,
     ) {
+        mount_over(
+            cx,
+            surface_catalog(custom_binds),
+            toggle_chord(custom_binds),
+            None,
+        )
+    }
+
+    /// [`mount`] over a given catalog and empty-state line, with no
+    /// toggle chord: the link picker's shape (link-picker spec), its
+    /// rows alone and its own "nothing here" message.
+    #[allow(clippy::type_complexity)]
+    fn mount_over(
+        cx: &mut gpui::TestAppContext,
+        catalog: Vec<Command>,
+        toggle: Option<Chord>,
+        empty: Option<&'static str>,
+    ) -> (
+        gpui::VisualTestContext,
+        Entity<Palette>,
+        Rc<RefCell<Vec<String>>>,
+    ) {
         cx.update(gpui_component::init);
         // The boot's palette binding: the container's own Escape.
         cx.update(|cx| {
@@ -878,8 +964,9 @@ mod tests {
                     |window, cx| {
                         cx.new(|cx| {
                             Palette::new(
-                                surface_catalog(custom_binds),
-                                toggle_chord(custom_binds),
+                                catalog,
+                                empty,
+                                toggle,
                                 Rc::new(move |command, _window, _cx| {
                                     pick_log.borrow_mut().push(format!("pick {}", command.id));
                                 }),
@@ -1122,6 +1209,120 @@ mod tests {
         assert_eq!(selected.map(|ix| ix.row), Some(0), "Up returns");
     }
 
+    // --- the link picker's rows on the surface (link-picker) ---
+
+    /// A link-shaped catalog (link-picker spec, criterion 2): the label
+    /// the link's text, the subtitle its address, under `Links`. Plain
+    /// values: the surface hands the verb on and never reads it.
+    fn link_catalog() -> Vec<Command> {
+        [
+            ("link:0", "Read the docs", "https://example.org/guide"),
+            ("link:1", "src/main.rs", "/home/me/src/main.rs"),
+            ("link:2", "the issue", "https://example.org/ticket/7"),
+        ]
+        .into_iter()
+        .map(|(id, label, address)| Command {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            subtitle: Some(address.to_owned()),
+            section: Section::Links,
+            chord: None,
+            verb: Verb::Action("select_all"),
+        })
+        .collect()
+    }
+
+    /// The link picker's rows on the surface (link-picker spec,
+    /// criteria 2, 3 and 6): the command palette's own list over a
+    /// link-shaped catalog, every row showing at open in one section,
+    /// Up and Down moving the highlight through the same delegate, and
+    /// typing narrowing on the address alone.
+    #[gpui::test]
+    fn the_picker_surface_filters_and_moves_over_its_rows(cx: &mut gpui::TestAppContext) {
+        let (mut cx, palette, log) = mount_over(cx, link_catalog(), None, None);
+        let (scored, _, rows, selected) = shown_state(&mut cx, &palette);
+        assert!(!scored, "the picker opens on its whole list");
+        assert_eq!(rows, 3, "every link shows at open");
+        assert_eq!(
+            selected, None,
+            "nothing is highlighted at open, as on the command palette"
+        );
+        let sections = cx.update(|_, cx| palette.read(cx).list.read(cx).delegate().section_count());
+        assert_eq!(sections, 1, "the link rows are one section");
+
+        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("down");
+        let (_, _, _, selected) = shown_state(&mut cx, &palette);
+        assert_eq!(
+            selected.map(|ix| ix.row),
+            Some(1),
+            "Down twice reaches the second link"
+        );
+        cx.simulate_keystrokes("up");
+        let (_, _, _, selected) = shown_state(&mut cx, &palette);
+        assert_eq!(selected.map(|ix| ix.row), Some(0), "Up returns");
+
+        cx.simulate_keystrokes("t i c k e t");
+        cx.run_until_parked();
+        let (scored, top, rows, selected) = shown_state(&mut cx, &palette);
+        assert!(scored, "a query puts the list in its scored shape");
+        assert_eq!(
+            top.as_deref(),
+            Some("the issue"),
+            "a query only the address matches finds its row"
+        );
+        assert_eq!(rows, 1, "and only that row");
+        assert_eq!(
+            selected,
+            Some(IndexPath::default()),
+            "the query's one row is the highlight"
+        );
+        assert!(
+            log.borrow().is_empty(),
+            "filtering and moving pick nothing and dismiss nothing"
+        );
+    }
+
+    /// The surface's empty-state line (link-picker spec, criterion 6):
+    /// the builder hands it in and the surface carries it; over no rows
+    /// the surface stands open showing none, typing and all. A builder
+    /// handing `None`, the command palette's own mount among them,
+    /// leaves no line.
+    #[gpui::test]
+    fn the_surface_s_empty_message_is_what_its_builder_handed(cx: &mut gpui::TestAppContext) {
+        let (mut picker, palette, log) =
+            mount_over(cx, Vec::new(), None, Some("No links on this screen"));
+        let (scored, _, rows, selected) = shown_state(&mut picker, &palette);
+        assert!(!scored);
+        assert_eq!(rows, 0, "no row shows on an empty catalog");
+        assert_eq!(selected, None, "and nothing is highlighted");
+        let carried = picker.update(|_, cx| palette.read(cx).list.read(cx).delegate().empty);
+        assert_eq!(
+            carried,
+            Some("No links on this screen"),
+            "the surface carries the line its builder handed"
+        );
+        assert!(
+            log.borrow().is_empty(),
+            "the surface stands open: nothing is picked or dismissed"
+        );
+
+        picker.simulate_keystrokes("x");
+        picker.run_until_parked();
+        let (scored, _, rows, _) = shown_state(&mut picker, &palette);
+        assert!(scored, "typing filters, on no rows too");
+        assert_eq!(rows, 0);
+        assert!(
+            log.borrow().is_empty(),
+            "and still nothing is picked or dismissed"
+        );
+
+        let (mut command_palette, palette, _log) = mount(cx, &no_binds());
+        let carried =
+            command_palette.update(|_, cx| palette.read(cx).list.read(cx).delegate().empty);
+        assert_eq!(carried, None, "a builder handing None leaves no line");
+    }
+
     #[gpui::test]
     fn escape_from_the_input_dismisses_once(cx: &mut gpui::TestAppContext) {
         let (mut cx, _palette, log) = mount(cx, &no_binds());
@@ -1142,6 +1343,7 @@ mod tests {
     fn plain_delegate(catalog: Vec<Command>) -> PaletteDelegate {
         PaletteDelegate::from_catalog(
             catalog,
+            None,
             Rc::new(|_: Command, _: &mut gpui::Window, _: &mut App| {}),
             Rc::new(|_: &mut gpui::Window, _: &mut App| {}),
         )

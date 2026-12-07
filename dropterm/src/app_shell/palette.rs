@@ -45,6 +45,7 @@ impl Shell {
                         row.description.clone()
                     },
                     section: dropterm::core::palette::Section::ScriptCommands,
+                    subtitle: None,
                     chord: dropterm::core::keybinds::effective_binding(&row.id(), custom_binds),
                     verb: dropterm::core::palette::Verb::ScriptCommand(row.name.clone()),
                 }),
@@ -120,7 +121,7 @@ impl Shell {
         let row_count = catalog.len();
         let toggle = crate::palette::toggle_chord(&self.config.custom_key_binds);
         let palette = cx.new(|cx| {
-            crate::palette::Palette::new(catalog, toggle, on_pick, on_dismiss, window, cx)
+            crate::palette::Palette::new(catalog, None, toggle, on_pick, on_dismiss, window, cx)
         });
         palette.update(cx, |palette, cx| palette.focus(window, cx));
         // The close path's repair handle, captured while the read is
