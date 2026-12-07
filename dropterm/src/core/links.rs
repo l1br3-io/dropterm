@@ -7,6 +7,10 @@
 //! these names. This module admits no toolkit dependency, like the
 //! rest of `core`.
 
+use alacritty_terminal::term::search::RegexSearch;
+
+use crate::core::config::LinkRule;
+
 /// What found the link. A tagged link is one the program itself
 /// marked with OSC 8; a spotted one is a rule's guess over plain
 /// text; a path is a file path confirmed to exist on this machine.
@@ -215,6 +219,151 @@ pub fn no_action_named(name: &str) -> String {
 pub struct LinkMatch {
     pub range: alacritty_terminal::term::search::Match,
     pub address: String,
+}
+
+/// One link rule compiled for the engine's scan (link-rules spec): the
+/// rule's name and template as the config wrote them, and one pattern
+/// compiled twice, because the two compilers answer different
+/// questions. The grid scanner (`RegexSearch`, the carried alacritty's,
+/// the built-in pattern's own machinery) walks the cells and answers
+/// spans only; the capture matcher runs on a span's text and answers
+/// the groups the template fills.
+#[derive(Clone, Debug)]
+pub struct CompiledRule {
+    /// The rule's name, as the config wrote it.
+    pub name: String,
+    /// The rule's address template, as the config wrote it.
+    pub template: String,
+    /// The pattern walking the grid's cells.
+    scanner: RegexSearch,
+    /// The pattern run on one matched text.
+    captures: regex::Regex,
+}
+
+impl CompiledRule {
+    /// Compile one rule, or return the warn line that says why it is
+    /// skipped. A rule with no name is named by its pattern in that
+    /// line.
+    fn compile(rule: &LinkRule) -> Result<Self, String> {
+        let named = if rule.name.is_empty() {
+            &rule.pattern
+        } else {
+            &rule.name
+        };
+        let skip = |why: String| format!("link rule '{named}' is skipped: {why}");
+        if rule.name.is_empty() {
+            return Err(skip("its name is empty".to_owned()));
+        }
+        if rule.pattern.is_empty() {
+            return Err(skip("its pattern is empty".to_owned()));
+        }
+        if rule.template.is_empty() {
+            return Err(skip("its template is empty".to_owned()));
+        }
+        // Both compilers read case as `RegexSearch::new` does: a
+        // pattern with no uppercase letter matches without regard to
+        // it, so a span the scanner finds always matches for the
+        // captures too.
+        let case_insensitive = !rule.pattern.chars().any(char::is_uppercase);
+        let captures = regex::RegexBuilder::new(&rule.pattern)
+            .case_insensitive(case_insensitive)
+            .build()
+            .map_err(|err| {
+                skip(format!(
+                    "its pattern does not compile: {}",
+                    last_line(&err.to_string())
+                ))
+            })?;
+        let scanner = RegexSearch::new(&rule.pattern).map_err(|err| {
+            skip(format!(
+                "its pattern does not compile: {}",
+                last_line(&err.to_string())
+            ))
+        })?;
+        Ok(Self {
+            name: rule.name.clone(),
+            template: rule.template.clone(),
+            scanner,
+            captures,
+        })
+    }
+
+    /// The grid scanner: what walks the cells for the rule's pattern.
+    pub fn scanner(&mut self) -> &mut RegexSearch {
+        &mut self.scanner
+    }
+
+    /// The address a matched text links to: the template, filled from
+    /// the text's match. `None` when the capture matcher finds no match
+    /// in the text, the two compilers having disagreed; the caller then
+    /// drops the span.
+    pub fn address(&self, text: &str) -> Option<String> {
+        let captures = self.captures.captures(text)?;
+        Some(fill_template(&self.template, &captures))
+    }
+}
+
+/// Compile the config's rules (link-rules spec): the ones that compile,
+/// in config order, and one warn line for each that does not. Pure:
+/// the caller logs the lines and keeps the rules, and a config with
+/// three bad rules still loads the fourth.
+pub fn compile_rules(rules: &[LinkRule]) -> (Vec<CompiledRule>, Vec<String>) {
+    let mut compiled = Vec::with_capacity(rules.len());
+    let mut warnings = Vec::new();
+    for rule in rules {
+        match CompiledRule::compile(rule) {
+            Ok(rule) => compiled.push(rule),
+            Err(line) => warnings.push(line),
+        }
+    }
+    (compiled, warnings)
+}
+
+/// An engine's complaint as one line: its last line, which carries the
+/// reason, the lines above it showing the pattern with a caret under
+/// the offending character. The `error: ` the syntax reasons wear is
+/// dropped, since the line already says "does not compile".
+fn last_line(message: &str) -> String {
+    let trimmed = message.trim();
+    trimmed
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .unwrap_or(trimmed)
+        .trim_start_matches("error: ")
+        .to_owned()
+}
+
+/// Fill one template from one match: `$0` is the whole match, `$1` to
+/// `$9` its capture groups (one that took no part, or that the pattern
+/// never had, is the empty string), `$$` a literal `$`, and `$10` group
+/// 1 followed by a `0`. A `$` before neither a digit nor another `$`
+/// is the character it is, at the template's end included.
+fn fill_template(template: &str, captures: &regex::Captures<'_>) -> String {
+    let mut filled = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(dollar) = rest.find('$') {
+        filled.push_str(&rest[..dollar]);
+        rest = &rest[dollar + '$'.len_utf8()..];
+        match rest.chars().next() {
+            Some('$') => {
+                filled.push('$');
+                rest = &rest['$'.len_utf8()..];
+            }
+            Some(digit @ '0'..='9') => {
+                let group = digit
+                    .to_digit(10)
+                    .expect("a character between '0' and '9' is a decimal digit");
+                filled.push_str(captures.get(group as usize).map_or("", |m| m.as_str()));
+                rest = &rest[digit.len_utf8()..];
+            }
+            _ => {
+                filled.push('$');
+            }
+        }
+    }
+    filled.push_str(rest);
+    filled
 }
 
 #[cfg(test)]
@@ -529,5 +678,243 @@ mod default_rule {
             "There is no action named no-such-row"
         );
         assert_eq!(no_action_named(""), "There is no action named ");
+    }
+}
+
+/// The compiled rules' pins (link-rules Task 2), one module: the
+/// chunk's `just test the_template_fills`, `just test a_double_dollar`
+/// and `just test costs_one_warn_line` reach these by their names.
+#[cfg(test)]
+mod compiled_rules {
+    use super::*;
+
+    fn rule(name: &str, pattern: &str, template: &str) -> LinkRule {
+        LinkRule {
+            name: name.to_owned(),
+            pattern: pattern.to_owned(),
+            template: template.to_owned(),
+        }
+    }
+
+    /// The one rule the list compiles to, having checked it is the
+    /// only one and that nothing was warned about.
+    fn one(rules: &[LinkRule]) -> CompiledRule {
+        let (compiled, warnings) = compile_rules(rules);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(compiled.len(), 1);
+        compiled.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn no_rules_compile_to_no_rules_and_no_lines() {
+        let (compiled, warnings) = compile_rules(&[]);
+        assert!(compiled.is_empty());
+        assert!(warnings.is_empty());
+    }
+
+    // --- the fill ---
+
+    #[test]
+    fn the_template_fills_the_whole_match_for_zero() {
+        // `$0` is the whole matched text, wherever it stands in the
+        // template, and as many times as it is written.
+        let link = one(&[rule(
+            "todo",
+            r"TODO-[A-Z]+-[0-9]+",
+            "https://todo.example/$0",
+        )]);
+        assert_eq!(
+            link.address("TODO-API-7").as_deref(),
+            Some("https://todo.example/TODO-API-7")
+        );
+        let twice = one(&[rule("both", r"[a-z]+", "$0/$0")]);
+        assert_eq!(twice.address("abc").as_deref(), Some("abc/abc"));
+    }
+
+    #[test]
+    fn the_template_fills_a_capture_group_and_reads_an_unmatched_group_as_empty() {
+        // The spec's two rules on the spec's own examples.
+        let issue = one(&[rule(
+            "issue",
+            r"#(\d+)",
+            "https://github.com/l1br3-io/dropterm/issues/$1",
+        )]);
+        assert_eq!(
+            issue.address("#123").as_deref(),
+            Some("https://github.com/l1br3-io/dropterm/issues/123")
+        );
+        let ticket = one(&[rule(
+            "deploy-ticket",
+            "DEP-([0-9]+)",
+            "dropterm://agent.ticket?id=$1",
+        )]);
+        assert_eq!(
+            ticket.address("DEP-45").as_deref(),
+            Some("dropterm://agent.ticket?id=45")
+        );
+
+        // A group that did not take part is the empty string, and so is
+        // a group the pattern never had.
+        let optional = one(&[rule("rev", r"v([0-9]+)(?:\.([0-9]+))?", "v$1.$2")]);
+        assert_eq!(optional.address("v1.2").as_deref(), Some("v1.2"));
+        assert_eq!(optional.address("v1").as_deref(), Some("v1."));
+        let bare = one(&[rule("bare", r"[a-z]+", "$1|$9")]);
+        assert_eq!(bare.address("abc").as_deref(), Some("|"));
+    }
+
+    #[test]
+    fn a_double_dollar_writes_a_literal_dollar_and_ten_reads_as_group_one_then_zero() {
+        // Nine groups is the cap, so the digit after `$1` is the
+        // character `0`.
+        let shell = one(&[rule("shell", r"([A-Z_]+)=([0-9]+)", "$$ $1 = $2 ; $10")]);
+        assert_eq!(
+            shell.address("PORT=80").as_deref(),
+            Some("$ PORT = 80 ; PORT0")
+        );
+    }
+
+    #[test]
+    fn a_dollar_before_neither_a_digit_nor_a_dollar_stays_a_dollar() {
+        // A lone `$` is the character the user typed: before a letter,
+        // a brace, a space, and at the template's end.
+        let price = one(&[rule("price", r"[0-9]+", "$$ $a ${x} $ $")]);
+        assert_eq!(price.address("5").as_deref(), Some("$ $a ${x} $ $"));
+    }
+
+    #[test]
+    fn a_text_the_matcher_does_not_match_has_no_address() {
+        // The scan decides where a link is; should the text it hands
+        // over not match the pattern after all, there is nothing to
+        // fill, and the caller drops the span.
+        let issue = one(&[rule(
+            "issue",
+            r"#(\d+)",
+            "https://github.com/l1br3-io/dropterm/issues/$1",
+        )]);
+        assert_eq!(issue.address("no issue here"), None);
+    }
+
+    #[test]
+    fn the_capture_matcher_shares_the_grid_scanners_case_rule() {
+        // The grid scanner matches a pattern that has no uppercase
+        // letter without regard to case, the carried alacritty's own
+        // rule. The capture matcher is built with the same rule, so a
+        // span the scan finds always fills.
+        let lower = one(&[rule("ticket", r"ticket-([0-9]+)", "https://t.example/$1")]);
+        assert_eq!(
+            lower.address("TICKET-9").as_deref(),
+            Some("https://t.example/9")
+        );
+        // One uppercase letter anywhere in the pattern makes both halves
+        // case-sensitive.
+        let upper = one(&[rule("ticket", r"Ticket-([0-9]+)", "https://t.example/$1")]);
+        assert_eq!(upper.address("ticket-9"), None);
+    }
+
+    // --- the compile ---
+
+    #[test]
+    fn an_empty_field_costs_one_warn_line_naming_the_rule() {
+        // One line per skipped rule, naming it by its name, or by its
+        // pattern when the name is the empty field.
+        for (bad, line) in [
+            (
+                rule("", r"#(\d+)", "https://e.example/$1"),
+                r"link rule '#(\d+)' is skipped: its name is empty",
+            ),
+            (
+                rule("issue", "", "https://e.example/$1"),
+                "link rule 'issue' is skipped: its pattern is empty",
+            ),
+            (
+                rule("issue", r"#(\d+)", ""),
+                "link rule 'issue' is skipped: its template is empty",
+            ),
+        ] {
+            let (compiled, warnings) = compile_rules(std::slice::from_ref(&bad));
+            assert!(compiled.is_empty(), "{line}");
+            assert_eq!(warnings, [line.to_owned()], "{line}");
+        }
+    }
+
+    #[test]
+    fn a_rejected_pattern_costs_one_warn_line_and_the_good_rule_beside_it_compiles() {
+        // Walk row 3's rule: the pattern `#(`. The line names the rule
+        // and quotes the engine's own reason, on one line.
+        let (compiled, warnings) = compile_rules(&[
+            rule(
+                "issue",
+                r"#(\d+)",
+                "https://github.com/l1br3-io/dropterm/issues/$1",
+            ),
+            rule("broken", "#(", "https://e.example/$0"),
+            rule(
+                "deploy-ticket",
+                "DEP-([0-9]+)",
+                "dropterm://agent.ticket?id=$1",
+            ),
+        ]);
+        assert_eq!(
+            warnings,
+            [
+                "link rule 'broken' is skipped: its pattern does not compile: unclosed group"
+                    .to_owned()
+            ]
+        );
+        let names: Vec<&str> = compiled.iter().map(|rule| rule.name.as_str()).collect();
+        assert_eq!(names, ["issue", "deploy-ticket"]);
+        // Each is the rule it was written as.
+        assert_eq!(
+            compiled[0].address("#123").as_deref(),
+            Some("https://github.com/l1br3-io/dropterm/issues/123")
+        );
+        assert_eq!(
+            compiled[1].address("DEP-45").as_deref(),
+            Some("dropterm://agent.ticket?id=45")
+        );
+    }
+
+    #[test]
+    fn a_pattern_only_the_grid_scanner_rejects_costs_the_one_warn_line() {
+        // The grid scanner's DFAs cap the compiled pattern lower than
+        // `Regex` does, so a pattern `Regex::new` takes can still be one
+        // the scan cannot run: the second check is not redundant.
+        let pattern = "[0-9A-Za-z]{40000}";
+        assert!(
+            regex::Regex::new(pattern).is_ok(),
+            "the premise: Regex takes this pattern"
+        );
+        assert!(
+            RegexSearch::new(pattern).is_err(),
+            "the premise: the grid scanner does not"
+        );
+        let (compiled, warnings) = compile_rules(&[rule("huge", pattern, "$0")]);
+        assert!(compiled.is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("link rule 'huge' is skipped: its pattern does not compile: "),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn a_unicode_word_boundary_is_skipped_with_the_scanners_own_reason() {
+        // The grid scanner's DFAs cannot match a Unicode word boundary,
+        // though `Regex` can: `\b` is one more pattern only the second
+        // check catches, and the docs tell the rule's writer so.
+        let (compiled, warnings) = compile_rules(&[rule("todo", r"\bTODO\b", "$0")]);
+        assert!(compiled.is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with(
+                "link rule 'todo' is skipped: its pattern does not compile: unsupported regex feature"
+            ),
+            "{warnings:?}"
+        );
+        assert!(!warnings[0].contains('\n'), "{warnings:?}");
+
+        // The ASCII word boundary is the one both compilers take.
+        let ascii = one(&[rule("todo", r"(?-u:\b)TODO(?-u:\b)", "$0")]);
+        assert_eq!(ascii.address("TODO").as_deref(), Some("TODO"));
     }
 }

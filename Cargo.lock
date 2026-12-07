@@ -1759,6 +1759,7 @@ dependencies = [
  "nucleo-matcher",
  "open",
  "raw-window-handle",
+ "regex",
  "ron",
  "serde",
  "serde_json",
