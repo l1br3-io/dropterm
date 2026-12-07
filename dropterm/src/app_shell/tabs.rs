@@ -1363,9 +1363,7 @@ impl Shell {
         report: Option<String>,
         cwd: Option<std::path::PathBuf>,
     ) -> Option<(TabId, std::path::PathBuf)> {
-        let Some(record) = self.tabs.records().iter().find(|tab| tab.id == id) else {
-            return None;
-        };
+        let record = self.tabs.records().iter().find(|tab| tab.id == id)?;
         let previous = record.cwd.as_deref();
         let moved = cwd
             .as_deref()
