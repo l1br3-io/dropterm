@@ -209,6 +209,52 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
 | a hand edit | applies on the config echo's next view pass |
 | who writes it | no script: the list is the user's |
 
+## Link rules
+
+`link_rules` (default: an empty list) teaches the terminal to spot links the built-in URL scan does not. A rule is three strings: a `name`, a regex `pattern`, and the address `template` a match links to. An issue number becomes a link to its page, a ticket ID a link to its tracker, and a word can become a `dropterm://` address a plugin of yours answers. Nothing runs to spot a link: the rules are data, compiled when the config loads.
+
+```ron
+link_rules: [
+    (
+        name: "issue",
+        pattern: "#(\\d+)",
+        template: "https://github.com/l1br3-io/dropterm/issues/$1",
+    ),
+    (
+        name: "deploy-ticket",
+        pattern: "DEP-([0-9]+)",
+        template: "dropterm://agent.ticket?id=$1",
+    ),
+],
+```
+
+With those two rules, `see #123` makes `#123` a link to issue 123, and `DEP-45` becomes `dropterm://agent.ticket?id=45`, which the plugin owning `agent.` answers ([links](links.md#custom-rules)).
+
+The template fills from the match:
+
+| In the template | What it becomes |
+|---|---|
+| `$0` | the whole matched text |
+| `$1` to `$9` | the pattern's capture groups, in order; a group that took no part in the match, or that the pattern does not have, is empty |
+| `$$` | a literal `$` |
+| `$10` | group 1, then a `0`: nine groups is the cap |
+| a `$` before neither a digit nor another `$` | the character it is |
+
+What a rule does:
+
+| `link_rules` | |
+|---|---|
+| a rule with an empty `name`, `pattern` or `template`, or a pattern that does not compile | skipped, and one quiet `dropterm:` log line names the rule and the reason; the other rules and the rest of the config load |
+| where a match ends | the pattern decides: the built-in scan trims a trailing comma or period off a web address, a rule keeps whatever its pattern matched |
+| a pattern with no uppercase letter | matches without regard to case; one with an uppercase letter is case-sensitive |
+| a word boundary | written `(?-u:\b)`: a bare `\b` does not compile in a rule, and the rule is skipped with a line |
+| two links on the same cells | the longer match wins; at equal length the built-in scan's link, then the rules in config order. A link the program tagged itself always wins ([links](links.md#hovering-a-link)) |
+| what a rule cannot do | remove or replace a link the built-in scan finds: rules add to it |
+| scope | global: no profile field stands over the list |
+| who writes it | no script and no Settings page: the list is yours, by hand in `config.ron` |
+| a hand edit | compiles on the config echo's next view pass; a list that did not change compiles nothing again |
+| cost | every rule scans the same rows as the built-in URL scan on each repaint, so a long list costs in proportion to its length |
+
 ## Panel rail
 
 `panel_rail_enabled` (default `false`) stands the host-owned right edge rail the container plugin views dock into. Off, nothing in the composition changes. On, the rail stands beside the drawer's column at its remembered width (280 px until you drag it). Two plugin surfaces fill it, one titled section each: [panel views](plugins.md#panel-views) and [output channels](plugins.md#output-channels).

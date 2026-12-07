@@ -147,6 +147,9 @@ Against an installed release build on a desktop with an SNI host; the degrade ro
 - [ ] Right-click a link: Open link and Copy link address are present and both work. Right-click plain text: the two rows are absent. [Windows: applies]
 - [ ] `printf 'file://otherhost/etc/passwd\n'`: the hover shows the address; Ctrl+click shows the verdict and nothing opens. [Windows: applies]
 - [ ] A `mailto:` link: the mail app opens and the terminal slides away. [Windows: applies]
+- [ ] With the `issue` rule: `git log --oneline` output turns every `#123` into a link; hovering shows the issue page's address; Ctrl+click opens it in the browser. [Windows: applies]
+- [ ] With the `deploy-ticket` rule and a plugin answering `agent.`: `DEP-45` is a link and Ctrl+click reaches that plugin with `id=45`. [Windows: applies]
+- [ ] A rule whose pattern is `#(` (rejected): DropTerm starts, the log carries one line naming that rule, and the other rules work. [Windows: applies]
 
 ### Notifications
 

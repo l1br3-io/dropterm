@@ -9,7 +9,7 @@ redirect_from:
 
 # Links
 
-Text in the terminal becomes something you can act on. Two kinds of link exist today: one the program itself marked with OSC 8 - a hyperlink escape sequence, so the label may read `click me` while the address underneath is anything - and one a spotting rule guessed: a web address printed as plain text, recognized by its shape. Tagged wins where both sit on the same cells; the program said what the link is, and the rule only guesses.
+Text in the terminal becomes something you can act on. Two kinds of link exist today: one the program itself marked with OSC 8 - a hyperlink escape sequence, so the label may read `click me` while the address underneath is anything - and one a spotting rule guessed: a web address printed as plain text, recognized by its shape, or a match of a rule of your own ([below](#custom-rules)). Tagged wins where both sit on the same cells; the program said what the link is, and the rule only guesses.
 
 ## Hovering a link
 
@@ -57,3 +57,29 @@ Hovering tells a plugin where you point, and a plugin gets the first say on what
 - **Replacing the core rules.** What a link does when no plugin of yours answers is itself a plugin, `core-links`, embedded in the app and asked after every plugin of your own. A folder in `plugins/` named `core-links` replaces it whole.
 
 The events, their payloads and the three answers: [Link events](plugin-runtime.md#link-events).
+
+## Custom rules
+
+The built-in scan knows one shape, a web address. `link_rules` in `config.ron` teaches it more: a pattern, and the address a match links to, written as data - no script runs to spot a link. An issue number can become a link to its page, a ticket ID a link to its tracker, and a word a `dropterm://` address a plugin of yours answers. The rules, the template's fill and the details are on the configuration page ([link rules](configuration.md#link-rules)).
+
+```ron
+link_rules: [
+    (
+        name: "issue",
+        pattern: "#(\\d+)",
+        template: "https://github.com/l1br3-io/dropterm/issues/$1",
+    ),
+    (
+        name: "deploy-ticket",
+        pattern: "DEP-([0-9]+)",
+        template: "dropterm://agent.ticket?id=$1",
+    ),
+],
+```
+
+- **Rules add to the built-in scan and cannot remove one.** A web address is a link with or without rules; with rules it is one link among more.
+- **A rule's link is hovered and opened like any other.** It underlines on hover, the tooltip shows the address the template filled, and `Ctrl+click` or the menu's **Open link** goes through your plugins first, exactly as above. `#123` reads as `#123` and opens its issue's page.
+- **Where a match ends is the pattern's doing.** The built-in scan trims a trailing comma or period off a web address; a rule keeps whatever its pattern matched.
+- **Two links on the same cells: the longer match wins**, and at equal length the built-in scan's link, then the earlier rule in the list. A link the program tagged itself always wins over either.
+- **A broken rule is skipped, never fatal.** One with an empty field or a pattern that does not compile costs one quiet `dropterm:` log line naming it; the other rules, and the rest of the config, load.
+- **An edit applies live.** Save `config.ron` and the changed list is in use on the config echo's next view pass.
