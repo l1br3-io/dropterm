@@ -96,3 +96,20 @@ link_rules: [
 - **Two links on the same cells: the longer match wins**, and at equal length the built-in scan's link, then the earlier rule in the list. A link the program tagged itself always wins over either.
 - **A broken rule is skipped, never fatal.** One with an empty field or a pattern that does not compile costs one quiet `dropterm:` log line naming it; the other rules, and the rest of the config, load.
 - **An edit applies live.** Save `config.ron` and the changed list is in use on the config echo's next view pass.
+
+## Links from other apps
+
+A link can also arrive from outside the terminal: a web page, a document, a script running `xdg-open`. On Linux the installed release answers to the `dropterm://` scheme ([DropTerm links](dropterm-links.md)), so anything that opens an address can hand DropTerm one. A link from outside has no hover and no `Ctrl+click` behind it, so a gate stands at the door: `outside_link_namespaces` in `config.ron` ([configuration](configuration.md#behavior-toggles)), empty until you fill it in.
+
+```ron
+// Namespaces other programs may send. Empty: nothing from outside runs.
+outside_link_namespaces: ["agent"],
+```
+
+- **Nothing runs until its namespace is listed.** An empty list, or a namespace missing from it: the link is refused, at the cost of one `dropterm:` log line that names the address and the namespace (`Outside links from '<namespace>' are not allowed`), and nothing else moves. The terminal is usually hidden when a link arrives, so the log line is the record.
+- **A listed link opens the way a click does**, from the tab that is active: your plugins are asked first, with `via = 'outside'`, and the core rules decide ([above](#when-no-plugin-of-yours-takes-a-link)). The terminal does not show for it. With no tab open the link is dropped with one log line, and with no DropTerm running the launch starts it plain and drops the links, one line each.
+- **Listing `dropterm` allows the palette rows from outside, `quit` and the close sweeps included.** `dropterm://dropterm.toggle_status_bar` toggles the chips; `dropterm://dropterm.quit` quits, unless a plugin of yours refuses it, as the `link-guard` example does. A row's arguments follow the rule a click follows: only a command that opted in receives them. List `dropterm` when you want that, and leave it off when you do not.
+- **A web page asks first.** The browser asks on its own before it launches DropTerm for a scheme; the question is the browser's, and DropTerm draws nothing for it. A script's `xdg-open` asks nothing, so a link that comes that way meets the list and your plugins, and nothing else.
+- **The authority is the one D-Bus already has.** A local process can already drive every verb over D-Bus, `new-tab --cmd` included ([the authority model](dbus.md#orgfreedesktopdbusactivation---the-verb-interface)); the scheme's door is the one web pages and documents use, and the list is what stands behind it.
+
+Only an installed release answers the scheme. The dev identity, the `just dev` build, does not take it: two handlers for one scheme would shadow each other.

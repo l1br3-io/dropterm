@@ -161,10 +161,12 @@ PAGE_CLASSES = {
 # sections for hovering, opening, the plugins' say, file paths and
 # custom rules stood at 1,499 words, one under its bar, when the
 # clickable-text modules gave the page more to carry, the keyboard
-# picker's section first; it floors at ~1,630 words with every fact
-# kept (Feature class), at the owner's ruling of 2026-12-08
-# (link-picker task 5). All are measured and classed, and exempt
-# from failing their bars. DR32 does not touch this set.
+# picker's section first and the links-from-other-apps section
+# after it; it floors at ~2,020 words with every fact kept
+# (Feature class), at the owner's ruling of 2026-12-08 (link-picker
+# task 5), which scheme-registration task 7's section rides. All
+# are measured and classed, and exempt from failing their bars.
+# DR32 does not touch this set.
 OVER_BAR_ALLOWED = frozenset(
     {
         "settings.md",

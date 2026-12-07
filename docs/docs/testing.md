@@ -165,6 +165,11 @@ Against an installed release build on a desktop with an SNI host; the degrade ro
 - [ ] In vim with `set mouse=a`: Ctrl+Shift+E still opens the picker and Enter opens the link. [Windows: applies]
 - [ ] On a screen with no links: the picker says so and Escape closes it. [Windows: applies]
 - [ ] Rebind the row in the keybind file to another chord: the new chord works and Ctrl+Shift+E no longer opens it. [Windows: applies]
+- [ ] With `outside_link_namespaces` empty and the installed release running: `xdg-open 'dropterm://dropterm.toggle_status_bar'` logs one refusal and nothing else; the chips do not toggle and the terminal does not show [Windows: not applicable]
+- [ ] With `dropterm` listed (`outside_link_namespaces: ["dropterm"]`): the same `xdg-open` toggles the chips and the terminal does not show [Windows: not applicable]
+- [ ] A local HTML page carrying a `dropterm://dropterm.toggle_status_bar` link, `dropterm` still listed: the browser asks before it opens DropTerm; once allowed, the chips toggle [Windows: not applicable]
+- [ ] The D-Bus door, `dropterm` still listed: `gdbus call --session --dest io.github.l1br3_io.dropterm --object-path /io/github/l1br3_io/dropterm --method org.freedesktop.DbusActivation.Open "['dropterm://dropterm.toggle_status_bar']" "{}"` toggles the chips [Windows: not applicable]
+- [ ] An unlisted namespace, `dropterm` still listed: `xdg-open 'dropterm://agent.ping'` logs one line and nothing runs [Windows: not applicable]
 
 ### Notifications
 
