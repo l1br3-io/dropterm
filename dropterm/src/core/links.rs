@@ -572,6 +572,151 @@ pub fn resolve(path: &str, home: Option<&str>, folder: Option<&Path>) -> Option<
     }
 }
 
+// --- DropTerm's own link scheme (dropterm-scheme spec) ---
+
+/// The prefix of `DropTerm`'s own link scheme, matched lowercase only.
+const ACTION_PREFIX: &str = "dropterm://";
+
+/// The one namespace `DropTerm` looks inside: its own.
+const OWN_NAMESPACE: &str = "dropterm";
+
+/// A `dropterm://` link taken apart (dropterm-scheme spec, criterion 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionLink {
+    /// The `dropterm` namespace, the one `DropTerm` looks inside: a
+    /// palette row's name and an optional query's arguments.
+    Dropterm {
+        /// The palette row's id, decoded.
+        name: String,
+        /// The query's keys and values, decoded, in the link's order. A
+        /// key that comes again keeps its seat and takes the later value.
+        args: Vec<(String, String)>,
+    },
+    /// Any other namespace, a plugin's or an outside tool's, which
+    /// `DropTerm` reads no further than its name.
+    Foreign {
+        /// The namespace: the slug before the first dot.
+        namespace: String,
+        /// The rest, as written.
+        rest: String,
+    },
+}
+
+/// Why a `dropterm://` address is not a link `DropTerm` will act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionError {
+    /// Not `dropterm://<slug>.<rest>`, a name that decodes to nothing,
+    /// or a query that is not `key=value` pairs.
+    Malformed,
+    /// A percent escape that is not two hex digits, or a decode that
+    /// is not UTF-8 whole.
+    BadEscape,
+    /// A query past the caps.
+    OverCap,
+}
+
+/// The most arguments a link may carry (default 21).
+pub const MAX_LINK_ARGS: usize = 16;
+
+/// The most bytes one argument's decoded value may hold (default 21).
+pub const MAX_LINK_ARG_BYTES: usize = 256;
+
+/// Take `dropterm://<namespace>.<rest>` apart. The namespace ends at the
+/// first dot, so it never holds one and the rest may hold any
+/// number. Only the `dropterm` namespace is looked inside: its rest
+/// is a palette row id and an optional query.
+pub fn parse_action(url: &str) -> Result<ActionLink, ActionError> {
+    let after = url
+        .strip_prefix(ACTION_PREFIX)
+        .ok_or(ActionError::Malformed)?;
+    let (namespace, rest) = after.split_once('.').ok_or(ActionError::Malformed)?;
+    if namespace.is_empty() || !is_slug(namespace) || rest.is_empty() {
+        return Err(ActionError::Malformed);
+    }
+    if namespace != OWN_NAMESPACE {
+        return Ok(ActionLink::Foreign {
+            namespace: namespace.to_owned(),
+            rest: rest.to_owned(),
+        });
+    }
+    let (name, query) = rest
+        .split_once('?')
+        .map_or((rest, None), |(name, query)| (name, Some(query)));
+    let name = percent_decode(name)?;
+    if name.is_empty() {
+        return Err(ActionError::Malformed);
+    }
+    Ok(ActionLink::Dropterm {
+        name,
+        args: query.map(parse_query).transpose()?.unwrap_or_default(),
+    })
+}
+
+/// Whether a namespace is a slug: lowercase ASCII letters, digits and
+/// hyphens, at least one of them.
+fn is_slug(namespace: &str) -> bool {
+    !namespace.is_empty()
+        && namespace
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// The query of a `dropterm.` link, `key=value&key2=value2`, into the
+/// row's arguments: each side decoded, a `+` a plus. A part without an
+/// `=` and an empty key are malformed (a `?` with nothing after it is
+/// such a part); a query past the caps is over them; a key that comes
+/// again keeps its seat and takes the later value.
+fn parse_query(query: &str) -> Result<Vec<(String, String)>, ActionError> {
+    let mut args: Vec<(String, String)> = Vec::new();
+    for part in query.split('&') {
+        let (key, value) = part.split_once('=').ok_or(ActionError::Malformed)?;
+        let key = percent_decode(key)?;
+        if key.is_empty() {
+            return Err(ActionError::Malformed);
+        }
+        let value = percent_decode(value)?;
+        if value.len() > MAX_LINK_ARG_BYTES {
+            return Err(ActionError::OverCap);
+        }
+        if let Some(seat) = args.iter_mut().find(|(seen, _)| *seen == key) {
+            seat.1 = value;
+            continue;
+        }
+        if args.len() >= MAX_LINK_ARGS {
+            return Err(ActionError::OverCap);
+        }
+        args.push((key, value));
+    }
+    Ok(args)
+}
+
+/// Percent-decode a link's part (`Solarized%20(dark)` becomes `Solarized
+/// (dark)`): an escape is exactly two hex digits, a decode that is not
+/// UTF-8 rejects whole, and `+` is a plus, never a space (default 21).
+fn percent_decode(input: &str) -> Result<String, ActionError> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'%' {
+            out.push(bytes[at]);
+            at += 1;
+            continue;
+        }
+        let Some(hex) = input.get(at + 1..at + 3) else {
+            return Err(ActionError::BadEscape);
+        };
+        // Both digits are checked first: `from_str_radix` would take a
+        // leading `+` for a sign.
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(ActionError::BadEscape);
+        }
+        out.push(u8::from_str_radix(hex, 16).map_err(|_| ActionError::BadEscape)?);
+        at += 3;
+    }
+    String::from_utf8(out).map_err(|_| ActionError::BadEscape)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1515,5 +1660,244 @@ mod paths {
                 ["kind", "tab", "text", "url"].map(str::to_owned)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod parse_action {
+    use super::{ActionError, ActionLink, MAX_LINK_ARG_BYTES, MAX_LINK_ARGS, parse_action};
+
+    /// What a `dropterm.` link parses to: its name and its arguments.
+    fn dropterm(url: &str) -> (String, Vec<(String, String)>) {
+        match parse_action(url) {
+            Ok(ActionLink::Dropterm { name, args }) => (name, args),
+            other => panic!("{url} did not parse as a DropTerm action: {other:?}"),
+        }
+    }
+
+    fn pairs(args: &[(&str, &str)]) -> Vec<(String, String)> {
+        args.iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_six_spec_examples_parse_to_their_namespace_name_and_args() {
+        assert_eq!(
+            parse_action("dropterm://dropterm.toggle_status_bar"),
+            Ok(ActionLink::Dropterm {
+                name: "toggle_status_bar".to_owned(),
+                args: Vec::new(),
+            })
+        );
+        assert_eq!(
+            dropterm("dropterm://dropterm.script/greet"),
+            ("script/greet".to_owned(), Vec::new())
+        );
+        assert_eq!(
+            dropterm("dropterm://dropterm.script/deploy?env=prod&dry=true"),
+            (
+                "script/deploy".to_owned(),
+                pairs(&[("env", "prod"), ("dry", "true")])
+            )
+        );
+        assert_eq!(
+            dropterm("dropterm://dropterm.scheme:Solarized%20(dark)"),
+            ("scheme:Solarized (dark)".to_owned(), Vec::new())
+        );
+        assert_eq!(
+            parse_action("dropterm://agent.review?file=src/main.rs"),
+            Ok(ActionLink::Foreign {
+                namespace: "agent".to_owned(),
+                rest: "review?file=src/main.rs".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_action("dropterm://agent.diff/a/b"),
+            Ok(ActionLink::Foreign {
+                namespace: "agent".to_owned(),
+                rest: "diff/a/b".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn the_split_lands_at_the_first_dot_and_the_rest_keeps_its_dots() {
+        assert_eq!(
+            parse_action("dropterm://agent.open.file.txt"),
+            Ok(ActionLink::Foreign {
+                namespace: "agent".to_owned(),
+                rest: "open.file.txt".to_owned(),
+            })
+        );
+        // Inside DropTerm's own namespace a later dot is the name's.
+        assert_eq!(
+            dropterm("dropterm://dropterm.a.b"),
+            ("a.b".to_owned(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_percent_escaped_space_and_a_non_ascii_name_decode_in_the_name_and_the_query() {
+        assert_eq!(
+            dropterm("dropterm://dropterm.scheme:Dark%20Blue"),
+            ("scheme:Dark Blue".to_owned(), Vec::new())
+        );
+        assert_eq!(
+            dropterm("dropterm://dropterm.scheme:Caf%C3%A9"),
+            ("scheme:Café".to_owned(), Vec::new())
+        );
+        assert_eq!(
+            dropterm("dropterm://dropterm.script/greet?word=a%C3%B1o&city=S%C3%A3o%20Paulo"),
+            (
+                "script/greet".to_owned(),
+                pairs(&[("word", "año"), ("city", "São Paulo")])
+            )
+        );
+        // A key decodes too.
+        assert_eq!(
+            dropterm("dropterm://dropterm.script/greet?my%20key=a"),
+            ("script/greet".to_owned(), pairs(&[("my key", "a")]))
+        );
+        // `+` is a plus, never a space.
+        assert_eq!(
+            dropterm("dropterm://dropterm.script/greet?sum=1+1"),
+            ("script/greet".to_owned(), pairs(&[("sum", "1+1")]))
+        );
+    }
+
+    #[test]
+    fn a_seventeenth_key_and_a_257_byte_value_are_over_the_cap() {
+        // The caps' edge: sixteen keys, and a 256-byte value, are carried.
+        let sixteen = (0..MAX_LINK_ARGS)
+            .map(|at| format!("k{at}=v"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let (name, args) = dropterm(&format!("dropterm://dropterm.script/run?{sixteen}"));
+        assert_eq!((name.as_str(), args.len()), ("script/run", MAX_LINK_ARGS));
+        let full = "x".repeat(MAX_LINK_ARG_BYTES);
+        assert_eq!(
+            dropterm(&format!("dropterm://dropterm.script/run?v={full}")),
+            (
+                "script/run".to_owned(),
+                vec![("v".to_owned(), full.clone())]
+            )
+        );
+
+        // One more key.
+        let seventeen = (0..=MAX_LINK_ARGS)
+            .map(|at| format!("k{at}=v"))
+            .collect::<Vec<_>>()
+            .join("&");
+        assert_eq!(
+            parse_action(&format!("dropterm://dropterm.script/run?{seventeen}")),
+            Err(ActionError::OverCap)
+        );
+        // One more byte.
+        assert_eq!(
+            parse_action(&format!("dropterm://dropterm.script/run?v={full}x")),
+            Err(ActionError::OverCap)
+        );
+        // The cap measures the decoded bytes: 128 escapes of two bytes
+        // each are 256, and one more is over.
+        assert_eq!(
+            parse_action(&format!(
+                "dropterm://dropterm.script/run?v={}",
+                "%C3%A9".repeat(MAX_LINK_ARG_BYTES / 2)
+            )),
+            Ok(ActionLink::Dropterm {
+                name: "script/run".to_owned(),
+                args: vec![("v".to_owned(), "é".repeat(MAX_LINK_ARG_BYTES / 2))],
+            })
+        );
+        assert_eq!(
+            parse_action(&format!(
+                "dropterm://dropterm.script/run?v={}",
+                "%C3%A9".repeat(MAX_LINK_ARG_BYTES / 2 + 1)
+            )),
+            Err(ActionError::OverCap)
+        );
+    }
+
+    #[test]
+    fn each_malformed_shape_is_an_action_error() {
+        for url in [
+            "dropterm://x",                        // no dot
+            "dropterm://x.",                       // an empty rest
+            "dropterm://.x",                       // an empty namespace
+            "dropterm://dropterm.",                // and both in one
+            "dropterm://Agent.review",             // an uppercase namespace
+            "dropterm://ag_ent.review",            // a character outside the slug set
+            "dropterm://agént.review",             // and one outside ASCII
+            "dropterm://dropterm.?env=prod",       // an empty name
+            "dropterm://dropterm.script/run?flag", // a part with no `=`
+            "dropterm://dropterm.script/run?=v",   // an empty key
+            "dropterm://dropterm.script/run?",     // an empty query
+            "https://example.com",                 // another scheme
+            "dropterm://",                         // nothing
+            "dropterm://dropterm",                 // no dot, the prefix alone with a word
+        ] {
+            assert_eq!(
+                parse_action(url),
+                Err(ActionError::Malformed),
+                "{url}: a malformed link"
+            );
+        }
+    }
+
+    #[test]
+    fn an_uppercase_scheme_is_not_a_dropterm_link() {
+        // The prefix matches lowercase only, a tagged link's address
+        // included.
+        assert_eq!(
+            parse_action("DROPTERM://dropterm.x"),
+            Err(ActionError::Malformed)
+        );
+        assert_eq!(
+            parse_action("Dropterm://dropterm.x"),
+            Err(ActionError::Malformed)
+        );
+    }
+
+    #[test]
+    fn a_broken_escape_or_a_decode_that_is_not_utf8_is_a_bad_escape() {
+        for url in [
+            "dropterm://dropterm.%zz",
+            "dropterm://dropterm.%c3%28",
+            "dropterm://dropterm.script/run?v=%2",
+            "dropterm://dropterm.script/run?k%zz=v",
+        ] {
+            assert_eq!(
+                parse_action(url),
+                Err(ActionError::BadEscape),
+                "{url}: a broken escape"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_that_comes_again_keeps_its_seat_and_takes_the_later_value() {
+        assert_eq!(
+            dropterm("dropterm://dropterm.script/deploy?env=dev&dry=true&env=prod"),
+            (
+                "script/deploy".to_owned(),
+                pairs(&[("env", "prod"), ("dry", "true")])
+            )
+        );
+        // Seats are counted, not occurrences: one key written seventeen
+        // times is one seat.
+        let again = vec!["k=v"; MAX_LINK_ARGS + 1].join("&");
+        assert_eq!(
+            dropterm(&format!("dropterm://dropterm.script/run?{again}")),
+            ("script/run".to_owned(), pairs(&[("k", "v")]))
+        );
+    }
+
+    #[test]
+    fn an_empty_value_is_carried_as_an_empty_string() {
+        assert_eq!(
+            dropterm("dropterm://dropterm.script/deploy?dry="),
+            ("script/deploy".to_owned(), pairs(&[("dry", "")]))
+        );
     }
 }
