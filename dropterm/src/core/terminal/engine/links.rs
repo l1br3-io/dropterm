@@ -39,10 +39,17 @@ use std::{
 
 use alacritty_terminal::{Grid, grid::Row, term::cell::Cell};
 
-/// The URL-detection regex alacritty ships, verbatim:
-/// <https://github.com/alacritty/alacritty/blob/4a7728bf7fac06a35f27f6c4f31e0d9214e5152b/alacritty/src/config/ui_config.rs#L36-L39>
+/// The URL-detection regex alacritty ships, verbatim, plus one
+/// alternative of this fork's own (dropterm-scheme spec):
+/// <https://github.com/alacritty/alacritty/blob/4a7728bf7fac06a35f27f6c4f31e0d9214e5152b/alacritty/src/config/ui_config.rs#L36-L39>.
+/// `dropterm://`, a lowercase slug, a dot and at least one more
+/// character, the shared class deciding the end as it does for
+/// `https://`. The alternative closes the `i` flag over its scheme
+/// and slug: a pattern holding no uppercase letter is compiled
+/// case-insensitive, which is why `HTTPS://` spots as well, and a
+/// `dropterm://` link is lowercase only.
 pub(super) fn url_regex_search() -> RegexSearch {
-    let url_regex = "(ipfs:|ipns:|magnet:|mailto:|gemini://|gopher://|https://|http://|news:|file:|git://|ssh:|ftp://)\
+    let url_regex = "(ipfs:|ipns:|magnet:|mailto:|gemini://|gopher://|https://|http://|news:|file:|git://|ssh:|ftp://|(?-i:dropterm://[a-z0-9-]+\\.))\
                          [^\u{0000}-\u{001F}\u{007F}-\u{009F}<>\"\\s{-}\\^⟨⟩`]+";
     RegexSearch::new(url_regex).unwrap()
 }
