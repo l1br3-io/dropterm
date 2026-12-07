@@ -1305,11 +1305,27 @@ pub(super) fn query_panel_views(
     });
 }
 
+/// What a command run carries beside `{ tab, settings }` and the ctx
+/// tab's label: the three run kinds' own keys, one arm of `run_command`'s
+/// ctx each. A kind's ctx is built in its own arm, so adding one leaves
+/// the others byte for byte (the house rule on new run kinds).
+#[derive(Clone, Copy)]
+pub(super) enum RunKind<'a> {
+    /// A chord press's or a palette row's run: nothing beside them.
+    Press,
+    /// A menu row's pick: the open's three facts about the pointer.
+    Menu(&'a MenuSite),
+    /// A `dropterm://` link's run of a row that opted in: the link's
+    /// query, every value a string (dropterm-scheme spec).
+    Link(&'a [(String, String)]),
+}
+
 /// Run one registered command's handler: fire-and-forget, with no reply
 /// arm, so the sending side never waits. The handler receives `{ tab,
 /// settings }` (the invoking pane's id and the settings carry) under the
 /// soft/hard bounds; a menu run's `site` adds `selection`, `word`, and
-/// `cwd` beside them, each a string or nil. An unknown name dispatches to
+/// `cwd` beside them, each a string or nil, and a link run's args add
+/// `args`, a table of strings. An unknown name dispatches to
 /// nobody with one line (registered then reloaded away, or never
 /// registered: both read the same from the press); a raise costs one line
 /// and the registry keeps its siblings.
@@ -1318,7 +1334,7 @@ pub(super) fn run_command(
     name: &str,
     tab: u32,
     labels: &[(u32, TabLabel)],
-    site: Option<&MenuSite>,
+    kind: RunKind<'_>,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
 ) {
@@ -1342,8 +1358,8 @@ pub(super) fn run_command(
             &generation.manifests,
             events,
         );
-        let ctx = match site {
-            None => {
+        let ctx = match kind {
+            RunKind::Press => {
                 let mut ctx = serde_json::json!({
                     "tab": tab,
                     "settings": settings,
@@ -1360,7 +1376,7 @@ pub(super) fn run_command(
                 }
                 ctx
             }
-            Some(site) => {
+            RunKind::Menu(site) => {
                 let mut fields = serde_json::Map::new();
                 fields.insert("tab".to_owned(), tab.into());
                 fields.insert("settings".to_owned(), settings);
@@ -1377,6 +1393,24 @@ pub(super) fn run_command(
                     }
                 }
                 // The label, the ctx tab's own, on a menu run too.
+                if let Some((_, label)) = labels.iter().find(|(id, _)| *id == tab) {
+                    fields.insert(
+                        "label".to_owned(),
+                        serde_json::json!({ "text": label.text, "color": label.color }),
+                    );
+                }
+                serde_json::Value::Object(fields)
+            }
+            RunKind::Link(args) => {
+                let mut fields = serde_json::Map::new();
+                fields.insert("tab".to_owned(), tab.into());
+                fields.insert("settings".to_owned(), settings);
+                let mut pairs = serde_json::Map::new();
+                for (key, value) in args {
+                    pairs.insert(key.clone(), serde_json::Value::String(value.clone()));
+                }
+                fields.insert("args".to_owned(), serde_json::Value::Object(pairs));
+                // The label, the ctx tab's own, on a link run too.
                 if let Some((_, label)) = labels.iter().find(|(id, _)| *id == tab) {
                     fields.insert(
                         "label".to_owned(),

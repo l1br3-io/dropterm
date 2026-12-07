@@ -3,7 +3,7 @@
 //! The host thread's life: shared state, activation, generations, the timeout bounds.
 
 use super::dispatch::{
-    Audience, CommandOwner, ask_link_open, command_owner, dispatch, load_scripts,
+    Audience, CommandOwner, RunKind, ask_link_open, command_owner, dispatch, load_scripts,
     query_panel_views, query_tab_chips, query_tab_rows, query_tab_titles, run_command,
     scope_admits, seat_owner, sync_panel_views, tab_audience,
 };
@@ -672,24 +672,12 @@ pub(super) fn host_thread(
                             break;
                         }
                     }
-                    // The scope gate, ahead of the activation gate so an
-                    // excluded command never wakes the lazy plugin that
-                    // declares it. A name nobody would answer is not gated
-                    // here: there is no owner to hold to a scope, and the
-                    // run below logs its own nobody line.
-                    let scopes = tab_scopes.borrow();
-                    if let CommandOwner::Plugin(owner) =
-                        command_owner(&generation.commands, &state, &name)
-                        && !scope_admits(&scopes, tab, owner.as_deref())
+                    // The scope gate, ahead of the activation gate
+                    // ([`scope_refusal`]).
+                    if let Some(line) =
+                        scope_refusal(&generation, &state, &name, tab, &tab_scopes.borrow())
                     {
-                        let who = match owner.as_deref() {
-                            Some(owner) => format!("{owner} is outside"),
-                            None => "an ownerless command is outside".to_owned(),
-                        };
-                        log(
-                            events,
-                            format!("command '{name}' dropped: {who} tab {tab}'s plugin scope"),
-                        );
+                        log(events, line);
                         continue;
                     }
                     // The activation gate: a name a not-yet-active lazy
@@ -708,7 +696,58 @@ pub(super) fn host_thread(
                         break;
                     }
                     let labels = tab_labels.borrow();
-                    run_command(&generation, &name, tab, &labels, None, events, &frame);
+                    run_command(
+                        &generation,
+                        &name,
+                        tab,
+                        &labels,
+                        RunKind::Press,
+                        events,
+                        &frame,
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
+                HostCommand::RunLinkCommand { name, tab, args } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // `RunCommand`'s two gates in its order, the link's
+                    // args riding along: the scope gate, then the
+                    // activation gate and its re-hold, the args riding
+                    // whole into the fresh generation the way a menu
+                    // run's site does.
+                    if let Some(line) =
+                        scope_refusal(&generation, &state, &name, tab, &tab_scopes.borrow())
+                    {
+                        log(events, line);
+                        continue;
+                    }
+                    if let Some(plugin_id) = state.lazy_plugin_declaring(&name) {
+                        log(
+                            events,
+                            format!("{plugin_id}: activating for command '{name}'"),
+                        );
+                        state.active.insert(plugin_id);
+                        held = Some(HostCommand::RunLinkCommand { name, tab, args });
+                        reload_requested = true;
+                        break;
+                    }
+                    let labels = tab_labels.borrow();
+                    run_command(
+                        &generation,
+                        &name,
+                        tab,
+                        &labels,
+                        RunKind::Link(&args),
+                        events,
+                        &frame,
+                    );
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -765,7 +804,7 @@ pub(super) fn host_thread(
                         &name,
                         tab,
                         &labels,
-                        Some(&site),
+                        RunKind::Menu(&site),
                         events,
                         &frame,
                     );
@@ -1097,17 +1136,19 @@ pub(super) fn host_thread(
                                 held = Some(query);
                                 break;
                             }
-                            // A command press, a rail field's event, a
-                            // chip's press, a startup mark, a Panel's wake,
-                            // or a passive push (either mirror's, the
-                            // tab snapshot's, the settings', or the tab
-                            // scopes') riding a reload burst is held the
-                            // same way: served on the reloaded generation,
-                            // whose registry is the truth about who
-                            // answers and whose carry the push replaces.
+                            // A command press (a link's among them), a rail
+                            // field's event, a chip's press, a startup
+                            // mark, a Panel's wake, or a passive push
+                            // (either mirror's, the tab snapshot's, the
+                            // settings', or the tab scopes') riding a
+                            // reload burst is held the same way: served on
+                            // the reloaded generation, whose registry is
+                            // the truth about who answers and whose carry
+                            // the push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::RunMenuCommand { .. }
+                                | HostCommand::RunLinkCommand { .. }
                                 | HostCommand::PanelInput { .. }
                                 | HostCommand::PanelChip { .. }
                                 | HostCommand::TabChip { .. }
@@ -1363,6 +1404,35 @@ impl Generation {
             progress,
         })
     }
+}
+
+/// The scope gate a command run passes ahead of its activation gate, so
+/// an excluded command never wakes the lazy plugin that declares it: the
+/// line to log when `tab`'s plugin scope leaves `name`'s plugin out,
+/// `None` when the run goes on. A name nobody would answer is not gated:
+/// there is no owner to hold to a scope, and the run logs its own nobody
+/// line. The chord run's gate and the link run's are this one.
+fn scope_refusal(
+    generation: &Generation,
+    state: &ActivationState,
+    name: &str,
+    tab: u32,
+    scopes: &TabScopes,
+) -> Option<String> {
+    let CommandOwner::Plugin(owner) = command_owner(&generation.commands, state, name) else {
+        return None;
+    };
+    if scope_admits(scopes, tab, owner.as_deref()) {
+        return None;
+    }
+    Some(match owner.as_deref() {
+        Some(owner) => {
+            format!("command '{name}' dropped: {owner} is outside tab {tab}'s plugin scope")
+        }
+        None => format!(
+            "command '{name}' dropped: an ownerless command is outside tab {tab}'s plugin scope"
+        ),
+    })
 }
 
 /// Arm the lifecycle machine on the interpreter: a debug hook fires every

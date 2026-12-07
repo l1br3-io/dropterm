@@ -847,6 +847,89 @@ pub(super) fn command_options(options: Value, name: &str, events: &Sender<HostEv
     link_args
 }
 
+/// `dropterm.run`'s options (dropterm-scheme spec): an absent argument,
+/// nil, a table with no `args`, and options that are not a table all
+/// answer an empty list, the call going on as `run(name)`. A key that is
+/// not a string and a key that is not `args` each cost one line through
+/// `log`, the call going on all the same. `args` is read first and
+/// whole, so its fault is the call's one line: a table that is not one,
+/// a key that is not a string and a value that is not a string answer
+/// the rest of the call's one log line (`run ` before it), and nothing
+/// is emitted.
+pub(super) fn run_options(
+    options: Value,
+    events: &Sender<HostEvent>,
+) -> Result<Vec<(String, String)>, String> {
+    if matches!(options, Value::Nil) {
+        return Ok(Vec::new());
+    }
+    let Value::Table(table) = options else {
+        log(
+            events,
+            format!(
+                "run: the options are a {}, not a table",
+                options.type_name()
+            ),
+        );
+        return Ok(Vec::new());
+    };
+    // Read raw, as `pairs` below walks raw: an `__index` metamethod
+    // adds no key to a plugin's options.
+    let args: Value = table.raw_get("args").unwrap_or(Value::Nil);
+    let args = if matches!(args, Value::Nil) {
+        Vec::new()
+    } else {
+        string_pairs(&args, "args")?
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .unwrap_or_default();
+    for (key, _) in entries {
+        let Value::String(key) = key else {
+            log(
+                events,
+                format!(
+                    "run: an option key is of type {}, not string",
+                    key.type_name()
+                ),
+            );
+            continue;
+        };
+        let Ok(key) = key.to_str() else {
+            log(events, "run: an option key is not UTF-8 text");
+            continue;
+        };
+        let key: &str = &key;
+        if key != "args" {
+            log(events, format!("run: unknown option '{key}' (args)"));
+        }
+    }
+    Ok(args)
+}
+
+/// A table's pairs, every key and every value a string: `run`'s `args`.
+/// The error is the rest of the call's one log line, naming `field`.
+fn string_pairs(value: &Value, field: &str) -> Result<Vec<(String, String)>, String> {
+    let Value::Table(table) = value else {
+        return Err(format!(
+            "rejected: {field} is of type {}, not table",
+            value.type_name()
+        ));
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .map_err(|err| format!("rejected: {field} would not read: {err}"))?;
+    let mut pairs = Vec::with_capacity(entries.len());
+    for (key, value) in entries {
+        let key = link_call_string(&format!("key of {field}"), &key)?;
+        let value = link_call_string(&format!("value of {field}.{key}"), &value)?;
+        pairs.push((key, value));
+    }
+    Ok(pairs)
+}
+
 /// The rest of a "not a slug" line, in the manifest's own words: the
 /// rule a Panel id shares with command and channel names.
 pub(super) fn not_a_slug() -> String {

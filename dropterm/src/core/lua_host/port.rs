@@ -9,8 +9,8 @@ use super::host_thread::{
 };
 use super::tables::{
     command_options, install_clipboard, install_panels, install_progress, install_tabs,
-    link_call_string, not_a_slug, open_url_options, output_panel, set_refusal, state_key,
-    state_value_json,
+    link_call_string, not_a_slug, open_url_options, output_panel, run_options, set_refusal,
+    state_key, state_value_json,
 };
 use super::{
     Function, HostEvent, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, PanelSeat, Rc, RefCell,
@@ -336,23 +336,27 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
+    //
+    // `run`'s optional second argument is its options table
+    // (`run_options`): its `args` ride the row run; a key that is not
+    // `args` costs one line and the call goes on, a fault inside `args`
+    // one line and nothing (dropterm-scheme spec).
     let run_events = events.clone();
     let run_frame = frame.clone();
-    let run = lua.create_function(move |_lua, name: Value| {
+    let run = lua.create_function(move |_lua, (name, options): (Value, Option<Value>)| {
         if run_frame.soft_logged.get() {
             log(&run_events, "run dropped: the dispatch went stale");
             return Ok(());
         }
         match link_call_string("name", &name) {
-            Ok(name) => match run_frame.ctx_tab.get() {
-                Some(tab) => {
-                    let _ = run_events.send(HostEvent::RunRow {
-                        tab,
-                        name,
-                        args: Vec::new(),
-                    });
-                }
-                None => log(&run_events, "run dropped: no ctx tab on this dispatch"),
+            Ok(name) => match run_options(options.unwrap_or(Value::Nil), &run_events) {
+                Ok(args) => match run_frame.ctx_tab.get() {
+                    Some(tab) => {
+                        let _ = run_events.send(HostEvent::RunRow { tab, name, args });
+                    }
+                    None => log(&run_events, "run dropped: no ctx tab on this dispatch"),
+                },
+                Err(reason) => log(&run_events, format!("run {reason}")),
             },
             Err(reason) => log(&run_events, format!("run {reason}")),
         }

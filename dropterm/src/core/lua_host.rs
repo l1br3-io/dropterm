@@ -253,6 +253,21 @@ pub enum HostCommand {
         /// The invoking tab's id, the handler's whole ctx.
         tab: u32,
     },
+    /// The `RunCommand` dispatch a `dropterm://` link makes, the link's
+    /// arguments beside it. A new arm again, never a widened
+    /// `RunCommand`: this run's ctx is `{ tab, settings, args }`, `args` a
+    /// table of strings, and the chord's and the menu's stay as they
+    /// are. The scope gate, the lazy gate, the re-hold, and the nobody
+    /// line are `RunCommand`'s own.
+    RunLinkCommand {
+        /// The command's slug: the palette row's `script/<name>` id, the
+        /// registry key.
+        name: String,
+        /// The invoking tab's id.
+        tab: u32,
+        /// The link's query, each value a string, in the address's order.
+        args: Vec<(String, String)>,
+    },
     /// The `RunCommand` dispatch with the menu's site beside it. A new arm,
     /// never a widened `RunCommand`: a palette's or a chord's ctx stays `{
     /// tab, settings }` byte for byte, and this run's gains `selection`,
@@ -761,16 +776,18 @@ pub enum HostEvent {
     /// user's own hide takes. The call takes no argument, so nothing is
     /// validated.
     Hide,
-    /// One `dropterm.run(name)` request: the drain runs the palette row of
-    /// that id on the tab through the one place a row runs by id. `tab` is
-    /// the ctx tab; a call with none is dropped at the port, with one line.
-    /// `args` is empty: the call takes no arguments yet.
+    /// One `dropterm.run(name, opts)` request: the drain runs the palette
+    /// row of that id on the tab through the one place a row runs by id.
+    /// `tab` is the ctx tab; a call with none is dropped at the port, with
+    /// one line. `args` are the options table's (`opts.args`, every value a
+    /// string), empty when the call gave none (dropterm-scheme spec).
     RunRow {
         /// The tab the dispatch ran on: the row's target.
         tab: u32,
         /// The palette row's id, verbatim.
         name: String,
-        /// The row's arguments, empty while the call takes none.
+        /// The row's arguments from the options table, empty when the call
+        /// gave none.
         args: Vec<(String, String)>,
     },
 }
