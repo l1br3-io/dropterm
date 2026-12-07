@@ -69,9 +69,7 @@ pub trait TextHost: Send {
 /// The test host: a persistent real buffer shaped by cosmic-text's
 /// own font system — the shaper without the toolkit. The engine's
 /// projection tests assert on real buffer lines, so the buffer must
-/// persist across borrows exactly as the frontend's does; one shared
-/// font system serves every test's terminal (the same sharing iced's
-/// global provides in production).
+/// persist across borrows exactly as the frontend's does.
 #[cfg(test)]
 pub struct PlainHost {
     buffer: std::sync::Arc<Buffer>,
@@ -86,9 +84,8 @@ impl Default for PlainHost {
     }
 }
 
-/// The tests' shared font system — one font scan for the whole suite.
 #[cfg(test)]
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard, TryLockError};
 
 #[cfg(test)]
 use cosmic_text::Shaping;
@@ -96,9 +93,46 @@ use cosmic_text::Shaping;
 #[cfg(test)]
 use cosmic_text::Wrap;
 
+/// The tests' font systems: a lane per thread the suite runs tests on,
+/// each scanned once on its first use (about 45 ms and 1.5 MB a scan).
+/// Every engine test's `update()` shapes a whole screen, and behind
+/// the one lock this was, the suite's threads queued: a hold of 1.2 ms
+/// at the median met a wait of 153 ms at the median and 568 ms at the
+/// longest (2026-12-07, thirty-two threads), past the windows the live
+/// pins poll inside. A lane per thread leaves nobody waiting.
 #[cfg(test)]
-static FONT_SYSTEM: LazyLock<Mutex<cosmic_text::FontSystem>> =
-    LazyLock::new(|| Mutex::new(cosmic_text::FontSystem::new()));
+static FONT_LANES: LazyLock<Vec<Mutex<Option<cosmic_text::FontSystem>>>> = LazyLock::new(|| {
+    std::iter::repeat_with(|| Mutex::new(None))
+        .take(std::thread::available_parallelism().map_or(4, usize::from))
+        .collect()
+});
+
+/// Take `lane` unless another thread holds it. A lane a panicking
+/// caller left poisoned is still a lane: its font system is whole.
+#[cfg(test)]
+fn try_lane(
+    lane: &Mutex<Option<cosmic_text::FontSystem>>,
+) -> Option<MutexGuard<'_, Option<cosmic_text::FontSystem>>> {
+    match lane.try_lock() {
+        Ok(held) => Some(held),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+/// Shape or measure through a lane's font system: the first lane
+/// nobody holds, or the first lane once every lane is held (more
+/// threads at the font systems than the suite has lanes).
+#[cfg(test)]
+fn with_font_system<R>(with: impl FnOnce(&mut cosmic_text::FontSystem) -> R) -> R {
+    let lanes = &*FONT_LANES;
+    let mut held = lanes.iter().find_map(try_lane).unwrap_or_else(|| {
+        lanes[0]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    with(held.get_or_insert_with(cosmic_text::FontSystem::new))
+}
 
 #[cfg(test)]
 impl PlainHost {
@@ -106,9 +140,7 @@ impl PlainHost {
         let buffer = std::sync::Arc::make_mut(&mut self.buffer);
         buffer.set_wrap(Wrap::None);
         buffer.set_text(" ", attrs, Shaping::Advanced, None);
-        let mut font_system = FONT_SYSTEM.lock().expect("test font system");
-        let layout = buffer
-            .line_layout(&mut font_system, 0)
+        let layout = with_font_system(|font_system| buffer.line_layout(font_system, 0))
             .expect("space glyph layout");
         let w = layout[0].w;
         buffer.set_monospace_width(Some(w));
@@ -149,7 +181,48 @@ impl TextHost for PlainHost {
 
     fn shape(&mut self) {
         let buffer = std::sync::Arc::make_mut(&mut self.buffer);
-        let mut font_system = FONT_SYSTEM.lock().expect("test font system");
-        buffer.shape_until_scroll(&mut font_system, true);
+        with_font_system(|font_system| buffer.shape_until_scroll(font_system, true));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::with_font_system;
+
+    /// A caller takes a lane nobody holds: with the first lane held,
+    /// the next caller shapes through another at once and never waits
+    /// for the first's holder. Behind the one lock this was, it waited.
+    #[test]
+    fn a_caller_takes_a_free_lane_and_never_waits_for_a_held_one() {
+        if std::thread::available_parallelism().is_ok_and(|threads| threads.get() == 1) {
+            // One lane, one thread: there is no second lane to take.
+            return;
+        }
+        // The lanes are the host's own; this pin is the suite's only
+        // reader of them by index.
+        let lanes = &*super::FONT_LANES;
+        assert!(
+            lanes.len() >= 2,
+            "a lane per thread asks a lane for the second thread ({})",
+            lanes.len()
+        );
+        let held = lanes[0].lock().expect("the first lane");
+        let (done, waited) = mpsc::channel();
+        thread::spawn(move || {
+            let faces = with_font_system(|font_system| font_system.db().faces().count());
+            let _ = done.send(faces);
+        });
+        let faces = waited
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the second caller waited for the first lane's holder");
+        assert!(
+            faces > 0,
+            "the lane's font system was scanned ({faces} faces)"
+        );
+        drop(held);
     }
 }
