@@ -646,14 +646,19 @@ impl Shell {
     /// strip's own callback takes, by the tab's id. A refusal
     /// only the shell can know costs one line and nothing else:
     /// a tab gone since the mirror's last push, a pinned tab's
-    /// move, or a profile name the config does not carry.
+    /// move, or a profile name the config does not carry. A directory
+    /// on `new` rides the spawn the call names either way: it never
+    /// picks the profile, and an unknown one still refuses.
     pub(super) fn apply_plugin_tab_verb(&mut self, verb: TabVerb, cx: &mut Context<Self>) {
         // The reference bar's rule, as on every strip callback: a
         // press away from an open rename commits it first.
         self.commit_open_rename(cx);
         match verb {
-            TabVerb::New { profile } => match profile {
-                None => self.new_tab(cx),
+            TabVerb::New { profile, cwd } => match profile {
+                None => match cwd {
+                    None => self.new_tab(cx),
+                    Some(cwd) => self.new_tab_in(Some(cwd), cx),
+                },
                 Some(name) => {
                     // The `+`'s dropdown names a profile by its
                     // index into the config's list.
@@ -663,7 +668,7 @@ impl Shell {
                         .iter()
                         .position(|profile| profile.name == name)
                     {
-                        Some(index) => self.open_profile_tab(index, cx),
+                        Some(index) => self.open_profile_tab_in(index, cwd, cx),
                         None => {
                             println!(
                                 "dropterm: plugins: tabs new dropped: no profile named {name}"

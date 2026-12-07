@@ -1118,7 +1118,10 @@ fn the_seven_tabs_verbs_answer_true_and_ride_their_events() {
     assert_eq!(
         tab_verbs_of(&events),
         vec![
-            TabVerb::New { profile: None },
+            TabVerb::New {
+                profile: None,
+                cwd: None,
+            },
             TabVerb::Select { tab: 1 },
             TabVerb::Close { tab: 2 },
             TabVerb::Rename {
@@ -1129,7 +1132,8 @@ fn the_seven_tabs_verbs_answer_true_and_ride_their_events() {
             TabVerb::Move { tab: 0, to: 2 },
             TabVerb::Pin { tab: 1 },
             TabVerb::New {
-                profile: Some("work".to_owned())
+                profile: Some("work".to_owned()),
+                cwd: None,
             },
         ],
         "each good call rides its event, in call order: {events:?}"
@@ -1298,6 +1302,152 @@ fn a_bad_label_call_answers_false_with_one_line_and_nothing_raises() {
     assert!(
         tab_verbs_of(&events).is_empty(),
         "no event rides a refusal: {events:?}"
+    );
+}
+
+/// `tabs.new` takes a directory (tab-verbs): the four calls of the
+/// contract's table each answer `true` and send the matching
+/// `TabVerb::New`, and the two that stood before the argument send
+/// no directory.
+#[test]
+fn the_new_verb_takes_a_directory() {
+    let dir = TempDir::new("tabs-new-cwd");
+    let work = TempDir::new("tabs-new-work");
+    let work = work
+        .0
+        .to_str()
+        .expect("a UTF-8 scratch path")
+        .replace('\\', "/");
+    script(
+        &dir,
+        "new.lua",
+        &format!(
+            "{PORT}\n\
+                 d.on('go', function()\n\
+                   print('four', d.tabs.new(), d.tabs.new('work'),\n\
+                     d.tabs.new(nil, '{work}'), d.tabs.new('work', '{work}'))\n\
+                 end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    host.send(HostCommand::TabsSync {
+        tabs: vec![0, 1, 2],
+    });
+    let _ = events_until_quiet(&host);
+    emit(&host, "go");
+    let events = events_until_quiet(&host);
+    assert_eq!(
+        line_with(&events, "four"),
+        Some("four\ttrue\ttrue\ttrue\ttrue"),
+        "each call of the table answers true: {events:?}"
+    );
+    let work = std::path::PathBuf::from(work);
+    assert_eq!(
+        tab_verbs_of(&events),
+        vec![
+            TabVerb::New {
+                profile: None,
+                cwd: None,
+            },
+            TabVerb::New {
+                profile: Some("work".to_owned()),
+                cwd: None,
+            },
+            TabVerb::New {
+                profile: None,
+                cwd: Some(work.clone()),
+            },
+            TabVerb::New {
+                profile: Some("work".to_owned()),
+                cwd: Some(work),
+            },
+        ],
+        "each call sends its own verb, in call order: {events:?}"
+    );
+}
+
+/// A directory the port refuses (tab-verbs): one that is not a
+/// string, is empty, is not UTF-8, is not absolute, or does not
+/// stand. Each answers `false` at one line, nothing raises, and no
+/// event rides; a good call after them still delivers.
+#[test]
+fn a_bad_directory_on_the_new_verb_answers_false_with_one_line() {
+    let dir = TempDir::new("tabs-new-bad");
+    let gone = TempDir::new("tabs-new-gone");
+    let gone = gone
+        .0
+        .join("gone")
+        .to_str()
+        .expect("a UTF-8 scratch path")
+        .replace('\\', "/");
+    let alive = dir
+        .0
+        .to_str()
+        .expect("a UTF-8 scratch path")
+        .replace('\\', "/");
+    script(
+        &dir,
+        "new.lua",
+        &format!(
+            "{PORT}\n\
+                 d.on('go', function()\n\
+                   print('bad', d.tabs.new(nil, 7), d.tabs.new(nil, ''),\n\
+                     d.tabs.new(nil, '\\xff'), d.tabs.new(nil, 'src/app'),\n\
+                     d.tabs.new(nil, '{gone}'), d.tabs.new('work', true),\n\
+                     d.tabs.new(nil, '{alive}'))\n\
+                 end)"
+        ),
+    );
+    let host = LuaHost::new(&dir.0);
+    host.send(HostCommand::TabsSync {
+        tabs: vec![0, 1, 2],
+    });
+    let _ = events_until_quiet(&host);
+    emit(&host, "go");
+    let events = events_until_quiet(&host);
+    assert_eq!(
+        line_with(&events, "bad"),
+        Some("bad\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse\ttrue"),
+        "each bad call answers false, the good one after them true, and the handler runs on: {events:?}"
+    );
+    let refusals: Vec<&str> = log_lines(&events)
+        .into_iter()
+        .map(|line| bare(line))
+        .filter(|line| line.starts_with("dropterm.tabs.new "))
+        .collect();
+    assert_eq!(refusals.len(), 6, "one line per refusal: {refusals:?}");
+    assert_eq!(
+        refusals[0],
+        "dropterm.tabs.new rejected: the directory must be a string or nil"
+    );
+    assert_eq!(
+        refusals[1],
+        "dropterm.tabs.new rejected: the directory must not be empty"
+    );
+    assert!(
+        refusals[2].starts_with("dropterm.tabs.new rejected: the directory is not UTF-8: "),
+        "the non-UTF-8 directory names its reason: {:?}",
+        refusals[2]
+    );
+    assert_eq!(
+        refusals[3],
+        "dropterm.tabs.new rejected: the directory must be an absolute path"
+    );
+    assert_eq!(
+        refusals[4],
+        format!("dropterm.tabs.new dropped: {gone} is not a directory")
+    );
+    assert_eq!(
+        refusals[5],
+        "dropterm.tabs.new rejected: the directory must be a string or nil"
+    );
+    assert_eq!(
+        tab_verbs_of(&events),
+        vec![TabVerb::New {
+            profile: None,
+            cwd: Some(dir.0.clone()),
+        }],
+        "one event rides, the good call's: {events:?}"
     );
 }
 

@@ -1666,13 +1666,15 @@ fn a_tab_verb_s_close_rides_the_close_gate(cx: &mut gpui::TestAppContext) {
 /// The routing `just check` can hold for the two verbs that boot
 /// a pane, and only as a source pin: `new` takes the `+`'s door
 /// and `duplicate` the menu row's, since no headless test can
-/// spawn a tab.
+/// spawn a tab. A directory on `new` rides the same two doors, the
+/// spawn each has for a directory of its own.
 #[test]
 fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
     let production = module_text();
     assert!(
         production.contains("None => self.new_tab(cx),")
-            && production.contains("Some(index) => self.open_profile_tab(index, cx),")
+            && production.contains("Some(cwd) => self.new_tab_in(Some(cwd), cx),")
+            && production.contains("Some(index) => self.open_profile_tab_in(index, cwd, cx),")
             && production.contains("self.duplicate_tab(id, cx);"),
         "the verbs and the strip's rows are one door"
     );
@@ -1706,6 +1708,155 @@ fn a_tab_verb_new_spawns_a_tab_through_the_plus_s_door(cx: &mut gpui::TestAppCon
     assert!(
         drain_until(cx, &shell, |shell| !shell.tabs.records().is_empty()),
         "the verb spawns a tab"
+    );
+    drop(view::take_deferred_pane_events());
+}
+
+/// Whether every named pane stands in its directory, as the kernel
+/// reports it: polled to a deadline, because the forked child changes
+/// directory a moment after the parent holds its pid.
+fn every_pane_stands_in(
+    cx: &mut gpui::TestAppContext,
+    shell: &Entity<Shell>,
+    expected: &[(TabId, std::path::PathBuf)],
+) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let standing = expected.iter().all(|(id, dir)| {
+            let cwd = cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .panes
+                    .get(id)
+                    .and_then(|pane| pane.read(cx).working_directory())
+            });
+            cwd.as_deref() == Some(dir.as_path())
+        });
+        if standing || std::time::Instant::now() >= deadline {
+            return standing;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The path a fixture hands a plugin and expects back: `/proc`
+/// answers the resolved path, so both sides name the canonical one.
+fn lua_dir(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.canonicalize().expect("the fixture's directory stands")
+}
+
+/// The config the directory tests spawn under: a fixed `/bin/sh`, so
+/// no interactive rc file of the tester's own shell can change the
+/// directory under the read, and one profile, preset to `preset`, for
+/// the named-profile calls.
+fn config_over_a_preset(shell: &mut Shell, preset: &std::path::Path) {
+    shell.config.shell = Some("/bin/sh".to_owned());
+    shell.config.profiles = vec![dropterm::core::profile::Profile {
+        name: "work".to_owned(),
+        cwd: Some(preset.to_path_buf()),
+        ..sh_profile()
+    }];
+}
+
+/// A directory on `tabs.new` is the spawn's own (tab-verbs T3): the
+/// tab opens in it through the `+`'s default spawn and through a named
+/// profile's, each read back off the real pane, and over the profile's
+/// own preset either way; the plain tab carries no profile, the
+/// profile tab its own; a profile the config does not name keeps its
+/// refusal and spawns nothing, directory or not.
+#[gpui::test]
+fn a_directory_on_the_new_verb_spawns_the_tab_in_it(cx: &mut gpui::TestAppContext) {
+    let _handoff = view::PanePumpHandoff::arm();
+    cx.update(gpui_component::init);
+    // The scratch dirs stay bound: they are removed on drop, and the
+    // port refuses a directory that does not stand.
+    let scratch = ScratchDir::new("tab-new-plain");
+    let plain = lua_dir(&scratch.0);
+    let scratch = ScratchDir::new("tab-new-work");
+    let work = lua_dir(&scratch.0);
+    let body = format!(
+        "d.tabs.new(nil, '{}'); d.tabs.new('work', '{}'); \
+         d.tabs.new('web', '{}'); d.output('done')",
+        plain.display(),
+        work.display(),
+        work.display()
+    );
+    let (shell, _dir) = shell_over_a_tab_verbs_plugin(cx, "tab-new-cwd", &body);
+    cx.update(|cx| shell.update(cx, |shell, _| config_over_a_preset(shell, &plain)));
+    run_go(&shell, cx);
+    assert!(
+        drain_until(cx, &shell, |shell| channel_stands(shell, "tabs", "done")),
+        "the handler ran to its last line"
+    );
+    let ids = tab_ids(&shell, cx);
+    assert_eq!(
+        ids.len(),
+        2,
+        "the plain tab and the profile's; the unknown profile spawns nothing"
+    );
+    let profiles: Vec<Option<String>> = cx.update(|cx| {
+        let tabs = &shell.read(cx).tabs;
+        ids.iter()
+            .map(|id| tabs.profile_id_of(*id).map(str::to_owned))
+            .collect()
+    });
+    assert_eq!(
+        profiles,
+        vec![None, Some("work".to_owned())],
+        "a directory never picks the profile"
+    );
+    assert!(
+        every_pane_stands_in(
+            cx,
+            &shell,
+            &[(ids[0], plain.clone()), (ids[1], work.clone())]
+        ),
+        "each tab stands in the directory its call named, not the preset's"
+    );
+    drop(view::take_deferred_pane_events());
+}
+
+/// With no profile, the `+`'s spawn runs in the directory (Q12): a
+/// configured default profile keeps its command and its recorded id,
+/// and the tab opens where the call said, over the preset's directory
+/// today's composition would have chosen.
+#[gpui::test]
+fn a_directory_with_no_profile_keeps_the_default_profile(cx: &mut gpui::TestAppContext) {
+    let _handoff = view::PanePumpHandoff::arm();
+    cx.update(gpui_component::init);
+    // Both scratch dirs stay bound to the test, as above: removed
+    // on drop, and refused by the port once gone.
+    let scratch = ScratchDir::new("tab-new-default-project");
+    let project = lua_dir(&scratch.0);
+    let scratch = ScratchDir::new("tab-new-default-preset");
+    let preset = lua_dir(&scratch.0);
+    let (shell, _dir) = shell_over_a_tab_verbs_plugin(
+        cx,
+        "tab-new-default-profile",
+        &format!("d.tabs.new(nil, '{}'); d.output('done')", project.display()),
+    );
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            config_over_a_preset(shell, &preset);
+            shell.config.default_profile = Some("work".to_owned());
+        })
+    });
+    run_go(&shell, cx);
+    assert!(
+        drain_until(cx, &shell, |shell| channel_stands(shell, "tabs", "done")),
+        "the handler ran to its last line"
+    );
+    let ids = tab_ids(&shell, cx);
+    assert_eq!(ids.len(), 1, "the one call spawns the one tab");
+    let profile = cx.update(|cx| shell.read(cx).tabs.profile_id_of(ids[0]).map(str::to_owned));
+    assert_eq!(
+        profile,
+        Some("work".to_owned()),
+        "the default profile's spawn"
+    );
+    assert!(
+        every_pane_stands_in(cx, &shell, &[(ids[0], project.clone())]),
+        "the tab stands in the directory the call named, not the preset's"
     );
     drop(view::take_deferred_pane_events());
 }

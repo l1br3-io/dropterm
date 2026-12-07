@@ -1024,6 +1024,11 @@ pub enum TabVerb {
     New {
         /// The profile's name; `None` is the `+`'s own plain spawn.
         profile: Option<String>,
+        /// The directory to spawn in, when the plugin named one: an
+        /// absolute path the port checked to stand, in place of the
+        /// spawn's own directory. The spawn itself is unchanged: a
+        /// directory never picks the profile.
+        cwd: Option<std::path::PathBuf>,
     },
     /// Activate the tab.
     Select { tab: u32 },

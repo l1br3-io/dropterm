@@ -142,8 +142,10 @@ pub(super) fn install_progress(
 /// the shell applies it through the path the strip's own callback takes,
 /// and a refusal only the shell can know is said there. None is gated. A
 /// `move` index is counted from 1, as Lua counts, and crosses as the
-/// 0-based row. `list` answers the tab snapshot's rows in strip order, in
-/// the shape the tab rows ask carries ([`tab_rows_ctx`]), rides no event,
+/// 0-based row. `new` takes a directory beside its profile
+/// ([`new_arguments`]): the tab spawns in it, through the spawn the call
+/// names either way. `list` answers the tab snapshot's rows in strip order,
+/// in the shape the tab rows ask carries ([`tab_rows_ctx`]), rides no event,
 /// and never refuses.
 pub(super) fn install_tabs(
     lua: &Lua,
@@ -152,17 +154,9 @@ pub(super) fn install_tabs(
     snapshot: &SharedTabSnapshot,
 ) -> mlua::Result<Table> {
     let new_events = events.clone();
-    let new = lua.create_function(move |_, (profile,): (mlua::Value,)| {
-        let checked = match profile {
-            mlua::Value::Nil => Ok(TabVerb::New { profile: None }),
-            mlua::Value::String(name) => name
-                .to_str()
-                .map(|name| TabVerb::New {
-                    profile: Some(name.to_owned()),
-                })
-                .map_err(|err| format!("rejected: the profile is not UTF-8: {err}")),
-            _ => Err("rejected: the profile must be a name or nil".to_owned()),
-        };
+    let new = lua.create_function(move |_, (profile, cwd): (mlua::Value, mlua::Value)| {
+        let checked =
+            new_arguments(profile, cwd).map(|(profile, cwd)| TabVerb::New { profile, cwd });
         Ok(tab_verb(&new_events, "new", checked))
     })?;
 
@@ -282,6 +276,48 @@ pub(super) fn install_tabs(
     table.set("label", label)?;
     table.set("list", list)?;
     Ok(table)
+}
+
+/// `tabs.new`'s two arguments: a profile's name or nil, and a directory
+/// or nil. `Err` is the refusal's line, after the verb's name. A named
+/// directory must be an absolute path that stands: a plugin learns at the
+/// call that its directory is not there, where a person typing a path is
+/// warned and degraded instead. The two arguments are checked apart, so a
+/// directory never picks the profile.
+fn new_arguments(
+    profile: mlua::Value,
+    cwd: mlua::Value,
+) -> Result<(Option<String>, Option<std::path::PathBuf>), String> {
+    let profile = match profile {
+        mlua::Value::Nil => None,
+        mlua::Value::String(name) => Some(
+            name.to_str()
+                .map_err(|err| format!("rejected: the profile is not UTF-8: {err}"))?
+                .to_owned(),
+        ),
+        _ => return Err("rejected: the profile must be a name or nil".to_owned()),
+    };
+    let cwd = match cwd {
+        mlua::Value::Nil => None,
+        mlua::Value::String(dir) => {
+            let dir = dir
+                .to_str()
+                .map_err(|err| format!("rejected: the directory is not UTF-8: {err}"))?;
+            if dir.is_empty() {
+                return Err("rejected: the directory must not be empty".to_owned());
+            }
+            let dir = std::path::PathBuf::from(&*dir);
+            if !dir.is_absolute() {
+                return Err("rejected: the directory must be an absolute path".to_owned());
+            }
+            if !dir.is_dir() {
+                return Err(format!("dropped: {} is not a directory", dir.display()));
+            }
+            Some(dir)
+        }
+        _ => return Err("rejected: the directory must be a string or nil".to_owned()),
+    };
+    Ok((profile, cwd))
 }
 
 /// One tab id argument: a whole number the mirror holds. `Err` is the

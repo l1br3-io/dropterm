@@ -282,8 +282,15 @@ impl Shell {
     /// core's insert, and activate — the drawer's never-empty rule
     /// keeps at least this tab alive whatever closes later.
     pub(super) fn new_tab(&mut self, cx: &mut Context<Self>) {
+        self.new_tab_in(None, cx);
+    }
+
+    /// The same press toward a directory the caller named
+    /// (`dropterm.tabs.new`'s second argument): the `+`'s spawn, in
+    /// that directory, and the `+`'s own line.
+    pub(super) fn new_tab_in(&mut self, cwd: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         self.commit_open_rename(cx);
-        if let Some(id) = self.open_new_tab(cx) {
+        if let Some(id) = self.open_new_tab_in(cwd, cx) {
             println!(
                 "dropterm: tab + -> {id:?} ({} tabs) at +{}ms",
                 self.tabs.records().len(),
@@ -299,9 +306,27 @@ impl Shell {
     /// way — the preset's live cwd over the active tab's cwd for a
     /// profile, the mode-threaded plain composition otherwise.
     pub(super) fn open_new_tab(&mut self, cx: &mut Context<Self>) -> Option<TabId> {
-        let inherited = self.active_cwd(cx);
+        self.open_new_tab_in(None, cx)
+    }
+
+    /// The same spawn with a directory the caller named: the spawn is
+    /// still the one the configured default resolves to, and a named
+    /// directory takes the place of the composition's, over the
+    /// preset's own and the active tab's, as the remote `new-tab`'s
+    /// explicit `--cwd` does.
+    pub(super) fn open_new_tab_in(
+        &mut self,
+        cwd: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
         let command = spawn::default_spawn_command(&self.config);
-        let cwd = self.default_cwd_for(&command, inherited);
+        let cwd = match cwd {
+            Some(cwd) => Some(cwd),
+            None => {
+                let inherited = self.active_cwd(cx);
+                self.default_cwd_for(&command, inherited)
+            }
+        };
         self.spawn_command_tab(cx, &command, cwd)
     }
 
@@ -777,6 +802,19 @@ impl Shell {
     /// no-ops — and the spawn composes the preset's live cwd over the
     /// active tab's, the `open_new_tab` chain's profile arm.
     pub(super) fn open_profile_tab(&mut self, profile_index: usize, cx: &mut Context<Self>) {
+        self.open_profile_tab_in(profile_index, None, cx);
+    }
+
+    /// The same launch with a directory the caller named
+    /// (`dropterm.tabs.new`'s second argument): the profile still
+    /// owns the spawn, and the directory takes the place of the
+    /// composition's, over the preset's own and the active tab's.
+    pub(super) fn open_profile_tab_in(
+        &mut self,
+        profile_index: usize,
+        cwd: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.commit_open_rename(cx);
         let Some(command) = spawn::profile_pick(&self.config, profile_index) else {
             println!(
@@ -786,13 +824,18 @@ impl Shell {
             );
             return;
         };
-        let inherited = self.active_cwd(cx);
-        let cwd = match &command {
-            spawn::SpawnCommand::Profile {
-                name, cwd: preset, ..
-            } => spawn::live_preset_cwd(name, preset.as_ref()).or(inherited),
-            // profile_pick only ever builds the Profile arm.
-            _ => inherited,
+        let cwd = match cwd {
+            Some(cwd) => Some(cwd),
+            None => {
+                let inherited = self.active_cwd(cx);
+                match &command {
+                    spawn::SpawnCommand::Profile {
+                        name, cwd: preset, ..
+                    } => spawn::live_preset_cwd(name, preset.as_ref()).or(inherited),
+                    // profile_pick only ever builds the Profile arm.
+                    _ => inherited,
+                }
+            }
         };
         if let Some(id) = self.spawn_command_tab(cx, &command, cwd) {
             println!(

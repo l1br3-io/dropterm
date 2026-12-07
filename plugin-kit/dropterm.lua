@@ -225,10 +225,13 @@ local dropterm = {}
 ---acting verb is checked at the call against the tab list the shell last
 ---pushed: a good call answers `true` and rides one event to the shell, a
 ---wrong-shaped argument or an unknown id answers `false` at one log line.
----A `move` index is counted from 1, as Lua counts. `list` answers the
+---A `move` index is counted from 1, as Lua counts. `new` opens a tab through
+---the `+`'s spawn or the named profile's; a second argument, an absolute
+---path to a directory that stands, opens it there in place of the spawn's
+---own directory, and never picks the profile. `list` answers the
 ---fleet's rows as the shell last pushed them, in strip order, each shaped
 ---as the tab-rows ask carries its rows, and rides no event.
----@field new fun(profile?: string): boolean
+---@field new fun(profile?: string, cwd?: string): boolean
 ---@field select fun(id: integer): boolean
 ---@field close fun(id: integer): boolean
 ---@field rename fun(id: integer, title: string): boolean
