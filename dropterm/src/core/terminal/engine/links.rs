@@ -331,8 +331,10 @@ impl Terminal {
     /// carries none. A tagged link outranks a spotted one: the
     /// program said what the link is, and a rule only guesses. The
     /// lookup reads the list `update()` built — no regex runs here,
-    /// and the first entry whose range holds the point wins, so
-    /// link-rules settles overlaps by the order it stores.
+    /// and the first entry whose range holds the point wins; the
+    /// overlap chooser ordered that list so the one that wins is the
+    /// longer match, the built-in's where two tie in length
+    /// (link-rules spec, `resolve_overlaps`).
     pub fn link_at(&self, point: Point) -> Option<LinkHit> {
         self.link_under_point(point).map(|link| link.hit)
     }

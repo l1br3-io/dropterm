@@ -61,7 +61,9 @@ pub use alacritty_terminal::grid::Scroll as TerminalScroll;
 
 use super::host::TextHost;
 use crate::core::config::{InputMode, LinkRule};
-use crate::core::links::{CompiledRule, LinkHit, LinkKind, LinkMatch, compile_rules};
+use crate::core::links::{
+    CompiledRule, LinkHit, LinkKind, LinkMatch, compile_rules, resolve_overlaps,
+};
 use crate::core::tabs::TabId;
 use crate::core::terminal::suggest::{self, AcceptKind, Suggest};
 

@@ -146,7 +146,10 @@ fn a_rule_match_yields_a_spotted_link_whose_address_is_the_filled_template() {
         Some("dropterm://agent.ticket?id=45")
     );
 
-    // The list: the built-in entry first, then the rules in config order.
+    // The list stands winner-first, the overlap chooser's order once
+    // rules are present (Task 4): the longest match first, here the
+    // built-in's URL, then DEP-45, then #123. The three do not meet, so
+    // each point still answers its own entry.
     assert_eq!(
         entries(&terminal),
         [
@@ -155,12 +158,12 @@ fn a_rule_match_yields_a_spotted_link_whose_address_is_the_filled_template() {
                 "https://example.com/a?b=1".to_owned()
             ),
             (
-                "#123".to_owned(),
-                "https://github.com/l1br3-io/dropterm/issues/123".to_owned()
-            ),
-            (
                 "DEP-45".to_owned(),
                 "dropterm://agent.ticket?id=45".to_owned()
+            ),
+            (
+                "#123".to_owned(),
+                "https://github.com/l1br3-io/dropterm/issues/123".to_owned()
             ),
         ]
     );
@@ -248,4 +251,111 @@ fn the_rules_compile_at_construction_and_again_when_the_configured_list_changes(
     // An emptied list removes the pass: the built-in scan stands alone.
     terminal.set_config(&options_with(&[]), &Colors::default());
     assert!(compiled_names(&terminal).is_empty());
+}
+
+// --- overlaps (link-rules Task 4) ---
+
+/// The entries whose range holds `point`, as (text, address) pairs.
+fn entries_at(terminal: &Terminal, point: Point) -> Vec<(String, String)> {
+    let term = terminal.term.lock();
+    terminal
+        .regex_matches
+        .iter()
+        .filter(|entry| entry.range.contains(&point))
+        .map(|entry| (grid_range_text(&term, &entry.range), entry.address.clone()))
+        .collect()
+}
+
+#[test]
+fn link_at_answers_the_longer_rule_match_where_it_overlaps_a_shorter_builtin() {
+    // A rule that takes the angle brackets around a URL with it: one
+    // cell longer than the built-in's match on either side, and
+    // overlapping it everywhere the two meet.
+    let mut terminal = rules_terminal(&[rule(
+        "bracketed",
+        r"<https?://[^>]+>",
+        "https://mirror.example/?u=$0",
+    )]);
+    feed_term(&mut terminal, b"see <https://example.com/x> here\r\n");
+    let aitch = points_of(&terminal, 'h')
+        .first()
+        .copied()
+        .expect("the fixture's first h is on screen, in the url");
+    assert_eq!(
+        entries_at(&terminal, aitch).len(),
+        2,
+        "the stage's own fact: the built-in and the rule both hold the point"
+    );
+    assert_eq!(
+        terminal.link_at(aitch),
+        Some(spotted(
+            "https://mirror.example/?u=<https://example.com/x>",
+            "<https://example.com/x>"
+        ))
+    );
+    // The brackets belong to the rule's match alone: the opening one
+    // is a link too, though no built-in entry holds it.
+    let bracket = points_of(&terminal, '<')
+        .pop()
+        .expect("the fixture's < is on screen");
+    assert_eq!(
+        terminal.link_at(bracket).map(|hit| hit.text),
+        Some("<https://example.com/x>".to_owned())
+    );
+}
+
+#[test]
+fn link_at_answers_the_built_in_where_a_rule_match_ties_it_in_length() {
+    // A rule written as the URL pattern itself, with an address of its
+    // own: on a URL with nothing to trim its match is the built-in's
+    // span cell for cell, and the built-in's entry answers.
+    let mut terminal = rules_terminal(&[rule(
+        "mirror",
+        r"https?://[^\s]+",
+        "https://mirror.example/?u=$0",
+    )]);
+    feed_term(&mut terminal, b"go https://example.com/a?b=1 now\r\n");
+    let aitch = points_of(&terminal, 'h')
+        .pop()
+        .expect("the fixture's h is on screen");
+    let holding = entries_at(&terminal, aitch);
+    assert_eq!(
+        holding.len(),
+        2,
+        "the stage's own fact: both entries hold the point"
+    );
+    assert_eq!(
+        holding[0].0, holding[1].0,
+        "the stage's own fact: the two spans match"
+    );
+    assert_eq!(
+        terminal.link_at(aitch),
+        Some(spotted(
+            "https://example.com/a?b=1",
+            "https://example.com/a?b=1"
+        ))
+    );
+}
+
+#[test]
+fn a_tagged_link_still_wins_over_a_rule() {
+    // A tagged label that is a rule's match too: the program's own
+    // marking answers, the rule's entry notwithstanding.
+    let mut terminal = rules_terminal(&[issue_rule()]);
+    feed_term(
+        &mut terminal,
+        b"\x1b]8;;https://example.org\x1b\\#123\x1b]8;;\x1b\\\r\n",
+    );
+    let hash = points_of(&terminal, '#')
+        .pop()
+        .expect("the fixture's # is on screen");
+    assert_eq!(
+        entries_at(&terminal, hash).len(),
+        1,
+        "the stage's own fact: the rule matched the label's cells"
+    );
+    let hit = terminal.link_at(hash).expect("a link under the point");
+    assert_eq!(hit.kind, LinkKind::Tagged);
+    assert_eq!(hit.url, "https://example.org");
+    assert_eq!(hit.text, "#123");
 }

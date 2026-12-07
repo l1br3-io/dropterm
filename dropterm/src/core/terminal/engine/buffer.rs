@@ -24,7 +24,8 @@ use super::{
     CursorShape, Dimensions, Family, Flags, HintPostProcessor, InputMode, Instant, LineEnding,
     LinkMatch, Match, NamedColor, Ordering, Path, Point, ProgramState, Rgb, Shaping, Size,
     TermDamage, Terminal, TerminalOptions, Weight, color, gates_over, grid_range_text, mem,
-    prompt_detection, save_history_store_commit, suggest, visible_regex_match_iter,
+    prompt_detection, resolve_overlaps, save_history_store_commit, suggest,
+    visible_regex_match_iter,
 };
 
 /// Minimum contrast between a fixed cursor color and the cell's background.
@@ -447,7 +448,9 @@ impl Terminal {
                 }
                 term.reset_damage();
 
-                self.regex_matches.clear();
+                // Group 0 is the built-in pattern's entries, 1 on the rules'
+                // in config order: what the overlap chooser ranks by.
+                let mut spotted: Vec<(usize, LinkMatch)> = Vec::new();
                 {
                     let mut regex_matches: Vec<_> =
                         visible_regex_match_iter(&term, &mut self.url_regex_search).collect();
@@ -457,11 +460,10 @@ impl Terminal {
                             HintPostProcessor::new(&term, &mut self.url_regex_search, rm).collect()
                         })
                         .collect();
-                    self.regex_matches
-                        .extend(matches.into_iter().map(|range| LinkMatch {
-                            address: grid_range_text(&term, &range),
-                            range,
-                        }));
+                    spotted.extend(matches.into_iter().map(|range| {
+                        let address = grid_range_text(&term, &range);
+                        (0, LinkMatch { range, address })
+                    }));
                 }
 
                 // The configured rules scan after the built-in pattern
@@ -471,14 +473,18 @@ impl Terminal {
                 // trimming never running on it; a span the capture
                 // matcher does not match again, the two compilers having
                 // disagreed, is dropped.
-                for rule in &mut self.link_rules {
+                for (group, rule) in self.link_rules.iter_mut().enumerate() {
                     let ranges: Vec<_> = visible_regex_match_iter(&term, rule.scanner()).collect();
-                    self.regex_matches
-                        .extend(ranges.into_iter().filter_map(|range| {
-                            let address = rule.address(&grid_range_text(&term, &range))?;
-                            Some(LinkMatch { range, address })
-                        }));
+                    spotted.extend(ranges.into_iter().filter_map(|range| {
+                        let address = rule.address(&grid_range_text(&term, &range))?;
+                        Some((group + 1, LinkMatch { range, address }))
+                    }));
                 }
+                // The overlap chooser (link-rules spec, criterion 4): the
+                // longer match ahead of the shorter one it meets, the
+                // built-in's ahead of a rule's at equal length, so the
+                // first-containing lookup answers the winner.
+                self.regex_matches = resolve_overlaps(spotted, term.grid().columns());
 
                 // The observation + eligibility step (autosuggest
                 // spec): one cursor-line scrape off the same walked

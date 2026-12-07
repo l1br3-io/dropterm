@@ -320,6 +320,41 @@ pub fn compile_rules(rules: &[LinkRule]) -> (Vec<CompiledRule>, Vec<String>) {
     (compiled, warnings)
 }
 
+/// Order one scan's entries so that the first-containing lookup answers
+/// the winner wherever two overlap (link-rules spec, criterion 4): the
+/// longer match stands ahead of the shorter one it meets, and at equal
+/// length the built-in pattern's entry ahead of a rule's, a rule's
+/// ahead of a later rule's. `0` is the built-in pattern's group and `1`
+/// on the rules', in config order; a match the grid folded across rows
+/// is measured in the grid's `columns`. With no rule's entry the list
+/// is returned as it came: the built-in scan's own entries never
+/// overlap one another, so there is nothing to choose.
+pub fn resolve_overlaps(entries: Vec<(usize, LinkMatch)>, columns: usize) -> Vec<LinkMatch> {
+    if entries.iter().all(|(group, _)| *group == 0) {
+        return entries.into_iter().map(|(_, entry)| entry).collect();
+    }
+    let mut ranked: Vec<_> = entries
+        .into_iter()
+        .map(|(group, entry)| (range_cells(&entry.range, columns), group, entry))
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    ranked.into_iter().map(|(_, _, entry)| entry).collect()
+}
+
+/// How many cells a match covers: its column span on one row, and
+/// across rows the whole rows between, the rest of its first and the
+/// start of its last.
+fn range_cells(range: &alacritty_terminal::term::search::Match, columns: usize) -> usize {
+    let start = range.start();
+    let end = range.end();
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "a match's lines are counted from its own first, so the difference never goes below zero"
+    )]
+    let rows_between = (end.line.0 - start.line.0) as usize;
+    rows_between * columns + end.column.0 - start.column.0 + 1
+}
+
 /// An engine's complaint as one line: its last line, which carries the
 /// reason, the lines above it showing the pattern with a caret under
 /// the offending character. The `error: ` the syntax reasons wear is
@@ -917,5 +952,99 @@ mod compiled_rules {
         // The ASCII word boundary is the one both compilers take.
         let ascii = one(&[rule("todo", r"(?-u:\b)TODO(?-u:\b)", "$0")]);
         assert_eq!(ascii.address("TODO").as_deref(), Some("TODO"));
+    }
+}
+
+#[cfg(test)]
+mod overlapping {
+    use super::*;
+    use alacritty_terminal::index::{Column, Line, Point};
+
+    /// One entry over row `line`, columns `start` to `end`, its
+    /// address naming it so an order can be read back.
+    fn entry(name: &str, line: i32, start: usize, end: usize) -> LinkMatch {
+        LinkMatch {
+            range: Point::new(Line(line), Column(start))..=Point::new(Line(line), Column(end)),
+            address: name.to_owned(),
+        }
+    }
+
+    /// The entries' addresses, in order.
+    fn names(entries: &[LinkMatch]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.address.as_str()).collect()
+    }
+
+    #[test]
+    fn a_longer_match_wins_over_a_shorter_one_it_contains() {
+        // A rule's long match with the built-in's shorter one inside it,
+        // and the other way round: whichever order the two arrive in,
+        // the longer stands first.
+        let long = entry("long", 0, 0, 39);
+        let short = entry("short", 0, 8, 19);
+        for entries in [
+            vec![(0, short.clone()), (1, long.clone())],
+            vec![(1, long), (0, short)],
+        ] {
+            assert_eq!(names(&resolve_overlaps(entries, 80)), ["long", "short"]);
+        }
+
+        // Partly overlapping entries rank the same way: twenty cells
+        // from column 0 and twenty-four from column 12.
+        let left = entry("left", 0, 0, 19);
+        let right = entry("right", 0, 12, 35);
+        let chosen = resolve_overlaps(vec![(0, left.clone()), (1, right.clone())], 80);
+        assert_eq!(names(&chosen), ["right", "left"]);
+    }
+
+    #[test]
+    fn at_equal_length_the_built_in_pattern_wins_over_a_rule() {
+        // The same span from the built-in pattern and from a rule: the
+        // built-in's stands first, whichever order the two arrive in.
+        let builtin = entry("built-in", 0, 4, 27);
+        let rule = entry("rule", 0, 4, 27);
+        for entries in [
+            vec![(0, builtin.clone()), (1, rule.clone())],
+            vec![(1, rule), (0, builtin)],
+        ] {
+            assert_eq!(names(&resolve_overlaps(entries, 80)), ["built-in", "rule"]);
+        }
+    }
+
+    #[test]
+    fn at_equal_length_rules_win_in_config_order() {
+        // The same span from the first rule and the third: the first
+        // stands first, whichever order the two arrive in.
+        let first = entry("first", 0, 2, 9);
+        let third = entry("third", 0, 2, 9);
+        for entries in [
+            vec![(1, first.clone()), (3, third.clone())],
+            vec![(3, third), (1, first)],
+        ] {
+            assert_eq!(names(&resolve_overlaps(entries, 80)), ["first", "third"]);
+        }
+    }
+
+    #[test]
+    fn with_no_rule_entries_the_list_passes_through_untouched() {
+        // The built-in scan's entries never overlap one another, and the
+        // chooser leaves their order exactly as the scan produced it, a
+        // long entry standing after a short one included.
+        let entries = vec![(0, entry("short", 0, 0, 3)), (0, entry("long", 1, 0, 39))];
+        assert_eq!(names(&resolve_overlaps(entries, 80)), ["short", "long"]);
+        assert!(resolve_overlaps(Vec::new(), 80).is_empty());
+    }
+
+    #[test]
+    fn a_match_across_rows_is_measured_in_cells() {
+        // A match the grid folded over two rows of ten columns covers
+        // twelve cells (four on the first row, eight on the next) and
+        // outranks the ten-cell match it meets on the second row.
+        let wrapped = LinkMatch {
+            range: Point::new(Line(0), Column(6))..=Point::new(Line(1), Column(7)),
+            address: "wrapped".to_owned(),
+        };
+        let single = entry("single", 1, 0, 9);
+        let chosen = resolve_overlaps(vec![(0, single), (1, wrapped)], 10);
+        assert_eq!(names(&chosen), ["wrapped", "single"]);
     }
 }
