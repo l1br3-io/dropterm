@@ -84,6 +84,7 @@ use status::CommandTimer;
 pub use status::{ProgramState, ProgramStatus, ProgressState, ReportedCwd, ReportedProgress};
 
 pub(crate) use generators::suppress_generator_wakeups;
+pub(crate) use links::suppress_path_wakeups;
 
 #[cfg(test)]
 pub(crate) use generators::{
@@ -92,7 +93,8 @@ pub(crate) use generators::{
 
 use generators::GeneratorRunner;
 use links::{
-    HintPostProcessor, PathLinks, grid_range_text, url_regex_search, visible_regex_match_iter,
+    HintPostProcessor, PATH_CHECK_BUDGET, PathLinks, PathStat, PathWorker, grid_range_text,
+    url_regex_search, visible_regex_match_iter,
 };
 use menu::{gates_over, prompt_detection};
 
@@ -1051,11 +1053,40 @@ fn save_history_store_commit(path: &Path, command: &str, cwd: Option<&str>) -> i
 
 impl Terminal {
     // TODO: error handling
+    pub fn new(
+        host: Box<dyn TextHost>,
+        tab_id: TabId,
+        event_tx: mpsc::UnboundedSender<(TabId, Event)>,
+        term_config: Config,
+        pty_options: &Options,
+        options: &TerminalOptions,
+        colors: &Colors,
+    ) -> Result<Self, io::Error> {
+        Self::with_path_stat(
+            host,
+            tab_id,
+            event_tx,
+            term_config,
+            pty_options,
+            options,
+            colors,
+            Some(Arc::new(Path::exists)),
+        )
+    }
+
+    /// [`Terminal::new`] over a chosen existence read, the path worker's
+    /// (path-links spec, criterion 3): the production read is
+    /// `Path::exists`; a test hands in one that never answers; `None`
+    /// builds no worker at all.
     #[expect(
         clippy::similar_names,
         reason = "fg/bg pair is terminal color vocabulary"
     )]
-    pub fn new(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Terminal::new's signature and the read it hands the worker: one construction, not two shapes of it"
+    )]
+    fn with_path_stat(
         mut host: Box<dyn TextHost>,
         tab_id: TabId,
         event_tx: mpsc::UnboundedSender<(TabId, Event)>,
@@ -1063,6 +1094,7 @@ impl Terminal {
         pty_options: &Options,
         options: &TerminalOptions,
         colors: &Colors,
+        stat: Option<PathStat>,
     ) -> Result<Self, io::Error> {
         let font_stretch = options.font_stretch;
         let font_weight = options.font_weight;
@@ -1123,6 +1155,22 @@ impl Terminal {
             tab_id,
             event_tx.clone(),
         );
+        // The path links' worker (path-links spec, criterion 3): the
+        // coordinator thread over the engine's own channel halves, its
+        // handle held by the path state. A thread that cannot start
+        // costs its one line and a terminal whose file paths are no
+        // links; `None` builds none at all.
+        let path_links = match stat {
+            Some(stat) => {
+                let (checks, checks_rx) = mpsc::channel(PATH_CHECK_BUDGET);
+                let (answers, answers_rx) = mpsc::unbounded_channel();
+                match PathWorker::start(tab_id, event_tx.clone(), checks_rx, answers, stat) {
+                    Some(worker) => PathLinks::attached(checks, answers_rx, worker),
+                    None => PathLinks::detached(),
+                }
+            }
+            None => PathLinks::detached(),
+        };
         let event_proxy = TaggedEventProxy {
             tab_id,
             tx: event_tx,
@@ -1176,7 +1224,7 @@ impl Terminal {
             regex_matches: Vec::new(),
             link_rules: Vec::new(),
             link_rules_source: options.link_rules.clone(),
-            path_links: PathLinks::detached(),
+            path_links,
             bold_font_weight: Weight(bold_font_weight),
             host,
             colors: *colors,

@@ -479,18 +479,30 @@ fn rich_terminal() -> Terminal {
 }
 
 /// A rich-mode terminal whose options `tune` may shape (spawn truth
-/// included: it is read once at construction).
+/// included: it is read once at construction), over the real path
+/// worker.
 fn rich_terminal_over(tune: impl FnOnce(&mut TerminalOptions)) -> Terminal {
+    rich_terminal_over_stat(tune, Some(Arc::new(Path::exists))).0
+}
+
+/// [`rich_terminal_over`] over a chosen existence read, the path
+/// worker's (path-links spec, criterion 3): `None` builds no worker.
+/// The tagged event channel's receiver comes back too, since an answer
+/// that confirms announces itself there.
+fn rich_terminal_over_stat(
+    tune: impl FnOnce(&mut TerminalOptions),
+    stat: Option<PathStat>,
+) -> (Terminal, mpsc::UnboundedReceiver<(TabId, Event)>) {
     use alacritty_terminal::tty::Shell as PtyShell;
     use std::collections::HashMap;
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::unbounded_channel();
     let mut options = TerminalOptions {
         input_mode: InputMode::Rich,
         autosuggestions_menu_auto: true,
         ..isolated_options()
     };
     tune(&mut options);
-    Terminal::new(
+    let terminal = Terminal::with_path_stat(
         Box::new(PlainHost::default()),
         TabId(0),
         tx,
@@ -507,8 +519,10 @@ fn rich_terminal_over(tune: impl FnOnce(&mut TerminalOptions)) -> Terminal {
         },
         &options,
         &Colors::default(),
+        stat,
     )
-    .expect("spawn a rich-mode /bin/sh test terminal")
+    .expect("spawn a rich-mode /bin/sh test terminal");
+    (terminal, rx)
 }
 
 /// The showing menu's row labels.
@@ -671,6 +685,7 @@ mod overlay_pins;
 mod paste_image;
 mod path_links;
 mod path_suggest;
+mod path_worker;
 mod rich_input;
 mod status_activity;
 mod status_exit;

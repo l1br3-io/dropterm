@@ -369,6 +369,15 @@ impl Terminal {
             self.suggest.seed_history(entries);
         }
 
+        // The path links' drain (path-links spec, criterion 5): the
+        // worker's answers, taken without waiting, each path that stands
+        // into the confirmed store. A store that gained a path demands
+        // the repaint that draws its link, and the worker's nudge drove
+        // this update to it.
+        if self.path_links.drain_answers() {
+            self.needs_update = true;
+        }
+
         // The autosuggest cycle: the kernel's foreground truth read once
         // per update, before the term lock. The running→idle edge is the
         // finish that marks the next observation a fresh prompt.

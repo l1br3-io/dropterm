@@ -1625,12 +1625,16 @@ pub(crate) fn boot_pane(
     shell_signals: Option<std::sync::mpsc::Sender<PaneSignal>>,
 ) -> Option<(Arc<Mutex<Terminal>>, Entity<TerminalPane>)> {
     // The view-test suite never hears the generator's landed-fetch
-    // wakeup (the engine's suppression switch, core::terminal):
-    // the wakeup is a foreign-thread wake the gpui test scheduler
-    // aborts on. cfg(test) keeps the app's boot untouched, and the
-    // call runs before any pane here spawns a worker.
+    // wakeup nor the path worker's landed-answer wakeup (the engine's
+    // two suppression switches, core::terminal): the wakeup is a
+    // foreign-thread wake the gpui test scheduler aborts on. cfg(test)
+    // keeps the app's boot untouched, and the calls run before any
+    // pane here spawns a worker.
     #[cfg(test)]
-    dropterm::core::terminal::suppress_generator_wakeups();
+    {
+        dropterm::core::terminal::suppress_generator_wakeups();
+        dropterm::core::terminal::suppress_path_wakeups();
+    }
     let colors = request.appearance.colors;
     // The configured family rides the boot: the host resolves
     // `font_name` against the held fonts (the fallback walk owns an

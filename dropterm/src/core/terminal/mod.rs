@@ -51,6 +51,12 @@ pub fn suppress_generator_wakeups() {
     engine::suppress_generator_wakeups();
 }
 
+/// Silence the path worker's wakeup for the same reason and the same
+/// suite: forwards to the engine's switch.
+pub fn suppress_path_wakeups() {
+    engine::suppress_path_wakeups();
+}
+
 #[cfg(test)]
 pub use host::PlainHost;
 pub use host::TextHost;

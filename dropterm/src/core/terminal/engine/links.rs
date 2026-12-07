@@ -20,15 +20,21 @@
 //! The links on the grid: the hit under a point, tagged text, the hint post-processor.
 
 use super::{
-    Boundary, Column, Dimensions, Direction, Flags, Line, LinkHit, LinkKind, LinkMatch,
-    MAX_SEARCH_LINES, Match, Point, RegexSearch, TaggedEventProxy, Term, Terminal, compile_rules,
-    mpsc,
+    Boundary, Column, Dimensions, Direction, Event, Flags, Line, LinkHit, LinkKind, LinkMatch,
+    MAX_SEARCH_LINES, Match, Point, RegexSearch, TabId, TaggedEventProxy, Term, Terminal,
+    compile_rules, mpsc,
 };
 use crate::core::links::{PathCandidate, path_candidates, resolve};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 use alacritty_terminal::{Grid, grid::Row, term::cell::Cell};
@@ -492,7 +498,7 @@ pub struct PathTab {
 
 /// The checks one scan may queue (path-links spec, criterion 4): the
 /// rest wait for a later scan.
-const PATH_CHECK_BUDGET: usize = 64;
+pub(super) const PATH_CHECK_BUDGET: usize = 64;
 
 /// The path links' engine state (path-links spec): what the last scan
 /// found, what the worker confirmed, what stands queued, and the seam
@@ -510,29 +516,43 @@ pub struct PathLinks {
     /// The inlet to the worker: `None` when no worker stands, and then
     /// no check is ever queued.
     pub(super) path_checks: Option<mpsc::Sender<PathCheck>>,
-    /// The outlet the worker's answers arrive through. Nothing reads
-    /// it until the worker stands and `update()` drains it; until then
-    /// the test seam alone holds it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by the worker's drain, which the next task adds"
-        )
-    )]
-    pub(super) path_answers: mpsc::Receiver<PathAnswer>,
+    /// The outlet the worker's answers arrive through, drained at the
+    /// head of every `update()`. Unbounded, and bounded in practice by
+    /// the checks outstanding: a full outlet would lose an answer, and
+    /// a path whose answer is lost would stand pending for good.
+    pub(super) path_answers: mpsc::UnboundedReceiver<PathAnswer>,
+    /// The worker's handle, `None` when none stands.
+    pub(super) worker: Option<PathWorker>,
 }
 
 impl PathLinks {
     /// A state with no worker: no inlet, and an outlet nobody feeds.
     pub(super) fn detached() -> Self {
-        let (_, path_answers) = mpsc::channel(PATH_CHECK_BUDGET);
+        let (_, path_answers) = mpsc::unbounded_channel();
         Self {
             spots: Vec::new(),
             confirmed: HashSet::new(),
             pending: HashSet::new(),
             path_checks: None,
             path_answers,
+            worker: None,
+        }
+    }
+
+    /// A state over a standing worker: its inlet to queue through, its
+    /// outlet to drain, and its handle.
+    pub(super) fn attached(
+        checks: mpsc::Sender<PathCheck>,
+        answers: mpsc::UnboundedReceiver<PathAnswer>,
+        worker: PathWorker,
+    ) -> Self {
+        Self {
+            spots: Vec::new(),
+            confirmed: HashSet::new(),
+            pending: HashSet::new(),
+            path_checks: Some(checks),
+            path_answers: answers,
+            worker: Some(worker),
         }
     }
 
@@ -540,22 +560,39 @@ impl PathLinks {
     /// testing strategy): both halves are swapped for ones the caller
     /// owns, so a test reads the checks the scan queues and sends the
     /// answers itself. The paths standing as pending are forgotten
-    /// with the old inlet: the new worker has none of them outstanding.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "tests alone install the seam until the worker stands"
-        )
-    )]
+    /// with the old inlet, which closes behind it, and the worker that
+    /// stood over it retires.
+    #[cfg_attr(not(test), expect(dead_code, reason = "tests alone install the seam"))]
     pub(super) fn install_path_channels(
         &mut self,
         checks: mpsc::Sender<PathCheck>,
-        answers: mpsc::Receiver<PathAnswer>,
+        answers: mpsc::UnboundedReceiver<PathAnswer>,
     ) {
         self.path_checks = Some(checks);
         self.path_answers = answers;
         self.pending.clear();
+        self.worker = None;
+    }
+
+    /// Take every answer that has landed, at the head of `update()`:
+    /// each path leaves the pending set, and a path that stands goes
+    /// into the confirmed store. `try_recv` is the only receive, so
+    /// nothing ever waits. Whether the confirmed store changed, which
+    /// is what demands a repaint.
+    pub(super) fn drain_answers(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(answer) = self.path_answers.try_recv() {
+            changed |= self.land(answer);
+        }
+        changed
+    }
+
+    /// Take one landed answer: the path leaves the pending set, and one
+    /// that stands goes into the confirmed store, for the tab's life.
+    /// Whether the store gained a path.
+    fn land(&mut self, answer: PathAnswer) -> bool {
+        self.pending.remove(&answer.path);
+        answer.exists && self.confirmed.insert(answer.path)
     }
 
     /// Run the candidate pass (path-links spec, criteria 1, 4, 6 and
@@ -568,7 +605,8 @@ impl PathLinks {
     ///
     /// Nothing here reads the disk: a kept candidate's check is queued
     /// for the worker, at most [`PATH_CHECK_BUDGET`] a pass, and the
-    /// rest wait for the next pass.
+    /// rest wait for the next pass. What the worker answered lately it
+    /// is not asked again, inside [`PATH_ANSWER_TTL`].
     pub(super) fn scan(
         &mut self,
         term: &Term<TaggedEventProxy>,
@@ -579,6 +617,9 @@ impl PathLinks {
         self.spots.clear();
         if !tab.local {
             return;
+        }
+        if let Some(worker) = &self.worker {
+            worker.prune();
         }
 
         let grid = term.grid();
@@ -619,14 +660,25 @@ impl PathLinks {
 
     /// Queue one candidate's check for the worker, when it may be
     /// queued: the pass's budget still has room, the path stands neither
-    /// as pending nor as confirmed, and the inlet takes it. `try_send`
-    /// is the only send, so a full or dead inlet answers an error and
-    /// nothing ever blocks: the candidate stays kept, and its check
-    /// comes round again at the next pass.
+    /// as pending nor as confirmed, its answer is not standing cached,
+    /// and the inlet takes it. `try_send` is the only send, so a full or
+    /// dead inlet answers an error and nothing ever blocks: the
+    /// candidate stays kept, and its check comes round again at the
+    /// next pass.
+    ///
+    /// The cache is asked here, and not only at the worker, so that a
+    /// path answered missing inside its span takes none of the budget:
+    /// asked for, it would come round again every pass ahead of the
+    /// candidates further down the screen, and enough of them would
+    /// hold the whole budget for good.
     fn queue_check(&mut self, path: &Path, queued: &mut usize) {
         if *queued >= PATH_CHECK_BUDGET
             || self.pending.contains(path)
             || self.confirmed.contains(path)
+            || self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.answered(path))
         {
             return;
         }
@@ -653,6 +705,211 @@ impl PathLinks {
             .iter()
             .find(|spot| spot.range.contains(&point) && self.confirmed.contains(&spot.resolved))
     }
+}
+
+/// How long a landed answer stands cached (path-links spec, criterion
+/// 4): a burst of updates asks nothing twice inside this span, and an
+/// answer older than it has expired, so a later scan asks again. The
+/// plan's pick, two seconds, for a path that stands and one that does
+/// not alike.
+pub(super) const PATH_ANSWER_TTL: Duration = Duration::from_secs(2);
+
+/// The existence read the worker does for one path: whether it stands
+/// on this machine, a file or a folder. A parameter of the engine's
+/// construction, so that a test can hand in a read that never answers.
+pub(super) type PathStat = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
+/// Whether an answer that confirms nudges the view with an
+/// `Event::Wakeup`, as `GENERATOR_WAKEUPS_ENABLED` does for the
+/// generator (path-links spec, criterion 5): without the nudge a link
+/// would wait for the user's next keystroke to be drawn. The gpui view
+/// suite turns it off, for the reason it turns the generator's off: a
+/// worker thread's send wakes the event channel's receiver, and the
+/// test scheduler treats a foreign-thread wake as nondeterminism.
+static PATH_WAKEUPS_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Silence the path worker's wakeup for the process's life: the gpui
+/// view suite's accommodation. See [`PATH_WAKEUPS_ENABLED`].
+pub fn suppress_path_wakeups() {
+    PATH_WAKEUPS_ENABLED.store(false, Ordering::Relaxed);
+}
+
+/// One landed answer as the worker's cache holds it: the verdict, and
+/// when it was read.
+struct PathVerdict {
+    exists: bool,
+    at: Instant,
+}
+
+/// What the worker's threads share: the answers that still stand
+/// cached, and the paths whose check stands outstanding.
+#[derive(Default)]
+pub(super) struct PathShared {
+    answers: HashMap<PathBuf, PathVerdict>,
+    in_flight: HashSet<PathBuf>,
+}
+
+impl PathShared {
+    /// The cached verdict for `path` while it is younger than
+    /// [`PATH_ANSWER_TTL`], else `None`.
+    fn fresh(&self, path: &Path) -> Option<bool> {
+        let verdict = self.answers.get(path)?;
+        (verdict.at.elapsed() < PATH_ANSWER_TTL).then_some(verdict.exists)
+    }
+
+    /// Forget every answer older than [`PATH_ANSWER_TTL`].
+    fn prune(&mut self) {
+        self.answers
+            .retain(|_, verdict| verdict.at.elapsed() < PATH_ANSWER_TTL);
+    }
+}
+
+/// The path worker's handle: what the engine holds of the coordinator
+/// thread its construction built, and the state the check threads
+/// write through. Dropping the handle does not stop the thread: the
+/// coordinator retires when the inlet's last sender drops, which is
+/// with the terminal.
+pub struct PathWorker {
+    shared: Arc<Mutex<PathShared>>,
+}
+
+impl PathWorker {
+    /// Build the coordinator over the engine's channel halves
+    /// (path-links spec, criterion 3): `None` when the thread cannot
+    /// start, after one `dropterm:` line, and the engine then runs
+    /// with no worker.
+    pub(super) fn start(
+        tab_id: TabId,
+        event_tx: mpsc::UnboundedSender<(TabId, Event)>,
+        checks: mpsc::Receiver<PathCheck>,
+        answers: mpsc::UnboundedSender<PathAnswer>,
+        stat: PathStat,
+    ) -> Option<Self> {
+        let shared = Arc::new(Mutex::new(PathShared::default()));
+        let threads = PathChecks {
+            shared: Arc::clone(&shared),
+            answers,
+            stat,
+            tab_id,
+            event_tx,
+        };
+        let coordinator = thread::Builder::new()
+            .name("dropterm-path-links".to_owned())
+            .spawn(move || threads.coordinate(checks));
+        match coordinator {
+            Ok(_) => Some(Self { shared }),
+            Err(error) => {
+                println!(
+                    "dropterm: the file path worker could not start ({error}); file paths on screen will not be links"
+                );
+                None
+            }
+        }
+    }
+
+    /// Whether the worker answered `path` inside [`PATH_ANSWER_TTL`].
+    /// A lock held for one map lookup, and never across a read of the
+    /// disk: those run on the check threads alone.
+    fn answered(&self, path: &Path) -> bool {
+        lock_shared(&self.shared).fresh(path).is_some()
+    }
+
+    /// Forget the answers the span has expired, once a scan.
+    fn prune(&self) {
+        lock_shared(&self.shared).prune();
+    }
+
+    /// The shared state, for the engine pins alone.
+    #[cfg(test)]
+    pub(super) fn shared(&self) -> &Arc<Mutex<PathShared>> {
+        &self.shared
+    }
+}
+
+/// What the coordinator and every check thread hold of the worker,
+/// each its own clone of: the shared state, the outlet, the read, and
+/// the nudge's address.
+#[derive(Clone)]
+struct PathChecks {
+    shared: Arc<Mutex<PathShared>>,
+    answers: mpsc::UnboundedSender<PathAnswer>,
+    stat: PathStat,
+    tab_id: TabId,
+    event_tx: mpsc::UnboundedSender<(TabId, Event)>,
+}
+
+impl PathChecks {
+    /// The coordinator's loop: one check at a time off the inlet, each
+    /// answered on its own short-lived thread, so a read that hangs
+    /// holds up its own path alone. The loop ends when the inlet's last
+    /// sender drops, which is with the terminal.
+    fn coordinate(self, mut checks: mpsc::Receiver<PathCheck>) {
+        while let Some(path) = checks.blocking_recv().map(|check| check.path) {
+            let outstanding = lock_shared(&self.shared).in_flight.insert(path.clone());
+            if !outstanding {
+                continue;
+            }
+            let thread = self.clone();
+            let checked = path.clone();
+            let check_thread = thread::Builder::new()
+                .name("dropterm-path-check".to_owned())
+                .spawn(move || thread.land(checked));
+            if let Err(error) = check_thread {
+                // One line, and the path answered as missing without a
+                // read: left unanswered it would stand pending for
+                // good, and answered it is one more scan's to ask after
+                // the span.
+                println!(
+                    "dropterm: the check of {} could not start ({error}); it is answered as missing",
+                    path.display()
+                );
+                self.record(&path, false);
+                let _ = self.answers.send(PathAnswer {
+                    path,
+                    exists: false,
+                });
+            }
+        }
+    }
+
+    /// One check's thread: read the path, cache the verdict, answer the
+    /// engine, and, when the answer confirms, nudge the view, in that
+    /// order, so that a nudge never lands before the answer it
+    /// announces. A missing path nudges nothing: it draws nothing, and
+    /// the next update takes its answer. A dead outlet means the
+    /// terminal is gone: the answer is dropped in silence, and the
+    /// nudge with it.
+    fn land(&self, path: PathBuf) {
+        let exists = (self.stat)(&path);
+        self.record(&path, exists);
+        if self.answers.send(PathAnswer { path, exists }).is_err() {
+            return;
+        }
+        if exists && PATH_WAKEUPS_ENABLED.load(Ordering::Relaxed) {
+            let _ = self.event_tx.send((self.tab_id, Event::Wakeup));
+        }
+    }
+
+    /// Write one verdict into the worker's cache, stamped now, and
+    /// retire the path's in-flight mark.
+    fn record(&self, path: &Path, exists: bool) {
+        let mut state = lock_shared(&self.shared);
+        state.answers.insert(
+            path.to_path_buf(),
+            PathVerdict {
+                exists,
+                at: Instant::now(),
+            },
+        );
+        state.in_flight.remove(path);
+    }
+}
+
+/// The shared state's lock, a poisoned one recovered: nothing in the
+/// worker panics by design, and a path left unconfirmed is the whole
+/// cost of a state another thread failed writing.
+fn lock_shared(shared: &Arc<Mutex<PathShared>>) -> std::sync::MutexGuard<'_, PathShared> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One row as the grammar reads it: the row's text, and for each of its

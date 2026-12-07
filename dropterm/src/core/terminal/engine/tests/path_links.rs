@@ -14,7 +14,7 @@ use crate::core::links::path_candidates;
 /// through.
 struct FakeWorker {
     checks: mpsc::Receiver<PathCheck>,
-    answers: mpsc::Sender<PathAnswer>,
+    answers: mpsc::UnboundedSender<PathAnswer>,
 }
 
 impl FakeWorker {
@@ -40,7 +40,7 @@ fn drain(inlet: &mut mpsc::Receiver<PathCheck>) -> Vec<PathBuf> {
 fn paths_terminal(hostname: Option<&str>) -> (Terminal, FakeWorker) {
     let mut terminal = rich_terminal_over(|options| options.hostname = hostname.map(str::to_owned));
     let (checks_tx, checks_rx) = mpsc::channel(64);
-    let (answers_tx, answers_rx) = mpsc::channel(64);
+    let (answers_tx, answers_rx) = mpsc::unbounded_channel();
     terminal
         .path_links
         .install_path_channels(checks_tx, answers_rx);
@@ -56,7 +56,7 @@ fn paths_terminal(hostname: Option<&str>) -> (Terminal, FakeWorker) {
 /// Show `bytes` from the screen's top-left corner, the screen cleared
 /// first: every row's text then stands where the fixture puts it,
 /// whatever the shell printed before.
-fn show(terminal: &mut Terminal, bytes: &[u8]) {
+pub(super) fn show(terminal: &mut Terminal, bytes: &[u8]) {
     let mut screen = Vec::with_capacity(8 + bytes.len());
     screen.extend_from_slice(b"\x1b[H\x1b[2J");
     screen.extend_from_slice(bytes);
@@ -76,7 +76,7 @@ fn kept(terminal: &Terminal) -> Vec<(String, Match)> {
 
 /// The scan's kept candidates as (cells, resolved path) pairs, in the
 /// scan's order.
-fn resolved(terminal: &Terminal) -> Vec<(Match, PathBuf)> {
+pub(super) fn resolved(terminal: &Terminal) -> Vec<(Match, PathBuf)> {
     terminal
         .path_links
         .spots
@@ -375,7 +375,7 @@ fn a_full_inlet_costs_a_skip_and_a_retry_at_the_next_scan() {
     // An inlet with room for one check, nobody draining it.
     let mut terminal = rich_terminal_over(|options| options.hostname = Some("mybox".to_owned()));
     let (checks_tx, mut checks_rx) = mpsc::channel(1);
-    let (_answers_tx, answers_rx) = mpsc::channel(64);
+    let (_answers_tx, answers_rx) = mpsc::unbounded_channel();
     terminal
         .path_links
         .install_path_channels(checks_tx, answers_rx);
@@ -424,7 +424,7 @@ fn a_dead_inlet_costs_a_skip_never_a_block() {
     // A live inlet installed: the next scan queues what the dead one
     // refused.
     let (checks_tx, mut checks_rx) = mpsc::channel(64);
-    let (_answers_tx, answers_rx) = mpsc::channel(64);
+    let (_answers_tx, answers_rx) = mpsc::unbounded_channel();
     terminal
         .path_links
         .install_path_channels(checks_tx, answers_rx);
@@ -434,9 +434,10 @@ fn a_dead_inlet_costs_a_skip_never_a_block() {
 
 #[test]
 fn with_no_worker_standing_the_scan_queues_nothing_and_keeps_the_candidates() {
-    // The engine as every terminal starts before Task 3 builds the
-    // worker: no inlet, and nothing queued.
-    let mut terminal = rich_terminal_over(|options| options.hostname = Some("mybox".to_owned()));
+    // A terminal built with no worker, the state a thread that cannot
+    // start leaves too: no inlet, and nothing queued.
+    let (mut terminal, _events) =
+        rich_terminal_over_stat(|options| options.hostname = Some("mybox".to_owned()), None);
     show(&mut terminal, b"cat /etc/hosts");
     assert!(terminal.path_links.path_checks.is_none());
     assert!(terminal.path_links.pending.is_empty());
@@ -457,14 +458,14 @@ fn install_path_channels_hands_the_engine_the_tests_own_halves() {
     assert_eq!(worker.queued(), [PathBuf::from("/etc/hosts")]);
 
     // An answer goes in through the test's sender and arrives at the
-    // engine's outlet.
+    // engine's outlet. The outlet is unbounded: the send cannot wait.
     let answer = PathAnswer {
         path: PathBuf::from("/etc/hosts"),
         exists: true,
     };
     worker
         .answers
-        .try_send(answer.clone())
+        .send(answer.clone())
         .expect("the engine holds the outlet");
     assert_eq!(terminal.path_links.path_answers.try_recv(), Ok(answer));
 }
