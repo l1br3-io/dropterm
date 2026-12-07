@@ -109,16 +109,17 @@ d.on('bell', function(p) say('EH bell', p, {'tab'}) end)
 d.on('title', function(p) say('EH title', p, {'tab', 'title'}) end)
 d.on('title-reset', function(p) say('EH title-reset', p, {'tab'}) end)
 d.on('child-exit', function(p) say('EH child-exit', p, {'tab', 'code'}) end)
+d.on('command-started', function(p) say('EH command-started', p, {'tab'}) end)
 d.on('exit', function(p) say('EH exit', p, {'tab'}) end)
 ";
 
 #[gpui::test]
-fn the_five_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppContext) {
+fn the_six_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppContext) {
     // EH1's headless pin, against the real vendored interpreter
     // through the real channels: each tapped arm forwards with the
     // minimal payload — the pane's opaque tab id, plus the one
     // event-specific field where there is one.
-    let dir = PluginsDir::new("five", EH_PROBE);
+    let dir = PluginsDir::new("six", EH_PROBE);
     let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
     let (pane, _events) = boot_quiet_pane(cx);
     cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
@@ -129,6 +130,7 @@ fn the_five_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppCo
         });
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::ResetTitle, cx));
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::PromptExit(7), cx));
+        pane.update(cx, |pane, cx| pane.on_event(TermEvent::CommandStart, cx));
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::Exit, cx));
     });
     let lines = lua_lines_until(&host, |line| line.contains("EH exit"));
@@ -137,6 +139,7 @@ fn the_five_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppCo
         "EH title tab=0 title=probe one",
         "EH title-reset tab=0",
         "EH child-exit tab=0 code=7",
+        "EH command-started tab=0",
         "EH exit tab=0",
     ] {
         assert!(
@@ -144,6 +147,75 @@ fn the_five_engine_events_reach_registered_lua_handlers(cx: &mut gpui::TestAppCo
             "the funnel missed {want:?} — saw {lines:?}"
         );
     }
+}
+
+#[gpui::test]
+fn command_start_forwards_every_mark_and_the_note_still_runs(cx: &mut gpui::TestAppContext) {
+    // Every 133;C mark is a new command, so the forward carries no
+    // change gate — two marks forward twice — and the arm's engine
+    // note still flips the zone: an A mark first puts it in-prompt,
+    // the two C marks must leave it in-command.
+    let dir = PluginsDir::new("cmdstart", EH_PROBE);
+    let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
+    let (pane, _events) = boot_quiet_pane(cx);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| pane.on_event(TermEvent::PromptStart, cx));
+        pane.update(cx, |pane, cx| pane.on_event(TermEvent::CommandStart, cx));
+        pane.update(cx, |pane, cx| pane.on_event(TermEvent::CommandStart, cx));
+    });
+    let first = lua_lines_until(&host, |line| line.contains("EH command-started tab=0"));
+    let second = lua_lines_until(&host, |line| line.contains("EH command-started tab=0"));
+    let marks: Vec<String> = first
+        .iter()
+        .chain(second.iter())
+        .filter(|line| line.contains("EH command-started"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        marks.len(),
+        2,
+        "two marks must forward twice, no change gate — saw {marks:?}"
+    );
+    cx.update(|cx| {
+        pane.update(cx, |pane, _| {
+            let zone = pane.terminal.lock().expect("engine lock").prompt_zone();
+            assert_eq!(
+                format!("{zone:?}"),
+                "InCommand",
+                "the arm's engine note must still run beside the forward"
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn the_prompt_start_mark_stays_engine_only(cx: &mut gpui::TestAppContext) {
+    // The owner's reversal covers the command-start mark alone (the
+    // zone-marks comment): the prompt-start mark stays an engine
+    // note. The probe registers the plausible prompt names anyway —
+    // if the mark ever grew a forward under any of them, the line
+    // would show.
+    let script = r"
+local d = require('dropterm')
+for _, name in ipairs({'prompt-start', 'prompt-started', 'prompt'}) do
+    d.on(name, function(p) print('EH ' .. name .. ' tab=' .. tostring(p.tab)) end)
+end
+d.on('bell', function(p) print('EH bell tab=' .. tostring(p.tab)) end)
+";
+    let dir = PluginsDir::new("promptonly", script);
+    let host = dropterm::core::lua_host::LuaHost::new(dir.0.clone());
+    let (pane, _events) = boot_quiet_pane(cx);
+    cx.update(|cx| pane.update(cx, |pane, _| pane.set_lua_bus(host.handle())));
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| pane.on_event(TermEvent::PromptStart, cx));
+        pane.update(cx, |pane, cx| pane.on_event(TermEvent::Bell, cx));
+    });
+    let lines = lua_lines_until(&host, |line| line.contains("EH bell"));
+    assert!(
+        !lines.iter().any(|line| line.contains("EH prompt")),
+        "the prompt-start mark must forward nothing — saw {lines:?}"
+    );
 }
 
 #[gpui::test]
@@ -206,6 +278,7 @@ fn a_gate_closed_pane_forwards_nothing_into_the_channel(cx: &mut gpui::TestAppCo
         pane.update(cx, |pane, cx| {
             pane.on_event(TermEvent::Title("alpha".into()), cx);
         });
+        pane.update(cx, |pane, cx| pane.on_event(TermEvent::CommandStart, cx));
         pane.update(cx, |pane, cx| pane.on_event(TermEvent::Exit, cx));
     });
     assert!(

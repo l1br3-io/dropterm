@@ -673,9 +673,9 @@ impl TerminalPane {
                     .expect("engine lock")
                     .note_apc_payload(&payload);
             }
-            // The zone marks' engine notes (shell-integration spec,
-            // SI-4): engine only, no lua-bus forward — event-hooks'
-            // vocabulary is not this module's.
+            // The zone marks (shell-integration spec, SI-4): the
+            // prompt-start mark stays an engine note; the
+            // command-start mark below forwards beside its own note.
             TermEvent::PromptStart => {
                 self.terminal
                     .lock()
@@ -687,6 +687,14 @@ impl TerminalPane {
                     .lock()
                     .expect("engine lock")
                     .note_command_start();
+                // OSC 133;C onto the bus: the command-started report, the start
+                // half of `child-exit`. The mark carries no command text.
+                forward_to_lua(
+                    self.lua_bus.as_ref(),
+                    self.id,
+                    "command-started",
+                    serde_json::json!({}),
+                );
             }
             TermEvent::PromptExit(code) => {
                 self.terminal
