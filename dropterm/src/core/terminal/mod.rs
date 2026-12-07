@@ -25,6 +25,10 @@ pub mod suggest;
 // events into the neutral shape (gpui-terminal Task 3's move).
 pub mod mouse_reporter;
 
+// The OSC 1337 `SetUserVar` grammar, consumer-side like the image
+// grammar the engine owns; the pane's InlineImage arm routes by it.
+pub(crate) mod user_var;
+
 mod host;
 
 pub use engine::{
