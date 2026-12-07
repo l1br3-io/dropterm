@@ -5,7 +5,7 @@
 use super::dispatch::{Audience, MAX_LINE_BYTES, cut_line, dispatch, install_print, source_name};
 use super::host_thread::{
     SharedChannels, SharedManifests, SharedPanels, SharedProgress, SharedSettings, SharedState,
-    SharedTabScopes, SharedTabs, TimeoutFrame,
+    SharedTabScopes, SharedTabSnapshot, SharedTabs, TimeoutFrame,
 };
 use super::tables::{
     install_clipboard, install_panels, install_progress, install_tabs, link_call_string,
@@ -36,7 +36,7 @@ use crate::core::clipboard::DataControl;
 /// [`install_panels`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "four params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
+    reason = "five params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
 )]
 pub(super) fn install_port(
     lua: &Lua,
@@ -47,6 +47,7 @@ pub(super) fn install_port(
     manifests: &SharedManifests,
     state: &SharedState,
     tabs: &SharedTabs,
+    tab_snapshot: &SharedTabSnapshot,
     panels: &SharedPanels,
     tab_scopes: &SharedTabScopes,
     progress: &SharedProgress,
@@ -807,7 +808,7 @@ pub(super) fn install_port(
     state_table.set("set", set)?;
 
     let progress = install_progress(lua, events, progress)?;
-    let tabs = install_tabs(lua, events, tabs)?;
+    let tabs = install_tabs(lua, events, tabs, tab_snapshot)?;
     let clipboard = install_clipboard(lua, events, Rc::new(DataControl))?;
     let panels = install_panels(
         lua,

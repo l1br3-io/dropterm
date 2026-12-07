@@ -2,7 +2,7 @@
 title: The runtime
 sidebar_label: The runtime
 hide_title: true
-description: "The runtime: the plugin's settings on ctx, the event bus, the terminal's seven events, styled answers, and the timeout and reload rules."
+description: "The runtime: the plugin's settings on ctx, the event bus, the terminal's ten events, styled answers, and the timeout and reload rules."
 ---
 
 ## Settings in ctx
@@ -59,25 +59,35 @@ its reason, each handler raise, each forwarded `print`.
 
 ### Terminal events
 
-The terminal's own life reaches the bus. Seven event names deliver
-from real sources - five from the engine's event stream, two from the
-window's focus - each with a minimal payload:
+The terminal's own life reaches the bus. Ten event names deliver
+from real sources - seven from the engine's event stream, one from the
+tick that polls each pane, two from the window's focus - each with a
+minimal payload:
 
 | Event | Payload | Fires |
 |---|---|---|
 | `bell` | `{ tab }` | the terminal bell (`printf '\a'`) |
 | `title` | `{ tab, title }` | an OSC 0/2 title report - change-gated: only when the title actually moves, so a shell re-reporting the same title on every prompt stays quiet |
 | `title-reset` | `{ tab }` | the title cleared (an empty OSC 0/2 report) - only when one was set |
+| `user-var-changed` | `{ tab, name, value }` | a program in the pane declared a variable (the OSC 1337 SetUserVar report) - every well-formed report fires; the grammar and the `printf` that sets a value are in [Shell integration](shell-integration.md#a-programs-own-variables-osc-1337-setuservar) |
+| `command-started` | `{ tab }` | a command started (the OSC 133;C report) - every mark is a new command; the mark carries no command text |
 | `child-exit` | `{ tab, code }` | a command finished (the OSC 133;D report; `code` is its exit status) |
 | `exit` | `{ tab }` | the tab's shell exited, as the pane tears down |
+| `cwd-changed` | `{ tab, cwd }` | a tab's working directory moved - latched by the tick that polls each pane (a standing OSC 7 report, else the `/proc` read), and only for a known directory that differs from the last one latched |
 | `focus-gained` | `{ tab }` | the DropTerm window became keyboard-active - the active tab |
 | `focus-lost` | `{ tab }` | the window stopped being keyboard-active - the tab that lost |
 
 `tab` is the pane's tab id as an opaque number: stable for the pane's
 life and meaningful only to correlate events. Delivery is
-fire-and-forget on the host thread. Terminal events flow only when the
-`plugins/` dir stood at launch - a no-plugins session forwards
-nothing, and its channel stays empty.
+fire-and-forget on the host thread. The engine's events flow only when
+the `plugins/` dir stood at launch - a no-plugins session forwards
+nothing, and its channel stays empty. The window's focus pair and
+`cwd-changed` ride the bus that stands in every session; with no
+plugin loaded, nothing listens.
+
+`user-var-changed` carries program-declared text: its `name` and
+`value` are whatever the pane's program sent, the trust class of an
+OSC 0/2 title.
 
 ### Link events
 

@@ -14,7 +14,7 @@ use super::{
     Instant, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path, PathBuf, PluginScan,
     ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell, SOFT_BOUND,
     STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, StateValues, StdLib, StoreValues,
-    TabLabel, TabScopes, Table, Value, VmState, clipboard_watchers, fmt, leave_payload,
+    TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState, clipboard_watchers, fmt, leave_payload,
     link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
 };
 
@@ -53,6 +53,11 @@ pub(super) type SharedProgress = std::rc::Rc<std::cell::RefCell<ProgressSeat>>;
 /// shared between the host thread and every generation's port closures the
 /// settings carry's way.
 pub(super) type SharedTabs = std::rc::Rc<std::cell::RefCell<Vec<u32>>>;
+
+/// The tab snapshot: the fleet's rows as the shell last pushed them,
+/// shared the tab mirror's way. Every generation's `tabs.list()` reads
+/// it, and it starts empty, before the first fleet crosses.
+pub(super) type SharedTabSnapshot = std::rc::Rc<std::cell::RefCell<Vec<TabRowsAsk>>>;
 
 /// The Panel mirror: the ids of the Panels that stand as the shell last
 /// pushed them, shared between the host thread and every generation's port
@@ -325,6 +330,9 @@ pub(super) fn host_thread(
     // generation's port reads it, and it starts empty, before the first
     // fleet crosses.
     let tab_mirror: SharedTabs = Rc::new(std::cell::RefCell::new(Vec::new()));
+    // The tab snapshot starts empty the same way: the shell pushes it,
+    // and every generation's `tabs.list()` reads it.
+    let tab_snapshot: SharedTabSnapshot = Rc::new(std::cell::RefCell::new(Vec::new()));
     // The Panel mirror is the tab mirror's own carry: the shell pushes it,
     // every generation's port reads it, and it starts empty, before the
     // first registry crosses.
@@ -381,6 +389,7 @@ pub(super) fn host_thread(
             &manifests,
             &shared_state,
             &tab_mirror,
+            &tab_snapshot,
             &panel_mirror,
             &tab_scopes,
         ) else {
@@ -774,6 +783,11 @@ pub(super) fn host_thread(
                     // replaces, and no load rides it.
                     *tab_mirror.borrow_mut() = tabs;
                 }
+                HostCommand::TabsSnapshot { tabs } => {
+                    // Passive data, the tab mirror's push again: the
+                    // carry replaces, and no load rides it.
+                    *tab_snapshot.borrow_mut() = tabs;
+                }
                 HostCommand::TabLabelsSync { labels } => {
                     // Passive data, the tab mirror's push again: the
                     // carry replaces, and no load rides it.
@@ -1086,11 +1100,11 @@ pub(super) fn host_thread(
                             // A command press, a rail field's event, a
                             // chip's press, a startup mark, a Panel's wake,
                             // or a passive push (either mirror's, the
-                            // settings', or the tab scopes') riding a
-                            // reload burst is held the same way: served on
-                            // the reloaded generation, whose registry is
-                            // the truth about who answers and whose carry
-                            // the push replaces.
+                            // tab snapshot's, the settings', or the tab
+                            // scopes') riding a reload burst is held the
+                            // same way: served on the reloaded generation,
+                            // whose registry is the truth about who
+                            // answers and whose carry the push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::RunMenuCommand { .. }
@@ -1101,6 +1115,7 @@ pub(super) fn host_thread(
                                 | HostCommand::WakePanel { .. }
                                 | HostCommand::SettingsSync { .. }
                                 | HostCommand::TabsSync { .. }
+                                | HostCommand::TabsSnapshot { .. }
                                 | HostCommand::TabLabelsSync { .. }
                                 | HostCommand::PanelsSync { .. }
                                 | HostCommand::SetTabScopes { .. }),
@@ -1278,7 +1293,7 @@ impl Generation {
     /// the host thread.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, the two mirrors, and the tab scopes"
+        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, the two mirrors, the tab snapshot, and the tab scopes"
     )]
     pub(super) fn build(
         events: &Sender<HostEvent>,
@@ -1288,6 +1303,7 @@ impl Generation {
         manifests: &SharedManifests,
         state: &SharedState,
         tabs: &SharedTabs,
+        tab_snapshot: &SharedTabSnapshot,
         panels: &SharedPanels,
         tab_scopes: &SharedTabScopes,
     ) -> Option<Generation> {
@@ -1309,6 +1325,7 @@ impl Generation {
             manifests,
             state,
             tabs,
+            tab_snapshot,
             panels,
             tab_scopes,
             &progress,

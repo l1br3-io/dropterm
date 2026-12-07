@@ -105,7 +105,7 @@ use dispatch::{MAX_LINE_BYTES, install_print, sync_commands};
 #[cfg(test)]
 use host_thread::{
     Generation, ResidentState, SharedManifests, SharedPanels, SharedSettings, SharedState,
-    SharedTabScopes, SharedTabs, TimeoutFrame,
+    SharedTabScopes, SharedTabSnapshot, SharedTabs, TimeoutFrame,
 };
 
 #[cfg(test)]
@@ -289,6 +289,16 @@ pub enum HostCommand {
     TabsSync {
         /// The tab ids, in strip order.
         tabs: Vec<u32>,
+    },
+    /// The tab snapshot's push: the fleet's rows in strip order, the
+    /// rows `tabs.list()` answers. Passive as [`HostCommand::TabsSync`]:
+    /// the carry replaces, no load rides it, and the shell pushes it
+    /// whenever a row differs from the last push. Host-thread state, so
+    /// a `Reload` keeps it.
+    TabsSnapshot {
+        /// Every tab's row, in strip order: the `tab_rows` ask's own
+        /// row.
+        tabs: Vec<TabRowsAsk>,
     },
     /// The Panel mirror's push: the ids of the Panels that stand in the
     /// shell's registry, one of the reads the `dropterm.panels` calls judge

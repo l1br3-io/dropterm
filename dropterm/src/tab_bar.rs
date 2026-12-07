@@ -22,7 +22,7 @@
 //! and both corner buttons carry a hover background and a tip.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::AnimationExt as _;
 use gpui::prelude::*;
@@ -439,6 +439,13 @@ pub(crate) struct TabList {
     tabs: Vec<TabRecord>,
     active: usize,
     next_id: u32,
+}
+
+/// Whether one latched working directory is a move a plugin is told
+/// of: a known directory that differs from the last value latched for
+/// the tab.
+pub(crate) fn cwd_moved(previous: Option<&Path>, next: Option<&Path>) -> bool {
+    next.is_some_and(|next| previous.is_none_or(|previous| previous != next))
 }
 
 impl TabList {

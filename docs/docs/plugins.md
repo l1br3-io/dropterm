@@ -199,7 +199,7 @@ Inside a script, `require('dropterm')` yields the bus port: `on`, `emit`, and th
 
 ### Terminal events
 
-The terminal's own life reaches the bus in seven events, bell to focus: [Terminal events](plugin-runtime.md#terminal-events).
+The terminal's own life reaches the bus in ten events, bell to focus: [Terminal events](plugin-runtime.md#terminal-events).
 
 ### Typed answers
 

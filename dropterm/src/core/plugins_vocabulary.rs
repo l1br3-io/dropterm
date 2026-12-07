@@ -688,6 +688,26 @@ static ROWS: &[VocabRow] = &[
         note: None,
     },
     VocabRow {
+        name: "user-var-changed",
+        group: VocabGroup::TerminalEvent,
+        pin: VocabPin::Pinned {
+            source: "forward_to_lua site in dropterm/src/terminal/view.rs (the OSC 1337 SetUserVar report)",
+        },
+        grammar: None,
+        note: Some(
+            "program-declared text, open like title; a scripted emit of the name stays a bus emit",
+        ),
+    },
+    VocabRow {
+        name: "command-started",
+        group: VocabGroup::TerminalEvent,
+        pin: VocabPin::Pinned {
+            source: "forward_to_lua site in dropterm/src/terminal/view.rs (TermEvent::CommandStart, the OSC 133;C report)",
+        },
+        grammar: None,
+        note: Some("a scripted emit of the name stays a bus emit"),
+    },
+    VocabRow {
         name: "child-exit",
         group: VocabGroup::TerminalEvent,
         pin: VocabPin::Pinned {
@@ -704,6 +724,18 @@ static ROWS: &[VocabRow] = &[
         },
         grammar: None,
         note: None,
+    },
+    VocabRow {
+        name: "cwd-changed",
+        group: VocabGroup::TerminalEvent,
+        pin: VocabPin::Pinned {
+            source: "the tick's title sync in dropterm/src/app_shell/tabs.rs (Shell::sync_tab_titles)",
+        },
+        grammar: None,
+        note: Some(
+            "change-gated: only when the latched working directory moves to a different known one; \
+             a scripted emit of the name stays a bus emit",
+        ),
     },
     VocabRow {
         name: "focus-gained",
@@ -1084,6 +1116,15 @@ static ROWS: &[VocabRow] = &[
         note: None,
     },
     VocabRow {
+        name: "tabs.list",
+        group: VocabGroup::NestedCall,
+        pin: VocabPin::Pinned {
+            source: "table.set in lua_host.rs (install_tabs)",
+        },
+        grammar: None,
+        note: None,
+    },
+    VocabRow {
         name: "panels.open",
         group: VocabGroup::NestedCall,
         pin: VocabPin::Pinned {
@@ -1328,9 +1369,9 @@ mod tests {
     }
 
     /// The counts the chunk's inventory states: eleven manifest keys,
-    /// six setting kinds, two tab-menu-row keys, nine terminal events,
-    /// twenty module names. A row added or dropped in these groups
-    /// fails here before any consumer pin can.
+    /// six setting kinds, two tab-menu-row keys, twelve terminal
+    /// events, twenty module names. A row added or dropped in these
+    /// groups fails here before any consumer pin can.
     #[test]
     fn vocabulary_counts_pin_the_chunk_inventory() {
         let count = |group| rows_in(group).count();
@@ -1349,10 +1390,10 @@ mod tests {
         assert_eq!(count(VocabGroup::PermissionSlug), 2, "permission slugs");
         assert_eq!(count(VocabGroup::ActivationToken), 3, "activation tokens");
         assert_eq!(count(VocabGroup::StyleRuleKey), 2, "style-rule keys");
-        assert_eq!(count(VocabGroup::TerminalEvent), 9, "terminal events");
+        assert_eq!(count(VocabGroup::TerminalEvent), 12, "terminal events");
         assert_eq!(count(VocabGroup::BusEvent), 3, "other bus events");
         assert_eq!(count(VocabGroup::ModuleName), 20, "module names");
-        assert_eq!(count(VocabGroup::NestedCall), 20, "nested calls");
+        assert_eq!(count(VocabGroup::NestedCall), 21, "nested calls");
         assert_eq!(count(VocabGroup::ContainerWord), 3, "container words");
         assert_eq!(count(VocabGroup::IdGrammar), 2, "id grammar rows");
     }

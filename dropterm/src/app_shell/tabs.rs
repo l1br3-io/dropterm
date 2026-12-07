@@ -282,8 +282,15 @@ impl Shell {
     /// core's insert, and activate — the drawer's never-empty rule
     /// keeps at least this tab alive whatever closes later.
     pub(super) fn new_tab(&mut self, cx: &mut Context<Self>) {
+        self.new_tab_in(None, cx);
+    }
+
+    /// The same press toward a directory the caller named
+    /// (`dropterm.tabs.new`'s second argument): the `+`'s spawn, in
+    /// that directory, and the `+`'s own line.
+    pub(super) fn new_tab_in(&mut self, cwd: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         self.commit_open_rename(cx);
-        if let Some(id) = self.open_new_tab(cx) {
+        if let Some(id) = self.open_new_tab_in(cwd, cx) {
             println!(
                 "dropterm: tab + -> {id:?} ({} tabs) at +{}ms",
                 self.tabs.records().len(),
@@ -297,11 +304,21 @@ impl Shell {
     /// owns the spawn (a set, existing `default_profile` runs its
     /// preset), and the cwd composes the libcosmic `open_new_tab`
     /// way — the preset's live cwd over the active tab's cwd for a
-    /// profile, the mode-threaded plain composition otherwise.
-    pub(super) fn open_new_tab(&mut self, cx: &mut Context<Self>) -> Option<TabId> {
-        let inherited = self.active_cwd(cx);
+    /// profile, the mode-threaded plain composition otherwise. A
+    /// directory the caller named takes the place of that
+    /// composition's, over the preset's own and the active tab's, as
+    /// the remote `new-tab`'s explicit `--cwd` does; the spawn stays
+    /// the one the configured default resolves to.
+    pub(super) fn open_new_tab_in(
+        &mut self,
+        cwd: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
         let command = spawn::default_spawn_command(&self.config);
-        let cwd = self.default_cwd_for(&command, inherited);
+        let cwd = cwd.or_else(|| {
+            let inherited = self.active_cwd(cx);
+            self.default_cwd_for(&command, inherited)
+        });
         self.spawn_command_tab(cx, &command, cwd)
     }
 
@@ -315,7 +332,7 @@ impl Shell {
     }
 
     /// The cwd a plain default spawn opens in — the libcosmic
-    /// `ensure_tabs`/`open_new_tab` chain: the preset's live
+    /// `ensure_tabs`/`open_new_tab_in` chain: the preset's live
     /// cwd when the default resolved to a profile, else the
     /// mode-threaded plain composition over `inherited`.
     pub(super) fn default_cwd_for(
@@ -775,8 +792,21 @@ impl Shell {
     /// the submenu pick resolves through core's `profile_pick` — a
     /// stale index (a config edited while the menu was open) warns and
     /// no-ops — and the spawn composes the preset's live cwd over the
-    /// active tab's, the `open_new_tab` chain's profile arm.
+    /// active tab's, the `open_new_tab_in` chain's profile arm.
     pub(super) fn open_profile_tab(&mut self, profile_index: usize, cx: &mut Context<Self>) {
+        self.open_profile_tab_in(profile_index, None, cx);
+    }
+
+    /// The same launch with a directory the caller named
+    /// (`dropterm.tabs.new`'s second argument): the profile still
+    /// owns the spawn, and the directory takes the place of the
+    /// composition's, over the preset's own and the active tab's.
+    pub(super) fn open_profile_tab_in(
+        &mut self,
+        profile_index: usize,
+        cwd: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.commit_open_rename(cx);
         let Some(command) = spawn::profile_pick(&self.config, profile_index) else {
             println!(
@@ -786,14 +816,16 @@ impl Shell {
             );
             return;
         };
-        let inherited = self.active_cwd(cx);
-        let cwd = match &command {
-            spawn::SpawnCommand::Profile {
-                name, cwd: preset, ..
-            } => spawn::live_preset_cwd(name, preset.as_ref()).or(inherited),
-            // profile_pick only ever builds the Profile arm.
-            _ => inherited,
-        };
+        let cwd = cwd.or_else(|| {
+            let inherited = self.active_cwd(cx);
+            match &command {
+                spawn::SpawnCommand::Profile {
+                    name, cwd: preset, ..
+                } => spawn::live_preset_cwd(name, preset.as_ref()).or(inherited),
+                // profile_pick only ever builds the Profile arm.
+                _ => inherited,
+            }
+        });
         if let Some(id) = self.spawn_command_tab(cx, &command, cwd) {
             println!(
                 "dropterm: profile tab -> {id:?} ({} tabs) at +{}ms",
@@ -1353,6 +1385,44 @@ impl Shell {
         cx.notify();
     }
 
+    /// One tab's latch step of the title sync: the polled report and
+    /// cwd land through `TabList::sync_title`, and the directory comes
+    /// back as a move when it differs from the last value latched for
+    /// the tab. A tab the list does not hold latches nothing.
+    pub(super) fn latch_tab_facts(
+        &mut self,
+        id: TabId,
+        report: Option<String>,
+        cwd: Option<std::path::PathBuf>,
+    ) -> Option<(TabId, std::path::PathBuf)> {
+        let record = self.tabs.records().iter().find(|tab| tab.id == id)?;
+        let previous = record.cwd.as_deref();
+        let moved = cwd
+            .as_deref()
+            .is_some_and(|next| tab_bar::cwd_moved(previous, Some(next)));
+        if !moved {
+            self.tabs.sync_title(id, report, cwd);
+            return None;
+        }
+        self.tabs.sync_title(id, report, cwd.clone());
+        cwd.map(|cwd| (id, cwd))
+    }
+
+    /// The `cwd-changed` forwards of one title sync: one bus event per
+    /// moved directory, fire-and-forget, with the directory spelled the
+    /// way the tab-chips rows spell it.
+    pub(super) fn forward_cwd_moves(&self, moved: &[(TabId, std::path::PathBuf)]) {
+        let Some(bus) = self.lua_bus.as_ref() else {
+            return;
+        };
+        for (tab, cwd) in moved {
+            bus.emit(
+                "cwd-changed",
+                serde_json::json!({ "tab": tab.0, "cwd": cwd.to_string_lossy() }),
+            );
+        }
+    }
+
     /// One title sync (the tick's apply point): each pane's polled
     /// OSC 0/2 report and cwd read are latched on its record. The
     /// report is the ask's material and never a title's (panel-bands
@@ -1365,9 +1435,12 @@ impl Shell {
     /// whole list (panel-bands decision 13; tab-rows spec). The tab
     /// rows row carries the tab's name too, so a rename is a change
     /// for that seat alone. Change-gated, never a per-tick ask, and
-    /// nobody is asked with no provider known (tab-titles spec).
+    /// nobody is asked with no provider known (tab-titles spec). A
+    /// directory that moved on the latch crosses to the Lua bus at the
+    /// end of the pass as `cwd-changed`.
     pub(super) fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
+        let mut moved = Vec::new();
         for id in ids {
             let Some(pane) = self.panes.get(&id) else {
                 continue;
@@ -1376,8 +1449,9 @@ impl Shell {
                 let pane = pane.read(cx);
                 (pane.shell_title(), pane.working_directory())
             };
-            self.tabs.sync_title(id, report, cwd);
+            moved.extend(self.latch_tab_facts(id, report, cwd));
         }
+        self.forward_cwd_moves(&moved);
         let rows = self.tabs.ask_rows();
         let titles = self.tab_titles.ask_due(&rows);
         let chips = self.tabs.chips_ask_rows();

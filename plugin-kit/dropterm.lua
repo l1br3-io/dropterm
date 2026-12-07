@@ -55,9 +55,10 @@ local dropterm = {}
 -- `on(event, handler)` registers on the bus. `event` is any word —
 -- custom event names are legal, so the vocabulary's lint never errors
 -- over `on(<event>)` (decision 9). The terminal's own life delivers
--- under seven closed names, each with a payload class below
+-- under ten closed names, each with a payload class below
 -- (docs/plugins.md, "Terminal events"): `bell`, `title`, `title-reset`,
--- `child-exit`, `exit`, `focus-gained`, `focus-lost`. One more closed
+-- `user-var-changed`, `command-started`, `child-exit`, `exit`,
+-- `cwd-changed`, `focus-gained`, `focus-lost`. One more closed
 -- name, `clipboard-change` (the same page's section by that name),
 -- reaches only the plugins declaring the `clipboard-watch` permission.
 -- Every interactive answer arrives under `slot-event` (the page's
@@ -90,6 +91,24 @@ local dropterm = {}
 ---forward in `dropterm/src/terminal/view.rs`.
 ---@field tab integer
 
+---@class dropterm.EventUserVar
+---The `user-var-changed` event: a program in the pane declared a
+---variable (the OSC 1337 SetUserVar report). `name` and `value` are
+---program-declared text, the trust class of an OSC 0/2 title; an
+---empty `value` is the empty string, and there is no unset. Pinned:
+---the `TermEvent::InlineImage` forward in `dropterm/src/terminal/view.rs`.
+---@field tab integer
+---@field name string
+---@field value string
+
+---@class dropterm.EventCommandStarted
+---The `command-started` event: a command started (the OSC 133;C
+---report), the start half of `child-exit`. Every mark is a new
+---command; the mark carries no command text, so the running name
+---stays the status mirror's `foreground` fact. Pinned: the
+---`TermEvent::CommandStart` forward in `dropterm/src/terminal/view.rs`.
+---@field tab integer
+
 ---@class dropterm.EventChildExit
 ---The `child-exit` event: a command finished (the OSC 133;D report).
 ---Pinned: the OSC 133;D forward in `dropterm/src/terminal/view.rs`.
@@ -100,6 +119,15 @@ local dropterm = {}
 ---The `exit` event: the tab's shell exited, as the pane tears down.
 ---Pinned: the teardown forward in `dropterm/src/terminal/view.rs`.
 ---@field tab integer
+
+---@class dropterm.EventCwd
+---The `cwd-changed` event: a tab's working directory moved. The tick
+---that polls each pane latches it (a standing OSC 7 report, else the
+---`/proc` read) and speaks only for a known directory that differs
+---from the last value latched for the tab. Pinned: the title sync in
+---`dropterm/src/app_shell/tabs.rs`.
+---@field tab integer
+---@field cwd string
 
 ---@class dropterm.EventFocusGained
 ---The `focus-gained` event: the DropTerm window became
@@ -192,12 +220,18 @@ local dropterm = {}
 ---@field finish fun(id: string): nil
 
 ---@class dropterm.Tabs
----The eight tab verbs (docs/bands.md, "Acting on tabs"; `install_tabs` in
----`lua_host/tables.rs`). Every verb is checked at the call against the tab
----list the shell last pushed: a good call answers `true` and rides one event
----to the shell, a wrong-shaped argument or an unknown id answers `false` at
----one log line. A `move` index is counted from 1, as Lua counts.
----@field new fun(profile?: string): boolean
+---The nine tab verbs (docs/bands.md, "Acting on tabs"; `install_tabs` in
+---`lua_host/tables.rs`): eight act on the strip, and `list` reads it. Every
+---acting verb is checked at the call against the tab list the shell last
+---pushed: a good call answers `true` and rides one event to the shell, a
+---wrong-shaped argument or an unknown id answers `false` at one log line.
+---A `move` index is counted from 1, as Lua counts. `new` opens a tab through
+---the `+`'s spawn or the named profile's; a second argument, an absolute
+---path to a directory that stands, opens it there in place of the spawn's
+---own directory, and never picks the profile. `list` answers the
+---fleet's rows as the shell last pushed them, in strip order, each shaped
+---as the tab-rows ask carries its rows, and rides no event.
+---@field new fun(profile?: string, cwd?: string): boolean
 ---@field select fun(id: integer): boolean
 ---@field close fun(id: integer): boolean
 ---@field rename fun(id: integer, title: string): boolean
@@ -205,6 +239,7 @@ local dropterm = {}
 ---@field move fun(id: integer, index: integer): boolean
 ---@field pin fun(id: integer): boolean
 ---@field label fun(id: integer, text: string, color?: string): boolean
+---@field list fun(): dropterm.TabRowsInfo[]
 
 ---One tab's label (docs/bands.md, "Acting on tabs"; `core/tabs.rs`):
 ---the marker painted beside the title, a short text and the palette
@@ -339,11 +374,11 @@ local dropterm = {}
 ---@field class? string
 ---@field tip? string
 
----One row of the tab-rows ask's list (docs/bands.md, "Filling a tab:
----`dropterm.tab_rows`"; `query_tab_rows` in `lua_host/dispatch.rs`): the
----badge ask's row plus `name`, the title the strip shows on the tab
----(a user rename first, without the pin and attention marks), and
----`label` when the tab has one.
+---One row of the tab-rows ask's list, and of `tabs.list()`'s answer
+---(docs/bands.md, "Filling a tab: `dropterm.tab_rows`"; `tab_rows_ctx` in
+---`lua_host/dispatch.rs`): the badge ask's row plus `name`, the title the
+---strip shows on the tab (a user rename first, without the pin and
+---attention marks), and `label` when the tab has one.
 ---@class dropterm.TabRowsInfo
 ---@field id integer
 ---@field title string

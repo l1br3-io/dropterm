@@ -1666,13 +1666,15 @@ fn a_tab_verb_s_close_rides_the_close_gate(cx: &mut gpui::TestAppContext) {
 /// The routing `just check` can hold for the two verbs that boot
 /// a pane, and only as a source pin: `new` takes the `+`'s door
 /// and `duplicate` the menu row's, since no headless test can
-/// spawn a tab.
+/// spawn a tab. A directory on `new` rides the same two doors, the
+/// spawn each has for a directory of its own.
 #[test]
 fn the_new_and_duplicate_verb_arms_take_the_strip_s_own_doors() {
     let production = module_text();
     assert!(
         production.contains("None => self.new_tab(cx),")
-            && production.contains("Some(index) => self.open_profile_tab(index, cx),")
+            && production.contains("Some(cwd) => self.new_tab_in(Some(cwd), cx),")
+            && production.contains("Some(index) => self.open_profile_tab_in(index, cwd, cx),")
             && production.contains("self.duplicate_tab(id, cx);"),
         "the verbs and the strip's rows are one door"
     );
@@ -1710,6 +1712,155 @@ fn a_tab_verb_new_spawns_a_tab_through_the_plus_s_door(cx: &mut gpui::TestAppCon
     drop(view::take_deferred_pane_events());
 }
 
+/// Whether every named pane stands in its directory, as the kernel
+/// reports it: polled to a deadline, because the forked child changes
+/// directory a moment after the parent holds its pid.
+fn every_pane_stands_in(
+    cx: &mut gpui::TestAppContext,
+    shell: &Entity<Shell>,
+    expected: &[(TabId, std::path::PathBuf)],
+) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let standing = expected.iter().all(|(id, dir)| {
+            let cwd = cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .panes
+                    .get(id)
+                    .and_then(|pane| pane.read(cx).working_directory())
+            });
+            cwd.as_deref() == Some(dir.as_path())
+        });
+        if standing || std::time::Instant::now() >= deadline {
+            return standing;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The path a fixture hands a plugin and expects back: `/proc`
+/// answers the resolved path, so both sides name the canonical one.
+fn lua_dir(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.canonicalize().expect("the fixture's directory stands")
+}
+
+/// The config the directory tests spawn under: a fixed `/bin/sh`, so
+/// no interactive rc file of the tester's own shell can change the
+/// directory under the read, and one profile, preset to `preset`, for
+/// the named-profile calls.
+fn config_over_a_preset(shell: &mut Shell, preset: &std::path::Path) {
+    shell.config.shell = Some("/bin/sh".to_owned());
+    shell.config.profiles = vec![dropterm::core::profile::Profile {
+        name: "work".to_owned(),
+        cwd: Some(preset.to_path_buf()),
+        ..sh_profile()
+    }];
+}
+
+/// A directory on `tabs.new` is the spawn's own (tab-verbs T3): the
+/// tab opens in it through the `+`'s default spawn and through a named
+/// profile's, each read back off the real pane, and over the profile's
+/// own preset either way; the plain tab carries no profile, the
+/// profile tab its own; a profile the config does not name keeps its
+/// refusal and spawns nothing, directory or not.
+#[gpui::test]
+fn a_directory_on_the_new_verb_spawns_the_tab_in_it(cx: &mut gpui::TestAppContext) {
+    let _handoff = view::PanePumpHandoff::arm();
+    cx.update(gpui_component::init);
+    // The scratch dirs stay bound: they are removed on drop, and the
+    // port refuses a directory that does not stand.
+    let scratch = ScratchDir::new("tab-new-plain");
+    let plain = lua_dir(&scratch.0);
+    let scratch = ScratchDir::new("tab-new-work");
+    let work = lua_dir(&scratch.0);
+    let body = format!(
+        "d.tabs.new(nil, '{}'); d.tabs.new('work', '{}'); \
+         d.tabs.new('web', '{}'); d.output('done')",
+        plain.display(),
+        work.display(),
+        work.display()
+    );
+    let (shell, _dir) = shell_over_a_tab_verbs_plugin(cx, "tab-new-cwd", &body);
+    cx.update(|cx| shell.update(cx, |shell, _| config_over_a_preset(shell, &plain)));
+    run_go(&shell, cx);
+    assert!(
+        drain_until(cx, &shell, |shell| channel_stands(shell, "tabs", "done")),
+        "the handler ran to its last line"
+    );
+    let ids = tab_ids(&shell, cx);
+    assert_eq!(
+        ids.len(),
+        2,
+        "the plain tab and the profile's; the unknown profile spawns nothing"
+    );
+    let profiles: Vec<Option<String>> = cx.update(|cx| {
+        let tabs = &shell.read(cx).tabs;
+        ids.iter()
+            .map(|id| tabs.profile_id_of(*id).map(str::to_owned))
+            .collect()
+    });
+    assert_eq!(
+        profiles,
+        vec![None, Some("work".to_owned())],
+        "a directory never picks the profile"
+    );
+    assert!(
+        every_pane_stands_in(
+            cx,
+            &shell,
+            &[(ids[0], plain.clone()), (ids[1], work.clone())]
+        ),
+        "each tab stands in the directory its call named, not the preset's"
+    );
+    drop(view::take_deferred_pane_events());
+}
+
+/// With no profile, the `+`'s spawn runs in the directory (Q12): a
+/// configured default profile keeps its command and its recorded id,
+/// and the tab opens where the call said, over the preset's directory
+/// today's composition would have chosen.
+#[gpui::test]
+fn a_directory_with_no_profile_keeps_the_default_profile(cx: &mut gpui::TestAppContext) {
+    let _handoff = view::PanePumpHandoff::arm();
+    cx.update(gpui_component::init);
+    // Both scratch dirs stay bound to the test, as above: removed
+    // on drop, and refused by the port once gone.
+    let scratch = ScratchDir::new("tab-new-default-project");
+    let project = lua_dir(&scratch.0);
+    let scratch = ScratchDir::new("tab-new-default-preset");
+    let preset = lua_dir(&scratch.0);
+    let (shell, _dir) = shell_over_a_tab_verbs_plugin(
+        cx,
+        "tab-new-default-profile",
+        &format!("d.tabs.new(nil, '{}'); d.output('done')", project.display()),
+    );
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            config_over_a_preset(shell, &preset);
+            shell.config.default_profile = Some("work".to_owned());
+        });
+    });
+    run_go(&shell, cx);
+    assert!(
+        drain_until(cx, &shell, |shell| channel_stands(shell, "tabs", "done")),
+        "the handler ran to its last line"
+    );
+    let ids = tab_ids(&shell, cx);
+    assert_eq!(ids.len(), 1, "the one call spawns the one tab");
+    let profile = cx.update(|cx| shell.read(cx).tabs.profile_id_of(ids[0]).map(str::to_owned));
+    assert_eq!(
+        profile,
+        Some("work".to_owned()),
+        "the default profile's spawn"
+    );
+    assert!(
+        every_pane_stands_in(cx, &shell, &[(ids[0], project.clone())]),
+        "the tab stands in the directory the call named, not the preset's"
+    );
+    drop(view::take_deferred_pane_events());
+}
+
 /// `duplicate` is the menu row's door: the verb spawns a copy of
 /// its tab after the active one, under the pump hand-off the pin
 /// above rides.
@@ -1731,6 +1882,315 @@ fn a_tab_verb_duplicate_spawns_a_copy_after_the_active_tab(cx: &mut gpui::TestAp
         "the copy lands after the active tab"
     );
     drop(view::take_deferred_pane_events());
+}
+
+// --- the tab snapshot's push (tab-verbs) ---
+
+/// The `tabs` plugin's `go` body for the snapshot's tests: it writes
+/// what `tabs.list()` answers to its `rows` channel, one row per line
+/// as `id|title|name|cwd|label`, behind a sentinel carrying the
+/// read's number. A clear comes first, so each read replaces the
+/// last.
+const SNAPSHOT_READER: &str = "local rows = d.output('rows')\n\
+     rows:clear()\n\
+     for _, row in ipairs(d.tabs.list()) do\n\
+       local label = row.label and (row.label.text .. '/' .. row.label.color) or '-'\n\
+       rows:line(row.id .. '|' .. row.title .. '|' .. row.name .. '|' .. tostring(row.cwd) .. '|' .. label)\n\
+     end\n\
+     rows:line('end ' .. tostring(p.n))";
+
+/// A Shell over the `tabs` plugin running [`SNAPSHOT_READER`] on `go`,
+/// with the pump's startup mark sent: the host's load delivers the
+/// handler.
+fn shell_over_a_snapshot_reader(
+    cx: &mut gpui::TestAppContext,
+    tag: &str,
+) -> (Entity<Shell>, ScratchDir) {
+    let dir = ScratchDir::new(tag);
+    std::fs::create_dir_all(dir.0.join("plugins").join("tabs")).expect("plugin dir");
+    std::fs::write(
+        dir.0.join("plugins").join("tabs").join("plugin.lua"),
+        format!("local d = require('dropterm')\nd.on('go', function(p)\n{SNAPSHOT_READER}\nend)"),
+    )
+    .expect("fixture script");
+    let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+    cx.update(|cx| shell.update(cx, Shell::pump));
+    (shell, dir)
+}
+
+/// One read of the snapshot through a handler over the real host:
+/// `go` runs with `n`, and the rows are whole once its sentinel
+/// stands, since the host is serial and the drain reads in arrival
+/// order. The sentinel itself is left off.
+fn snapshot_read(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext, n: u32) -> Vec<String> {
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::Emit {
+                    event: "go".to_owned(),
+                    payload: serde_json::json!({ "n": n }),
+                });
+        });
+    });
+    let sentinel = format!("end {n}");
+    assert!(
+        drain_until(cx, shell, |shell| {
+            output_lines(shell, "tabs", "rows").is_some_and(|lines| lines.last() == Some(&sentinel))
+        }),
+        "the handler ran through to its sentinel"
+    );
+    let mut lines = cx
+        .update(|cx| output_lines(shell.read(cx), "tabs", "rows"))
+        .expect("the rows channel stands behind its sentinel");
+    lines.pop();
+    lines
+}
+
+/// Three tabs on the shell, then the snapshot's push: the tick's own
+/// order, by hand.
+fn three_tabs_and_a_snapshot(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> [TabId; 3] {
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            let tabs = [
+                shell.tabs.spawn(false),
+                shell.tabs.spawn(false),
+                shell.tabs.spawn(false),
+            ];
+            Shell::push_tabs_snapshot(shell);
+            tabs
+        })
+    })
+}
+
+/// The pushed snapshot is the fleet as a handler reads it through
+/// `tabs.list()`: a tab opened, a tab closed, and a tab moved each
+/// cross, in strip order.
+#[gpui::test]
+fn a_fleet_change_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (shell, _dir) = shell_over_a_snapshot_reader(cx, "tab-snapshot-fleet");
+    three_tabs_and_a_snapshot(&shell, cx);
+    assert_eq!(
+        snapshot_read(&shell, cx, 1),
+        [
+            "0||Terminal 1|nil|-",
+            "1||Terminal 2|nil|-",
+            "2||Terminal 3|nil|-",
+        ],
+        "the fleet's rows, in strip order"
+    );
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.tabs.spawn(false);
+            Shell::push_tabs_snapshot(shell);
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 2),
+        [
+            "0||Terminal 1|nil|-",
+            "1||Terminal 2|nil|-",
+            "2||Terminal 3|nil|-",
+            "3||Terminal 4|nil|-",
+        ],
+        "the opened tab's row crosses"
+    );
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            assert!(shell.tabs.close(TabId(1)).is_some());
+            Shell::push_tabs_snapshot(shell);
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 3),
+        [
+            "0||Terminal 1|nil|-",
+            "2||Terminal 3|nil|-",
+            "3||Terminal 4|nil|-",
+        ],
+        "the closed tab's row leaves"
+    );
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.tab_moved(TabId(3), 0, cx);
+            Shell::push_tabs_snapshot(shell);
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 4),
+        [
+            "3||Terminal 4|nil|-",
+            "0||Terminal 1|nil|-",
+            "2||Terminal 3|nil|-",
+        ],
+        "the moved tab's row takes its new place"
+    );
+}
+
+/// A moved row fact pushes the snapshot (tab-verbs): a title report, a
+/// directory move, a rename, and a label each cross, and each lands on
+/// the one row it moved.
+#[gpui::test]
+fn a_moved_row_fact_pushes_the_tab_snapshot(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (shell, _dir) = shell_over_a_snapshot_reader(cx, "tab-snapshot-facts");
+    three_tabs_and_a_snapshot(&shell, cx);
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            assert!(
+                shell
+                    .tabs
+                    .sync_title(TabId(1), Some("ssh ops".to_owned()), None)
+            );
+            Shell::push_tabs_snapshot(shell);
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 1),
+        [
+            "0||Terminal 1|nil|-",
+            "1|ssh ops|Terminal 2|nil|-",
+            "2||Terminal 3|nil|-",
+        ],
+        "the title report lands on its row alone"
+    );
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            assert!(shell.tabs.sync_title(
+                TabId(1),
+                Some("ssh ops".to_owned()),
+                Some(std::path::PathBuf::from("/srv/app")),
+            ));
+            Shell::push_tabs_snapshot(shell);
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 2),
+        [
+            "0||Terminal 1|nil|-",
+            "1|ssh ops|Terminal 2|/srv/app|-",
+            "2||Terminal 3|nil|-",
+        ],
+        "the directory move lands on its row alone"
+    );
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            assert!(shell.tabs.commit_rename(TabId(1), "work"));
+            Shell::push_tabs_snapshot(shell);
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 3),
+        [
+            "0||Terminal 1|nil|-",
+            "1|ssh ops|work|/srv/app|-",
+            "2||Terminal 3|nil|-",
+        ],
+        "the rename lands on its row alone"
+    );
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            assert!(shell.tabs.set_label(
+                TabId(1),
+                Some(dropterm::core::tabs::TabLabel {
+                    text: "prod".to_owned(),
+                    color: "red".to_owned(),
+                }),
+            ));
+            Shell::push_tabs_snapshot(shell);
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 4),
+        [
+            "0||Terminal 1|nil|-",
+            "1|ssh ops|work|/srv/app|prod/red",
+            "2||Terminal 3|nil|-",
+        ],
+        "the label lands on its row alone"
+    );
+}
+
+/// An unchanged fleet pushes nothing, tick after tick: a Shell with
+/// no tabs never wakes the host over the snapshot, and a fleet
+/// standing still sends nothing that would replace a snapshot fed by
+/// hand.
+#[gpui::test]
+fn an_unchanged_fleet_pushes_nothing_tick_after_tick(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let dir = ScratchDir::new("tab-snapshot-empty");
+    let empty = shell_over_plugins(dir.0.join("plugins"), cx);
+    for _ in 0..3 {
+        cx.update(|cx| empty.update(cx, |shell, _| Shell::push_tabs_snapshot(shell)));
+    }
+    assert!(
+        !cx.update(|cx| empty.read(cx).lua_host.spawned()),
+        "no tabs, no push: construction's snapshot is the host's own, so the host stays dormant"
+    );
+
+    let (shell, _dir) = shell_over_a_snapshot_reader(cx, "tab-snapshot-still");
+    three_tabs_and_a_snapshot(&shell, cx);
+    assert_eq!(
+        snapshot_read(&shell, cx, 1).len(),
+        3,
+        "the first push crossed: the fleet's three rows answer"
+    );
+    // A snapshot fed by hand, with a row the fleet never held.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell
+                .lua_host
+                .send(dropterm::core::lua_host::HostCommand::TabsSnapshot {
+                    tabs: vec![dropterm::core::tabs::TabRowsAsk {
+                        tab: 99,
+                        title: "ghost".to_owned(),
+                        name: "ghost".to_owned(),
+                        cwd: None,
+                        profile: None,
+                        label: None,
+                    }],
+                });
+            // The tick's push three times over: no change, so nothing
+            // crosses.
+            for _ in 0..3 {
+                Shell::push_tabs_snapshot(shell);
+            }
+        });
+    });
+    assert_eq!(
+        snapshot_read(&shell, cx, 2),
+        ["99|ghost|ghost|nil|-"],
+        "no redundant push replaced the snapshot: the hand-fed row still answers"
+    );
+}
+
+/// The push rides the tick's apply point directly after the tab
+/// mirror's own (tab-verbs): the one line a headless test can read
+/// it by, since no test runs the tick loop.
+#[test]
+fn the_tab_snapshot_s_push_rides_the_tick_right_after_the_tab_mirror_s() {
+    let production = module_text();
+    let mirror = production
+        .lines()
+        .position(|line| line.contains("shell.push_tabs_mirror());"))
+        .expect("the tick pushes the tab mirror");
+    let next = production
+        .lines()
+        .skip(mirror + 1)
+        .find(|line| !line.trim().is_empty())
+        .expect("a line follows the mirror's push");
+    assert!(
+        next.contains("shell.push_tabs_snapshot());"),
+        "the snapshot's push is the tick's next line, got {next:?}"
+    );
 }
 
 #[gpui::test]

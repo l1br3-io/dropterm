@@ -432,6 +432,23 @@ impl Shell {
         }
     }
 
+    /// The tab snapshot's push, [`Self::push_tabs_mirror`]'s shape: the
+    /// fleet's rows in strip order cross to the host whenever they
+    /// differ from the last push, one passive command on the tick's
+    /// apply point, and `tabs.list()` answers them. Empty by
+    /// construction, which is the host's own starting snapshot, so a
+    /// session with no tabs never pushes over it.
+    pub(super) fn push_tabs_snapshot(&mut self) {
+        let tabs = self.tabs.rows_asks();
+        if tabs != self.tabs_snapshot {
+            self.tabs_snapshot = tabs;
+            self.lua_host
+                .send(dropterm::core::lua_host::HostCommand::TabsSnapshot {
+                    tabs: self.tabs_snapshot.clone(),
+                });
+        }
+    }
+
     /// The labels mirror's push, `push_tabs_mirror`'s shape:
     /// each labelled tab's id and label cross to the host
     /// whenever the set changes, so a command run's ctx reads the
@@ -629,14 +646,19 @@ impl Shell {
     /// strip's own callback takes, by the tab's id. A refusal
     /// only the shell can know costs one line and nothing else:
     /// a tab gone since the mirror's last push, a pinned tab's
-    /// move, or a profile name the config does not carry.
+    /// move, or a profile name the config does not carry. A directory
+    /// on `new` rides the spawn the call names either way: it never
+    /// picks the profile, and an unknown one still refuses.
     pub(super) fn apply_plugin_tab_verb(&mut self, verb: TabVerb, cx: &mut Context<Self>) {
         // The reference bar's rule, as on every strip callback: a
         // press away from an open rename commits it first.
         self.commit_open_rename(cx);
         match verb {
-            TabVerb::New { profile } => match profile {
-                None => self.new_tab(cx),
+            TabVerb::New { profile, cwd } => match profile {
+                None => match cwd {
+                    None => self.new_tab(cx),
+                    Some(cwd) => self.new_tab_in(Some(cwd), cx),
+                },
                 Some(name) => {
                     // The `+`'s dropdown names a profile by its
                     // index into the config's list.
@@ -646,7 +668,7 @@ impl Shell {
                         .iter()
                         .position(|profile| profile.name == name)
                     {
-                        Some(index) => self.open_profile_tab(index, cx),
+                        Some(index) => self.open_profile_tab_in(index, cwd, cx),
                         None => {
                             println!(
                                 "dropterm: plugins: tabs new dropped: no profile named {name}"

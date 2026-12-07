@@ -668,6 +668,10 @@ pub(crate) struct Shell {
     /// crossed to the host, the diff the push reads. The `dropterm.tabs`
     /// verbs are judged against it.
     tabs_mirror: Vec<u32>,
+    /// The tab snapshot: the fleet's rows in strip order as they last
+    /// crossed to the host, the diff the push reads, `tabs_mirror`'s
+    /// shape. `tabs.list()` answers it.
+    tabs_snapshot: Vec<dropterm::core::tabs::TabRowsAsk>,
     /// The label mirror: each labelled tab's id and label, in strip
     /// order, as they last crossed to the host, `tabs_mirror`'s shape,
     /// the ctx `label`'s carry.
@@ -1005,6 +1009,7 @@ impl Shell {
             tab_chips_sources: Vec::new(),
             tab_rows: dropterm::core::tabs::TabTitleAsks::default(),
             tabs_mirror: Vec::new(),
+            tabs_snapshot: Vec::new(),
             tab_labels: Vec::new(),
             panels_mirror: Vec::new(),
             tab_scopes_pushed: TabScopes::new(),
@@ -1774,6 +1779,11 @@ pub(crate) fn boot(
                 // pane's report and cwd polled, re-resolved through
                 // core only on a move.
                 shell.update(cx, |shell, _| shell.push_tabs_mirror());
+                shell.update(cx, |shell, _| shell.push_tabs_snapshot());
+                // The tab snapshot's push, right behind the mirror: the
+                // fleet's rows cross whenever one differs from the last
+                // push, so `tabs.list()` answers the fleet as it stands,
+                // in the strip's order.
                 shell.update(cx, |shell, _| shell.push_tab_labels());
                 // The labels mirror's push, beside the tabs mirror:
                 // each labelled tab's pair crosses to the host whenever

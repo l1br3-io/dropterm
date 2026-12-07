@@ -42,6 +42,7 @@ use dropterm::core::terminal::TerminalOptions;
 use dropterm::core::terminal::mouse_reporter::{
     self, MouseReporter, PointerButton, PointerEvent, PointerModifiers, PointerScrollDelta,
 };
+use dropterm::core::terminal::user_var;
 
 use alacritty_terminal::index::Column;
 
@@ -662,10 +663,27 @@ impl TerminalPane {
                 terminal.input_no_scroll(answer.into_bytes());
             }
             TermEvent::InlineImage(params) => {
-                self.terminal
-                    .lock()
-                    .expect("engine lock")
-                    .note_inline_image(&params);
+                // OSC 1337 carries the image opcodes and SetUserVar down
+                // one event, so the arm sorts them: a report forwards or
+                // is refused with one line, and every other body stays
+                // with the engine's image note.
+                match user_var::parse(&params) {
+                    user_var::Parsed::Var { name, value } => forward_to_lua(
+                        self.lua_bus.as_ref(),
+                        self.id,
+                        "user-var-changed",
+                        serde_json::json!({ "name": name, "value": value }),
+                    ),
+                    user_var::Parsed::Refused(reason) => {
+                        println!("dropterm: user var refused - {reason}");
+                    }
+                    user_var::Parsed::NotAVar => {
+                        self.terminal
+                            .lock()
+                            .expect("engine lock")
+                            .note_inline_image(&params);
+                    }
+                }
             }
             TermEvent::ApcPayload(payload) => {
                 self.terminal
@@ -673,9 +691,9 @@ impl TerminalPane {
                     .expect("engine lock")
                     .note_apc_payload(&payload);
             }
-            // The zone marks' engine notes (shell-integration spec,
-            // SI-4): engine only, no lua-bus forward — event-hooks'
-            // vocabulary is not this module's.
+            // The zone marks (shell-integration spec, SI-4): the
+            // prompt-start mark stays an engine note; the
+            // command-start mark below forwards beside its own note.
             TermEvent::PromptStart => {
                 self.terminal
                     .lock()
@@ -687,6 +705,14 @@ impl TerminalPane {
                     .lock()
                     .expect("engine lock")
                     .note_command_start();
+                // OSC 133;C onto the bus: the command-started report, the start
+                // half of `child-exit`. The mark carries no command text.
+                forward_to_lua(
+                    self.lua_bus.as_ref(),
+                    self.id,
+                    "command-started",
+                    serde_json::json!({}),
+                );
             }
             TermEvent::PromptExit(code) => {
                 self.terminal

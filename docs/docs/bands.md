@@ -197,11 +197,11 @@ The command is a palette row and bindable, so a chord or palette run labels the 
 
 ## Acting on tabs: `dropterm.tabs`
 
-The `tabs` table (`dropterm.tabs`) holds eight verbs: your plugin can act on the tabs and build its own tab UI anywhere - in the rail, say. Each verb is checked at the call against the tab list the shell last pushed. A wrong-shaped argument, an id the list does not hold, or a `move` index outside the list answers `false`, with one log line naming the verb and the reason (`dropterm.tabs.select dropped: no tab has the id 9`); nothing raises. A good call answers `true`, and the shell applies it the way the tab strip's own controls do. None of the verbs is gated.
+The `tabs` table (`dropterm.tabs`) holds nine verbs: eight act on the tabs and `list` reads them, so your plugin can act on the tabs and build its own tab UI anywhere - in the rail, say. Each acting verb is checked at the call against the tab list the shell last pushed. A wrong-shaped argument, an id the list does not hold, or a `move` index outside the list answers `false`, with one log line naming the verb and the reason (`dropterm.tabs.select dropped: no tab has the id 9`); nothing raises. A good call answers `true`, and the shell applies it the way the tab strip's own controls do. None of the verbs is gated.
 
 | Verb | Does |
 |---|---|
-| `new` | `dropterm.tabs.new([profile])` opens a tab: the plain default spawn, or the named profile's |
+| `new` | `dropterm.tabs.new([profile], [cwd])` opens a tab: the plain default spawn, or the named profile's. A second argument, an absolute path to a directory that exists, opens the tab in that directory in place of the spawn's own. The directory never changes the spawn: `dropterm.tabs.new(nil, '/src/app')` is the default spawn in `/src/app`, and `dropterm.tabs.new('work', '/src/app')` is the `work` profile's |
 | `select` | `dropterm.tabs.select(id)` activates the tab |
 | `close` | `dropterm.tabs.close(id)` closes the tab through the close gate: a pinned tab is refused, and a running command may raise the still-running warning |
 | `rename` | `dropterm.tabs.rename(id, title)` is the user's rename, which wins over every plugin's title. An empty title clears it |
@@ -209,8 +209,9 @@ The `tabs` table (`dropterm.tabs`) holds eight verbs: your plugin can act on the
 | `move` | `dropterm.tabs.move(id, index)` moves the tab to `index`, counted from 1 as Lua counts. A pinned tab refuses |
 | `pin` | `dropterm.tabs.pin(id)` toggles the tab's pin |
 | `label` | `dropterm.tabs.label(id, text, color)` is the tab's label: a short text and a palette word painted beside the title, never part of it. An empty text clears it, and a nil color is `accent` |
+| `list` | `dropterm.tabs.list()` answers the tabs as an array in strip order, each row `{ id, title, name, cwd, profile, label }` in the shape [`tab_rows`](#filling-a-tab-droptermtab_rows) receives. It reads the list the shell last pushed, answers an empty table when no tab stands, and never refuses |
 
-Three refusals that only the shell can know about cost one log line there, and nothing happens: a tab closed since the list was pushed (`tabs select dropped: tab 9 is gone`), a pinned tab's move (`tabs move dropped: tab 3 is pinned`), or a profile the config does not carry (`tabs new dropped: no profile named web`).
+Three refusals that only the shell can know about cost one log line there, and nothing happens: a tab closed since the list was pushed (`tabs select dropped: tab 9 is gone`), a pinned tab's move (`tabs move dropped: tab 3 is pinned`), or a profile the config does not carry (`tabs new dropped: no profile named web`). A directory on `new` is refused at the call instead, the way a wrong-shaped argument is, and nothing spawns: it must be a string (`dropterm.tabs.new rejected: the directory must be a string or nil`), not empty, UTF-8, an absolute path (a relative one is refused, not resolved), and a directory that exists (`dropterm.tabs.new dropped: /src/gone is not a directory`).
 
 A plugin reaches a tab from the tab's own menu too: a manifest's [`tab-menu`](plugin-manifest.md#tab-menu-rows) rows stand on every tab's right-click menu under one `Plugins` entry, and a pick runs the command on the clicked tab, active or not.
 

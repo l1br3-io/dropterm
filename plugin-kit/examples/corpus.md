@@ -47,9 +47,13 @@ the brief that teaches the surface.
 | the plugin's own visible log | [build-log](build-log/README.md) | [output channels](../../docs/docs/plugins.md#output-channels) |
 | a desktop notification per event | [bell-notify](bell-notify/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
 | to know when a job or shell ends | [job-exit](job-exit/README.md) | [terminal events](../../docs/docs/plugins.md#terminal-events) |
+| to see that a command is running | [command-watch](command-watch/README.md) | [terminal events](../../docs/docs/plugin-runtime.md#terminal-events) |
+| a step back to the directory a tab left | [dir-history](dir-history/README.md) | [terminal events](../../docs/docs/plugin-runtime.md#terminal-events) |
+| a chip carrying what a pane last said | [pane-note](pane-note/README.md) | [a program's own variables](../../docs/docs/shell-integration.md#a-programs-own-variables-osc-1337-setuservar) |
 | settings rows that steer a command | [toggle-greet](toggle-greet/README.md) | [settings rows](../../docs/docs/plugins.md#settings-rows) |
 | tabs named after their directory | [tab-titles-by-dir](tab-titles-by-dir/README.md) | [script tab titles](../../docs/docs/tab-titles.md) |
 | to act on tabs from script | [tab-tools](tab-tools/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
+| to go to a project's tab, or open it there | [project-go](project-go/README.md) | [acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) |
 | a row on a tab's own right-click menu | [tab-menu](tab-menu/README.md) | [tab menu rows](../../docs/docs/plugin-manifest.md#tab-menu-rows) |
 | to fill a tab with rows in place of its title | [tab-rows](tab-rows/README.md) | [filling a tab](../../docs/docs/bands.md#filling-a-tab-droptermtab_rows) |
 | a band of your own | [bottom-band](bottom-band/README.md) | [declaring a band](../../docs/docs/bands.md#declaring-a-band) |
@@ -81,6 +85,9 @@ the brief that teaches the surface.
 | [tab-rows](tab-rows/README.md) | a remote shell's tab wearing two buttons, its name, and a color | `tab_rows`, a tab button's `copy` and its press, manifest `styles` on a `tab.<class>` rule |
 | [build-log](build-log/README.md) | the plugin's own log in the rail | the `output` module, `output.line`, `output.clear` |
 | [job-exit](job-exit/README.md) | a notification when a job or shell ends | the `child-exit` and `exit` terminal events |
+| [command-watch](command-watch/README.md) | a chip while a command runs | the `command-started` and `child-exit` terminal events, a chips `panel_view` |
+| [dir-history](dir-history/README.md) | a step back to the directory a tab left | the `cwd-changed` terminal event, `send_text` from a command, `state` |
+| [pane-note](pane-note/README.md) | a chip carrying what a pane last said | the `user-var-changed` terminal event, the empty value as the clear, a chips `panel_view` |
 | [accent-styles](accent-styles/README.md) | restyling from manifest and script | manifest `styles`, the style-rule keys, the `styles` module |
 | [color-showcase](color-showcase/README.md) | every color-bearing surface painted at once, three palettes one chord away | manifest `styles`, `panel_view` in `chips` and `right-rail`, `tab_rows`, `command`, `dialog`, `output`, `state` |
 | [bottom-band](bottom-band/README.md) | a band of your own at the bottom edge | manifest `bands`, the band keys, seating in a declared band |
@@ -1411,6 +1418,113 @@ if remembered and remembered ~= 'candy' then flip(remembered) end
 ```
 
 
+## command-watch
+
+### README.md
+
+```markdown
+# Command watch
+
+A chip in the chips band that stands while a command runs - in any
+tab, shown or hidden - and clears the moment it ends. It demonstrates
+the start half of the command lifecycle: `command-started` and
+`child-exit` bracket every command the shell integration marks, so a
+long build in a hidden tab is visible from the band the moment the
+drop-down opens.
+
+**What you should see:** copy the folder into your plugins dir - the
+manifest carries `on_startup`, so the listeners stand from launch.
+Start any command (`sleep 30`): the `▶ running` chip appears the
+moment the command starts, whether or not the drop-down is open. When
+the command ends, the chip is gone. Without shell integration no mark
+arrives, nothing fires, and the chip stays silent - DropTerm guesses
+nothing from a prompt.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. No command, no settings:
+`activation: ["on_startup"]`, because an event never activates a lazy
+plugin - the listeners have to stand before the first prompt.
+
+**`plugin.lua`** - the script. `dropterm.on('command-started', …)`
+raises one plugin-local flag and `dropterm.on('child-exit', …)`
+clears it; the flag tracks one command at a time across the fleet -
+every start raises it, every exit clears it. The band view answers a
+chip while the flag stands and `nil` otherwise, so the chip's whole
+life is the command's own: raised at the start mark, cleared at the
+exit mark.
+
+## Surfaces this demonstrates
+
+- the terminal event `command-started` - a command started, `{ tab }`
+- the terminal event `child-exit` - the same command's end, clearing the flag
+- `dropterm.on` - registering the two listeners
+- `dropterm.panel_view` seated in the `chips` container - the chip the flag raises
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
+
+## Customize
+
+- Track one flag per tab instead: keep a table keyed by the payloads'
+  `tab`, raise it on `command-started`, clear it on `child-exit`, and
+  the chip can show how many tabs are running something.
+- Name the command: the mark carries no command text, so read
+  `ctx.foreground` in the view - the status mirror's fact for the
+  pane's running program - or set `copy` on the chip so a click
+  carries something away.
+
+## Reading further
+
+- [Terminal events](../../docs/docs/plugin-runtime.md#terminal-events) - the events and their payloads
+- [Bands and chips](../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
+```
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Command watch",
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+-- A chip in the chips band that stands while a command runs - in any
+-- tab, shown or hidden - and clears the moment it ends.
+--
+-- The whole plugin is two events and one view: `command-started`
+-- raises a plugin-local flag, `child-exit` clears it, and a band view
+-- answers a chip while the flag stands. One flag serves the fleet:
+-- the chip says a command is running, not which one - the status
+-- mirror's `foreground` fact names the program per pane.
+
+local dropterm = require('dropterm')
+
+-- The manifest carries `activation: ["on_startup"]`: an event
+-- listener has to stand before the first prompt, and an event never
+-- activates a lazy plugin.
+local running = false
+
+dropterm.on('command-started', function()
+  running = true
+end)
+
+dropterm.on('child-exit', function()
+  running = false
+end)
+
+dropterm.panel_view('command-watch', { container = 'chips', title = 'Running' }, function()
+  if not running then return nil end   -- nothing running: no chip this round
+  return { rows = {
+    { chip = 'command-watch', text = '▶ running',
+      tip = 'A command is running somewhere. It clears when the command ends' },
+  } }
+end)
+```
+
+
 ## deploy-panel
 
 ### README.md
@@ -1950,6 +2064,126 @@ end)
 ```
 
 
+## dir-history
+
+### README.md
+
+```markdown
+# Dir history
+
+A step back: the directory a tab left, one command away. Each tab
+remembers where it came from, and one command returns it there, the way
+`cd -` does.
+
+**What you should see:** copy the folder into your plugins dir - the
+manifest carries `on_startup`, so the listener stands from launch. In
+any tab, `cd` somewhere (`cd /tmp`), then run **Return this tab to the
+directory it left** from the command palette or a chord you bound: the
+tab receives `cd` with the directory you left, and you are back where
+you started. Run it once more and you return the other way, because the
+step back was itself a move. A tab that never moved types nothing. Run
+the command at a prompt: `send_text` writes as if typed, so a running
+command receives the line when it ends.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. One command, `dir-back`, and
+`activation: ["on_startup"]`: the listener has to stand before the
+first `cd`, and an event never activates a lazy plugin.
+
+**`plugin.lua`** - the script. `dropterm.on('cwd-changed', …)` receives
+`{ tab, cwd }` each time a tab's working directory moves, in a hidden
+tab as in the active one, and keeps the tab's last two directories in
+`dropterm.state`. `dropterm.command` registers the return trip:
+`send_text` writes the `cd` into the tab the command ran on, with the
+path quoted so a space or an apostrophe in it stays one argument. The
+command sends from its own run because that is the handler with a
+pane; `send_text` writes nowhere inside a `slot-event`.
+
+## Surfaces this demonstrates
+
+- the terminal event `cwd-changed` - a tab's working directory moved, `{ tab, cwd }`
+- `dropterm.on` - registering the listener
+- `dropterm.command` and `dropterm.send_text` - the return trip, from the handler that has a pane
+- `dropterm.state` - the plugin's own store, holding each tab's pair
+- the manifest's `name` and `commands` keys; `activation: ["on_startup"]`, loading at host start
+
+## Customize
+
+- Keep the whole history per tab, and step back several directories.
+- A panel view listing the directories a tab visited, newest first.
+
+## Reading further
+
+- [Terminal events](../../docs/docs/plugin-runtime.md#terminal-events) - the events and their payloads
+- [State](../../docs/docs/plugin-state.md) - the plugin's own store
+- [Script commands](../../docs/docs/script-commands.md) - binding and dispatch
+```
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Dir history",
+  "commands": [
+    { "id": "dir-back", "description": "Return this tab to the directory it left" }
+  ],
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+-- A step back: the directory a tab left, one command away. Each tab
+-- remembers where it came from, and one command `cd`s it back there,
+-- the way `cd -` does.
+--
+-- `cwd-changed` is what makes this work with nothing on screen: the
+-- tick that polls each pane reports every move, in a hidden tab as in
+-- the active one, so the history grows while no surface is shown. The
+-- manifest carries `activation: ["on_startup"]` for that reason - an
+-- event never activates a lazy plugin.
+
+local dropterm = require('dropterm')
+
+-- The history lives in the plugin's own store, one pair per tab:
+-- `last:<tab>` is where the tab works now, `prev:<tab>` where it was
+-- before its last move.
+local function remember(tab, cwd)
+  local history = dropterm.state.get('history') or {}
+  local last = history['last:' .. tab]
+  if last and last ~= cwd then
+    history['prev:' .. tab] = last
+  end
+  history['last:' .. tab] = cwd
+  dropterm.state.set('history', history)
+end
+
+dropterm.on('cwd-changed', function(p)
+  remember(p.tab, p.cwd)
+end)
+
+-- A directory may hold a space or an apostrophe; quoted this way the
+-- shell reads it as one argument.
+local function quoted(path)
+  return "'" .. path:gsub("'", "'\"'\"'") .. "'"
+end
+
+-- A press dispatches with `{ tab }` - the pane the command ran on.
+-- send_text writes there as if typed, so the line ends with \n to run.
+-- A tab that never moved has nothing to go back to, and nothing types.
+dropterm.command('dir-back', 'Return this tab to the directory it left', function(p)
+  local history = dropterm.state.get('history') or {}
+  local prev = history['prev:' .. p.tab]
+  if prev then
+    dropterm.send_text('cd ' .. quoted(prev) .. '\n')
+  end
+end)
+```
+
+
 ## job-exit
 
 ### README.md
@@ -2162,6 +2396,138 @@ d.on('link-open', function(link)
   if link.url == 'dropterm://dropterm.quit' then
     return { warn = 'quit is refused from a link' }
   end
+end)
+```
+
+
+## pane-note
+
+### README.md
+
+````markdown
+# Pane note
+
+A chip in the chips band carrying what a pane last said. Any program
+or prompt inside a pane sets it with one escape sequence, OSC 1337
+`SetUserVar` - the channel iTerm2 and WezTerm read too - and the empty
+value clears it. It demonstrates the `user-var-changed` terminal event:
+a payload a program writes on purpose, a name and a value the plugin
+reads.
+
+**What you should see:** copy the folder into your plugins dir - the
+manifest carries `on_startup`, so the listener stands from launch. Set
+the `NOTE` variable in any pane:
+
+```sh
+printf '\033]1337;SetUserVar=NOTE=%s\007' "$(printf 'deploying' | base64)"
+```
+
+The `deploying` chip appears in the chips band. Set it again with
+another value and the chip follows; set it empty and the chip is gone:
+
+```sh
+printf '\033]1337;SetUserVar=NOTE=\007'
+```
+
+A report that breaks the rule - a name with a space in it, a value
+that is not base64 - forwards nothing and costs one line in the log.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. No command, no settings:
+`activation: ["on_startup"]`, because an event never activates a lazy
+plugin - the listener has to stand before the first prompt.
+
+**`plugin.lua`** - the script. `dropterm.on('user-var-changed', …)`
+receives `{ tab, name, value }` for every variable any pane declares,
+and keeps one of them, the newest `NOTE`:
+
+```lua
+if p.name ~= 'NOTE' then return end   -- another variable: not ours
+if p.value == '' then
+  note = nil   -- the empty value clears: there is no unset
+else
+  note = p.value
+end
+```
+
+The note is one plugin-local variable, not a table keyed by `tab`, so
+it does not say which pane sent it: whichever pane declared the newest
+value, that is the note. The band view answers a chip while a note
+stands and `nil` otherwise, so the chip's whole life is the value's
+own. The chip sets `copy`, so a click copies the note.
+
+## Surfaces this demonstrates
+
+- the terminal event `user-var-changed` - a pane's program declared a variable, `{ tab, name, value }`
+- the empty value as the clear - there is no unset
+- `dropterm.on` - registering the listener
+- `dropterm.panel_view` seated in the `chips` container - the chip the note raises, with a `copy` click
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
+
+## Customize
+
+- Keep another variable: change the name the handler keeps, or keep a
+  table keyed by `name` and answer one chip per variable.
+- The payload is program-declared text, the trust class of a tab's
+  title: whatever runs in the pane can set it, so read it as a label,
+  never as a command.
+- A long value makes a wide chip. The band fits what it can - chips
+  wrap, then elide, then drop - so cut the value in the view if the
+  chip should stay short.
+
+## Reading further
+
+- [Terminal events](../../docs/docs/plugin-runtime.md#terminal-events) - the events and their payloads
+- [A program's own variables: OSC 1337 SetUserVar](../../docs/docs/shell-integration.md#a-programs-own-variables-osc-1337-setuservar) - the sequence, DropTerm's five rules, the refusal line
+- [Bands and chips](../../docs/docs/bands.md) - the band, the chip's keys, the ctx mirror
+````
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Pane note",
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+-- A chip in the chips band carrying what a pane last said - any
+-- program or prompt inside a pane can set it, and the empty value
+-- clears it.
+--
+-- The whole plugin is one event and one view: `user-var-changed`
+-- carries a variable a pane's program declared (the OSC 1337
+-- SetUserVar report), the handler keeps the newest `NOTE`, and a band
+-- view answers a chip while one stands. One note serves the fleet: the
+-- chip says what a pane last said, not which pane said it.
+
+local dropterm = require('dropterm')
+
+-- The manifest carries `activation: ["on_startup"]`: an event
+-- listener has to stand before the first prompt, and an event never
+-- activates a lazy plugin.
+local note = nil
+
+dropterm.on('user-var-changed', function(p)
+  if p.name ~= 'NOTE' then return end   -- another variable: not ours
+  if p.value == '' then
+    note = nil   -- the empty value clears: there is no unset
+  else
+    note = p.value
+  end
+end)
+
+dropterm.panel_view('pane-note', { container = 'chips', title = 'Note' }, function()
+  if not note then return nil end   -- no note: no chip this round
+  return { rows = {
+    { chip = 'pane-note', text = note, copy = note,
+      tip = 'What a pane last said. Click to copy' },
+  } }
 end)
 ```
 
@@ -2532,6 +2898,185 @@ end)
 
 dropterm.command('pomodoro-stop', 'Stop the focus timer', function()
   stop()
+end)
+```
+
+
+## project-go
+
+### README.md
+
+````markdown
+# Project go
+
+A palette command that jumps to a project. A pick dialog lists your
+projects; the one you pick either selects the tab already working
+there or opens a new tab in it. It demonstrates `dropterm.tabs.list()`,
+which reads the tabs' rows from script, and `dropterm.tabs.new` with a
+directory.
+
+**What you should see:** the list at the top of `plugin.lua` holds
+three placeholder paths - put your own there first
+([Customize](#customize)). Copy the folder into your plugins dir and
+palette-pick `project-go` (`Ctrl+Shift+P`). A **Go to project**
+dialog opens with one row per project, named by its last path segment.
+Pick one with Enter or a click: a tab already working in that
+directory comes to the front, and when none is there a new tab opens
+in it. Pick the same project again and the tab comes to the front this
+time. Escape or the scrim dismisses the dialog and nothing moves.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. One command, `project-go`, and
+`activation: []`: the plugin loads on its first press.
+
+**`plugin.lua`** - the script, in three parts.
+
+The project list is a table of absolute paths at the top of the
+script, the one place to edit:
+
+```lua
+local projects = {
+  '/home/me/src/app',
+  '/home/me/src/dropterm',
+  '/home/me/notes',
+}
+```
+
+The command builds one row per project for the pick dialog - `id` is
+the directory itself and `label` its last path segment - and opens it
+through `dropterm.dialog` with `kind = 'pick'` and a `request_id`.
+
+The handler is the trip's second half. `dropterm.on('slot-event', …)`
+answers that `request_id` alone, and `pick:select` alone; the chosen
+row's `id` comes back as `element_id`, here the directory:
+
+```lua
+for _, tab in ipairs(dropterm.tabs.list()) do
+  if tab.cwd == dir then
+    dropterm.tabs.select(tab.id)
+    return
+  end
+end
+dropterm.tabs.new(nil, dir)
+```
+
+`dropterm.tabs.list()` answers the tabs in strip order, each row
+`{ id, title, name, cwd, profile, label }`, as the shell last pushed
+them; `cwd` stands only when the tab has one, so a tab without it is
+skipped. The match is a plain string comparison. `tabs.new` gets no
+profile, so the `+`'s own spawn opens the tab, in that directory in
+place of the spawn's own. Both verbs work from a `slot-event` handler,
+where a pane-writing verb such as `send_text` would drop.
+
+## Surfaces this demonstrates
+
+- `dropterm.tabs.list()` - the tabs' rows in strip order, read at the call
+- `dropterm.tabs.new` with a directory - `tabs.new(nil, dir)` opens a tab there, through the `+`'s spawn
+- `dropterm.tabs.select` - the tab already working there, brought to the front
+- the `pick` dialog kind - one row per project, the chosen row's `id` arriving as `element_id`
+- `dropterm.command` - `project-go` opens the pick
+- `dropterm.dialog` - raising the pick dialog
+- `dropterm.on` and the `slot-event` answer - the pick's select, behind its `request_id` guard
+- the manifest's `name` key; `commands` - `project-go`, its `id` and `description`; `activation: []`, a plugin that loads on its first press
+
+## Customize
+
+- **Your projects:** put them in the list: absolute paths, one per
+  row, with no trailing slash (the label is the last path segment). A
+  path that is not a directory is refused at one log line, and nothing
+  opens.
+- **The same last segment:** two projects that end in the same name
+  show the same label. The rows keep the list's order, and each still
+  goes to its own directory.
+- **A symbolic link:** a tab reports the directory the shell stands
+  in, which is the link's target. List the path `pwd` prints inside
+  the project, or every pick opens a new tab.
+- **A profile's command:** `dropterm.tabs.new('work', dir)` opens the
+  directory through that profile instead.
+- **A long list:** a pick carries one to fifty rows.
+
+## Reading further
+
+- [Acting on tabs](../../docs/docs/bands.md#acting-on-tabs-droptermtabs) - the nine verbs, `tabs.list()`'s rows, and `tabs.new`'s directory
+- [Input and pick kinds](../../docs/docs/plugins.md#input-and-pick-kinds) - both asking kinds, the per-kind keysets, the answer words
+- [Dialogs](../../docs/docs/plugins.md#dialogs) - the one live seat, `request_id`, presses and dismisses
+- [Script commands](../../docs/docs/script-commands.md) - binding and dispatch
+````
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Project go",
+  "commands": [
+    { "id": "project-go", "description": "Go to a project: its tab, or a new one" }
+  ],
+  "activation": []
+}
+```
+
+### plugin.lua
+
+```lua
+-- Go to a project: the tab already working there, or a new one in it.
+--
+-- The command opens a pick dialog over the project list. The answer
+-- arrives as a `slot-event`, and the handler matches the chosen
+-- directory against `dropterm.tabs.list()` - the tabs' rows in strip
+-- order, read at the call. A tab whose `cwd` is the directory is
+-- selected; when none works there, `dropterm.tabs.new(nil, dir)`
+-- opens a tab in it, through the `+`'s own spawn.
+--
+-- `request_id` is echoed on every event the dialog emits, so this
+-- handler answers this dialog alone - the guard deploy-where uses.
+
+local dropterm = require('dropterm')
+
+-- The projects: absolute paths, one per row, with no trailing slash.
+-- `tabs.new` refuses a relative path, and the label is the last path
+-- segment.
+local projects = {
+  '/home/me/src/app',
+  '/home/me/src/dropterm',
+  '/home/me/notes',
+}
+
+local function go(dir)
+  for _, tab in ipairs(dropterm.tabs.list()) do
+    if tab.cwd == dir then
+      -- A tab works there already: bring it to the front.
+      dropterm.tabs.select(tab.id)
+      return
+    end
+  end
+  -- No tab works there: open one in the directory. No profile is
+  -- named, so the `+`'s own spawn runs, in that directory.
+  dropterm.tabs.new(nil, dir)
+end
+
+dropterm.command('project-go', 'Go to a project: its tab, or a new one', function()
+  local items = {}
+  for i, dir in ipairs(projects) do
+    -- The row's `id` is the directory itself: it comes back as the
+    -- answer's `element_id`.
+    items[i] = { id = dir, label = dir:match('([^/]+)$') }
+  end
+  dropterm.dialog({
+    kind = 'pick',
+    title = 'Go to project',
+    items = items,
+    request_id = 'project-go',
+  })
+end)
+
+dropterm.on('slot-event', function(p)
+  if p.request_id ~= 'project-go' then return end
+  if p.kind == 'pick:select' then
+    go(p.element_id)
+  end
+  -- `pick:dismiss` adds nothing: no pick, no move.
 end)
 ```
 
