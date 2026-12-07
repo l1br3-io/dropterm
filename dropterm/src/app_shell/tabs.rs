@@ -508,6 +508,9 @@ impl Shell {
                     });
             }
             crate::terminal::input::TermAction::CommandPalette => self.toggle_palette(window, cx),
+            // The link picker's chord: the picker's own toggle, over
+            // the active pane's screen.
+            crate::terminal::input::TermAction::LinkPicker => self.toggle_link_picker(window, cx),
             // Quit (the palette's row): the tray Quit's own action,
             // queued for the tick's dispatch — the session persists,
             // then the loop ends.
@@ -892,7 +895,9 @@ impl Shell {
     /// pane's own action funnel, the tab and settings verbs through
     /// the shell calls the tab menu's rows already use, and the two
     /// folder picks through the profile paths py-5 opened (a launch
-    /// and the active tab's in-place respawn). The click away from an
+    /// and the active tab's in-place respawn). The two link rows
+    /// (link-open) take the shell's own roads: the one door every open
+    /// walks, and the clipboard. The click away from an
     /// open rename commits first, exactly like a tab-menu pick.
     pub(super) fn context_menu_pick(
         &mut self,
@@ -932,6 +937,16 @@ impl Shell {
                 // borrow — this arm is unreachable for it.
                 PickRoute::Shell(ShellPick::Settings) => {
                     println!("dropterm: context menu pick Settings (routed outside the update)");
+                }
+                // The link rows (link-open): the open walks the one
+                // door every open walks, the menu's way in riding the
+                // ask. The address takes the pane's own Copy arguments:
+                // a regular write, from the pane the click left focused.
+                PickRoute::Shell(ShellPick::OpenLink(hit)) => {
+                    self.open_link(dropterm::core::links::LinkVia::Menu, hit, cx);
+                }
+                PickRoute::Shell(ShellPick::CopyLink(url)) => {
+                    crate::terminal::clipboard::write(url, false, true, cx);
                 }
             },
             crate::context_menu::Pick::NewProfileTab(profile_index) => {

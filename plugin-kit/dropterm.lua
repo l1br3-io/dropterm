@@ -24,7 +24,7 @@
 ---@meta
 
 -- ── The module ──────────────────────────────────────────────────────
--- The twenty names the port installs, in the vocabulary's own
+-- The twenty-one names the port installs, in the vocabulary's own
 -- declaration order (`module.set`, `dropterm/src/core/lua_host/port.rs`).
 
 ---@class dropterm
@@ -36,11 +36,11 @@
 ---@field tab_title fun(handler: dropterm.TabTitleHandler): nil
 ---@field tab_chips fun(handler: dropterm.TabChipsHandler): nil
 ---@field tab_rows fun(handler: dropterm.TabRowsHandler): nil
----@field command fun(name: string, description: string, handler: dropterm.CommandHandler): nil
+---@field command fun(name: string, description: string, handler: dropterm.CommandHandler, opts?: dropterm.CommandOptions): nil
 ---@field send_text fun(text: string): nil
 ---@field open_url fun(url: string, opts?: dropterm.OpenUrlOptions): nil
 ---@field hide fun(): nil
----@field run fun(name: string): nil
+---@field run fun(name: string, opts?: dropterm.RunOptions): nil
 ---@field dialog fun(spec: dropterm.DialogSpec): nil
 ---@field panel_view fun(id: string, config: dropterm.PanelViewConfig, handler: dropterm.PanelViewHandler): nil
 ---@field output fun(name: string, options?: dropterm.OutputOptions): dropterm.OutputHandle|nil
@@ -49,6 +49,7 @@
 ---@field tabs dropterm.Tabs
 ---@field clipboard dropterm.Clipboard
 ---@field panels dropterm.Panels
+---@field spawn fun(command: string, opts: dropterm.SpawnOptions): integer|nil
 
 local dropterm = {}
 
@@ -333,7 +334,10 @@ local dropterm = {}
 ---`lua_host/dispatch.rs`): the chord run gives `tab` and `settings`; a menu
 ---run (docs/plugins.md, "Menu rows") adds the three pointer keys
 ---beside them, each present only when the pane has the fact — an
----absent key, a real nil in the handler. `label` stands when the
+---absent key, a real nil in the handler. A link run (a
+---`dropterm://dropterm.<name>` address opened in the pane) adds `args`,
+---the link's query with every value a string, and only a command that
+---opted in (`dropterm.CommandOptions`) ever gets one. `label` stands when the
 ---_ctx tab_ has a label, on every run kind (docs/bands.md,
 ---"Acting on tabs").
 ---@class dropterm.CommandCtx
@@ -343,6 +347,21 @@ local dropterm = {}
 ---@field word? string
 ---@field cwd? string
 ---@field label? dropterm.TabLabel
+---@field args? table<string, string>
+
+---`dropterm.command`'s one-key options (`command_options` in
+---`lua_host/tables.rs`): `link_args = true` lets the query of a
+---`dropterm://dropterm.<name>` link reach the handler as the ctx's
+---`args`. A command that did not opt in is never handed one.
+---@class (exact) dropterm.CommandOptions
+---@field link_args? boolean
+
+---`dropterm.run`'s one-key options (`run_options` in
+---`lua_host/tables.rs`): `args` are what a row that opted in receives
+---as its ctx's `args`, every value a string; a run without them
+---carries none.
+---@class (exact) dropterm.RunOptions
+---@field args? table<string, string>
 
 ---One tab-title ask (docs/tab-titles.md, "The provider contract";
 ---`query_tab_titles` in `lua_host/dispatch.rs`): the raw OSC 0/2 report (the
@@ -656,5 +675,24 @@ local dropterm = {}
 ---one hides nothing.
 ---@class (exact) dropterm.OpenUrlOptions
 ---@field hide? boolean
+
+---`dropterm.spawn`'s options (`spawn_options` in `lua_host/tables.rs`):
+---`event` names the event the result arrives under, any word, and
+---`timeout` is a number of seconds the command may run.
+---@class (exact) dropterm.SpawnOptions
+---@field event string
+---@field timeout? number
+
+---A job's result: the payload of the event `dropterm.spawn` was told to
+---deliver under (`JobResult` in `lua_host.rs`). `id` is the number
+---`spawn` returned; `exit_code` is -1 when the job could not start;
+---`stdout` and `stderr` are what the command wrote; `timed_out` is true
+---when the job's timeout ended it.
+---@class dropterm.JobResult
+---@field id integer
+---@field exit_code integer
+---@field stdout string
+---@field stderr string
+---@field timed_out boolean
 
 return dropterm

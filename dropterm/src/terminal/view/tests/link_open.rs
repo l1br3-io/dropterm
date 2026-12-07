@@ -36,8 +36,9 @@ mod link_gesture {
     }
 
     /// The staged pane with its shell channel: one link on the first
-    /// row, plain text under it, a second link under that.
-    fn staged_link_pane(
+    /// row, plain text under it, a second link under that. The menu
+    /// site's pins borrow it (`link_rows`).
+    pub(super) fn staged_link_pane(
         cx: &mut gpui::TestAppContext,
     ) -> (
         gpui::VisualTestContext,
@@ -336,5 +337,38 @@ mod link_gesture {
         );
         std::mem::forget(terminal);
         let _ = std::fs::remove_file(&sink);
+    }
+}
+
+// --- the menu's site over a link (link-open Task 5) ---
+
+/// The pin the chunk's `just test link_rows` reaches on the pane's
+/// side (beyond the chunk's five: the site's new field has no pin of
+/// its own there), alone in a module so the filter selects exactly it.
+mod link_rows {
+    use super::link_gesture::staged_link_pane;
+    use super::*;
+
+    /// The site a menu open reads over a link carries the link under
+    /// the clicked cell, and none over plain text.
+    #[gpui::test]
+    fn menu_site_carries_the_link_under_the_clicked_cell(cx: &mut gpui::TestAppContext) {
+        let (cx, terminal, pane, _signals) = staged_link_pane(cx);
+        let link_over = |row: f32| {
+            cx.read(|cx| {
+                let position = over_cell(pane.read(cx), row, 3., 0.5);
+                pane.read(cx).menu_site(position).link
+            })
+        };
+        let one = link_over(0.).expect("the first row is a link");
+        assert_eq!(one.url, "https://one.example");
+        assert_eq!(link_over(1.), None, "plain text carries no link");
+        assert_eq!(
+            link_over(2.).map(|hit| hit.url).as_deref(),
+            Some("https://two.example"),
+            "the second link, under the plain row"
+        );
+        // The engine outlives the pin (the tab pin's teardown note).
+        std::mem::forget(terminal);
     }
 }

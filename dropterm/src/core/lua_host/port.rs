@@ -8,12 +8,14 @@ use super::host_thread::{
     SharedTabScopes, SharedTabSnapshot, SharedTabs, TimeoutFrame,
 };
 use super::tables::{
-    install_clipboard, install_panels, install_progress, install_tabs, link_call_string,
-    not_a_slug, open_url_options, output_panel, set_refusal, state_key, state_value_json,
+    command_options, install_clipboard, install_panels, install_progress, install_tabs,
+    link_call_string, not_a_slug, open_url_options, output_panel, run_options, set_refusal,
+    spawn_options, state_key, state_value_json,
 };
 use super::{
     Function, HostEvent, Lua, LuaSerdeExt, MAX_COMMAND_NAME_LEN, PanelSeat, Rc, RefCell,
-    STATUS_REFRESH_EVENT, Sender, Table, Value, log, plugins_manifest, valid_command_name,
+    STATUS_REFRESH_EVENT, Sender, SharedJobs, Table, Value, log, plugins_manifest,
+    valid_command_name,
 };
 
 use crate::core::clipboard::DataControl;
@@ -32,11 +34,12 @@ use crate::core::clipboard::DataControl;
 /// The progress table behind `dropterm.progress` is built by
 /// [`install_progress`], the tab verbs behind `dropterm.tabs` by
 /// [`install_tabs`], the clipboard verbs behind `dropterm.clipboard` by
-/// [`install_clipboard`], and the Panel calls behind `dropterm.panels` by
-/// [`install_panels`].
+/// [`install_clipboard`], the Panel calls behind `dropterm.panels` by
+/// [`install_panels`], and the `spawn` call, which starts a command on
+/// its own worker thread, behind `dropterm.spawn`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "five params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
+    reason = "six params over: the port's shared carries, one per cell its closures read, the progress seat the sixth"
 )]
 pub(super) fn install_port(
     lua: &Lua,
@@ -50,6 +53,7 @@ pub(super) fn install_port(
     tab_snapshot: &SharedTabSnapshot,
     panels: &SharedPanels,
     tab_scopes: &SharedTabScopes,
+    jobs: &SharedJobs,
     progress: &SharedProgress,
 ) -> mlua::Result<(Table, Table, Table, Table, Table, Table)> {
     let registry = lua.create_table()?;
@@ -218,47 +222,60 @@ pub(super) fn install_port(
         Ok(())
     })?;
 
-    // The command registry: an array of `{name, description, handler}`
-    // entries, the segment registry's shape, with a repeated name replacing
-    // its slot's description and handler in place (one live seat per name,
-    // the first position kept). Names are slugs (the persisted id's
+    // The command registry: an array of `{name, description, handler,
+    // link_args}` entries, the segment registry's shape, with a repeated
+    // name replacing its slot's description, handler and flag in place (one
+    // live seat per name, the first position kept). The fourth argument is
+    // optional, an options table whose one known key is `link_args`
+    // (dropterm-scheme spec). Names are slugs (the persisted id's
     // charset); an invalid name rejects with one line, never a raise.
     let command_table = lua.create_table()?;
     let commands_for_register = command_table.clone();
     let command_owner = Rc::clone(current_plugin);
     let command_events = events.clone();
-    let command = lua.create_function(
-        move |lua, (name, description, handler): (String, String, Function)| {
-            if !valid_command_name(&name) {
-                log(
-                    &command_events,
-                    format!(
-                        "command '{name}' would not register: names are lowercase slugs \
+    let command =
+        lua.create_function(
+            move |lua,
+                  (name, description, handler, options): (
+                String,
+                String,
+                Function,
+                Option<Value>,
+            )| {
+                if !valid_command_name(&name) {
+                    log(
+                        &command_events,
+                        format!(
+                            "command '{name}' would not register: names are lowercase slugs \
                          (letters, digits, hyphens) up to {MAX_COMMAND_NAME_LEN} characters"
-                    ),
-                );
-                return Ok(());
-            }
-            for slot in 1..=commands_for_register.raw_len() {
-                let entry: Table = commands_for_register.get(slot)?;
-                if entry.get::<String>("name")? == name {
-                    entry.set("description", description)?;
-                    entry.set("handler", handler)?;
-                    entry.set("owner", command_owner.borrow().clone())?;
-                    log(&command_events, format!("command '{name}' replaced"));
+                        ),
+                    );
                     return Ok(());
                 }
-            }
-            let entry = lua.create_table()?;
-            entry.set("name", name.clone())?;
-            entry.set("description", description)?;
-            entry.set("handler", handler)?;
-            entry.set("owner", command_owner.borrow().clone())?;
-            commands_for_register.set(commands_for_register.raw_len() + 1, entry)?;
-            log(&command_events, format!("command '{name}' registered"));
-            Ok(())
-        },
-    )?;
+                let link_args =
+                    command_options(options.unwrap_or(Value::Nil), &name, &command_events);
+                for slot in 1..=commands_for_register.raw_len() {
+                    let entry: Table = commands_for_register.get(slot)?;
+                    if entry.get::<String>("name")? == name {
+                        entry.set("description", description)?;
+                        entry.set("handler", handler)?;
+                        entry.set("link_args", link_args)?;
+                        entry.set("owner", command_owner.borrow().clone())?;
+                        log(&command_events, format!("command '{name}' replaced"));
+                        return Ok(());
+                    }
+                }
+                let entry = lua.create_table()?;
+                entry.set("name", name.clone())?;
+                entry.set("description", description)?;
+                entry.set("handler", handler)?;
+                entry.set("link_args", link_args)?;
+                entry.set("owner", command_owner.borrow().clone())?;
+                commands_for_register.set(commands_for_register.raw_len() + 1, entry)?;
+                log(&command_events, format!("command '{name}' registered"));
+                Ok(())
+            },
+        )?;
 
     // Push an outbound [`HostEvent::SendText`] and return, fire-and-forget
     // both directions: the host thread never blocks on the UI. The verb is
@@ -286,9 +303,19 @@ pub(super) fn install_port(
     // requests, one outbound event each, the shell acting at its drain.
     // Each validates at the port, so a bad shape costs one log line and
     // emits nothing, and `run` reads the frame's ctx tab the way
-    // `send_text` does.
+    // `send_text` does. A call from a dispatch that already went stale
+    // drops the same way (link-open): the shell's floor acts on a stale
+    // unit's behalf, and the two must never both act.
     let open_url_events = events.clone();
+    let open_url_frame = frame.clone();
     let open_url = lua.create_function(move |_lua, (url, opts): (Value, Value)| {
+        if open_url_frame.soft_logged.get() {
+            log(
+                &open_url_events,
+                "open_url dropped: the dispatch went stale",
+            );
+            return Ok(());
+        }
         match link_call_string("address", &url) {
             Ok(address) => match open_url_options(opts) {
                 Ok(hide) => {
@@ -302,28 +329,68 @@ pub(super) fn install_port(
     })?;
 
     let hide_events = events.clone();
+    let hide_frame = frame.clone();
     let hide = lua.create_function(move |_, ()| {
+        if hide_frame.soft_logged.get() {
+            log(&hide_events, "hide dropped: the dispatch went stale");
+            return Ok(());
+        }
         let _ = hide_events.send(HostEvent::Hide);
         Ok(())
     })?;
 
+    //
+    // `run`'s optional second argument is its options table
+    // (`run_options`): its `args` ride the row run; a key that is not
+    // `args` costs one line and the call goes on, a fault inside `args`
+    // one line and nothing (dropterm-scheme spec).
     let run_events = events.clone();
     let run_frame = frame.clone();
-    let run = lua.create_function(move |_lua, name: Value| {
+    let run = lua.create_function(move |_lua, (name, options): (Value, Option<Value>)| {
+        if run_frame.soft_logged.get() {
+            log(&run_events, "run dropped: the dispatch went stale");
+            return Ok(());
+        }
         match link_call_string("name", &name) {
-            Ok(name) => match run_frame.ctx_tab.get() {
-                Some(tab) => {
-                    let _ = run_events.send(HostEvent::RunRow {
-                        tab,
-                        name,
-                        args: Vec::new(),
-                    });
-                }
-                None => log(&run_events, "run dropped: no ctx tab on this dispatch"),
+            Ok(name) => match run_options(options.unwrap_or(Value::Nil), &run_events) {
+                Ok(args) => match run_frame.ctx_tab.get() {
+                    Some(tab) => {
+                        let _ = run_events.send(HostEvent::RunRow { tab, name, args });
+                    }
+                    None => log(&run_events, "run dropped: no ctx tab on this dispatch"),
+                },
+                Err(reason) => log(&run_events, format!("run {reason}")),
             },
             Err(reason) => log(&run_events, format!("run {reason}")),
         }
         Ok(())
+    })?;
+
+    // `spawn` starts a command on its own worker thread and answers its
+    // id at once (plugin-jobs spec): the job is the host's, its result
+    // riding back as an ordinary bus event under the name the options
+    // gave, under the scope of the tab the dispatch runs for, the way
+    // `send_text` reads it. Validated at the port like the three calls
+    // above, so a bad shape costs one line and starts nothing.
+    let spawn_jobs = Rc::clone(jobs);
+    let spawn_events = events.clone();
+    let spawn_frame = Rc::clone(frame);
+    let spawn = lua.create_function(move |_lua, (command, opts): (Value, Value)| {
+        let tab = spawn_frame.ctx_tab.get();
+        let started = link_call_string("command", &command).and_then(|command| {
+            spawn_options(opts).map(|(event, timeout)| (command, event, timeout))
+        });
+        let answer: Value = match started {
+            Ok((command, event, timeout)) => spawn_jobs
+                .borrow_mut()
+                .start(command, event, timeout, tab)
+                .map_or(Value::Nil, |id| Value::Integer(i64::from(id))),
+            Err(reason) => {
+                log(&spawn_events, format!("spawn {reason}"));
+                Value::Nil
+            }
+        };
+        Ok(answer)
     })?;
 
     let dialog_events = events.clone();
@@ -840,6 +907,7 @@ pub(super) fn install_port(
     module.set("tabs", tabs)?;
     module.set("clipboard", clipboard)?;
     module.set("panels", panels)?;
+    module.set("spawn", spawn)?;
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
     loaded.set("dropterm", module)?;

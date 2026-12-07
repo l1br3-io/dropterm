@@ -342,8 +342,8 @@ fn a_newer_verdict_replaces_the_older(cx: &mut gpui::TestAppContext) {
 // --- link-hooks task 7: the drain of the three calls ---
 
 /// The opener's recording double: every address it is handed, in
-/// order, and every open a success.
-fn recording_opener() -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+/// order, and every open a success. The link-open settles borrow it.
+pub(super) fn recording_opener() -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let for_closure = std::rc::Rc::clone(&seen);
     let opener: OpenUrlOpener = std::rc::Rc::new(move |address: &str| {
@@ -356,7 +356,7 @@ fn recording_opener() -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<Stri
 /// The opener's refusing double: it records the hand too, then
 /// refuses — the refusal's own trace, the funnel's absence the
 /// test reads beside it.
-fn refusing_opener(
+pub(super) fn refusing_opener(
     reason: &'static str,
 ) -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -982,4 +982,421 @@ fn a_hover_without_a_watcher_leaves_a_dormant_host_asleep(cx: &mut gpui::TestApp
             );
         });
     });
+}
+
+// --- the argument rule in the palette row by id (dropterm-scheme
+// spec, criteria 4 to 6) ---
+//
+// The module is named for the chunk's filter (`just test
+// run_palette_row`), which the link-hooks pins above answer too.
+
+/// `run_palette_row` with arguments: an opted-in script row's run
+/// goes straight to the host, and anything else answers the refusal.
+mod run_palette_row {
+    use super::*;
+
+    /// The fixture plugin `deploys`: its `wake` handler opens a
+    /// channel named for the event's `n` (the sentinel the pins wait
+    /// on), and its one command opens the address its ctx says: what
+    /// `args` is, what `args.env` holds, and the tab it ran on.
+    fn fixture_script(options: &str) -> String {
+        format!(
+            "local d = require('dropterm')\n\
+             d.on('wake', function(p) d.output('probe-' .. tostring(p.n)) end)\n\
+             d.command('deploy', 'Deploy', function(p)\n\
+               d.open_url('https://example.org/args-' .. type(p.args) .. '-' .. tostring(p.args and p.args.env) .. '-tab' .. tostring(p.tab))\n\
+             end, {options})"
+        )
+    }
+
+    /// A shell over the fixture with the two tab records, the first
+    /// active; its host woken and its rows landed, `deploy` standing
+    /// with `flag`.
+    fn shell_over_fixture(
+        cx: &mut gpui::TestAppContext,
+        tag: &str,
+        options: &str,
+        flag: bool,
+    ) -> Entity<Shell> {
+        let dir = ScratchDir::new(tag);
+        let plugin = dir.0.join("plugins").join("deploys");
+        std::fs::create_dir_all(&plugin).expect("plugin dir");
+        std::fs::write(plugin.join("plugin.lua"), fixture_script(options)).expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                for _ in 0..2 {
+                    shell.tabs.spawn(false);
+                }
+            });
+        });
+        cx.update(|cx| wake_host(cx, &shell));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .script_commands
+                    .iter()
+                    .any(|row| row.name == "deploy" && row.link_args == flag)
+            }),
+            "the runtime row lands, its flag {flag}"
+        );
+        shell
+    }
+
+    /// The two tab records' ids in record order: `spawn` activates
+    /// the tab it adds, so the second stands active and the first is
+    /// the one a run can name without the active tab's help.
+    fn tab_ids(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> (TabId, TabId) {
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let [first, second] = std::array::from_fn(|index| shell.tabs.records()[index].id);
+            assert_eq!(
+                shell.tabs.active_id(),
+                Some(second),
+                "the tab spawned last stands active"
+            );
+            (first, second)
+        })
+    }
+
+    /// The tab standing active.
+    fn active_tab(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Option<TabId> {
+        cx.update(|cx| shell.read(cx).tabs.active_id())
+    }
+
+    /// The verdict standing, if one stands.
+    fn verdict(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> Option<String> {
+        cx.update(|cx| shell.read(cx).link_verdict.clone())
+            .map(|(text, _)| text)
+    }
+
+    /// Whether a row run parks for the render's window point.
+    fn parked(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) -> bool {
+        cx.update(|cx| shell.read(cx).pending_row_run.is_some())
+    }
+
+    /// Queue a wake behind whatever the test just ran and drain until
+    /// its channel stands: the host is serial, so everything queued
+    /// before it was served.
+    fn probe(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, n: u32) -> bool {
+        wake_the_host(shell, cx, n);
+        drain_until(cx, shell, |shell| {
+            channel_stands(shell, "deploys", &format!("probe-{n}"))
+        })
+    }
+
+    /// The opener's recording double on the shell: the addresses it
+    /// is handed.
+    fn record_opens(
+        cx: &mut gpui::TestAppContext,
+        shell: &Entity<Shell>,
+    ) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+        let (opener, seen) = recording_opener();
+        cx.update(|cx| shell.update(cx, |shell, _| shell.open_url_opener = opener));
+        seen
+    }
+
+    /// Run `id` on `tab` with `args`, the drain's own call.
+    fn run_row(
+        cx: &mut gpui::TestAppContext,
+        shell: &Entity<Shell>,
+        tab: TabId,
+        id: &str,
+        args: &[(&str, &str)],
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                let args: Vec<(String, String)> = args
+                    .iter()
+                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                    .collect();
+                shell.run_palette_row(tab, id, &args, cx);
+            });
+        });
+    }
+
+    /// Apply a parked run the way the render's window point does
+    /// (`mount_pending_dialog`, the existing row pins' own rig).
+    fn apply_parked(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>) {
+        let window = cx
+            .update(|cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(1000.), px(800.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        shell.update(cx, |shell, cx| shell.mount_pending_dialog(window, cx));
+                        shell.clone()
+                    },
+                )
+                .expect("the window opens")
+            })
+            .into();
+        let mut visual = gpui::VisualTestContext::from_window(window, cx);
+        draw_a_frame(&mut visual);
+        close_probe(visual);
+    }
+
+    /// Criterion 2: an opted-in row run with arguments sends
+    /// `RunLinkCommand`, the handler sees them, and no tab is
+    /// activated.
+    #[gpui::test]
+    fn a_query_reaches_an_opted_in_command_s_handler(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_fixture(cx, "row-run-args", "{ link_args = true }", true);
+        let seen = record_opens(cx, &shell);
+        let (first, second) = tab_ids(cx, &shell);
+        run_row(cx, &shell, first, "script/deploy", &[("env", "prod")]);
+        assert!(
+            drain_until(cx, &shell, |_| !seen.borrow().is_empty()),
+            "the handler ran: the run went straight to the host"
+        );
+        assert_eq!(
+            seen.borrow().as_slice(),
+            ["https://example.org/args-table-prod-tab0"],
+            "the link run's ctx on the named tab: args a table holding the query"
+        );
+        assert!(
+            !parked(cx, &shell),
+            "nothing parks: the dispatch needed no window"
+        );
+        assert_eq!(verdict(cx, &shell), None, "no verdict: the run went on");
+        assert_eq!(
+            active_tab(cx, &shell),
+            Some(second),
+            "the named tab is not activated"
+        );
+    }
+
+    /// Criterion 3: the same run against a row without the flag
+    /// shows the refusal and sends nothing.
+    #[gpui::test]
+    fn a_query_on_a_command_that_opted_out_shows_the_verdict_and_sends_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_fixture(cx, "row-run-opted-out", "{}", false);
+        let seen = record_opens(cx, &shell);
+        let (_, second) = tab_ids(cx, &shell);
+        run_row(cx, &shell, second, "script/deploy", &[("env", "prod")]);
+        let (text, until) = cx
+            .update(|cx| shell.read(cx).link_verdict.clone())
+            .expect("the verdict stands");
+        assert_eq!(
+            text,
+            "This action takes no arguments",
+            "the spec's wording, the one constant: {}",
+            dropterm::core::links::THIS_ACTION_TAKES_NO_ARGUMENTS
+        );
+        // The paste refusal's own seat and flash: the same writer.
+        let left = until.saturating_duration_since(Instant::now());
+        assert!(
+            left <= STATUS_REFUSAL_FLASH && left > STATUS_REFUSAL_FLASH / 2,
+            "the verdict carries the paste refusal's flash: {left:?}"
+        );
+        assert!(!parked(cx, &shell), "nothing parks");
+        assert!(probe(cx, &shell, 1), "the host served what was queued");
+        assert!(
+            seen.borrow().is_empty(),
+            "the handler never ran: {:?}",
+            seen.borrow()
+        );
+    }
+
+    /// Criterion 4: arguments on a registry row show the refusal and
+    /// send nothing: the toggle does not flip.
+    #[gpui::test]
+    fn a_query_on_a_registry_row_shows_the_verdict_and_sends_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_fixture(cx, "row-run-registry", "{ link_args = true }", true);
+        let seen = record_opens(cx, &shell);
+        let (first, _) = tab_ids(cx, &shell);
+        let before = cx.update(|cx| shell.read(cx).config.panel_rail_enabled);
+        run_row(cx, &shell, first, "toggle_panel_rail", &[("env", "prod")]);
+        assert_eq!(
+            verdict(cx, &shell).as_deref(),
+            Some("This action takes no arguments")
+        );
+        assert!(!parked(cx, &shell), "nothing parks");
+        apply_parked(cx, &shell);
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).config.panel_rail_enabled),
+            before,
+            "the registry row did not run"
+        );
+        assert!(probe(cx, &shell, 1));
+        assert!(seen.borrow().is_empty());
+    }
+
+    /// Criterion 4's other three kinds: a settings page, a scheme and
+    /// a tab row each answer the refusal, and none of them runs.
+    #[gpui::test]
+    fn a_query_on_a_settings_scheme_or_tab_row_shows_the_verdict_and_sends_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_fixture(cx, "row-run-other-rows", "{ link_args = true }", true);
+        let (_, second) = tab_ids(cx, &shell);
+        let scheme = cx.update(|cx| {
+            shell
+                .read(cx)
+                .palette_catalog()
+                .into_iter()
+                .find(|row| row.id.starts_with("scheme:"))
+                .expect("a scheme row stands in the catalog")
+                .id
+        });
+        for id in ["settings:keybindings", scheme.as_str(), "go-to-tab:1"] {
+            run_row(cx, &shell, second, id, &[("env", "prod")]);
+            assert_eq!(
+                verdict(cx, &shell).as_deref(),
+                Some("This action takes no arguments"),
+                "{id}: the refusal"
+            );
+            assert!(!parked(cx, &shell), "{id}: nothing parks");
+        }
+        apply_parked(cx, &shell);
+        assert!(
+            !cx.update(|cx| shell.read(cx).settings.open),
+            "the drawer stays closed"
+        );
+        assert_eq!(
+            active_tab(cx, &shell),
+            Some(second),
+            "the tab row did not switch"
+        );
+    }
+
+    /// Criterion 5: no arguments keep the palette pick's own road:
+    /// the run parks for the window point and lands as a
+    /// `RunCommand`, its ctx without `args`.
+    #[gpui::test]
+    fn a_run_without_args_keeps_the_run_command_dispatch(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_fixture(cx, "row-run-plain", "{ link_args = true }", true);
+        let seen = record_opens(cx, &shell);
+        let (first, _) = tab_ids(cx, &shell);
+        run_row(cx, &shell, first, "script/deploy", &[]);
+        assert!(
+            parked(cx, &shell),
+            "the run parks for the render's window point"
+        );
+        assert_eq!(verdict(cx, &shell), None, "no verdict");
+        apply_parked(cx, &shell);
+        assert!(
+            drain_until(cx, &shell, |_| !seen.borrow().is_empty()),
+            "the parked run landed"
+        );
+        assert_eq!(
+            seen.borrow().as_slice(),
+            ["https://example.org/args-nil-nil-tab0"],
+            "the chord run's ctx on the named tab: no args key"
+        );
+        assert!(!parked(cx, &shell), "the parked run is spent");
+    }
+
+    /// Criterion 6: an id no catalog row holds answers the
+    /// unknown-name verdict, arguments or not, and sends nothing.
+    #[gpui::test]
+    fn an_unknown_action_name_shows_the_verdict_and_sends_nothing(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let shell = shell_over_fixture(cx, "row-run-ghost", "{ link_args = true }", true);
+        let seen = record_opens(cx, &shell);
+        let (_, second) = tab_ids(cx, &shell);
+        run_row(cx, &shell, second, "script/ghost", &[("env", "prod")]);
+        assert_eq!(
+            verdict(cx, &shell).as_deref(),
+            Some("There is no action named script/ghost")
+        );
+        assert!(!parked(cx, &shell), "nothing parks");
+        assert!(probe(cx, &shell, 1));
+        assert!(seen.borrow().is_empty());
+    }
+
+    /// Criterion 5's scope rule: a command the named tab's profile
+    /// leaves out does nothing, arguments or not. The catalog reads
+    /// the active tab's scope, so the wide tab is the active one and
+    /// the row stands, and the host's own gate is what stops the
+    /// narrow tab's run.
+    #[gpui::test]
+    fn a_command_the_tab_s_profile_leaves_out_does_nothing_arguments_or_not(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = ScratchDir::new("row-run-scope");
+        let plugin = dir.0.join("plugins").join("deploys");
+        std::fs::create_dir_all(&plugin).expect("plugin dir");
+        std::fs::write(
+            plugin.join("plugin.lua"),
+            fixture_script("{ link_args = true }"),
+        )
+        .expect("fixture script");
+        let shell = shell_over_plugins(dir.0.join("plugins"), cx);
+        keep_scratch(dir);
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.config.profiles = vec![
+                    plugin_profile("narrow", "ssh web-prod", &["someone-else"]),
+                    plugin_profile("wide", "top", &[]),
+                ];
+                for profile in ["narrow", "wide"] {
+                    let id = shell.tabs.spawn(false);
+                    shell
+                        .tabs
+                        .note_spawn_facts(id, Some(profile.to_owned()), false);
+                }
+                shell.sync_tab_scopes();
+            });
+        });
+        let seen = record_opens(cx, &shell);
+        let (narrow, wide) = tab_ids(cx, &shell);
+        cx.update(|cx| wake_host(cx, &shell));
+        assert!(
+            drain_until(cx, &shell, |shell| {
+                shell
+                    .script_commands
+                    .iter()
+                    .any(|row| row.name == "deploy" && row.link_args)
+            }),
+            "the active, wide tab's catalog holds the row"
+        );
+        // With arguments: sent on, and the host's scope gate drops it.
+        run_row(cx, &shell, narrow, "script/deploy", &[("env", "prod")]);
+        assert!(!parked(cx, &shell), "sent on, not parked");
+        assert_eq!(
+            verdict(cx, &shell),
+            None,
+            "no verdict: the gate's word is a log line"
+        );
+        assert!(probe(cx, &shell, 1));
+        assert!(
+            seen.borrow().is_empty(),
+            "the scoped tab's link run never reaches the handler"
+        );
+        // Without: parked, landed, and dropped the same way.
+        run_row(cx, &shell, narrow, "script/deploy", &[]);
+        assert!(parked(cx, &shell), "the chord run parks as ever");
+        apply_parked(cx, &shell);
+        assert!(!parked(cx, &shell), "the parked run is spent: it was sent");
+        assert!(probe(cx, &shell, 2));
+        assert!(
+            seen.borrow().is_empty(),
+            "the scoped tab's chord run never reaches the handler"
+        );
+        // The control: the wide tab's link run carries its arguments.
+        run_row(cx, &shell, wide, "script/deploy", &[("env", "prod")]);
+        assert!(drain_until(cx, &shell, |_| !seen.borrow().is_empty()));
+        assert_eq!(
+            seen.borrow().as_slice(),
+            ["https://example.org/args-table-prod-tab1"],
+            "the admitted tab's run reaches the handler with the query"
+        );
+    }
 }

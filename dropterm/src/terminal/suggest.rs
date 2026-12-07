@@ -741,6 +741,33 @@ fn layout_hint(
     (name, description)
 }
 
+/// Our own machine's name, read once per process: the OSC 7 report's
+/// host-qualification base for the status band and for the path links'
+/// remote-tab gate (path-links spec, criterion 7). Linux reads the
+/// kernel's `/proc/sys/kernel/hostname`; Windows reads `COMPUTERNAME`,
+/// which every Windows sets (windows-boot, P48). Trailing whitespace is
+/// the file's line ending or the env's own; `None` when the read or the
+/// lookup fails, and then every caller reads the same `None`.
+pub(crate) fn hostname() -> Option<String> {
+    static HOSTNAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    HOSTNAME
+        .get_or_init(|| {
+            #[cfg(not(target_os = "windows"))]
+            {
+                std::fs::read_to_string("/proc/sys/kernel/hostname")
+                    .ok()
+                    .map(|host| host.trim().to_string())
+            }
+            #[cfg(target_os = "windows")]
+            {
+                std::env::var("COMPUTERNAME")
+                    .ok()
+                    .map(|host| host.trim().to_string())
+            }
+        })
+        .clone()
+}
+
 /// The terminal options a pane under `profile` renders with (the
 /// libcosmic `terminal_options_for` port): fifteen keys resolve
 /// through the profile — the font size through `effective_font_size`,
@@ -801,10 +828,17 @@ pub(crate) fn pane_options(
             config.autosuggestions_delay_ms,
         ),
         autosuggestions_aliases: config.autosuggestions_aliases.clone(),
+        // The link rules ride whole, in config order (link-rules
+        // Task 3): the engine compiles them, here and at every pass
+        // whose list differs.
+        link_rules: config.link_rules.clone(),
         autosuggestions_specs_table: specs_table.cloned().unwrap_or_else(suggest::empty_specs),
         autosuggestions_specs_loading: specs_table.is_none(),
         spawn_home: std::env::var("HOME").ok(),
         spawn_path: std::env::var("PATH").ok(),
+        // Our own machine's name, the remote-tab gate's base (path-links
+        // spec): spawn truth like the two above, read where they are.
+        hostname: hostname(),
         // The env-var tier's name set (suggest-depth spec, LG4):
         // the pty exec's env keys, sorted and deduped — names only,
         // values never read. Spawn truth: the engine copies it once
@@ -1831,6 +1865,34 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn pane_options_carry_the_configured_rules() {
+        // The config's rules ride the options whole, in config order
+        // (link-rules Task 3): the options only carry them, the engine
+        // compiles them. No profile key stands over them.
+        let config = DropTermConfig {
+            link_rules: vec![
+                dropterm::core::config::LinkRule {
+                    name: "issue".to_string(),
+                    pattern: r"#(\d+)".to_string(),
+                    template: "https://github.com/l1br3-io/dropterm/issues/$1".to_string(),
+                },
+                dropterm::core::config::LinkRule {
+                    name: "deploy-ticket".to_string(),
+                    pattern: "DEP-([0-9]+)".to_string(),
+                    template: "dropterm://agent.ticket?id=$1".to_string(),
+                },
+            ],
+            ..DropTermConfig::default()
+        };
+        let options = pane_options(&config, None, None);
+        assert_eq!(options.link_rules, config.link_rules);
+        assert_eq!(
+            pane_options(&DropTermConfig::default(), None, None).link_rules,
+            Vec::new()
+        );
+    }
+
     /// A profile carrying only a name and a command: every override
     /// unset, so it inherits every global.
     fn inheriting_profile() -> Profile {
@@ -1863,6 +1925,14 @@ mod tests {
             close_confirmation_enabled: None,
             plugins: None,
         }
+    }
+
+    #[test]
+    fn pane_options_carries_the_machine_name() {
+        // The remote-tab gate's base (path-links spec, criterion 7)
+        // rides every options build: read where HOME and PATH are.
+        let options = pane_options(&DropTermConfig::default(), None, None);
+        assert_eq!(options.hostname, hostname());
     }
 
     #[test]

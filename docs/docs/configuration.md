@@ -119,6 +119,8 @@ The remaining keys default to unset or empty:
 | `panel_rail_sections` | unset - every standing section shows, in the rail's own order |
 | `left_rail_sections` | unset - every standing left-rail view shows, in registration order |
 | `context_menu_rows` | unset - every plugin's menu rows show, as declared |
+| `link_rules` | empty - no custom link rules |
+| `outside_link_namespaces` | empty - nothing from outside runs |
 | `profiles`, `default_profile` | in `profiles.ron` |
 | `custom_key_binds` | in `keybinds.ron` |
 
@@ -207,6 +209,52 @@ One manifest key, `menu`, puts a plugin's declared commands in the terminal's co
 | an entry listed more than once | keeps its first place |
 | a hand edit | applies on the config echo's next view pass |
 | who writes it | no script: the list is the user's |
+
+## Link rules
+
+`link_rules` (default: an empty list) teaches the terminal to spot links the built-in URL scan does not. A rule is three strings: a `name`, a regex `pattern`, and the address `template` a match links to. An issue number becomes a link to its page, a ticket ID a link to its tracker, and a word can become a `dropterm://` address a plugin of yours answers. Nothing runs to spot a link: the rules are data, compiled when the config loads.
+
+```ron
+link_rules: [
+    (
+        name: "issue",
+        pattern: "#(\\d+)",
+        template: "https://github.com/l1br3-io/dropterm/issues/$1",
+    ),
+    (
+        name: "deploy-ticket",
+        pattern: "DEP-([0-9]+)",
+        template: "dropterm://agent.ticket?id=$1",
+    ),
+],
+```
+
+With those two rules, `see #123` makes `#123` a link to issue 123, and `DEP-45` becomes `dropterm://agent.ticket?id=45`, which the plugin owning `agent.` answers ([links](links.md#custom-rules)).
+
+The template fills from the match:
+
+| In the template | What it becomes |
+|---|---|
+| `$0` | the whole matched text |
+| `$1` to `$9` | the pattern's capture groups, in order; a group that took no part in the match, or that the pattern does not have, is empty |
+| `$$` | a literal `$` |
+| `$10` | group 1, then a `0`: nine groups is the cap |
+| a `$` before neither a digit nor another `$` | the character it is |
+
+What a rule does:
+
+| `link_rules` | |
+|---|---|
+| a rule with an empty `name`, `pattern` or `template`, or a pattern that does not compile | skipped, and one quiet `dropterm:` log line names the rule and the reason; the other rules and the rest of the config load |
+| where a match ends | the pattern decides: the built-in scan trims a trailing comma or period off a web address, a rule keeps whatever its pattern matched |
+| a pattern with no uppercase letter | matches without regard to case; one with an uppercase letter is case-sensitive |
+| a word boundary | written `(?-u:\b)`: a bare `\b` does not compile in a rule, and the rule is skipped with a line |
+| two links on the same cells | the longer match wins; at equal length the built-in scan's link, then the rules in config order. A link the program tagged itself always wins ([links](links.md#hovering-a-link)) |
+| what a rule cannot do | remove or replace a link the built-in scan finds: rules add to it |
+| scope | global: no profile field stands over the list |
+| who writes it | no script and no Settings page: the list is yours, by hand in `config.ron` |
+| a hand edit | compiles on the config echo's next view pass; a list that did not change compiles nothing again |
+| cost | every rule scans the same rows as the built-in URL scan on each repaint, so a long list costs in proportion to its length |
 
 ## Panel rail
 
@@ -299,6 +347,7 @@ A shell exiting on its own never confirms. DropTerm reads the key at request tim
 | `command_finish_notification_after_secs` | `5` | Minimum command duration, in seconds, that posts the finished-command notification. A hidden `ls` never pings; a finish exactly at the threshold counts. |
 | `images_enabled` | `true` | Inline images ([images](images.md)): OSC 1337 sequences - iTerm2's `imgcat` in both its forms, `wezterm imgcat`, and forced-mode `chafa -f iterm`/`timg`/`viu` - decode in place and ride the grid like text, scrolling away with the output and reflowing with the window. PNG, JPEG, GIF, and WebP decode under strict size ceilings; oversized or malformed payloads render nothing, never half. Sixel stays deferred, and `inline=0` sequences render nothing either way. `false` makes the whole pipeline inert - sequences stay parsed, nothing decodes or places. Applies live. |
 | `shell_integration` | `true` | Shell integration ([shell-integration](shell-integration.md)): every spawned bash, zsh, and fish - and PowerShell on Windows, under its four names - is injected with DropTerm's own emitter scripts (argv/env changes only, never an edit to your rc files), so prompt marks (OSC 133), exit codes, and working-directory reports (OSC 7) arrive with no configuration, and the rich-mode editor claims every prompt, including ones the grid cannot parse. Untouched: `sh`, `nushell`, ssh remotes, `cmd.exe` and `bash.exe` (Git Bash) on Windows, and `--cmd` programs. Suppressed for one spawn: a user-configured `--rcfile`, fish's init flag, PowerShell's `-NoProfile`, `-Command`, or `-c`. A hand-installed integration you already run is consumed as-is. `false` skips the whole path - no scripts, no argv/env change - and the passive, grid-read behavior stands byte-identical. Applies to shells spawned after the edit. |
+| `outside_link_namespaces` | empty | Names the namespaces other programs may send DropTerm in a `dropterm://` link ([DropTerm links](dropterm-links.md)). Empty, nothing from outside runs. Listing `dropterm` allows palette actions from outside, `quit` and the close sweeps included. An entry that is not a lowercase name of letters, digits and hyphens is dropped at load, with one `dropterm:` line naming it. No script and no Settings page writes it: the list is yours, by hand in `config.ron`. |
 | `onboarding_dismissed` | `false` | The setup wizard's summon page, settled ([settings](settings.md)): `true` means the page was answered, by its own button or by **Skip**, and a cold start never offers it again. A bound COSMIC shortcut satisfies the page without writing this key - the binding lives in the system's shortcut config. This key owns only the question. |
 | `gnome_extension_asked` | `false` | The setup wizard's GNOME extension page, settled ([settings](settings.md)): on GNOME, and any session without layer-shell, offered when the Shell reports the extension installed and switched off. **Turn on** and **Skip** both set this key, so the page is asked once. To change your mind: GNOME's Extensions app, `gnome-extensions enable dropterm@l1br3-io.github.io`, or **Run setup again** (Settings, the General page) (experimental). |
 | `onboarding_autocomplete_settled` | `false` | The setup wizard's suggestions page, settled ([settings](settings.md)): `true` means the page was answered, by **Turn on suggestions** or by **Skip**, and a cold start never offers it again. The mode itself is `input_mode`; this key owns only the question. |

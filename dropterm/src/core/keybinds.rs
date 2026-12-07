@@ -154,6 +154,11 @@ pub struct CommandRow {
     /// handler), which stands in no scope: representable, never an
     /// error.
     pub plugin: Option<String>,
+    /// Whether the command takes arguments from a `dropterm://` link
+    /// (dropterm-scheme spec): the `link_args` option of its
+    /// `dropterm.command` call, so a link's query reaches its handler.
+    /// A command that did not opt in is never handed one.
+    pub link_args: bool,
 }
 
 impl CommandRow {
@@ -284,6 +289,11 @@ const BINDING_ROWS: &[BindingRow] = &[
         defaults: &[(CS, "P")] },
     BindingRow { id: "images_panel", label: "Toggle the images panel", group: "Other",
         defaults: &[(CS, "O")] },
+    // The link picker's chord (link-picker spec): the list of every
+    // link on the visible screen, Enter opening through the one open
+    // path. `E` was free: no registry row and no pane chord held it.
+    BindingRow { id: "link_picker", label: "Open a link from a list", group: "Other",
+        defaults: &[(CS, "E")] },
     // The chips band's toggle (panel-bands ruling 32): the status bar's
     // id and chord, kept so a customized binding survives, under a
     // label that names the band.
@@ -644,6 +654,34 @@ mod registry_tests {
         assert_eq!(
             effective_binding_display("command_palette", &std::collections::BTreeMap::default()),
             primary_shift("P")
+        );
+    }
+
+    /// The link picker's row (link-picker spec, criterion 1): the
+    /// chord `Ctrl+Shift+E`, persisted as `E`, on a row that stands
+    /// right after the images panel's, so the three rows that open a
+    /// surface read together.
+    #[test]
+    fn the_link_picker_row_defaults_to_ctrl_shift_e() {
+        let rows = binding_rows();
+        let at = rows
+            .iter()
+            .position(|row| row.id == "link_picker")
+            .expect("the link picker row is in the registry");
+        let row = &rows[at];
+        assert_eq!(row.label, "Open a link from a list");
+        assert_eq!(row.group, "Other");
+        assert_eq!(
+            rows[at - 1].id,
+            "images_panel",
+            "the row stands right after the images panel's"
+        );
+        assert_eq!(row.defaults.len(), 1);
+        assert_eq!(row.defaults[0].0, CS);
+        assert_eq!(row.defaults[0].1, "E", "the persisted key");
+        assert_eq!(
+            effective_binding_display("link_picker", &std::collections::BTreeMap::default()),
+            primary_shift("E")
         );
     }
 
@@ -1042,6 +1080,7 @@ mod registry_tests {
             name: "paste-uptime".to_owned(),
             description: "Paste system uptime into the pane".to_owned(),
             plugin: Some("uptime".to_owned()),
+            link_args: false,
         }];
         // The command row ships no defaults: unbound displays None,
         // and its custom entry is as owned as any builtin's.

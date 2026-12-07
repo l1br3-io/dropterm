@@ -2252,6 +2252,7 @@ fn the_drain_drops_send_text_on_a_dead_tab_and_keeps_serving(cx: &mut gpui::Test
             name: "ping".to_owned(),
             description: "Ping the pane".to_owned(),
             plugin: Some("cmd".to_owned()),
+            link_args: false,
         }],
         "the load's registry landed through a drain that also walked the SendText drop"
     );

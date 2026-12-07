@@ -41,6 +41,8 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 ## Behavior and feedback
 
 - **Copy text out of a program that grabs the mouse (vim, tmux, htop)** - hold **Shift**: Shift+drag selects, Shift+right-click opens the context menu, and `Ctrl+Shift+C` copies the selection. Without Shift the program owns the pointer, and the wheel stays the program's either way ([FAQ](faq.md)).
+- **Open a link** - `Ctrl+click` it (`Cmd+click` on macOS), inside a program that grabs the mouse too, or right-click it and pick **Open link**. Your plugins are asked first; when none takes the link the core rules open it or show in the chips band why nothing opened ([links](links.md#opening-a-link)).
+- **Copy a link's address** - right-click the link and pick **Copy link address**. The row stands only over a link ([links](links.md#opening-a-link)).
 - **Make it hide when you click another window** - write `hide_on_focus_loss: true` for the hotkey-driven drop-down - click away, it is gone; press the key, it is back, shell intact ([configuration](configuration.md#behavior-toggles)).
 - **Summon it on Windows** - press `` Ctrl+` `` anywhere, or run `dropterm.exe toggle`. The key, its taken-key rule, and the Settings field ([keybindings: the summon key](keybindings.md#the-summon-key)).
 - **The Windows drag and edits land at once** - the grab bar resizes live while the pointer moves, a width, alignment, or edge edit in the drawer moves the window in place, and it opens on the monitor the mouse is on ([known issues](known-issues.md)).

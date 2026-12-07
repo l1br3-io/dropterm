@@ -25,6 +25,7 @@
         { "path": "shell-integration.md", "label": "Shell integration" },
         { "path": "images.md", "label": "Inline images" },
         { "path": "links.md", "label": "Links" },
+        { "path": "dropterm-links.md", "label": "DropTerm links" },
         { "path": "bell.md", "label": "Bell notifications" }
       ]
     },

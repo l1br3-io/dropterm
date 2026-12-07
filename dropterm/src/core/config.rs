@@ -189,6 +189,25 @@ pub enum InputMode {
     Native,
     Rich,
 }
+/// One custom link rule (link-rules spec): a pattern and an address
+/// template, both the user's own words, so a match can become any
+/// address, `dropterm://` included. The engine compiles the pattern
+/// when the config loads. A rule that does not compile costs one warn
+/// line and is skipped, never the config: an invalid rule is data
+/// like any other here.
+///
+/// No `Default`: all three fields empty is a rule that never
+/// compiles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRule {
+    /// The rule's name, which its warn line carries.
+    pub name: String,
+    /// The regex the visible text is scanned for.
+    pub pattern: String,
+    /// The address a match links to: `$0` is the whole match, `$1` to
+    /// `$9` its capture groups, `$$` a literal `$`.
+    pub template: String,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 // Whole-struct serde is the store's settings section (`config.ron`):
 // a key the file lacks loads as its default, so the key list stays
@@ -460,6 +479,16 @@ pub struct DropTermConfig {
     /// on the config echo. No script writes it: the list is the
     /// user's.
     pub context_menu_rows: Option<Vec<String>>,
+    /// The user's own link rules (link-rules spec), in config order.
+    /// Each is a pattern and an address template; a match of the
+    /// pattern becomes a link to the filled template, beside the
+    /// built-in web-address scan, which no rule removes. Defaults to
+    /// empty, so no rule stands until one is written. The engine
+    /// compiles the rules when the config loads: one that does not
+    /// compile costs one warn line and is skipped, and the rest
+    /// stand. A hand edit applies on the config echo. No script
+    /// writes the list: the rules are the user's.
+    pub link_rules: Vec<LinkRule>,
     /// Who shows the suggestions (rich-input spec): `Native` — the
     /// default, the no-regression ruling (no v1 yet) — forwards
     /// every keystroke to the PTY verbatim with the whole suggest
@@ -650,6 +679,17 @@ pub struct DropTermConfig {
     /// passive behavior stands byte-identical. Read once per spawn:
     /// a flip governs the shells spawned after it.
     pub shell_integration: bool,
+    /// The namespaces other programs may send in a `dropterm://` link
+    /// (scheme-registration spec): the allow-list at the outside door,
+    /// read when a link arrives from another program, never at a click.
+    /// Empty by default, so nothing from outside runs until a name is
+    /// listed; listing `dropterm` lets palette actions through from
+    /// outside, `quit` and the close sweeps included. An entry that is
+    /// not a lowercase slug (letters, digits, hyphens, the grammar's
+    /// namespace rule) costs one `dropterm:` line at load and is
+    /// dropped. A hand edit applies on the config echo. No script
+    /// writes the list: it is the user's.
+    pub outside_link_namespaces: Vec<String>,
 }
 
 impl Default for DropTermConfig {
@@ -699,6 +739,7 @@ impl Default for DropTermConfig {
             left_rail_sections: None,
             left_rail_width_px: DEFAULT_RAIL_WIDTH,
             context_menu_rows: None,
+            link_rules: Vec::new(),
             input_mode: InputMode::default(),
             input_ghost: true,
             input_menu: true,
@@ -721,6 +762,7 @@ impl Default for DropTermConfig {
             onboarding_start_at_login_settled: false,
             onboarding_plugins_settled: false,
             shell_integration: true,
+            outside_link_namespaces: Vec::new(),
         }
     }
 }
@@ -816,12 +858,30 @@ impl DropTermConfig {
     }
 
     /// One config out of its three sections: the settings section's
-    /// own keys with the other two sections' overlaid.
+    /// own keys with the other two sections' overlaid. The outside
+    /// namespaces are filtered here, where a load and a reload both
+    /// pass, so the list is slugs or nothing on either road.
     fn composed(settings: Self, profiles: ProfilesSection, keybinds: KeybindsSection) -> Self {
+        let outside_link_namespaces = settings
+            .outside_link_namespaces
+            .into_iter()
+            .filter(|entry| {
+                // Printed, the app's lines' shape: the app installs no
+                // `log` logger, and a logged line would be dropped.
+                let slug = crate::core::links::is_slug(entry);
+                if !slug {
+                    println!(
+                        "dropterm: outside_link_namespaces entry '{entry}' is dropped: a namespace is a lowercase name of letters, digits and hyphens"
+                    );
+                }
+                slug
+            })
+            .collect();
         Self {
             profiles: profiles.profiles,
             default_profile: profiles.default_profile,
             custom_key_binds: keybinds.custom_key_binds,
+            outside_link_namespaces,
             ..settings
         }
     }

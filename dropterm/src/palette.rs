@@ -18,6 +18,7 @@
 use std::rc::Rc;
 
 use dropterm::core::keybinds::Binding;
+use dropterm::core::links::LinkHit;
 use dropterm::core::palette::{Command, Section, Verb};
 use dropterm::core::profile::Profile;
 use dropterm::core::settings::SettingsPage;
@@ -29,7 +30,7 @@ use gpui::{
 };
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{List, ListDelegate, ListItem, ListState};
-use gpui_component::{ActiveTheme as _, IndexPath};
+use gpui_component::{ActiveTheme as _, Icon, IconName, IndexPath, h_flex};
 
 use crate::app_shell::DismissPalette;
 use crate::terminal::input::{
@@ -69,6 +70,10 @@ pub(crate) enum Route {
     /// `RunCommand` dispatch, the palette's append-by-id row (the
     /// plugins initiative's advertising).
     ScriptCommand(String),
+    /// Open the link through `Shell::open_link` with `LinkVia::Picker`
+    /// (link-picker spec): the one door the click and the menu row
+    /// walk (link-open), the hit whole as the picker's row carried it.
+    OpenLink(LinkHit),
 }
 
 /// The Verb→funnel table. `None` is a swallowed no-op by design: a
@@ -106,10 +111,49 @@ pub(crate) fn route(verb: Verb, profiles: &[Profile], tab_len: usize) -> Option<
         // A Panel's summon is a shell verb too (panel-float): the
         // pick and the chord meet in `shell_verb`.
         Verb::PanelSummon(id) => Some(Route::ShellVerb(TermAction::PanelSummon(id))),
+        // A link row's pick walks the one open door, the click's own.
+        Verb::OpenLink(hit) => Some(Route::OpenLink(hit)),
     }
 }
 
+/// The link picker's rows (link-picker spec, criterion 2): one per
+/// hit, in the order given, the label the link's text trimmed to its
+/// first line and the subtitle its address. The id is the row's place
+/// in the list: the catalog is built afresh at every open over the
+/// screen that stands then, so nothing outlives the picker to look a
+/// row up by it.
+pub(crate) fn link_rows(hits: &[LinkHit]) -> Vec<Command> {
+    hits.iter()
+        .enumerate()
+        .map(|(index, hit)| Command {
+            id: format!("link:{index}"),
+            label: hit
+                .text
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+            subtitle: Some(hit.url.clone()),
+            section: Section::Links,
+            chord: None,
+            verb: Verb::OpenLink(hit.clone()),
+        })
+        .collect()
+}
+
 // --- the surface (the close-confirm's shape, the Kit List's innards) ---
+
+/// One shell verb's effective chord: the first the map holds it on.
+/// The two toggle readers below differ only in the verb they name.
+fn verb_chord(
+    custom_binds: &std::collections::BTreeMap<String, Binding>,
+    verb: &TermAction,
+) -> Option<Chord> {
+    effective_key_binds(custom_binds)
+        .into_iter()
+        .find_map(|(chord, action)| (action == *verb).then_some(chord))
+}
 
 /// The chord that dismisses the palette: the one that opens it. The
 /// palette holds the keyboard while it stands, so the open chord never
@@ -121,9 +165,16 @@ pub(crate) fn route(verb: Verb, profiles: &[Profile], tab_len: usize) -> Option<
 pub(crate) fn toggle_chord(
     custom_binds: &std::collections::BTreeMap<String, Binding>,
 ) -> Option<Chord> {
-    effective_key_binds(custom_binds)
-        .into_iter()
-        .find_map(|(chord, action)| (action == TermAction::CommandPalette).then_some(chord))
+    verb_chord(custom_binds, &TermAction::CommandPalette)
+}
+
+/// The link picker's own toggle chord ([`toggle_chord`]'s twin): the
+/// `link_picker` row's effective chord, so the picker closes on the
+/// chord that opened it and a rebind moves with the row.
+pub(crate) fn link_picker_toggle_chord(
+    custom_binds: &std::collections::BTreeMap<String, Binding>,
+) -> Option<Chord> {
+    verb_chord(custom_binds, &TermAction::LinkPicker)
 }
 
 /// The settings action's effective chord as gpui keystroke syntax
@@ -208,12 +259,22 @@ struct PaletteDelegate {
     /// The scored shape: catalog indices in score order for `query`.
     hits: Vec<usize>,
     selected: Option<IndexPath>,
+    /// The line the list shows when no row stands, when its builder
+    /// handed one (link-picker spec, criterion 6): the link picker's
+    /// "No links on this screen". `None` leaves the Kit's own empty
+    /// state, the command palette's.
+    empty: Option<&'static str>,
     on_pick: PickFn,
     on_dismiss: DismissFn,
 }
 
 impl PaletteDelegate {
-    fn from_catalog(catalog: Vec<Command>, on_pick: PickFn, on_dismiss: DismissFn) -> Self {
+    fn from_catalog(
+        catalog: Vec<Command>,
+        empty: Option<&'static str>,
+        on_pick: PickFn,
+        on_dismiss: DismissFn,
+    ) -> Self {
         let mut sections: Vec<(Section, std::ops::Range<usize>)> = Vec::new();
         for (index, command) in catalog.iter().enumerate() {
             match sections.last_mut() {
@@ -227,6 +288,7 @@ impl PaletteDelegate {
             query: String::new(),
             hits: Vec::new(),
             selected: None,
+            empty,
             on_pick,
             on_dismiss,
         }
@@ -364,7 +426,7 @@ impl ListDelegate for PaletteDelegate {
         &mut self,
         ix: IndexPath,
         _window: &mut gpui::Window,
-        _cx: &mut Context<ListState<Self>>,
+        cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
         let command = self.command_at(ix)?.clone();
         // The chord chip: the Kit's Kbd over the row's effective
@@ -374,6 +436,19 @@ impl ListDelegate for PaletteDelegate {
             .as_deref()
             .and_then(chord_keystroke)
             .map(|stroke| Kbd::new(stroke).into_any_element());
+        // The row's second field (link-picker spec, criterion 2): the
+        // link's address, dim as the section headers, truncated, on
+        // the row's right half and before the chord chip.
+        let has_subtitle = command.subtitle.is_some();
+        let subtitle = command.subtitle.as_deref().map(|subtitle| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.))
+                .text_color(cx.theme().muted_foreground)
+                .truncate()
+                .child(subtitle.to_owned())
+        });
         // The row id is the catalog index — unique across every
         // section and every scored position, the ElementId's own
         // usize form.
@@ -385,7 +460,10 @@ impl ListDelegate for PaletteDelegate {
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
+                        // With a subtitle the two fields split the row
+                        // in halves; without one the label and the chip
+                        // stand at the two ends, as before.
+                        .when(!has_subtitle, gpui::Styled::justify_between)
                         .gap_2()
                         .flex_1()
                         .overflow_hidden()
@@ -393,11 +471,44 @@ impl ListDelegate for PaletteDelegate {
                             div()
                                 .text_size(px(13.))
                                 .truncate()
+                                .when(has_subtitle, |this| this.flex_1().min_w_0())
                                 .child(command.label.clone()),
                         )
+                        .when_some(subtitle, gpui::ParentElement::child)
                         .when_some(chip, gpui::ParentElement::child),
                 ),
         )
+    }
+
+    /// The list with no row to show: the builder's line, muted and
+    /// centered, when it handed one (link-picker spec, criterion 6: "No
+    /// links on this screen"); the Kit's own empty state otherwise, the
+    /// command palette's. The Kit asks on every paint the list shows
+    /// no rows, a query with no hits included.
+    fn render_empty(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        match self.empty {
+            Some(line) => div()
+                .size_full()
+                .flex()
+                .justify_center()
+                .items_center()
+                .text_size(px(13.))
+                .text_color(cx.theme().muted_foreground)
+                .child(line)
+                .into_any_element(),
+            // The Kit's default, restated: a trait method's own body is
+            // not callable from the method that overrides it.
+            None => h_flex()
+                .size_full()
+                .justify_center()
+                .text_color(cx.theme().muted_foreground.opacity(0.6))
+                .child(Icon::new(IconName::Inbox).size_12())
+                .into_any_element(),
+        }
     }
 
     fn set_selected_index(
@@ -473,16 +584,20 @@ impl Palette {
     /// The palette over a fresh catalog. The shell hands in the two
     /// callbacks every path ends in — the pick and the dismissal —
     /// so the surface holds no shell reference and the same
-    /// construction mounts it headless.
+    /// construction mounts it headless. `empty` is the line the list
+    /// shows when no row stands; the link picker hands its own, the
+    /// command palette `None`.
     pub(crate) fn new(
         catalog: Vec<Command>,
+        empty: Option<&'static str>,
         toggle: Option<Chord>,
         on_pick: PickFn,
         on_dismiss: DismissFn,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let delegate = PaletteDelegate::from_catalog(catalog, on_pick, Rc::clone(&on_dismiss));
+        let delegate =
+            PaletteDelegate::from_catalog(catalog, empty, on_pick, Rc::clone(&on_dismiss));
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
         // The List's own handle, read while the list is still
         // unsearchable: once it is, the List's focus API hands out
@@ -545,6 +660,26 @@ impl Palette {
     /// once a dismissed palette's handle dangles.
     pub(crate) fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
         self.list.read(cx).focus_handle(cx)
+    }
+
+    /// The shell's pins read a standing picker through these three:
+    /// the rows it was built over, in their own order; the line it
+    /// shows when no row stands; and the highlighted row.
+    #[cfg(test)]
+    pub(crate) fn catalog(&self, cx: &App) -> Vec<Command> {
+        self.list.read(cx).delegate().catalog.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn empty_line(&self, cx: &App) -> Option<&'static str> {
+        self.list.read(cx).delegate().empty
+    }
+
+    #[cfg(test)]
+    pub(crate) fn highlighted_row(&self, cx: &App) -> Option<Command> {
+        let list = self.list.read(cx);
+        list.selected_index()
+            .and_then(|ix| list.delegate().command_at(ix).cloned())
     }
 }
 
@@ -681,6 +816,17 @@ mod tests {
             Binding {
                 modifiers: vec![ModifierName::Alt],
                 key: "P".to_string(),
+            },
+        )])
+    }
+
+    /// `link_picker` rebound to Alt+Y, a chord no default holds.
+    fn alt_y_link_picker() -> std::collections::BTreeMap<String, Binding> {
+        std::collections::BTreeMap::from([(
+            "link_picker".to_string(),
+            Binding {
+                modifiers: vec![ModifierName::Alt],
+                key: "Y".to_string(),
             },
         )])
     }
@@ -853,6 +999,28 @@ mod tests {
         Entity<Palette>,
         Rc<RefCell<Vec<String>>>,
     ) {
+        mount_over(
+            cx,
+            surface_catalog(custom_binds),
+            toggle_chord(custom_binds),
+            None,
+        )
+    }
+
+    /// [`mount`] over a given catalog and empty-state line, with no
+    /// toggle chord: the link picker's shape (link-picker spec), its
+    /// rows alone and its own "nothing here" message.
+    #[allow(clippy::type_complexity)]
+    fn mount_over(
+        cx: &mut gpui::TestAppContext,
+        catalog: Vec<Command>,
+        toggle: Option<Chord>,
+        empty: Option<&'static str>,
+    ) -> (
+        gpui::VisualTestContext,
+        Entity<Palette>,
+        Rc<RefCell<Vec<String>>>,
+    ) {
         cx.update(gpui_component::init);
         // The boot's palette binding: the container's own Escape.
         cx.update(|cx| {
@@ -878,8 +1046,9 @@ mod tests {
                     |window, cx| {
                         cx.new(|cx| {
                             Palette::new(
-                                surface_catalog(custom_binds),
-                                toggle_chord(custom_binds),
+                                catalog,
+                                empty,
+                                toggle,
                                 Rc::new(move |command, _window, _cx| {
                                     pick_log.borrow_mut().push(format!("pick {}", command.id));
                                 }),
@@ -1122,6 +1291,120 @@ mod tests {
         assert_eq!(selected.map(|ix| ix.row), Some(0), "Up returns");
     }
 
+    // --- the link picker's rows on the surface (link-picker) ---
+
+    /// A link-shaped catalog (link-picker spec, criterion 2): the label
+    /// the link's text, the subtitle its address, under `Links`. Plain
+    /// values: the surface hands the verb on and never reads it.
+    fn link_catalog() -> Vec<Command> {
+        [
+            ("link:0", "Read the docs", "https://example.org/guide"),
+            ("link:1", "src/main.rs", "/home/me/src/main.rs"),
+            ("link:2", "the issue", "https://example.org/ticket/7"),
+        ]
+        .into_iter()
+        .map(|(id, label, address)| Command {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            subtitle: Some(address.to_owned()),
+            section: Section::Links,
+            chord: None,
+            verb: Verb::Action("select_all"),
+        })
+        .collect()
+    }
+
+    /// The link picker's rows on the surface (link-picker spec,
+    /// criteria 2, 3 and 6): the command palette's own list over a
+    /// link-shaped catalog, every row showing at open in one section,
+    /// Up and Down moving the highlight through the same delegate, and
+    /// typing narrowing on the address alone.
+    #[gpui::test]
+    fn the_picker_surface_filters_and_moves_over_its_rows(cx: &mut gpui::TestAppContext) {
+        let (mut cx, palette, log) = mount_over(cx, link_catalog(), None, None);
+        let (scored, _, rows, selected) = shown_state(&mut cx, &palette);
+        assert!(!scored, "the picker opens on its whole list");
+        assert_eq!(rows, 3, "every link shows at open");
+        assert_eq!(
+            selected, None,
+            "nothing is highlighted at open, as on the command palette"
+        );
+        let sections = cx.update(|_, cx| palette.read(cx).list.read(cx).delegate().section_count());
+        assert_eq!(sections, 1, "the link rows are one section");
+
+        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("down");
+        let (_, _, _, selected) = shown_state(&mut cx, &palette);
+        assert_eq!(
+            selected.map(|ix| ix.row),
+            Some(1),
+            "Down twice reaches the second link"
+        );
+        cx.simulate_keystrokes("up");
+        let (_, _, _, selected) = shown_state(&mut cx, &palette);
+        assert_eq!(selected.map(|ix| ix.row), Some(0), "Up returns");
+
+        cx.simulate_keystrokes("t i c k e t");
+        cx.run_until_parked();
+        let (scored, top, rows, selected) = shown_state(&mut cx, &palette);
+        assert!(scored, "a query puts the list in its scored shape");
+        assert_eq!(
+            top.as_deref(),
+            Some("the issue"),
+            "a query only the address matches finds its row"
+        );
+        assert_eq!(rows, 1, "and only that row");
+        assert_eq!(
+            selected,
+            Some(IndexPath::default()),
+            "the query's one row is the highlight"
+        );
+        assert!(
+            log.borrow().is_empty(),
+            "filtering and moving pick nothing and dismiss nothing"
+        );
+    }
+
+    /// The surface's empty-state line (link-picker spec, criterion 6):
+    /// the builder hands it in and the surface carries it; over no rows
+    /// the surface stands open showing none, typing and all. A builder
+    /// handing `None`, the command palette's own mount among them,
+    /// leaves no line.
+    #[gpui::test]
+    fn the_surface_s_empty_message_is_what_its_builder_handed(cx: &mut gpui::TestAppContext) {
+        let (mut picker, palette, log) =
+            mount_over(cx, Vec::new(), None, Some("No links on this screen"));
+        let (scored, _, rows, selected) = shown_state(&mut picker, &palette);
+        assert!(!scored);
+        assert_eq!(rows, 0, "no row shows on an empty catalog");
+        assert_eq!(selected, None, "and nothing is highlighted");
+        let carried = picker.update(|_, cx| palette.read(cx).list.read(cx).delegate().empty);
+        assert_eq!(
+            carried,
+            Some("No links on this screen"),
+            "the surface carries the line its builder handed"
+        );
+        assert!(
+            log.borrow().is_empty(),
+            "the surface stands open: nothing is picked or dismissed"
+        );
+
+        picker.simulate_keystrokes("x");
+        picker.run_until_parked();
+        let (scored, _, rows, _) = shown_state(&mut picker, &palette);
+        assert!(scored, "typing filters, on no rows too");
+        assert_eq!(rows, 0);
+        assert!(
+            log.borrow().is_empty(),
+            "and still nothing is picked or dismissed"
+        );
+
+        let (mut command_palette, palette, _log) = mount(cx, &no_binds());
+        let carried =
+            command_palette.update(|_, cx| palette.read(cx).list.read(cx).delegate().empty);
+        assert_eq!(carried, None, "a builder handing None leaves no line");
+    }
+
     #[gpui::test]
     fn escape_from_the_input_dismisses_once(cx: &mut gpui::TestAppContext) {
         let (mut cx, _palette, log) = mount(cx, &no_binds());
@@ -1142,6 +1425,7 @@ mod tests {
     fn plain_delegate(catalog: Vec<Command>) -> PaletteDelegate {
         PaletteDelegate::from_catalog(
             catalog,
+            None,
             Rc::new(|_: Command, _: &mut gpui::Window, _: &mut App| {}),
             Rc::new(|_: &mut gpui::Window, _: &mut App| {}),
         )
@@ -1357,6 +1641,154 @@ mod tests {
             Some(Route::ShellVerb(TermAction::PanelSummon(
                 "review".to_owned()
             )))
+        );
+    }
+
+    // --- the link picker's verb, rows and chord (link-picker) ---
+
+    /// A tagged hit whose text is `text`, the way the screen's gather
+    /// reads a link: the text the row shows, the address it opens.
+    fn a_hit(text: &str, url: &str) -> LinkHit {
+        LinkHit {
+            kind: dropterm::core::links::LinkKind::Tagged,
+            url: url.to_owned(),
+            text: text.to_owned(),
+            path: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    /// A link row's pick lands on the open path (link-picker spec,
+    /// criteria 3 and 5): the route is its own arm, carrying the hit
+    /// whole, and the shell's arm is the one call to `open_link`.
+    #[test]
+    fn the_link_picker_s_verb_routes_to_the_open_path() {
+        let hit = a_hit("the docs", "https://example.org/guide");
+        assert_eq!(
+            route(Verb::OpenLink(hit.clone()), &[], 0),
+            Some(Route::OpenLink(hit)),
+            "a link row routes to the open path with its hit"
+        );
+    }
+
+    /// One hit is one row showing both of its fields (link-picker spec,
+    /// criterion 2): the label the text's first line, trimmed, the
+    /// subtitle the address, the section `Links`, no chord to show, and
+    /// the verb carrying the hit whole.
+    #[test]
+    fn the_link_picker_s_rows_show_the_text_and_the_address() {
+        let hit = a_hit("  the docs\nthe second line  ", "https://example.org/guide");
+        let rows = link_rows(std::slice::from_ref(&hit));
+        assert_eq!(rows.len(), 1, "one hit is one row");
+        let row = &rows[0];
+        assert_eq!(
+            row.label, "the docs",
+            "the label is the text's first line, trimmed"
+        );
+        assert_eq!(
+            row.subtitle.as_deref(),
+            Some("https://example.org/guide"),
+            "the subtitle is the address"
+        );
+        assert_eq!(row.section, Section::Links, "the row sits under Links");
+        assert_eq!(row.chord, None, "a link row has no chord to show");
+        assert_eq!(
+            row.verb,
+            Verb::OpenLink(hit),
+            "the verb carries the hit whole"
+        );
+
+        let bare = a_hit("", "/home/me/src/main.rs");
+        let rows = link_rows(std::slice::from_ref(&bare));
+        assert_eq!(rows[0].label, "", "no text leaves the label empty");
+    }
+
+    /// A link row's id is its place in the list (link-picker spec,
+    /// criterion 2): `link:<index>`, numbered from zero in the order
+    /// the hits were given, each row's verb its own hit.
+    #[test]
+    fn the_link_picker_s_rows_id_by_position() {
+        let hits = [
+            a_hit("Read the docs", "https://example.org/guide"),
+            a_hit("src/main.rs", "/home/me/src/main.rs"),
+            a_hit("the issue", "https://example.org/ticket/7"),
+        ];
+        let rows = link_rows(&hits);
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["link:0", "link:1", "link:2"],
+            "the ids number the rows from zero, in the order given"
+        );
+        for (row, hit) in rows.iter().zip(&hits) {
+            assert_eq!(row.label, hit.text, "a row shows its own hit's text");
+            assert_eq!(
+                row.verb,
+                Verb::OpenLink(hit.clone()),
+                "and carries its own hit"
+            );
+        }
+
+        // The order is the caller's, never sorted.
+        let mut flipped = hits.clone();
+        flipped.reverse();
+        let rows = link_rows(&flipped);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["the issue", "src/main.rs", "Read the docs"],
+            "the hits given the other way round give the rows the other way round"
+        );
+        assert_eq!(
+            rows[0].verb,
+            Verb::OpenLink(hits[2].clone()),
+            "and the first row is the first hit given"
+        );
+    }
+
+    /// The link picker's toggle chord is the keybind map's own entry
+    /// (link-picker spec, criterion 7): the default, the rebind, and
+    /// nothing once the row is cleared.
+    #[test]
+    fn the_link_picker_s_chord_reads_off_the_effective_map() {
+        const PRIMARY_SHIFT_E: &str = if cfg!(target_os = "macos") {
+            "cmd-shift-e"
+        } else {
+            "ctrl-shift-e"
+        };
+        // The default: the registry's Primary+Shift+E, matched the way
+        // the pane matches it.
+        let chord =
+            link_picker_toggle_chord(&no_binds()).expect("the registry carries link_picker");
+        assert!(chord_matches(
+            &chord,
+            &Keystroke::parse(PRIMARY_SHIFT_E).expect("a keystroke")
+        ));
+        assert!(!chord_matches(
+            &chord,
+            &Keystroke::parse(PRIMARY_SHIFT_P).expect("a keystroke")
+        ));
+
+        // A custom bind moves the toggle with it.
+        let chord =
+            link_picker_toggle_chord(&alt_y_link_picker()).expect("the custom bind resolves");
+        assert!(chord_matches(
+            &chord,
+            &Keystroke::parse("alt-y").expect("a keystroke")
+        ));
+        assert!(!chord_matches(
+            &chord,
+            &Keystroke::parse(PRIMARY_SHIFT_E).expect("a keystroke")
+        ));
+
+        // A cleared row binds the toggle to nothing.
+        let cleared =
+            |id: &str| std::collections::BTreeMap::from([(id.to_string(), Binding::cleared())]);
+        assert_eq!(
+            link_picker_toggle_chord(&cleared("link_picker")),
+            None,
+            "a cleared row lends its chord to no surface"
         );
     }
 }

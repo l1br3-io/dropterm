@@ -60,8 +60,10 @@ use tokio::sync::mpsc;
 pub use alacritty_terminal::grid::Scroll as TerminalScroll;
 
 use super::host::TextHost;
-use crate::core::config::InputMode;
-use crate::core::links::{LinkHit, LinkKind, LinkMatch};
+use crate::core::config::{InputMode, LinkRule};
+use crate::core::links::{
+    CompiledRule, LinkHit, LinkKind, LinkMatch, compile_rules, resolve_overlaps,
+};
 use crate::core::tabs::TabId;
 use crate::core::terminal::suggest::{self, AcceptKind, Suggest};
 
@@ -82,6 +84,7 @@ use status::CommandTimer;
 pub use status::{ProgramState, ProgramStatus, ProgressState, ReportedCwd, ReportedProgress};
 
 pub(crate) use generators::suppress_generator_wakeups;
+pub(crate) use links::suppress_path_wakeups;
 
 #[cfg(test)]
 pub(crate) use generators::{
@@ -89,7 +92,10 @@ pub(crate) use generators::{
 };
 
 use generators::GeneratorRunner;
-use links::{HintPostProcessor, grid_range_text, url_regex_search, visible_regex_match_iter};
+use links::{
+    HintPostProcessor, PATH_CHECK_BUDGET, PathLinks, PathStat, PathWorker, grid_range_text,
+    url_regex_search, visible_regex_match_iter,
+};
 use menu::{gates_over, prompt_detection};
 
 #[cfg(test)]
@@ -161,6 +167,12 @@ pub struct TerminalOptions {
     /// construction. Spawn truth, never rewritten by `set_config` (a
     /// respawn is a fresh terminal, and its catalog with it).
     pub spawn_path: Option<String>,
+    /// Our own machine's name, read once per process (path-links spec,
+    /// criterion 7): the fact an OSC 7 report's host is compared against
+    /// to tell a local tab from a remote one. Spawn truth, never
+    /// rewritten by `set_config`; `None` (the read failed) takes a named
+    /// host at its word, remote.
+    pub hostname: Option<String>,
     /// Whether the path provider joins the autosuggest merge: resolved from
     /// the app config's `autosuggestions_paths_enabled`, flips apply at the
     /// next `set_config` pass, so a showing path ghost disappears the
@@ -252,6 +264,14 @@ pub struct TerminalOptions {
     pub input_icons: bool,
     pub input_argument_hint: bool,
     pub input_compact_rows: bool,
+    /// The configured link rules (link-rules spec): the config's
+    /// `link_rules` list as written, carried whole and in config order.
+    /// The options only carry them: the engine compiles a list that
+    /// differs from the one standing, at construction and at the
+    /// `set_config` pass that brings it, and every update's scan then
+    /// runs the compiled rules beside the built-in pattern. Empty (the
+    /// default) keeps the scan as it was, byte for byte.
+    pub link_rules: Vec<LinkRule>,
     /// The WSL tab's seed facts (windows-wsl, P62): the distribution
     /// its `-d` pair named and the inner shell the reads answered.
     /// Spawn truth, never rewritten by `set_config` (a respawn is a
@@ -277,6 +297,7 @@ impl Default for TerminalOptions {
             spawned_program: String::new(),
             spawn_home: None,
             spawn_path: None,
+            hostname: None,
             autosuggestions_paths_enabled: true,
             autosuggestions_commands_enabled: true,
             autosuggestions_specs_enabled: true,
@@ -294,6 +315,7 @@ impl Default for TerminalOptions {
             input_icons: true,
             input_argument_hint: true,
             input_compact_rows: false,
+            link_rules: Vec::new(),
             autosuggestions_menu_fuzzy: true,
             spawn_env_names: Arc::from(Vec::new()),
             spawn_wsl: None,
@@ -468,9 +490,24 @@ pub struct Terminal {
     pub url_regex_search: RegexSearch,
     /// The scan's spotted links, rebuilt every `update()` (link-hover
     /// spec): each entry carries its range and the address it opens,
-    /// today the range's own text. The one list `link_at` reads — no
-    /// regex ever runs on a lookup.
+    /// the range's own text for the built-in pattern's matches and a
+    /// rule's filled template for its matches (link-rules spec). The
+    /// one list `link_at` reads — no regex ever runs on a lookup.
     pub regex_matches: Vec<LinkMatch>,
+    /// The configured link rules, compiled (link-rules spec): the ones
+    /// that compiled, in config order, standing ready for every
+    /// update's scan beside the built-in pattern. Replaced by
+    /// `compile_link_rules` when the configured list changes.
+    link_rules: Vec<CompiledRule>,
+    /// The configured list the standing `link_rules` were compiled
+    /// from: what a `set_config` pass compares the incoming list
+    /// against, so an unchanged list compiles nothing again.
+    link_rules_source: Vec<LinkRule>,
+    /// The path links' state (path-links spec): the last scan's
+    /// candidates, the paths the worker confirmed, the ones standing
+    /// queued, and the seam to the worker. Rebuilt in part by every
+    /// `update()`'s scan, beside the spotted list.
+    path_links: PathLinks,
     pub active_regex_match: Option<alacritty_terminal::term::search::Match>,
     pub active_hyperlink_id: Option<String>,
     bold_font_weight: Weight,
@@ -592,6 +629,10 @@ pub struct Terminal {
     /// The spawn-time HOME, the `~` root, read from spawn-resolved truth at
     /// every listing refresh.
     spawn_home: Option<String>,
+    /// Our own machine's name as the options brought it (path-links
+    /// spec, criterion 7): what an OSC 7 report's host is compared
+    /// against. Spawn truth, never rewritten by `set_config`.
+    hostname: Option<String>,
     /// The command catalog's spawn-time snapshot (command-catalog
     /// spec): the sorted executable basenames of the spawn-time
     /// `$PATH` — walked once at construction from the environment
@@ -1012,11 +1053,40 @@ fn save_history_store_commit(path: &Path, command: &str, cwd: Option<&str>) -> i
 
 impl Terminal {
     // TODO: error handling
+    pub fn new(
+        host: Box<dyn TextHost>,
+        tab_id: TabId,
+        event_tx: mpsc::UnboundedSender<(TabId, Event)>,
+        term_config: Config,
+        pty_options: &Options,
+        options: &TerminalOptions,
+        colors: &Colors,
+    ) -> Result<Self, io::Error> {
+        Self::with_path_stat(
+            host,
+            tab_id,
+            event_tx,
+            term_config,
+            pty_options,
+            options,
+            colors,
+            Some(Arc::new(Path::exists)),
+        )
+    }
+
+    /// [`Terminal::new`] over a chosen existence read, the path worker's
+    /// (path-links spec, criterion 3): the production read is
+    /// `Path::exists`; a test hands in one that never answers; `None`
+    /// builds no worker at all.
     #[expect(
         clippy::similar_names,
         reason = "fg/bg pair is terminal color vocabulary"
     )]
-    pub fn new(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Terminal::new's signature and the read it hands the worker: one construction, not two shapes of it"
+    )]
+    fn with_path_stat(
         mut host: Box<dyn TextHost>,
         tab_id: TabId,
         event_tx: mpsc::UnboundedSender<(TabId, Event)>,
@@ -1024,6 +1094,7 @@ impl Terminal {
         pty_options: &Options,
         options: &TerminalOptions,
         colors: &Colors,
+        stat: Option<PathStat>,
     ) -> Result<Self, io::Error> {
         let font_stretch = options.font_stretch;
         let font_weight = options.font_weight;
@@ -1084,6 +1155,22 @@ impl Terminal {
             tab_id,
             event_tx.clone(),
         );
+        // The path links' worker (path-links spec, criterion 3): the
+        // coordinator thread over the engine's own channel halves, its
+        // handle held by the path state. A thread that cannot start
+        // costs its one line and a terminal whose file paths are no
+        // links; `None` builds none at all.
+        let path_links = match stat {
+            Some(stat) => {
+                let (checks, checks_rx) = mpsc::channel(PATH_CHECK_BUDGET);
+                let (answers, answers_rx) = mpsc::unbounded_channel();
+                match PathWorker::start(tab_id, event_tx.clone(), checks_rx, answers, stat) {
+                    Some(worker) => PathLinks::attached(checks, answers_rx, worker),
+                    None => PathLinks::detached(),
+                }
+            }
+            None => PathLinks::detached(),
+        };
         let event_proxy = TaggedEventProxy {
             tab_id,
             tx: event_tx,
@@ -1130,11 +1217,14 @@ impl Terminal {
         )]
         let spawn_grid = (size.columns() as u16, size.screen_lines() as u16);
 
-        let terminal = Self {
+        let mut terminal = Self {
             active_regex_match: None,
             active_hyperlink_id: None,
             url_regex_search: url_regex_search(),
             regex_matches: Vec::new(),
+            link_rules: Vec::new(),
+            link_rules_source: options.link_rules.clone(),
+            path_links,
             bold_font_weight: Weight(bold_font_weight),
             host,
             colors: *colors,
@@ -1181,6 +1271,7 @@ impl Terminal {
                     std::thread::spawn(move || crate::core::wsl::wsl_history_read(&distro, inner))
                 }),
             spawn_home: options.spawn_home.clone(),
+            hostname: options.hostname.clone(),
             command_catalog: command_catalog_from_path(options.spawn_path.as_deref()),
             path_cache: PathListingCache::default(),
             generator,
@@ -1251,6 +1342,9 @@ impl Terminal {
                 .generator
                 .revalidate(terminal.working_directory().as_deref());
         }
+        // The rules compile once here; a `set_config` pass whose list
+        // differs compiles them again.
+        terminal.compile_link_rules();
         Ok(terminal)
     }
 

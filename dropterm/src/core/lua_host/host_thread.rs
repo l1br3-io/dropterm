@@ -3,7 +3,7 @@
 //! The host thread's life: shared state, activation, generations, the timeout bounds.
 
 use super::dispatch::{
-    Audience, CommandOwner, ask_link_open, command_owner, dispatch, load_scripts,
+    Audience, CommandOwner, RunKind, ask_link_open, command_owner, dispatch, load_scripts,
     query_panel_views, query_tab_chips, query_tab_rows, query_tab_titles, run_command,
     scope_admits, seat_owner, sync_panel_views, tab_audience,
 };
@@ -11,11 +11,12 @@ use super::port::install_port;
 use super::{
     Activation, Arc, BTreeSet, CLIPBOARD_CHANGE_EVENT, Cell, Duration, HARD_CAP,
     HOOK_EVERY_N_INSTRUCTIONS, HookTriggers, HostCommand, HostEvent, IDLE_POLL, InputSlots,
-    Instant, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path, PathBuf, PluginScan,
-    ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell, SOFT_BOUND,
-    STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, StateValues, StdLib, StoreValues,
-    TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState, clipboard_watchers, fmt, leave_payload,
-    link_watchers, lock_slots, log, plugins_manifest, read_state, slots,
+    Instant, JobRegistry, JobTable, LINK_HOVER_EVENT, Lua, LuaOptions, LuaSerdeExt, Mutex, Path,
+    PathBuf, PluginScan, ProgressItem, ProgressSeat, Rc, Receiver, RecvTimeoutError, RefCell,
+    SOFT_BOUND, STARTUP_WINDOW_MS, STATE_FILE_NAME, ScannedPlugin, Sender, SharedJobs, StateValues,
+    StdLib, StoreValues, TabLabel, TabRowsAsk, TabScopes, Table, Value, VmState,
+    clipboard_watchers, end_running_jobs, fmt, job_shutdown_line, leave_payload, link_watchers,
+    lock_slots, log, plugins_manifest, read_state, slots,
 };
 
 /// The settings values the shell pushed, shared between the host thread's
@@ -115,6 +116,28 @@ struct FlushOnExit {
 impl Drop for FlushOnExit {
     fn drop(&mut self) {
         flush_state(&self.state, &self.path, &self.events);
+    }
+}
+
+/// Ends every job still running when the host thread leaves the loop,
+/// on whatever path: the guard is for an exit that comes early, a panic
+/// or a return added later. By the loop's own exit, a command channel
+/// every sender has left, every job has ended already, since a worker
+/// holds a sender until its job has. Every exit path drops this on the
+/// way out, the rule `FlushOnExit` follows. The registry is the owner's
+/// (`LuaHost`'s), so this end and its drop reach the same jobs; one
+/// line says how many ended, when any did.
+struct EndJobsOnExit {
+    registry: JobRegistry,
+    events: Sender<HostEvent>,
+}
+
+impl Drop for EndJobsOnExit {
+    fn drop(&mut self) {
+        let ended = end_running_jobs(&self.registry);
+        if ended > 0 {
+            log(&self.events, job_shutdown_line(ended));
+        }
     }
 }
 
@@ -314,6 +337,8 @@ pub(super) fn host_thread(
     events: &Sender<HostEvent>,
     panel_inputs: &Arc<Mutex<InputSlots>>,
     embedded: &[crate::core::plugins_manifest::EmbeddedPlugin],
+    inlet: &Sender<HostCommand>,
+    registry: JobRegistry,
 ) {
     let frame = Rc::new(TimeoutFrame::new());
     let mut first_generation = true;
@@ -345,6 +370,22 @@ pub(super) fn host_thread(
     // labelled tab's pair, every command run reads it, and a reload keeps
     // it.
     let tab_labels: SharedTabLabels = Rc::new(std::cell::RefCell::new(Vec::new()));
+    // The job table is host-thread state the same way: born before the
+    // first generation and lived in across every one, so a job is the
+    // host's and a reload leaves it running. Its inlet is the host's own
+    // command sender: a worker's post queues like any other command.
+    // Its registry is the owner's, passed in, so an end reaches a job
+    // wherever the thread is.
+    let jobs: SharedJobs = Rc::new(std::cell::RefCell::new(JobTable::new(
+        inlet.clone(),
+        events.clone(),
+        Arc::clone(&registry),
+    )));
+    // What still runs when the loop exits ends here, on every exit path.
+    let _end_jobs_on_exit = EndJobsOnExit {
+        registry,
+        events: events.clone(),
+    };
     // The resident state: loaded once, before the first generation, its
     // lines sent out here and never again. Every generation's port closures
     // share this one cell, so no teardown touches what the scripts stored.
@@ -369,9 +410,9 @@ pub(super) fn host_thread(
     // plugins activate at the first idle window the queue drains
     // into (the poll in [`pull_command`] observes it).
     let mut deferred_activation = false;
-    // An Emit or a clipboard change found while folding a Reload burst:
-    // served first on the reloaded generation. The host is serial, nothing
-    // reorders, nothing drops.
+    // An Emit, a clipboard change or a job's result found while folding a
+    // Reload burst: served first on the reloaded generation. The host is
+    // serial, nothing reorders, nothing drops.
     let mut held: Option<HostCommand> = None;
     // The item that stood when the last generation died: its successor's
     // birth clears the seat and names it once.
@@ -392,6 +433,7 @@ pub(super) fn host_thread(
             &tab_snapshot,
             &panel_mirror,
             &tab_scopes,
+            &jobs,
         ) else {
             return;
         };
@@ -528,6 +570,51 @@ pub(super) fn host_thread(
                         Err(err) => log(
                             events,
                             format!("payload for '{event}' would not convert: {err}"),
+                        ),
+                    }
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
+                HostCommand::JobDone { event, tab, result } => {
+                    // A delivered result frees the job's place, the count
+                    // the ceiling keeps: one held across a reload burst
+                    // holds its place until it is served here.
+                    jobs.borrow_mut().finished();
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    match generation.lua.to_value(&result) {
+                        Ok(value) => {
+                            frame.begin(true, format_args!("a handler for '{event}'"));
+                            // The job's ctx is the tab its `spawn` ran
+                            // for, so a handler's calls act on that tab;
+                            // the audience resolves after it is set and
+                            // before the dispatch, the Emit arm's order.
+                            // A tab with no scope, or no tab, is the bus.
+                            if let Some(tab) = tab {
+                                frame.ctx_tab.set(Some(tab));
+                            }
+                            let scopes = tab_scopes.borrow();
+                            dispatch(
+                                &generation.lua,
+                                events,
+                                &generation.registry,
+                                &event,
+                                &value,
+                                &frame,
+                                &generation.settings,
+                                &generation.manifests,
+                                Audience::under_ctx_tab(&scopes, &frame),
+                            );
+                        }
+                        Err(err) => log(
+                            events,
+                            format!("the result of job {} would not convert: {err}", result.id),
                         ),
                     }
                     if frame.hard_tripped.get() {
@@ -672,24 +759,12 @@ pub(super) fn host_thread(
                             break;
                         }
                     }
-                    // The scope gate, ahead of the activation gate so an
-                    // excluded command never wakes the lazy plugin that
-                    // declares it. A name nobody would answer is not gated
-                    // here: there is no owner to hold to a scope, and the
-                    // run below logs its own nobody line.
-                    let scopes = tab_scopes.borrow();
-                    if let CommandOwner::Plugin(owner) =
-                        command_owner(&generation.commands, &state, &name)
-                        && !scope_admits(&scopes, tab, owner.as_deref())
+                    // The scope gate, ahead of the activation gate
+                    // ([`scope_refusal`]).
+                    if let Some(line) =
+                        scope_refusal(&generation, &state, &name, tab, &tab_scopes.borrow())
                     {
-                        let who = match owner.as_deref() {
-                            Some(owner) => format!("{owner} is outside"),
-                            None => "an ownerless command is outside".to_owned(),
-                        };
-                        log(
-                            events,
-                            format!("command '{name}' dropped: {who} tab {tab}'s plugin scope"),
-                        );
+                        log(events, line);
                         continue;
                     }
                     // The activation gate: a name a not-yet-active lazy
@@ -708,7 +783,58 @@ pub(super) fn host_thread(
                         break;
                     }
                     let labels = tab_labels.borrow();
-                    run_command(&generation, &name, tab, &labels, None, events, &frame);
+                    run_command(
+                        &generation,
+                        &name,
+                        tab,
+                        &labels,
+                        RunKind::Press,
+                        events,
+                        &frame,
+                    );
+                    if frame.hard_tripped.get() {
+                        break;
+                    }
+                }
+                HostCommand::RunLinkCommand { name, tab, args } => {
+                    if !scanned {
+                        load(&mut state);
+                        scanned = true;
+                        if frame.hard_tripped.get() {
+                            break;
+                        }
+                    }
+                    // `RunCommand`'s two gates in its order, the link's
+                    // args riding along: the scope gate, then the
+                    // activation gate and its re-hold, the args riding
+                    // whole into the fresh generation the way a menu
+                    // run's site does.
+                    if let Some(line) =
+                        scope_refusal(&generation, &state, &name, tab, &tab_scopes.borrow())
+                    {
+                        log(events, line);
+                        continue;
+                    }
+                    if let Some(plugin_id) = state.lazy_plugin_declaring(&name) {
+                        log(
+                            events,
+                            format!("{plugin_id}: activating for command '{name}'"),
+                        );
+                        state.active.insert(plugin_id);
+                        held = Some(HostCommand::RunLinkCommand { name, tab, args });
+                        reload_requested = true;
+                        break;
+                    }
+                    let labels = tab_labels.borrow();
+                    run_command(
+                        &generation,
+                        &name,
+                        tab,
+                        &labels,
+                        RunKind::Link(&args),
+                        events,
+                        &frame,
+                    );
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -765,7 +891,7 @@ pub(super) fn host_thread(
                         &name,
                         tab,
                         &labels,
-                        Some(&site),
+                        RunKind::Menu(&site),
                         events,
                         &frame,
                     );
@@ -1072,16 +1198,18 @@ pub(super) fn host_thread(
                     // One edit lands as a burst of events (a truncate-write
                     // is two Modifys on inotify): fold the burst into this
                     // one reload. The rescan reads current disk, so every
-                    // queued follower is redundant, and an Emit or a
-                    // clipboard change hiding among them is held and served
-                    // on the reloaded generation. The short window catches
-                    // followers still crossing the channel.
+                    // queued follower is redundant, and an Emit, a
+                    // clipboard change or a job's result hiding among them
+                    // is held and served on the reloaded generation. The
+                    // short window catches followers still crossing the
+                    // channel.
                     loop {
                         match commands.recv_timeout(Duration::from_millis(10)) {
                             Ok(HostCommand::Reload) => {}
                             Ok(
                                 event @ (HostCommand::Emit { .. }
                                 | HostCommand::ClipboardChange { .. }
+                                | HostCommand::JobDone { .. }
                                 | HostCommand::LinkHover { .. }),
                             ) => {
                                 held = Some(event);
@@ -1097,17 +1225,19 @@ pub(super) fn host_thread(
                                 held = Some(query);
                                 break;
                             }
-                            // A command press, a rail field's event, a
-                            // chip's press, a startup mark, a Panel's wake,
-                            // or a passive push (either mirror's, the
-                            // tab snapshot's, the settings', or the tab
-                            // scopes') riding a reload burst is held the
-                            // same way: served on the reloaded generation,
-                            // whose registry is the truth about who
-                            // answers and whose carry the push replaces.
+                            // A command press (a link's among them), a rail
+                            // field's event, a chip's press, a startup
+                            // mark, a Panel's wake, or a passive push
+                            // (either mirror's, the tab snapshot's, the
+                            // settings', or the tab scopes') riding a
+                            // reload burst is held the same way: served on
+                            // the reloaded generation, whose registry is
+                            // the truth about who answers and whose carry
+                            // the push replaces.
                             Ok(
                                 run @ (HostCommand::RunCommand { .. }
                                 | HostCommand::RunMenuCommand { .. }
+                                | HostCommand::RunLinkCommand { .. }
                                 | HostCommand::PanelInput { .. }
                                 | HostCommand::PanelChip { .. }
                                 | HostCommand::TabChip { .. }
@@ -1182,8 +1312,11 @@ pub(super) struct TimeoutFrame {
     /// What the timeout lines call the work ("a handler for 'x'",
     /// "loading x.lua").
     label: RefCell<String>,
-    /// The stale line fires once per unit.
-    soft_logged: Cell<bool>,
+    /// The stale line fires once per unit, and the same flag is the
+    /// dispatch's stale mark: the port's `open_url`, `hide` and `run`
+    /// read it and drop their call once a unit has tripped past the
+    /// soft bound (link-open).
+    pub(super) soft_logged: Cell<bool>,
     /// Set by the hook at the hard cap; the host loop's signal to
     /// recreate the interpreter.
     pub(super) hard_tripped: Cell<bool>,
@@ -1293,7 +1426,7 @@ impl Generation {
     /// the host thread.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, the two mirrors, the tab snapshot, and the tab scopes"
+        reason = "one argument per shared carry the port reads: the owner stamp, the settings, the manifests, the state, the two mirrors, the tab snapshot, the tab scopes, and the jobs"
     )]
     pub(super) fn build(
         events: &Sender<HostEvent>,
@@ -1306,6 +1439,7 @@ impl Generation {
         tab_snapshot: &SharedTabSnapshot,
         panels: &SharedPanels,
         tab_scopes: &SharedTabScopes,
+        jobs: &SharedJobs,
     ) -> Option<Generation> {
         // SAFETY: `StdLib::ALL` loads the unsafe io/os/debug libraries.
         // That is the ratified trust model: plugins are the user's own
@@ -1328,6 +1462,7 @@ impl Generation {
             tab_snapshot,
             panels,
             tab_scopes,
+            jobs,
             &progress,
         ) {
             Ok(registries) => registries,
@@ -1360,6 +1495,35 @@ impl Generation {
             progress,
         })
     }
+}
+
+/// The scope gate a command run passes ahead of its activation gate, so
+/// an excluded command never wakes the lazy plugin that declares it: the
+/// line to log when `tab`'s plugin scope leaves `name`'s plugin out,
+/// `None` when the run goes on. A name nobody would answer is not gated:
+/// there is no owner to hold to a scope, and the run logs its own nobody
+/// line. The chord run's gate and the link run's are this one.
+fn scope_refusal(
+    generation: &Generation,
+    state: &ActivationState,
+    name: &str,
+    tab: u32,
+    scopes: &TabScopes,
+) -> Option<String> {
+    let CommandOwner::Plugin(owner) = command_owner(&generation.commands, state, name) else {
+        return None;
+    };
+    if scope_admits(scopes, tab, owner.as_deref()) {
+        return None;
+    }
+    Some(match owner.as_deref() {
+        Some(owner) => {
+            format!("command '{name}' dropped: {owner} is outside tab {tab}'s plugin scope")
+        }
+        None => format!(
+            "command '{name}' dropped: an ownerless command is outside tab {tab}'s plugin scope"
+        ),
+    })
 }
 
 /// Arm the lifecycle machine on the interpreter: a debug hook fires every

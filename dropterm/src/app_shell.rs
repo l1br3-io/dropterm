@@ -64,9 +64,9 @@ mod appearance;
 pub use appearance::{apply_kit_theme, resolve_theme};
 use bands::STATUS_REFUSAL_FLASH;
 use panels::{PanelInput, Parked};
-use plugins::{SpecsTable, SpecsWatch, plugin_surfaces};
+use plugins::{PendingLinkOpen, SpecsTable, SpecsWatch, plugin_surfaces};
 pub(crate) use settings_editor::load_summon_snapshot;
-use surface::{apply_action, hostname, seed_window_mode_output};
+use surface::{apply_action, seed_window_mode_output};
 use tabs::{RenameEdit, boot_tab_fleet};
 
 use appearance::{ThemeColors, apply_resolved_theme, theme_identity};
@@ -509,13 +509,16 @@ pub(crate) struct Shell {
     /// presses — the dialog slot's own shape. Reset at every arm and
     /// every resolution, so a fresh modal opens unarmed.
     close_confirm_focused: Option<usize>,
-    /// The command palette: `Some` while the palette stands open. The
-    /// entity is built at open over a fresh compose (the live inputs
-    /// read at open: tab titles, profile list, scheme names, custom
-    /// binds), dropped at every dismissal, and cleared at every show
-    /// (`reset_show_watch`), so the palette dies with the surface and
-    /// never re-opens on show. The keyboard lives on the palette's own
-    /// list handle; the pane's claim defers to any holder.
+    /// The palette seat: `Some` while the command palette or the link
+    /// picker stands open, one key-context modal at a time, so each
+    /// chord closes the other's surface. The entity is built at open
+    /// over a fresh compose (the live inputs read at open: tab titles,
+    /// profile list, scheme names, custom binds; the links on the
+    /// active pane's screen for the picker), dropped at every
+    /// dismissal, and cleared at every show (`reset_show_watch`), so
+    /// the surface dies with it and never re-opens on show. The
+    /// keyboard lives on the palette's own list handle; the pane's
+    /// claim defers to any holder.
     pub(crate) palette: Option<gpui::Entity<crate::palette::Palette>>,
     /// The open dialog: the script-opened modal, one live seat, the
     /// second open replacing the first, logged.
@@ -619,8 +622,18 @@ pub(crate) struct Shell {
     /// chip, the look and the flash are its; only the stored text
     /// stands in its own field.
     link_verdict: Option<(String, Instant)>,
+    /// The links opened and not yet settled (link-open Task 4): each
+    /// under the token its ask rides, with the tab and the hit a
+    /// settle acts on. The first answer, the bound's timer, or a
+    /// host already gone takes its entry out; an answer for a token
+    /// no longer standing changes nothing.
+    link_opens: Vec<PendingLinkOpen>,
+    /// The token the next link open mints: bumped per open and never
+    /// reused within a run, so a late answer cannot match a later
+    /// open.
+    link_token: u64,
     /// The one door that opens an address: the drain's `OpenUrl` runs
-    /// it, and so will link-open's safety-net failure branch. The
+    /// it, and so does link-open's safety net (`apply_default`). The
     /// default wraps the images panel's own `open` call; tests set a
     /// recording or a failing closure, so nothing headless ever
     /// launches a program.
@@ -998,6 +1011,8 @@ impl Shell {
             band_font,
             paste_refusal: None,
             link_verdict: None,
+            link_opens: Vec::new(),
+            link_token: 0,
             open_url_opener: std::rc::Rc::new(|address: &str| {
                 open::that_detached(address).map_err(|err| err.to_string())
             }),
@@ -1014,7 +1029,7 @@ impl Shell {
             panels_mirror: Vec::new(),
             tab_scopes_pushed: TabScopes::new(),
             script_commands,
-            hostname: hostname(),
+            hostname: crate::terminal::suggest::hostname(),
             exit_at: exit_after.map(|after| boot + after),
             quit_at: None,
             tray_actions,
@@ -1067,13 +1082,14 @@ impl Shell {
     /// One forwarded action's dispatch: the toggle debounce guards
     /// every verb, surface and tab alike, because a compositor
     /// double-delivery must neither toggle twice nor spawn two tabs
-    /// (the libcosmic `debounced_toggle` rule). Then the surface
-    /// verbs run the machine funnel and the tab verbs queue for the
-    /// tick's App-level apply point.
+    /// (the libcosmic `debounced_toggle` rule). Quit and the links
+    /// another program sent peel off ahead of it, each for its own
+    /// reason. Then the surface verbs run the machine funnel and the
+    /// tab verbs queue for the tick's App-level apply point.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn dispatch(
         &mut self,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
         action: cli::Action,
         actions: &mut Vec<Action>,
         tab_verbs: &mut Vec<cli::Action>,
@@ -1094,6 +1110,15 @@ impl Shell {
                 self.write_session(cx);
             }
             self.quit_at = Some(Instant::now());
+            return;
+        }
+        // The links another program sent peel off the same way
+        // (scheme-registration): the outside gate decides each one
+        // and the debounce never sees them, so a link right after a
+        // toggle still opens. The arm shows, toggles and focuses
+        // nothing, so no machine decision runs.
+        if let cli::Action::OpenLinks { uris } = action {
+            self.outside_links(&uris, cx);
             return;
         }
         if !self.machine.toggle_accepted(Instant::now()) {
@@ -1168,6 +1193,26 @@ impl Shell {
             }
         }
     }
+
+    /// The links another program sent (scheme-registration): each one
+    /// runs through the outside gate against the live list, and an
+    /// accepted one opens from the active tab as a click does, the
+    /// outside way in riding the ask ([`Self::open_link`]). Everything
+    /// else costs one `dropterm:` line and opens nothing: a refused
+    /// link with its reason, an accepted one when no tab stands. The
+    /// tab is read once, so every link of one action is asked on the
+    /// tab that was active when the action arrived. Nothing here
+    /// shows, toggles or focuses: the terminal is usually hidden when
+    /// a link arrives, and the line is the record.
+    fn outside_links(&mut self, uris: &[String], cx: &mut Context<Self>) {
+        let tab = self.tabs.active_id();
+        for uri in uris {
+            match outside_link_outcome(uri, &self.config.outside_link_namespaces, tab) {
+                Ok(hit) => self.open_link(dropterm::core::links::LinkVia::Outside, hit, cx),
+                Err(line) => println!("{line}"),
+            }
+        }
+    }
 }
 
 /// One pump's outcome: the window actions to apply at App level, and
@@ -1183,6 +1228,26 @@ struct Pumped {
     /// where pane spawning's App context lives.
     tab_verbs: Vec<cli::Action>,
     quit: bool,
+}
+
+/// One link another program sent, run through the outside gate for
+/// the tab that stands (`None` when none does): the hit the door
+/// opens, or the one `dropterm:` line it costs instead
+/// (scheme-registration). Pure: the shell prints the line or opens
+/// the hit, and a headless test, which cannot read a printed line,
+/// counts the lines here.
+fn outside_link_outcome(
+    uri: &str,
+    allowed: &[String],
+    tab: Option<TabId>,
+) -> Result<dropterm::core::links::LinkHit, String> {
+    match dropterm::core::links::outside_link(uri, allowed) {
+        Ok(hit) if tab.is_some() => Ok(hit),
+        Ok(_) => Err(format!(
+            "dropterm: outside link '{uri}' dropped: no tab stands"
+        )),
+        Err(reason) => Err(format!("dropterm: outside link '{uri}' refused: {reason}")),
+    }
 }
 
 impl Shell {

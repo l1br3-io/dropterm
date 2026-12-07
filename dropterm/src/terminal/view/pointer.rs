@@ -74,8 +74,8 @@ impl TerminalPane {
     /// (link-open): the selection path's own conversion — `pane_local`,
     /// `cell_at`, `viewport_to_point` — ending in the engine's hit
     /// test. The link gesture's press and its release both resolve
-    /// through this one door.
-    fn link_at(&self, position: gpui::Point<Pixels>) -> Option<LinkHit> {
+    /// through this one door, and so does the menu's site.
+    pub(super) fn link_at(&self, position: gpui::Point<Pixels>) -> Option<LinkHit> {
         let local = self.pane_local(position);
         let terminal = self.terminal.lock().expect("engine lock");
         let size = terminal.size();

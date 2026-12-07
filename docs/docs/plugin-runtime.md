@@ -240,3 +240,79 @@ at once, and the advertising rows re-merge. Deleting a plugin's
 manifest drops its declared rows on the next reload. Deleting the
 directory drops its registrations. Removing the directory itself
 leaves the host idle and quiet.
+
+## Background jobs
+
+A handler that waits for a command holds the one thread every plugin
+runs on. `dropterm.spawn` starts the command elsewhere and returns at
+once; the result arrives later as an event.
+
+```lua
+local d = require('dropterm')
+local build = d.output('build')
+
+-- Start a command and return at once. The id is the job's.
+local id = d.spawn('make test', { event = 'build-done', timeout = 60 })
+
+-- The result arrives as an ordinary bus event, under the name given.
+d.on('build-done', function(p)
+  -- p.id         the job's id, the number spawn returned
+  -- p.exit_code  the command's exit status
+  -- p.stdout     what it wrote, up to the cap
+  -- p.stderr     the same for its errors
+  -- p.timed_out  true when the timeout ended it
+  build:line('make exited ' .. p.exit_code)
+end)
+```
+
+`spawn(command, opts)` takes the command as one string and runs it
+through the system shell (`/bin/sh -c` on Unix, `cmd /C` on Windows), so
+pipes and `&&` work, with nothing on its standard input. It runs in
+DropTerm's own directory and environment, never the pane's. `opts` has
+two keys: `event`, the name the result arrives under, and `timeout`, the
+seconds the command may run. A bad call costs one `dropterm:` line and
+returns `nil`: a command that is not a string, options missing or not a
+table, any other key, a missing `event`, or a `timeout` that is not a
+number.
+
+The result is an ordinary bus event with a closed payload of five keys,
+pinned by test:
+
+| Key | Value |
+|---|---|
+| `id` | the job's id, the number `spawn` returned |
+| `exit_code` | the command's exit status; `-1` when the job could not start (the error is in `stderr`, with one `dropterm:` line) or ended with no status |
+| `stdout` | what the command wrote, up to the cap |
+| `stderr` | the same for its errors |
+| `timed_out` | `true` when the timeout ended the command |
+
+Three guards bound a job:
+
+- **Time.** `timeout` is 30 seconds unless you give one, and 600 at
+  most. A value outside 0 to 600 clamps to the bound it crossed, with
+  one `dropterm:` line. When the time is up the command is killed.
+- **Output.** Both streams are read at once, so a command writing to
+  both never stalls. Each keeps its first 64 KiB; the rest is read and
+  dropped.
+- **Count.** 16 jobs at once. The seventeenth `spawn` returns `nil`
+  with one `dropterm:` line; a place frees when a job's result is
+  delivered.
+
+The result reaches every handler registered under the name you gave, in
+every loaded plugin. Nothing reserves the name: your own `emit` under it
+is an ordinary emit. A job started inside a tab-scoped dispatch delivers
+under that tab's scope as it stands when the result lands; any other job
+delivers on the bus. The handler runs under the bounds above. Like any
+event, a result never activates a lazy plugin, so a plugin that waits for
+one declares [`on_startup`](plugin-manifest.md#activation).
+
+The job is the app's, not the script's: a reload or a hard cap rebuilds
+the scripts and leaves it running, and its result then reaches the
+handlers the reloaded scripts registered. Quitting DropTerm ends the
+job; a crash or `kill -9` leaves it running. A job runs a command and
+no Lua of yours, so it cannot touch the plugin's live variables; what
+comes back is the result table alone.
+
+On Unix a timeout, or quitting, ends the command's children with it, its
+whole process group. On Windows only the command itself is killed, and
+what it started goes on.

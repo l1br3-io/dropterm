@@ -64,6 +64,7 @@ the brief that teaches the surface.
 | `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
 | offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/docs/plugins.md#profiles) |
 | to refuse one action from a link | [link-guard](link-guard/README.md) | [link events](../../docs/docs/plugin-runtime.md#link-events) |
+| a command that runs off the plugin thread, its result back as an event | [job-spawn](job-spawn/README.md) | [background jobs](../../docs/docs/plugin-runtime.md#background-jobs) |
 
 ## Every example
 
@@ -94,6 +95,7 @@ the brief that teaches the surface.
 | [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
 | [link-guard](link-guard/README.md) | one action refused from a link | the `link-open` event, a `warn` answer, `activation` |
+| [job-spawn](job-spawn/README.md) | a two-second job whose result lands in the plugin's log | `spawn`, the `output` module, `dropterm.command`, `activation` |
 
 Start with paste-uptime - it is the whole loop (declare, register,
 dispatch) at its smallest - then take the surfaces one at a time;
@@ -2310,6 +2312,157 @@ dropterm.on('exit', function(p)
   os.execute(string.format(
     "notify-send 'DropTerm' 'Tab %d: shell exited' 2>/dev/null",
     p.tab))
+end)
+```
+
+
+## job-spawn
+
+### README.md
+
+```markdown
+# Job spawn
+
+A command that runs off the plugin thread and reports back as an
+event. `job-spawn` starts `sleep 2; echo done`, answers at once, and
+about two seconds later the result lands in the plugin's own output
+channel: the exit code and what the command wrote.
+
+**What you should see:** copy the folder into your plugins dir, then
+open Settings → Side Panel → **Show the right side panel** and bind or
+palette-pick `job-spawn` (`Ctrl+Shift+P`). A **job** section appears
+below the rail's panel views, and the press costs no wait: its row,
+`job 1 started`, is there at once while the command still runs. About
+two seconds later the result row lands: `job 1 exited 0, wrote: done`.
+Ids count up from 1 for as long as DropTerm runs, so a second press
+adds `job 2 started` and its result below the first pair.
+
+The two seconds are the point: nothing waits on them. DropTerm keeps
+ticking, and another plugin's command still answers at once.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. One command, `job-spawn`, and
+`activation: ["on_startup"]`. The key loads the script at host start,
+so the result handler stands registered before any job starts. An
+event never activates a lazy plugin: a handler that is not loaded when
+its result lands never hears it.
+
+**`plugin.lua`** - the script. `dropterm.output('job')` opens the
+channel, the way `build-log` opens its own, and the script clears it
+as it loads. The `job-spawn` handler calls
+`dropterm.spawn('sleep 2; echo done', { event = 'job-spawn-done' })`,
+which starts the command on a thread of its own and answers the job's
+id at once; the handler writes the start row and returns. When the
+command ends, its result arrives as an ordinary event under
+`job-spawn-done`, and the handler that `dropterm.on` registered writes
+it: `p.id`, `p.exit_code`, `p.stdout` with its trailing newline
+dropped, and `p.timed_out`. No `timeout` is given, so the default of
+30 seconds holds.
+
+Three things to know when you write your own:
+
+- The event name is yours and nothing reserves it. Every handler under
+  the name, in every loaded plugin, hears the result, so this one
+  carries the plugin's own id.
+- A refused call answers `nil` and says why in one `dropterm:` log
+  line: a command that is not a string, an option the call does not
+  know, or the seventeenth job at once. The script tests for `nil`, so
+  a refusal writes no start row.
+- A job runs in DropTerm's own directory and environment, never the
+  pane's, and it gets nothing on stdin. It suits work that does not
+  depend on the pane: a build, a poll, a fetch.
+
+## Surfaces this demonstrates
+
+- `dropterm.spawn` - `dropterm.spawn(command, { event })` starts a job
+  and answers its id
+- the `output` module - `dropterm.output('job')` opens the channel
+- `output.line` - `log:line(text)` appends one row
+- `output.clear` - `log:clear()` empties the channel as the script
+  loads
+- `dropterm.on` - the result handler, under the event the job was
+  given
+- `dropterm.command` - `job-spawn`
+- the manifest's `commands` key - one row, its `id` and its
+  `description`; `activation: ["on_startup"]`, loading at host start
+
+## Reading further
+
+- [Background jobs](../../docs/docs/plugin-runtime.md#background-jobs) - the
+  call, its guards, and how a result is delivered
+- [Output channels](../../docs/docs/plugins.md#output-channels) - the
+  handle, the caps, what survives what
+- [Activation](../../docs/docs/plugins.md#activation) - lazy, `on_startup`,
+  `on_startup_finished`
+```
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Job spawn",
+  "commands": [
+    { "id": "job-spawn", "description": "Start a two-second job and report when it ends" }
+  ],
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+-- A command that runs off the plugin thread, and reports back as an
+-- event.
+--
+-- `dropterm.spawn(command, { event = '...' })` starts the command
+-- through the system shell on a thread of its own and answers the
+-- job's id at once. The handler that called it is over long before
+-- the command ends. When it ends, the result arrives as an ordinary
+-- event under the name `spawn` was given: the job's id, its exit
+-- code, what it wrote to each stream, and whether the timeout ended
+-- it.
+--
+-- Nothing reserves the event name: every handler under it, in every
+-- loaded plugin, hears the result. This one carries the plugin's own
+-- id, so it crosses no other plugin's.
+--
+-- Where to look: Settings → Side Panel → Show the right side panel
+-- (the rail's gate decides whether sections show; a script never
+-- flips it). The channel fills host-side either way.
+
+local dropterm = require('dropterm')
+
+-- One handle per name: calling `output` again with the same name
+-- returns the same channel. The name is a slug.
+local log = dropterm.output('job')
+
+-- The channel lives in the host, not the interpreter: a hot reload
+-- keeps every line, and a script's load-time lines append to what is
+-- already there - so a script that wants a clean log clears it as it
+-- loads.
+log:clear()
+
+-- No `timeout` is given, so the default 30 seconds holds. A refused
+-- call answers nil and says why in the shared log, so there is no
+-- start row to write.
+dropterm.command('job-spawn', 'Start a two-second job and report when it ends', function()
+  local id = dropterm.spawn('sleep 2; echo done', { event = 'job-spawn-done' })
+  if id then
+    log:line('job ' .. id .. ' started')
+  end
+end)
+
+-- The result handler. The manifest's `on_startup` has the script
+-- loaded before any job starts, so the handler stands when the result
+-- lands; a job that outlives a reload reports to the reloaded script
+-- just the same.
+dropterm.on('job-spawn-done', function(p)
+  -- A channel row is one line: the command's trailing newline goes.
+  local wrote = (p.stdout:gsub('%s+$', ''))
+  local how = p.timed_out and 'timed out' or ('exited ' .. p.exit_code)
+  log:line(string.format('job %d %s, wrote: %s', p.id, how, wrote))
 end)
 ```
 

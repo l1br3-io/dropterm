@@ -452,6 +452,7 @@ fn command_row(
         name: name.to_owned(),
         description: description.to_owned(),
         plugin: plugin.map(str::to_owned),
+        link_args: false,
     }
 }
 

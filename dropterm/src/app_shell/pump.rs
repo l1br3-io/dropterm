@@ -381,13 +381,17 @@ impl Shell {
                 }
             }
             view::PaneSignal::OpenLink(id, hit) => {
-                // One log line and nothing else: asking the plugins
-                // and settling once is link-open Task 4's door.
+                // The click reaches the one door every open walks
+                // (link-open Task 4): the plugins are asked and the
+                // open settles once. The signal's tab is the pane's,
+                // which is the active one for a click on screen; the
+                // door reads the active tab itself.
                 println!(
                     "dropterm: pane {id:?} open link {} at +{}ms",
                     hit.url,
                     self.boot.elapsed().as_millis()
                 );
+                self.open_link(dropterm::core::links::LinkVia::Click, hit, cx);
             }
             view::PaneSignal::Exited(id) => {
                 // A shell exit closes its tab ungated (never the
@@ -812,13 +816,21 @@ impl Shell {
                         cx.notify();
                     }
                 }
-                dropterm::core::lua_host::HostEvent::LinkAnswer { stale, .. } => {
-                    // The link-open ask's reply.
-                    // Nothing asks yet — the open side is that module's
-                    // — and the stale rule stands the day it does: a
-                    // trip past the soft bound drops whole at the
-                    // drain, like every ask's.
-                    let _ = stale;
+                dropterm::core::lua_host::HostEvent::LinkAnswer {
+                    token,
+                    answer,
+                    stale,
+                } => {
+                    // The link-open ask's reply (link-open Task 4). A
+                    // stale answer drops whole at the drain, like every
+                    // ask's: the open's own timer is what settles it,
+                    // with the floor. A live one settles the open
+                    // under its token; an answer late for an open that
+                    // already settled, or a second one, changes
+                    // nothing.
+                    if !stale {
+                        self.settle_link(token, Some(answer), cx);
+                    }
                 }
                 // The open_url request's landing (clickable-text
                 // spec, link-hooks task 7): the opener seam runs, and

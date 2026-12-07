@@ -40,6 +40,7 @@ Every app-level shortcut appears below with its default chords, grouped the way 
 | Open settings | `Ctrl+Shift+I` | `settings` |
 | Open the command palette | `Ctrl+Shift+P` | `command_palette` |
 | Toggle the images panel | `Ctrl+Shift+O` | `images_panel` |
+| Open a link from a list | `Ctrl+Shift+E` | `link_picker` |
 | Toggle the chips band | `Ctrl+Shift+B` | `toggle_status_bar` |
 | Toggle the tab bar | `Ctrl+Shift+J` | `toggle_tab_strip` |
 | Toggle the side panel | *None* - ships unbound | `toggle_panel_rail` |
@@ -65,6 +66,8 @@ The per-profile verbs - New profile tab and Switch profile tab - are deliberatel
 Shortcuts sit behind `Ctrl+Shift+` because the bare `Ctrl+` chord is a byte the shell owns: `Ctrl+I` is the TAB byte (0x09, tab completion), `Ctrl+H` the backspace byte (0x08), `Ctrl+B` readline's cursor-back, `Ctrl+P` readline's previous-history, `Ctrl+R` reverse history search, `Ctrl+D` end-of-file. The app never binds them. Bare `Ctrl+digit` stays free too - only the `Ctrl+=`/`-`/`0` zoom cluster and its Shift-held forms bind.
 
 The zoom chords come in Shift-optional pairs: matching is exact on modifiers, and typing `+` holds Shift on US-style layouts, so without the Shift-held forms a literal `Ctrl++` press arrives dead. `Ctrl+Shift+_` is the one form deliberately left unbound - on those layouts it is how a Shift-held `Ctrl+-` arrives, and that byte belongs to the shell (0x1F, readline undo).
+
+`Ctrl+click` on a link ([links](links.md#opening-a-link)) is not a rebindable chord either, and has no row and no action id: it is fixed, `Ctrl` on Linux and Windows and `Cmd` on macOS, and `custom_key_binds` cannot change it. It is a pointer click with a modifier held, never a key press, so no bare `Ctrl+` chord above is taken.
 
 ## Customizing
 

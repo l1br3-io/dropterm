@@ -110,11 +110,20 @@ fn stub_shapes_the_event_payload_classes_carry_the_documented_keys() {
             "value",
         ],
     );
+    // A job's result (plugin-jobs): the five keys the event carries,
+    // and `spawn`'s options beside it.
+    assert_fields(
+        &stub,
+        "dropterm.JobResult",
+        &["id", "exit_code", "stdout", "stderr", "timed_out"],
+    );
+    assert_fields(&stub, "dropterm.SpawnOptions", &["event", "timeout"]);
 }
 
 /// The ctx shapes the handlers receive: the command run's keys
-/// (`run_command` in `lua_host.rs` — `{ tab, settings }`, a menu run
-/// adding the three pointer keys), the tab-title ask
+/// (`run_command` in `lua_host/dispatch.rs` — `{ tab, settings }`, a
+/// menu run adding the three pointer keys, a link run adding `args`
+/// for a command that opted in), the tab-title ask
 /// (`query_tab_titles`), the tab-chips row (`query_tab_chips`), the
 /// decoration entry (`tabs::parse_tab_decoration`), and the settings
 /// carry every dispatch rides (`{ settings }`). Field names are the
@@ -126,8 +135,18 @@ fn stub_shapes_the_ctx_classes_carry_the_validators_fields() {
     assert_fields(
         &stub,
         "dropterm.CommandCtx",
-        &["tab", "settings", "selection", "word", "cwd", "label"],
+        &[
+            "tab",
+            "settings",
+            "selection",
+            "word",
+            "cwd",
+            "label",
+            "args",
+        ],
     );
+    assert_fields(&stub, "dropterm.CommandOptions", &["link_args"]);
+    assert_fields(&stub, "dropterm.RunOptions", &["args"]);
     assert_fields(
         &stub,
         "dropterm.TabTitleCtx",
@@ -407,7 +426,7 @@ const TABLE_CLASSES: &[(&str, &str)] = &[
 ];
 
 /// The stub's module surface and the vocabulary's module names are
-/// held equal, both directions (chunk Task 3): the twenty names the
+/// held equal, both directions (chunk Task 3): the twenty-one names the
 /// port installs, and not one beside them. A name added to the stub
 /// without the table — or dropped from either — fails here.
 #[test]
@@ -541,6 +560,9 @@ fn stub_pin_the_shapes_are_exact_and_the_module_is_bound_and_returned() {
         "dropterm.ClipboardOptions",
         "dropterm.ProgressOptions",
         "dropterm.OpenUrlOptions",
+        "dropterm.SpawnOptions",
+        "dropterm.CommandOptions",
+        "dropterm.RunOptions",
         "dropterm.PanelBounds",
         "dropterm.TabDecoration",
         "dropterm.TabContent",
@@ -556,6 +578,26 @@ fn stub_pin_the_shapes_are_exact_and_the_module_is_bound_and_returned() {
             "`{class}` is exact: a table the plugin writes, closed"
         );
     }
+}
+
+/// The two calls that take options say so in their signatures
+/// (`command`'s fourth parameter and `run`'s second, the port's
+/// `command_options` and `run_options` in `lua_host/tables.rs`): a
+/// language server reading the stub must flag the options' shapes and
+/// nothing else about them.
+#[test]
+fn stub_pin_the_command_and_run_signatures_name_their_options() {
+    let stub = stub_source();
+    assert!(
+        stub.contains(
+            "---@field command fun(name: string, description: string, handler: dropterm.CommandHandler, opts?: dropterm.CommandOptions): nil"
+        ),
+        "`command`'s fourth parameter is its optional options table"
+    );
+    assert!(
+        stub.contains("---@field run fun(name: string, opts?: dropterm.RunOptions): nil"),
+        "`run`'s second parameter is its optional options table"
+    );
 }
 
 /// The progress counts accept a whole number: the runtime's

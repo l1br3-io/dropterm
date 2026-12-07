@@ -24,7 +24,8 @@ use super::{
     CursorShape, Dimensions, Family, Flags, HintPostProcessor, InputMode, Instant, LineEnding,
     LinkMatch, Match, NamedColor, Ordering, Path, Point, ProgramState, Rgb, Shaping, Size,
     TermDamage, Terminal, TerminalOptions, Weight, color, gates_over, grid_range_text, mem,
-    prompt_detection, save_history_store_commit, suggest, visible_regex_match_iter,
+    prompt_detection, resolve_overlaps, save_history_store_commit, suggest,
+    visible_regex_match_iter,
 };
 
 /// Minimum contrast between a fixed cursor color and the cell's background.
@@ -257,6 +258,16 @@ impl Terminal {
             update = true;
         }
 
+        if self.link_rules_source != options.link_rules {
+            // The link rules' live flip (link-rules spec): a list that
+            // differs from the one compiled compiles again, a skipped
+            // rule printing its line, and the next update's scan runs
+            // the rules that stand.
+            self.link_rules_source.clone_from(&options.link_rules);
+            self.compile_link_rules();
+            update = true;
+        }
+
         if self.autosuggestions_specs_table != options.autosuggestions_specs_table
             || self.autosuggestions_specs_loading != options.autosuggestions_specs_loading
         {
@@ -358,6 +369,15 @@ impl Terminal {
             self.suggest.seed_history(entries);
         }
 
+        // The path links' drain (path-links spec, criterion 5): the
+        // worker's answers, taken without waiting, each path that stands
+        // into the confirmed store. A store that gained a path demands
+        // the repaint that draws its link, and the worker's nudge drove
+        // this update to it.
+        if self.path_links.drain_answers() {
+            self.needs_update = true;
+        }
+
         // The autosuggest cycle: the kernel's foreground truth read once
         // per update, before the term lock. The running→idle edge is the
         // finish that marks the next observation a fresh prompt.
@@ -371,6 +391,11 @@ impl Terminal {
         // truth), hoisted for the same borrow reason: relative path
         // parents resolve against it.
         let working_directory = self.working_directory();
+        // The path links' tab facts (path-links spec, criterion 7):
+        // whether this tab's paths are spotted at all, and the folder
+        // relative candidates resolve against, read off the standing
+        // report and the cwd truth above, before the term lock.
+        let path_tab = self.path_tab(working_directory.as_deref());
         // The generator provider's cached sets (suggest-generators
         // spec), served spawn-free beside the cwd truth — the
         // stale-while-revalidate serving half. The fetch itself
@@ -437,7 +462,9 @@ impl Terminal {
                 }
                 term.reset_damage();
 
-                self.regex_matches.clear();
+                // Group 0 is the built-in pattern's entries, 1 on the rules'
+                // in config order: what the overlap chooser ranks by.
+                let mut spotted: Vec<(usize, LinkMatch)> = Vec::new();
                 {
                     let mut regex_matches: Vec<_> =
                         visible_regex_match_iter(&term, &mut self.url_regex_search).collect();
@@ -447,12 +474,41 @@ impl Terminal {
                             HintPostProcessor::new(&term, &mut self.url_regex_search, rm).collect()
                         })
                         .collect();
-                    self.regex_matches
-                        .extend(matches.into_iter().map(|range| LinkMatch {
-                            address: grid_range_text(&term, &range),
-                            range,
-                        }));
+                    spotted.extend(matches.into_iter().map(|range| {
+                        let address = grid_range_text(&term, &range);
+                        (0, LinkMatch { range, address })
+                    }));
                 }
+
+                // The configured rules scan after the built-in pattern
+                // (link-rules spec), in the same window and only here,
+                // where the built-in's cost is paid: never on a lookup.
+                // A rule's match is stored whole, the built-in's
+                // trimming never running on it; a span the capture
+                // matcher does not match again, the two compilers having
+                // disagreed, is dropped.
+                for (group, rule) in self.link_rules.iter_mut().enumerate() {
+                    let ranges: Vec<_> = visible_regex_match_iter(&term, rule.scanner()).collect();
+                    spotted.extend(ranges.into_iter().filter_map(|range| {
+                        let address = rule.address(&grid_range_text(&term, &range))?;
+                        Some((group + 1, LinkMatch { range, address }))
+                    }));
+                }
+                // The overlap chooser (link-rules spec, criterion 4): the
+                // longer match ahead of the shorter one it meets, the
+                // built-in's ahead of a rule's at equal length, so the
+                // first-containing lookup answers the winner.
+                self.regex_matches = resolve_overlaps(spotted, term.grid().columns());
+
+                // The path candidates (path-links spec), from the same
+                // visible rows under the same lock: each run shaped like
+                // a path that no spotted match or tagged cell holds.
+                self.path_links.scan(
+                    &term,
+                    &self.regex_matches,
+                    self.spawn_home.as_deref(),
+                    &path_tab,
+                );
 
                 // The observation + eligibility step (autosuggest
                 // spec): one cursor-line scrape off the same walked

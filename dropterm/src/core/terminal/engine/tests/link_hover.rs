@@ -5,7 +5,7 @@ use super::*;
 /// `terminal/grid.rs` probe door: no PTY, no shell echo, the bytes
 /// land exactly once where the test puts them. One `update()`
 /// afterwards rebuilds the spotted list the way the app's frame does.
-fn feed_term(terminal: &mut Terminal, bytes: &[u8]) {
+pub(super) fn feed_term(terminal: &mut Terminal, bytes: &[u8]) {
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
     let mut processor: Processor<StdSyncHandler> = Processor::new();
     {
@@ -18,7 +18,7 @@ fn feed_term(terminal: &mut Terminal, bytes: &[u8]) {
 /// The first point on screen whose cell carries a hyperlink — where
 /// the tagged-link tests query from. The screen is small and the
 /// fixture writes one link, so the first hit is the fixture's.
-fn find_hyperlink_point(terminal: &Terminal) -> Point {
+pub(super) fn find_hyperlink_point(terminal: &Terminal) -> Point {
     let term = terminal.term.lock();
     let grid = term.grid();
     for line in 0..grid.screen_lines() {

@@ -498,7 +498,7 @@ fn the_port_carries_the_clipboard_table_and_its_two_verbs() {
     assert_eq!(
             prints(&lines),
             [
-                "port\tclipboard command dialog emit hide on open_url output panel_view panels progress run send_text state status_segment styles tab_chips tab_rows tab_title tabs".to_owned(),
+                "port\tclipboard command dialog emit hide on open_url output panel_view panels progress run send_text spawn state status_segment styles tab_chips tab_rows tab_title tabs".to_owned(),
                 "clipboard\tread write".to_owned(),
             ],
             "every shipped entry and `clipboard`, and no other; the table's two verbs: {events:?}"

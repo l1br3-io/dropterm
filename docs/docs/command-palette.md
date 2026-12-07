@@ -30,6 +30,11 @@ With an empty query the rows show under their section headers in registry
 order. Typing replaces the sections with one flat list of the matches, best
 first.
 
+Every row has an id, and the id is the row's name in a
+[DropTerm link](dropterm-links.md): `dropterm://dropterm.scheme:Dracula` runs the row
+the list shows as **Scheme: Dracula**, `dropterm://dropterm.script/deploy` a
+plugin's command `deploy` ([script commands](script-commands.md)).
+
 ## Searching
 
 The matcher is fuzzy, multi-word, and case-insensitive - the same matcher

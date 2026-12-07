@@ -28,11 +28,13 @@ fn command_registrations_sync_the_live_set_in_registration_order() {
                 name: "paste-uptime".to_owned(),
                 description: "Paste system uptime".to_owned(),
                 plugin: Some("cmds".to_owned()),
+                link_args: false,
             },
             CommandRow {
                 name: "git-status".to_owned(),
                 description: "Show git status".to_owned(),
                 plugin: Some("cmds".to_owned()),
+                link_args: false,
             },
         ],
         "the sync carries name + description in registration order: {events:?}"
@@ -81,6 +83,7 @@ fn the_commands_sync_reports_each_owner() {
             name: "greet".to_owned(),
             description: "Greet".to_owned(),
             plugin: Some("owned".to_owned()),
+            link_args: false,
         }],
         "a load-time registration carries its script's id: {events:?}"
     );
@@ -108,6 +111,7 @@ fn the_commands_sync_reports_each_owner() {
             name: "ghost".to_owned(),
             description: "Ownerless".to_owned(),
             plugin: None,
+            link_args: false,
         }],
         "an ownerless entry reports None, never an error"
     );
@@ -369,4 +373,221 @@ fn send_text_without_a_ctx_tab_drops_with_one_line() {
         1,
         "the contextless call costs exactly one line: {lines:?}"
     );
+}
+
+// --- the link_args option (dropterm-scheme spec, criterion 6) ---
+
+/// The chunk's filter (`just test link_args`) finds the option's pins
+/// through the module's name: none of the three names carries the
+/// string, and the merge's pin sits in the shell's twin.
+mod link_args {
+    use super::*;
+
+    /// The log lines among `events`.
+    fn lines(events: &[HostEvent]) -> Vec<&String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HostEvent::Log(line) => Some(line),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn command_takes_link_args_and_syncs_the_flag_on_its_row() {
+        let dir = TempDir::new("link-args");
+        script(
+            &dir,
+            "opts.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('deploy', 'Deploy the branch', function(p) end, {{ link_args = true }})"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "x");
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::CommandsSync { .. }),
+            LONG_WAIT,
+        );
+        let commands = command_sync(&events).expect("the load must report the live command set");
+        assert_eq!(
+            commands,
+            vec![CommandRow {
+                name: "deploy".to_owned(),
+                description: "Deploy the branch".to_owned(),
+                plugin: Some("opts".to_owned()),
+                link_args: true,
+            }],
+            "the fourth argument's flag rides the row: {events:?}"
+        );
+    }
+
+    #[test]
+    fn command_without_options_syncs_link_args_false() {
+        // No fourth argument, and an empty table: each row carries
+        // `false`.
+        let dir = TempDir::new("no-link-args");
+        script(
+            &dir,
+            "plain.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('plain', 'No options', function(p) end)\n\
+                 d.command('empty', 'An empty table', function(p) end, {{}})"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "x");
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::CommandsSync { .. }),
+            LONG_WAIT,
+        );
+        let commands = command_sync(&events).expect("the load must report the live command set");
+        let row = |name: &str, description: &str| CommandRow {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            plugin: Some("plain".to_owned()),
+            link_args: false,
+        };
+        assert_eq!(
+            commands,
+            vec![row("plain", "No options"), row("empty", "An empty table"),],
+            "a command that did not opt in carries the flag down: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_option_key_costs_one_line_and_registers_anyway() {
+        let dir = TempDir::new("unknown-option");
+        script(
+            &dir,
+            "opts.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('deploy', 'Deploy the branch', function(p) end, \
+                 {{ link_args = true, colour = 'red' }})"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "x");
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::CommandsSync { .. }),
+            LONG_WAIT,
+        );
+        let commands = command_sync(&events).expect("the load must report the live command set");
+        assert_eq!(
+            commands,
+            vec![CommandRow {
+                name: "deploy".to_owned(),
+                description: "Deploy the branch".to_owned(),
+                plugin: Some("opts".to_owned()),
+                link_args: true,
+            }],
+            "the command registers and its known key applies: {events:?}"
+        );
+        let lines = lines(&events);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("unknown option 'colour'"))
+                .count(),
+            1,
+            "the unknown key costs exactly one line: {lines:?}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("command 'deploy' registered"))
+                .count(),
+            1,
+            "and the registration is logged once, as ever: {lines:?}"
+        );
+    }
+
+    /// The shapes the spec names no verdict for (mine): a flag that is
+    /// not a boolean, options that are not a table and a key that is not
+    /// a string each cost one line and leave the flag down, and the
+    /// command still registers.
+    #[test]
+    fn a_shape_the_spec_names_no_verdict_for_costs_one_line_and_leaves_the_flag_down() {
+        let dir = TempDir::new("odd-options");
+        script(
+            &dir,
+            "odd.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('wordy', 'A word for a flag', function(p) end, {{ link_args = 'yes' }})\n\
+                 d.command('bare', 'A bare true', function(p) end, true)\n\
+                 d.command('numbered', 'A number key', function(p) end, {{ [1] = true }})"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "x");
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::CommandsSync { .. }),
+            LONG_WAIT,
+        );
+        let commands = command_sync(&events).expect("the load must report the live command set");
+        let flags: Vec<(&str, bool)> = commands
+            .iter()
+            .map(|row| (row.name.as_str(), row.link_args))
+            .collect();
+        assert_eq!(
+            flags,
+            [("wordy", false), ("bare", false), ("numbered", false)],
+            "each registers with the flag down: {events:?}"
+        );
+        let lines = lines(&events);
+        for wanted in [
+            "command 'wordy': link_args is of type string, not boolean",
+            "command 'bare': the options are a boolean, not a table",
+            "command 'numbered': an option key is of type integer, not string",
+        ] {
+            assert_eq!(
+                lines.iter().filter(|line| line.contains(wanted)).count(),
+                1,
+                "exactly one line for `{wanted}`: {lines:?}"
+            );
+        }
+    }
+
+    /// A repeated name replaces its slot whole (the port's own rule), the
+    /// flag with it: the later registration's option is the seat's.
+    #[test]
+    fn a_replaced_command_takes_the_later_registration_s_flag() {
+        let dir = TempDir::new("replaced-flag");
+        script(
+            &dir,
+            "twice.lua",
+            &format!(
+                "{PORT}\n\
+                 d.command('deploy', 'First', function(p) end, {{ link_args = true }})\n\
+                 d.command('deploy', 'Second', function(p) end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        emit(&host, "x");
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::CommandsSync { .. }),
+            LONG_WAIT,
+        );
+        let commands = command_sync(&events).expect("the load must report the live command set");
+        assert_eq!(
+            commands,
+            vec![CommandRow {
+                name: "deploy".to_owned(),
+                description: "Second".to_owned(),
+                plugin: Some("twice".to_owned()),
+                link_args: false,
+            }],
+            "the later registration replaces the flag with the description: {events:?}"
+        );
+    }
 }

@@ -67,6 +67,7 @@ FEATURE_PAGES = frozenset(
         "autosuggestions.md",
         "bell.md",
         "command-palette.md",
+        "dropterm-links.md",
         "faq.md",
         "howto.md",
         "images.md",
@@ -156,9 +157,25 @@ PAGE_CLASSES = {
 # Tab menu rows section - the tab-menu key's example, key table, and
 # fault table, on a page that stood 44 words under its bar - floors
 # at ~1,659 words with every fact kept (Reference class), at the
-# owner's ruling of 2026-12-05 (plugin-tab-menu PTM-1). All are
-# measured and classed, and exempt from failing their bars. DR32 does
-# not touch this set.
+# owner's ruling of 2026-12-05 (plugin-tab-menu PTM-1); links.md's
+# sections for hovering, opening, the plugins' say, file paths and
+# custom rules stood at 1,499 words, one under its bar, when the
+# clickable-text modules gave the page more to carry, the keyboard
+# picker's section first and the links-from-other-apps section
+# after it; it floors at ~2,020 words with every fact kept
+# (Feature class), at the owner's ruling of 2026-12-08 (link-picker
+# task 5), which scheme-registration task 7's section rides;
+# plugins.md stood at 1,498 words, two under its bar, when the jobs
+# module added the Background jobs row to its capability table
+# (criterion 10); the page is exempt with the row, at the owner's
+# ruling of 2026-12-08 (plugin-jobs task 5); plugin-runtime.md stood
+# at 1,121 words on main when the jobs module gave it its Background
+# jobs section, 429 words in the spec's own placement, and the lane
+# alone measured 1,499, one under its bar, until its rebase onto main
+# set the page at 1,550; the page is exempt with the section, at the
+# owner's ruling of 2026-12-08 (the rebase onto main, before the
+# merge). All are measured and classed, and exempt from failing their
+# bars. DR32 does not touch this set.
 OVER_BAR_ALLOWED = frozenset(
     {
         "settings.md",
@@ -169,6 +186,9 @@ OVER_BAR_ALLOWED = frozenset(
         "faq.md",
         "howto.md",
         "plugin-manifest.md",
+        "links.md",
+        "plugins.md",
+        "plugin-runtime.md",
     }
 )
 

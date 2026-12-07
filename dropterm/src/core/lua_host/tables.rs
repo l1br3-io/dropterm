@@ -785,6 +785,232 @@ pub(super) fn open_url_options(opts: Value) -> Result<bool, String> {
     Ok(hide)
 }
 
+/// `dropterm.spawn`'s options (plugin-jobs spec): an exact table whose
+/// keys are `event`, a string the call must give (the name the result
+/// arrives under), and `timeout`, a number of seconds it may leave out.
+/// A call without the table, a table that is not one, a key that is
+/// neither, a key that is not a string, a missing or non-string `event`
+/// and a non-number `timeout` each answer the first problem found, in
+/// that order, as the rest of the call's one log line (after `spawn `).
+/// Answers the event name and the timeout's seconds, `None` when the
+/// call left the key out.
+pub(super) fn spawn_options(opts: Value) -> Result<(String, Option<f64>), String> {
+    if matches!(opts, Value::Nil) {
+        return Err("rejected: the options are missing".to_owned());
+    }
+    let Value::Table(table) = opts else {
+        return Err(format!(
+            "rejected: the options are a {}, not a table",
+            opts.type_name()
+        ));
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .map_err(|err| format!("rejected: the options would not read: {err}"))?;
+    // The walk checks the keys alone; the two values are judged after
+    // it, so an unknown key is named before a missing `event` is.
+    let mut event = Value::Nil;
+    let mut timeout = Value::Nil;
+    for (key, value) in entries {
+        let Value::String(key) = key else {
+            return Err(format!(
+                "rejected: an option key is of type {}, not string",
+                key.type_name()
+            ));
+        };
+        let Ok(key) = key.to_str() else {
+            return Err("rejected: an option key is not UTF-8 text".to_owned());
+        };
+        let key: &str = &key;
+        match key {
+            "event" => event = value,
+            "timeout" => timeout = value,
+            other => {
+                return Err(format!(
+                    "rejected: unknown option '{other}' (event, timeout)"
+                ));
+            }
+        }
+    }
+    let event = match event {
+        Value::String(_) => link_call_string("event", &event)?,
+        Value::Nil => return Err("rejected: the event is missing".to_owned()),
+        other => {
+            return Err(format!(
+                "rejected: the event is of type {}, not string",
+                other.type_name()
+            ));
+        }
+    };
+    let timeout = match timeout {
+        Value::Nil => None,
+        // Lua's two kinds of number: `timeout = 1` is an integer, and
+        // `type(1)` is "number" all the same.
+        Value::Integer(secs) => {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a Lua integer of seconds: f64 is exact far past the 600 cap"
+            )]
+            let secs = secs as f64;
+            Some(secs)
+        }
+        Value::Number(secs) => Some(secs),
+        other => {
+            return Err(format!(
+                "rejected: timeout is of type {}, not number",
+                other.type_name()
+            ));
+        }
+    };
+    Ok((event, timeout))
+}
+
+/// `dropterm.command`'s options: an absent argument or nil answers
+/// `false`; a table's `link_args` is the flag when it is a boolean.
+/// A key that is not `link_args`, a flag that is not a boolean, a key
+/// that is not a string and options that are not a table each cost
+/// one line through `log` and change nothing else: the command still
+/// registers, its known keys applied (dropterm-scheme spec).
+pub(super) fn command_options(options: Value, name: &str, events: &Sender<HostEvent>) -> bool {
+    if matches!(options, Value::Nil) {
+        return false;
+    }
+    let Value::Table(table) = options else {
+        log(
+            events,
+            format!(
+                "command '{name}': the options are a {}, not a table",
+                options.type_name()
+            ),
+        );
+        return false;
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .unwrap_or_default();
+    let mut link_args = false;
+    for (key, value) in entries {
+        let Value::String(key) = key else {
+            log(
+                events,
+                format!(
+                    "command '{name}': an option key is of type {}, not string",
+                    key.type_name()
+                ),
+            );
+            continue;
+        };
+        let Ok(key) = key.to_str() else {
+            log(
+                events,
+                format!("command '{name}': an option key is not UTF-8 text"),
+            );
+            continue;
+        };
+        let key: &str = &key;
+        match (key, value) {
+            ("link_args", Value::Boolean(set)) => link_args = set,
+            ("link_args", other) => log(
+                events,
+                format!(
+                    "command '{name}': link_args is of type {}, not boolean",
+                    other.type_name()
+                ),
+            ),
+            (other, _) => log(
+                events,
+                format!("command '{name}': unknown option '{other}' (link_args)"),
+            ),
+        }
+    }
+    link_args
+}
+
+/// `dropterm.run`'s options (dropterm-scheme spec): an absent argument,
+/// nil, a table with no `args`, and options that are not a table all
+/// answer an empty list, the call going on as `run(name)`. A key that is
+/// not a string and a key that is not `args` each cost one line through
+/// `log`, the call going on all the same. `args` is read first and
+/// whole, so its fault is the call's one line: a table that is not one,
+/// a key that is not a string and a value that is not a string answer
+/// the rest of the call's one log line (`run ` before it), and nothing
+/// is emitted.
+pub(super) fn run_options(
+    options: Value,
+    events: &Sender<HostEvent>,
+) -> Result<Vec<(String, String)>, String> {
+    if matches!(options, Value::Nil) {
+        return Ok(Vec::new());
+    }
+    let Value::Table(table) = options else {
+        log(
+            events,
+            format!(
+                "run: the options are a {}, not a table",
+                options.type_name()
+            ),
+        );
+        return Ok(Vec::new());
+    };
+    // Read raw, as `pairs` below walks raw: an `__index` metamethod
+    // adds no key to a plugin's options.
+    let args: Value = table.raw_get("args").unwrap_or(Value::Nil);
+    let args = if matches!(args, Value::Nil) {
+        Vec::new()
+    } else {
+        string_pairs(&args, "args")?
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .unwrap_or_default();
+    for (key, _) in entries {
+        let Value::String(key) = key else {
+            log(
+                events,
+                format!(
+                    "run: an option key is of type {}, not string",
+                    key.type_name()
+                ),
+            );
+            continue;
+        };
+        let Ok(key) = key.to_str() else {
+            log(events, "run: an option key is not UTF-8 text");
+            continue;
+        };
+        let key: &str = &key;
+        if key != "args" {
+            log(events, format!("run: unknown option '{key}' (args)"));
+        }
+    }
+    Ok(args)
+}
+
+/// A table's pairs, every key and every value a string: `run`'s `args`.
+/// The error is the rest of the call's one log line, naming `field`.
+fn string_pairs(value: &Value, field: &str) -> Result<Vec<(String, String)>, String> {
+    let Value::Table(table) = value else {
+        return Err(format!(
+            "rejected: {field} is of type {}, not table",
+            value.type_name()
+        ));
+    };
+    let entries: Vec<(Value, Value)> = table
+        .pairs()
+        .collect::<mlua::Result<_>>()
+        .map_err(|err| format!("rejected: {field} would not read: {err}"))?;
+    let mut pairs = Vec::with_capacity(entries.len());
+    for (key, value) in entries {
+        let key = link_call_string(&format!("key of {field}"), &key)?;
+        let value = link_call_string(&format!("value of {field}.{key}"), &value)?;
+        pairs.push((key, value));
+    }
+    Ok(pairs)
+}
+
 /// The rest of a "not a slug" line, in the manifest's own words: the
 /// rule a Panel id shares with command and channel names.
 pub(super) fn not_a_slug() -> String {

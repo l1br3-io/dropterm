@@ -1,17 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! the plugins: the completions table, commands, manifests, settings,
-//! mirrors, output channels
+//! mirrors, output channels, link opens
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{Context, DropTermConfig, PluginScope, Shell, TabId, plugin_scope};
 
-use dropterm::core::lua_host::TabScopes;
+use dropterm::core::links::{
+    DefaultAction, LinkAsk, LinkHit, LinkVia, NOTHING_OPENS_THIS_KIND, default_rule,
+};
+use dropterm::core::lua_host::{HostCommand, LinkAnswer, SOFT_BOUND, TabScopes};
 use dropterm::core::tabs::TabVerb;
 
 use crate::panels::{OverlayPanel, PanelContainer, PanelRail};
+
+/// One link opened and not yet settled (link-open Task 4): the token
+/// its ask rides, and the tab and the hit a settle acts on.
+pub(super) struct PendingLinkOpen {
+    pub(super) token: u64,
+    pub(super) tab: TabId,
+    pub(super) hit: LinkHit,
+}
 
 /// The specs provider's table (the app-owned completions load):
 /// built-in floor overlaid by `completions.toml` and the extended
@@ -99,6 +110,7 @@ pub(super) fn declared_command_rows_of(
                     name: command.id.clone(),
                     description: command.description.clone(),
                     plugin: Some(plugin.id.clone()),
+                    link_args: false,
                 })
         })
         .collect()
@@ -108,17 +120,20 @@ pub(super) fn declared_command_rows_of(
 /// host's runtime registrations unify one seat per slug, the
 /// manifest winning the row when a slug stands in both
 /// (advertising is the manifest's job; dispatch is the
-/// runtime's gate). Declared rows lead in dir order, the
-/// runtime-only seats follow in registration order,
-/// deterministic both ways.
+/// runtime's gate). The one field the runtime row lends that
+/// seat is `link_args` (dropterm-scheme spec): the manifest has
+/// no such key, and the registration is the dispatch-time truth.
+/// Declared rows lead in dir order, the runtime-only seats follow
+/// in registration order, deterministic both ways.
 pub(super) fn merge_script_command_rows(
     declared: &[dropterm::core::keybinds::CommandRow],
     runtime: Vec<dropterm::core::keybinds::CommandRow>,
 ) -> Vec<dropterm::core::keybinds::CommandRow> {
     let mut merged: Vec<dropterm::core::keybinds::CommandRow> = declared.to_vec();
     for row in runtime {
-        if !merged.iter().any(|seat| seat.name == row.name) {
-            merged.push(row);
+        match merged.iter_mut().find(|seat| seat.name == row.name) {
+            Some(seat) => seat.link_args = row.link_args,
+            None => merged.push(row),
         }
     }
     merged
@@ -746,6 +761,118 @@ impl Shell {
                     );
                     cx.notify();
                 }
+            }
+        }
+    }
+
+    /// The one door every open walks (link-open Task 4): the view's
+    /// click, the menu row, and later the picker and the outside gate
+    /// all come through here, and nothing else sends the host a
+    /// [`HostCommand::LinkOpen`]. The ask crosses with the active tab,
+    /// a timer starts at the host's own soft bound, and the open
+    /// stands as pending under a token nothing reuses. The first of
+    /// three events settles it ([`Self::settle_link`]): a live answer,
+    /// the timer, or a host already gone, whose floor runs at once.
+    /// Nothing here waits on the host: the most an open waits is the
+    /// bound.
+    pub(super) fn open_link(&mut self, via: LinkVia, hit: LinkHit, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.active_id() else {
+            println!("dropterm: link open '{}' dropped: no tab stands", hit.url);
+            return;
+        };
+        self.link_token += 1;
+        let token = self.link_token;
+        let asked = self.lua_host.try_send(HostCommand::LinkOpen {
+            token,
+            tab: tab.0,
+            link: LinkAsk {
+                hit: hit.clone(),
+                via,
+            },
+        });
+        if !asked {
+            println!(
+                "dropterm: link open '{}': the host is gone, the floor acts at once",
+                hit.url
+            );
+            self.apply_default(default_rule(&hit), tab, cx);
+            return;
+        }
+        self.link_opens.push(PendingLinkOpen { token, tab, hit });
+        // The bound's timer, the resize probe's shape: one more drain
+        // before the floor runs, so an answer that crossed the channel
+        // at the bound is read first and never opens twice.
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(SOFT_BOUND).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.drain_lua_host(cx);
+                shell.settle_link(token, None, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Settle the open asked under `token` (link-open Task 4). The
+    /// drain hands it a live answer, the timer hands it `None`, and
+    /// whichever comes first is the only one that acts: the open
+    /// leaves the pending list and one thing happens. A claim ends
+    /// it; a refusal shows its text as the verdict; a pass and the
+    /// timer run the floor ([`Self::apply_default`]). A token nothing
+    /// waits for any more, the answer late or a second one, settles
+    /// nothing.
+    pub(super) fn settle_link(
+        &mut self,
+        token: u64,
+        answer: Option<LinkAnswer>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(standing) = self.link_opens.iter().position(|open| open.token == token) else {
+            return;
+        };
+        let open = self.link_opens.swap_remove(standing);
+        match answer {
+            Some(LinkAnswer::Claimed) => {}
+            Some(LinkAnswer::Warn(text)) => {
+                self.show_link_verdict(&text);
+                cx.notify();
+            }
+            Some(LinkAnswer::Pass) | None => {
+                if answer.is_none() {
+                    println!(
+                        "dropterm: link open '{}': nothing answered inside the bound, the floor acts",
+                        open.hit.url
+                    );
+                }
+                self.apply_default(default_rule(&open.hit), open.tab, cx);
+            }
+        }
+    }
+
+    /// The safety net (link-open Task 4): `default_rule`'s answer
+    /// applied, on the tab the link was opened from. An open goes
+    /// through the opener seam the drain's `OpenUrl` runs and lands
+    /// as a landed launch does; a refused one is the verdict and
+    /// lands nothing. A row run parks through `run_palette_row`'s one
+    /// road. A verdict is shown, and nothing else moves.
+    pub(super) fn apply_default(
+        &mut self,
+        action: DefaultAction,
+        tab: TabId,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            DefaultAction::Open(url) => match (self.open_url_opener)(&url) {
+                Ok(()) => self.system_open_landed(cx),
+                Err(err) => {
+                    println!("dropterm: link open '{url}' refused: {err}");
+                    self.show_link_verdict(NOTHING_OPENS_THIS_KIND);
+                    cx.notify();
+                }
+            },
+            DefaultAction::RunRow { name, args } => self.run_palette_row(tab, &name, &args, cx),
+            DefaultAction::Verdict(text) => {
+                self.show_link_verdict(&text);
+                cx.notify();
             }
         }
     }

@@ -29,6 +29,16 @@
 //! change it reads enters as [`HostCommand::ClipboardChange`] through the
 //! handle's inlet.
 //!
+//! Background jobs (plugin-jobs spec): `dropterm.spawn` starts a command
+//! through the system shell on its own worker thread and answers its id
+//! at once. The job is the host's, never the interpreter's: the worker
+//! posts its result back as [`HostCommand::JobDone`], which the host
+//! serves like any other command, as one ordinary bus dispatch. Three
+//! guards bound a job: a timeout, thirty seconds unless `spawn` names
+//! another and six hundred at most; the first 64 KiB of each stream, the
+//! rest read and dropped; and sixteen jobs at once. An end, the host
+//! loop's exit or its owner's drop, kills what still runs, best effort.
+//!
 //! Every unit of Lua work runs under a soft bound and a hard cap, enforced
 //! by a debug hook that counts VM instructions. Past the soft bound a
 //! dispatch is stale: one log line at the moment, its eventual result
@@ -55,12 +65,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 use notify::Watcher as _;
 
@@ -115,7 +129,10 @@ use tables::{Bounds, MAX_STATE_DEPTH, install_clipboard, parse_panel_bounds};
 /// with one log line at the moment, and the eventual result, once query
 /// surfaces exist to ask, is discarded at the drain so the asking surface
 /// keeps its prior value and never blocks. A constant, not a config key.
-const SOFT_BOUND: Duration = Duration::from_millis(100);
+/// Public for the one caller that times the same wait from its own side:
+/// the shell's link open starts its timer at this bound, so the two cannot
+/// drift apart.
+pub const SOFT_BOUND: Duration = Duration::from_millis(100);
 
 /// The hard cap past which the interpreter is torn down and recreated:
 /// registrations lost by design, scripts reloaded lazily on the next
@@ -249,6 +266,21 @@ pub enum HostCommand {
         name: String,
         /// The invoking tab's id, the handler's whole ctx.
         tab: u32,
+    },
+    /// The `RunCommand` dispatch a `dropterm://` link makes, the link's
+    /// arguments beside it. A new arm again, never a widened
+    /// `RunCommand`: this run's ctx is `{ tab, settings, args }`, `args` a
+    /// table of strings, and the chord's and the menu's stay as they
+    /// are. The scope gate, the lazy gate, the re-hold, and the nobody
+    /// line are `RunCommand`'s own.
+    RunLinkCommand {
+        /// The command's slug: the palette row's `script/<name>` id, the
+        /// registry key.
+        name: String,
+        /// The invoking tab's id.
+        tab: u32,
+        /// The link's query, each value a string, in the address's order.
+        args: Vec<(String, String)>,
     },
     /// The `RunCommand` dispatch with the menu's site beside it. A new arm,
     /// never a widened `RunCommand`: a palette's or a chord's ctx stays `{
@@ -406,6 +438,19 @@ pub enum HostCommand {
         /// The link now under the pointer, or `None` for the leave.
         link: Option<LinkHit>,
     },
+    /// One finished job (plugin-jobs spec): the worker thread's post
+    /// into the inlet. The interpreter may have been recreated since the
+    /// job started; the event is the job's, so the reloaded handlers
+    /// receive it.
+    JobDone {
+        /// The event name `spawn` was given.
+        event: String,
+        /// The tab the job was started for: its scope at delivery. `None`
+        /// is the bus.
+        tab: Option<u32>,
+        /// The closed result keyset, as the payload carries it.
+        result: JobResult,
+    },
 }
 
 /// What the `link-open` chain decided: the first decided answer of the
@@ -421,6 +466,477 @@ pub enum LinkAnswer {
     /// Nothing decided: every handler passed, every handler was out
     /// of scope, or no handler stood for the event at all.
     Pass,
+}
+
+/// One finished job's result (plugin-jobs spec): the closed keyset the
+/// event `spawn` was told to deliver under carries, exactly `id`,
+/// `exit_code`, `stdout`, `stderr` and `timed_out`. Pinned on both sides
+/// of the bridge: here, the stub's `dropterm.JobResult`, and a Lua
+/// fixture that counts the payload's keys.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct JobResult {
+    /// The job's id, the number `spawn` returned.
+    pub id: u32,
+    /// The command's exit status; `-1` when the job could not start or
+    /// ended without one.
+    pub exit_code: i32,
+    /// The first 64 KiB of what the command wrote to stdout.
+    pub stdout: String,
+    /// The same for its errors, or the error that kept it from starting.
+    pub stderr: String,
+    /// `true` when the job's timeout ended the command.
+    pub timed_out: bool,
+}
+
+/// The shell every job runs through, what `os.execute` uses: `/bin/sh -c`
+/// on Unix and `cmd /C` on Windows. The program and its one flag.
+#[cfg(unix)]
+const JOB_SHELL: (&str, &str) = ("/bin/sh", "-c");
+#[cfg(windows)]
+const JOB_SHELL: (&str, &str) = ("cmd", "/C");
+
+/// The guards over a job (plugin-jobs spec): the time a command may run
+/// when `spawn` gives none and the most it may give, in seconds; how many
+/// jobs may stand at once; and how much of each stream is kept, in
+/// bytes, the rest read and dropped.
+const JOB_TIMEOUT_SECS: u32 = 30;
+const JOB_TIMEOUT_MAX_SECS: u32 = 600;
+const JOB_LIMIT: usize = 16;
+const JOB_STREAM_CAP: usize = 64 * 1024;
+
+/// How often a running job is asked whether it ended, between the
+/// deadline's checks: a small step, so a command that finished is
+/// gathered soon and one that overruns is killed near its deadline.
+const JOB_POLL: Duration = Duration::from_millis(25);
+
+/// The host thread's job table (plugin-jobs spec): the id the next
+/// `spawn` hands out, how many jobs stand started and undelivered (what
+/// the ceiling counts), the inlet a finished job's result posts back
+/// through, the outbound stream its lines ride, and the registry of the
+/// commands still running, the owner's from its construction, so an end
+/// reaches it wherever the host thread is. Host-thread state like the
+/// tab scopes: born before the first generation and lived in across
+/// every one, so a job is the host's and never the interpreter's.
+/// Single-threaded host: interior mutability, no locks (the `TimeoutFrame`
+/// rule).
+pub(super) struct JobTable {
+    next_id: u32,
+    running: usize,
+    inlet: Sender<HostCommand>,
+    events: Sender<HostEvent>,
+    registry: JobRegistry,
+}
+
+/// The job table, shared between the host thread and every generation's
+/// port closures the other carries' way.
+pub(super) type SharedJobs = Rc<RefCell<JobTable>>;
+
+impl JobTable {
+    /// `registry` is the owner's ([`LuaHost`]'s): the host thread and
+    /// every worker enter their jobs into the one list, so the guard at
+    /// the loop's exit and the owner's drop end the same jobs.
+    fn new(inlet: Sender<HostCommand>, events: Sender<HostEvent>, registry: JobRegistry) -> Self {
+        Self {
+            next_id: 0,
+            running: 0,
+            inlet,
+            events,
+            registry,
+        }
+    }
+
+    /// Start `command` on its own worker thread and answer its id at
+    /// once: the host thread never waits on the job. `None` is a refusal
+    /// at exactly one line, no job started. The job holds one of the
+    /// [`JOB_LIMIT`] places until its result is delivered
+    /// ([`Self::finished`]). `tab` is the ctx tab of the dispatch that
+    /// called: the result delivers under its scope, on the bus for `None`.
+    fn start(
+        &mut self,
+        command: String,
+        event: String,
+        timeout: Option<f64>,
+        tab: Option<u32>,
+    ) -> Option<u32> {
+        if self.running >= JOB_LIMIT {
+            log(
+                &self.events,
+                format!("spawn rejected: {JOB_LIMIT} jobs already run"),
+            );
+            return None;
+        }
+        let Some(id) = self.next_id.checked_add(1) else {
+            log(&self.events, "spawn rejected: every job id is spent");
+            return None;
+        };
+        let (limit, clamp) = job_limit(timeout);
+        let inlet = self.inlet.clone();
+        let events = self.events.clone();
+        let registry = Arc::clone(&self.registry);
+        let worker = thread::Builder::new()
+            .name(format!("dropterm-job-{id}"))
+            .spawn(move || {
+                let result = run_job(
+                    id,
+                    JOB_SHELL.0,
+                    &[JOB_SHELL.1],
+                    &command,
+                    limit,
+                    &events,
+                    &registry,
+                );
+                // After an end there is no result to post. The host's
+                // owner is gone, and the thread that serves commands
+                // outlives it: a handler woken to the result could only
+                // spawn again into the same end, and nothing would stop
+                // the loop. The job itself was killed at its entry.
+                if jobs_ended(&registry) {
+                    return;
+                }
+                // A dead inlet (shutdown) drops the result with it, as it
+                // drops every command; the job was never the drain's.
+                let _ = inlet.send(HostCommand::JobDone { event, tab, result });
+            });
+        if let Err(err) = worker {
+            log(
+                &self.events,
+                format!("spawn rejected: job {id} would not start a thread: {err}"),
+            );
+            return None;
+        }
+        // A clamp's line rides once the job stands: a refusal above is
+        // the call's one line, and this is the started job's.
+        if let Some(clamp) = clamp {
+            log(&self.events, clamp);
+        }
+        self.next_id = id;
+        self.running += 1;
+        Some(id)
+    }
+
+    /// A job's result was delivered: its place is the next `spawn`'s.
+    fn finished(&mut self) {
+        self.running = self.running.saturating_sub(1);
+    }
+}
+
+/// The time a job may run, from what `spawn` was given: nothing is the
+/// default; a number inside zero to [`JOB_TIMEOUT_MAX_SECS`] is the
+/// job's own; one outside clamps to the bound it crossed, and NaN,
+/// which is a number to Lua and to no bound, to the default. Answers
+/// the limit and, when a clamp happened, the one line that says so.
+fn job_limit(timeout: Option<f64>) -> (Duration, Option<String>) {
+    let Some(given) = timeout else {
+        return (Duration::from_secs(u64::from(JOB_TIMEOUT_SECS)), None);
+    };
+    let clamped = match given {
+        secs if secs.is_nan() => Some(JOB_TIMEOUT_SECS),
+        secs if secs < 0.0 => Some(0),
+        secs if secs > f64::from(JOB_TIMEOUT_MAX_SECS) => Some(JOB_TIMEOUT_MAX_SECS),
+        _ => None,
+    };
+    match clamped {
+        None => (Duration::from_secs_f64(given), None),
+        Some(secs) => (
+            Duration::from_secs(u64::from(secs)),
+            Some(format!(
+                "spawn: timeout {given} is outside 0 to {JOB_TIMEOUT_MAX_SECS} seconds, {secs} used"
+            )),
+        ),
+    }
+}
+
+/// One job as its runner stands it in the registry: the id its result
+/// will carry and the command's child, behind the lock every holder
+/// shares it through (the runner asks it whether it ended, a shutdown
+/// ends it).
+struct RunningJob {
+    id: u32,
+    child: Arc<Mutex<Child>>,
+}
+
+/// Every job still running (plugin-jobs spec): the runner enters its job
+/// once the shell has started it and removes it once the command has
+/// ended, so the list is exactly what an end has to end. `closed` is the
+/// end's mark, set before the end's first kill: from then on a job that
+/// enters the list is one whose start only raced the end, and it is
+/// killed as it enters ([`register_job`]).
+#[derive(Default)]
+struct JobList {
+    running: Vec<RunningJob>,
+    closed: bool,
+}
+
+/// The registry: the owner's ([`LuaHost`]) from its construction and
+/// shared with the worker threads and the host thread, so behind a
+/// lock; plain data, like the input slots: a poisoned lock is recovered
+/// and never carried on. Two ends empty it, the host thread's exit and
+/// the owner's drop, which is the app's own exit.
+type JobRegistry = Arc<Mutex<JobList>>;
+
+/// Take the registry, or one registered child, whatever a panicking
+/// holder left behind: both are plain data, true after a panic too.
+fn lock_registry(registry: &JobRegistry) -> std::sync::MutexGuard<'_, JobList> {
+    registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn lock_child(child: &Arc<Mutex<Child>>) -> std::sync::MutexGuard<'_, Child> {
+    child
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Stand job `id`'s child in the registry, and take the job out again.
+/// On a registry that has ended there is no standing: the job is one
+/// the end meant to cover and its start only raced the end, so it is
+/// killed as it enters and the list stays as the end left it. The
+/// registry's lock is let go before the child's is taken.
+fn register_job(registry: &JobRegistry, id: u32, child: &Arc<Mutex<Child>>) {
+    let ended = {
+        let mut list = lock_registry(registry);
+        if list.closed {
+            true
+        } else {
+            list.running.push(RunningJob {
+                id,
+                child: Arc::clone(child),
+            });
+            false
+        }
+    };
+    if ended {
+        kill_job(&mut lock_child(child));
+    }
+}
+
+/// Whether an end came: nothing registers from here, and a job that
+/// ends here has no result to post.
+fn jobs_ended(registry: &JobRegistry) -> bool {
+    lock_registry(registry).closed
+}
+
+fn unregister_job(registry: &JobRegistry, id: u32) {
+    lock_registry(registry).running.retain(|job| job.id != id);
+}
+
+/// End every job still running (plugin-jobs spec, best effort). The end
+/// is marked first, so a job still on its way in is killed at its
+/// entry ([`register_job`]); the registry is emptied at once, so no
+/// kill lands twice; each registered command is ended the way the
+/// deadline ends one (the whole process group on Unix); and the count
+/// is the caller's, for its line. Each runner reaps its own child: its
+/// next question, or its reap after a deadline, sees the end. Two
+/// callers, the host thread's exit guard and the owner's drop, and
+/// neither waits for a reap.
+fn end_running_jobs(registry: &JobRegistry) -> usize {
+    let running = {
+        let mut list = lock_registry(registry);
+        list.closed = true;
+        std::mem::take(&mut list.running)
+    };
+    for job in &running {
+        kill_job(&mut lock_child(&job.child));
+    }
+    running.len()
+}
+
+/// The line an end costs when it ended anything: how many jobs, in the
+/// host's words. The caller adds the `dropterm: plugins:` prefix.
+fn job_shutdown_line(ended: usize) -> String {
+    format!(
+        "job shutdown: {ended} running job{} ended",
+        if ended == 1 { "" } else { "s" }
+    )
+}
+
+/// A job's command as the shell started it: the child, behind the lock
+/// the registry shares it through, and the two threads reading its
+/// streams.
+struct SpawnedJob {
+    child: Arc<Mutex<Child>>,
+    stdout: Option<thread::JoinHandle<Vec<u8>>>,
+    stderr: Option<thread::JoinHandle<Vec<u8>>>,
+}
+
+/// Start `command` through the shell `program` with `args`, stdin closed
+/// and both pipes read from the first moment. The command leads a
+/// process group of its own, so a kill takes the children it started
+/// with it.
+fn spawn_job(program: &str, args: &[&str], command: &str) -> std::io::Result<SpawnedJob> {
+    let mut shell = Command::new(program);
+    shell
+        .args(args)
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    shell.process_group(0);
+    let mut child = shell.spawn()?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    Ok(SpawnedJob {
+        child: Arc::new(Mutex::new(child)),
+        stdout,
+        stderr,
+    })
+}
+
+/// Run one job to its end, on the worker thread that calls it: the
+/// command through the shell `program` with `args`, stdin closed and the
+/// two streams read at the same time, the first [`JOB_STREAM_CAP`] bytes
+/// of each kept and the rest read and dropped, so a command writing to
+/// both never blocks on a full pipe. Past `limit` the command is killed
+/// and the result says so. The job stands in the `registry` from its
+/// start to its end, so a shutdown can end it meanwhile, and its entry
+/// goes with its end, a timeout's included. A job that cannot start, or
+/// whose status would not read, is the `-1` shape (`exit_code` of -1, an
+/// empty `stdout`, the error in `stderr`, `timed_out` of false) at
+/// exactly one line, so its event still arrives and a handler waiting on
+/// it never waits for good. Its own function over program and arguments,
+/// so a test can pass a shell path that does not exist.
+fn run_job(
+    id: u32,
+    program: &str,
+    args: &[&str],
+    command: &str,
+    limit: Duration,
+    events: &Sender<HostEvent>,
+    registry: &JobRegistry,
+) -> JobResult {
+    let started = match spawn_job(program, args, command) {
+        Ok(started) => started,
+        Err(err) => return unfinished(id, "could not start", &err, events),
+    };
+    register_job(registry, id, &started.child);
+    let ended = supervise_job(&started, limit);
+    unregister_job(registry, id);
+    // The readers end when every writer closed: the command's own end,
+    // or the group's.
+    let stdout = stream_text(started.stdout);
+    let stderr = stream_text(started.stderr);
+    match ended {
+        Ok((status, timed_out)) => JobResult {
+            id,
+            exit_code: status.code().unwrap_or(-1),
+            stdout,
+            stderr,
+            timed_out,
+        },
+        Err(err) => unfinished(id, "would not finish", &err, events),
+    }
+}
+
+/// The `-1` shape of a job that got no status to report, at the one line
+/// that says what went wrong.
+fn unfinished(id: u32, what: &str, err: &std::io::Error, events: &Sender<HostEvent>) -> JobResult {
+    log(events, format!("job {id} {what}: {err}"));
+    JobResult {
+        id,
+        exit_code: -1,
+        stdout: String::new(),
+        stderr: err.to_string(),
+        timed_out: false,
+    }
+}
+
+/// Wait for a started job to end, asking its child every [`JOB_POLL`]
+/// until it has. Past `limit` the job is killed and reaped, and the
+/// answer says it timed out. The child's lock is held for one question at
+/// a time, so a shutdown's kill takes it between two. The error is a
+/// question that could not be answered: the job is killed and reaped all
+/// the same, so no command outlives it.
+fn supervise_job(started: &SpawnedJob, limit: Duration) -> std::io::Result<(ExitStatus, bool)> {
+    let deadline = Instant::now() + limit;
+    loop {
+        let asked = lock_child(&started.child).try_wait();
+        match asked {
+            Ok(Some(status)) => return Ok((status, false)),
+            Ok(None) if Instant::now() < deadline => thread::sleep(JOB_POLL),
+            Ok(None) => {
+                let mut child = lock_child(&started.child);
+                kill_job(&mut child);
+                return child.wait().map(|status| (status, true));
+            }
+            Err(err) => {
+                // The question itself failed: end what was started all
+                // the same, so no command outlives its job.
+                let mut child = lock_child(&started.child);
+                kill_job(&mut child);
+                let _ = child.wait();
+                return Err(err);
+            }
+        }
+    }
+}
+
+/// Read one of a job's streams on its own thread: the first
+/// [`JOB_STREAM_CAP`] bytes are kept and the rest is read and dropped,
+/// so the command never blocks on a full pipe. Answers `None` when there
+/// was no pipe to read (std's shape for a stream the shell was asked
+/// for), and otherwise the thread gathering it.
+fn drain(stream: Option<impl io::Read + Send + 'static>) -> Option<thread::JoinHandle<Vec<u8>>> {
+    let mut stream = stream?;
+    Some(thread::spawn(move || {
+        let mut kept = Vec::new();
+        // A read that fails keeps what it had: the stream is the
+        // command's, and the command is gone.
+        let mut head = io::Read::take(&mut stream, JOB_STREAM_CAP as u64);
+        let _ = io::Read::read_to_end(&mut head, &mut kept);
+        let _ = io::copy(&mut stream, &mut io::sink());
+        kept
+    }))
+}
+
+/// One stream's gathered text: what its reader kept, decoded lossy, and
+/// never more than [`JOB_STREAM_CAP`] bytes, so a character the cap
+/// split is left out whole. A reader that is missing, or that ended by
+/// panicking, gathered nothing.
+fn stream_text(reader: Option<thread::JoinHandle<Vec<u8>>>) -> String {
+    let Some(reader) = reader else {
+        return String::new();
+    };
+    let kept = reader.join().unwrap_or_default();
+    let mut text = String::from_utf8_lossy(&kept).into_owned();
+    if text.len() > JOB_STREAM_CAP {
+        let mut end = JOB_STREAM_CAP;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
+}
+
+/// End a running job's command. On Unix the command leads a process
+/// group of its own and the whole group is signalled, so the children it
+/// started end with it; on Windows the child alone is, a limit the docs
+/// state. A signal that fails (the group already gone) is an outcome
+/// this path accepts: the reap that follows is what counts, at the
+/// deadline the runner's own.
+#[cfg(unix)]
+fn kill_job(child: &mut Child) {
+    let Ok(pid) = i32::try_from(child.id()) else {
+        return;
+    };
+    // SAFETY: `kill` reads no memory; it delivers a signal to one
+    // process group, the negative id says which. The group is the one
+    // `spawn_job` gave the job's own child to lead, and nothing else was
+    // ever put in it. At the deadline the child is not reaped yet. At an
+    // end, the loop's exit or the owner's drop, the registry holds a job
+    // until its runner has reaped it, so the id can have been handed on
+    // only in the moment between that reap and the removal: the best
+    // effort the spec names.
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+}
+
+#[cfg(windows)]
+fn kill_job(child: &mut Child) {
+    let _ = child.kill();
 }
 
 /// The startup budget the `on_startup_finished` activation measures
@@ -758,16 +1274,18 @@ pub enum HostEvent {
     /// user's own hide takes. The call takes no argument, so nothing is
     /// validated.
     Hide,
-    /// One `dropterm.run(name)` request: the drain runs the palette row of
-    /// that id on the tab through the one place a row runs by id. `tab` is
-    /// the ctx tab; a call with none is dropped at the port, with one line.
-    /// `args` is empty: the call takes no arguments yet.
+    /// One `dropterm.run(name, opts)` request: the drain runs the palette
+    /// row of that id on the tab through the one place a row runs by id.
+    /// `tab` is the ctx tab; a call with none is dropped at the port, with
+    /// one line. `args` are the options table's (`opts.args`, every value a
+    /// string), empty when the call gave none (dropterm-scheme spec).
     RunRow {
         /// The tab the dispatch ran on: the row's target.
         tab: u32,
         /// The palette row's id, verbatim.
         name: String,
-        /// The row's arguments, empty while the call takes none.
+        /// The row's arguments from the options table, empty when the call
+        /// gave none.
         args: Vec<(String, String)>,
     },
 }
@@ -794,7 +1312,9 @@ fn lock_slots(slots: &Arc<Mutex<InputSlots>>) -> std::sync::MutexGuard<'_, Input
 /// The Lua host handle. Construction is free, channels and nothing else,
 /// and the first [`LuaHost::send`] materializes the thread: no command, no
 /// thread, no scan, no log. The shell is its one owner; the thread lives
-/// until the handle drops, then takes its interpreter with it.
+/// until the handle drops, then takes its interpreter with it. The jobs
+/// still running are the handle's from construction, and its drop ends
+/// them: the app's exit.
 pub struct LuaHost {
     /// The plugins dir the first scan (and every future reload) reads: one
     /// plugin dir per child, the dir-per-plugin layout.
@@ -818,6 +1338,10 @@ pub struct LuaHost {
     /// [`LuaHost::watch_clipboard`] arms it, so no construction reaches the
     /// live session.
     clipboard: Option<ClipboardWatcher>,
+    /// Every job still running, the registry from construction: the host
+    /// thread's table and every worker enter their jobs into it, and
+    /// dropping the host ends what stands (plugin-jobs spec).
+    jobs: JobRegistry,
 }
 
 impl LuaHost {
@@ -835,6 +1359,7 @@ impl LuaHost {
             events,
             panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
             clipboard: None,
+            jobs: JobRegistry::default(),
         }
     }
 
@@ -845,10 +1370,9 @@ impl LuaHost {
         plugins_dir: impl Into<PathBuf>,
         embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     ) -> Self {
-        Self {
-            embedded,
-            ..Self::new(plugins_dir)
-        }
+        let mut host = Self::new(plugins_dir);
+        host.embedded = embedded;
+        host
     }
 
     /// The embedded plugins the host carries: the shell reads them back to
@@ -943,19 +1467,49 @@ impl LuaHost {
 
     /// Deliver one command, spawning the host first if it has never been
     /// spawned. Never blocks on the answer: the command crosses the channel
-    /// and control returns.
+    /// and control returns. A host that is gone costs the one line and
+    /// nothing else.
     pub fn send(&self, command: HostCommand) {
-        self.spawn_if_dormant();
-        let alive = self
-            .commands
-            .lock()
-            .expect("the lua host gate is only contended briefly")
-            .send(command)
-            .is_ok();
-        if !alive {
+        if !self.try_send(command) {
             // The host thread is gone (spawn failure or a panic) and
             // the channel that would carry the word died with it.
             println!("dropterm: plugins: host thread is gone; command dropped");
+        }
+    }
+
+    /// [`Self::send`]'s delivery with its outcome: `true` once the command
+    /// crossed, `false` when the host thread is gone (a spawn failure or a
+    /// panic took the channel with it). A caller with a floor under the
+    /// host — the shell's link open (link-open) — runs the floor at once
+    /// instead of waiting on an answer that cannot come.
+    pub fn try_send(&self, command: HostCommand) -> bool {
+        self.spawn_if_dormant();
+        self.commands
+            .lock()
+            .expect("the lua host gate is only contended briefly")
+            .send(command)
+            .is_ok()
+    }
+
+    /// A host whose thread is gone before it was ever asked: the gate
+    /// spent and the inlet closed, so [`Self::try_send`] answers `false`
+    /// for every command and [`Self::try_event`] reads nothing, forever.
+    /// Only a headless test builds one, to stand a dead host in for the
+    /// live one (the shell's link-open pins); no runtime path calls it,
+    /// and it is kept out of the docs.
+    #[doc(hidden)]
+    pub fn dead() -> Self {
+        let (commands, _) = mpsc::channel();
+        let (_, events) = mpsc::channel();
+        Self {
+            plugins_dir: PathBuf::new(),
+            embedded: &[],
+            dormant: Arc::new(Mutex::new(None)),
+            commands: Mutex::new(commands),
+            events,
+            panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
+            clipboard: None,
+            jobs: JobRegistry::default(),
         }
     }
 
@@ -986,11 +1540,17 @@ impl LuaHost {
     /// command pays the interpreter. Taking the dormant halves under
     /// the lock makes the first caller the only spawner.
     fn spawn_if_dormant(&self) {
+        let commands = self
+            .commands
+            .lock()
+            .expect("the lua host gate is only contended briefly");
         spawn_from_gate(
             &self.dormant,
             &self.plugins_dir,
             &self.panel_inputs,
             self.embedded,
+            &commands,
+            &self.jobs,
         );
     }
 
@@ -1009,6 +1569,7 @@ impl LuaHost {
             plugins_dir: self.plugins_dir.clone(),
             embedded: self.embedded,
             panel_inputs: Arc::clone(&self.panel_inputs),
+            jobs: Arc::clone(&self.jobs),
         }
     }
 
@@ -1033,6 +1594,7 @@ impl LuaHost {
         let dormant = Arc::clone(&self.dormant);
         let plugins_dir = self.plugins_dir.clone();
         let panel_inputs = Arc::clone(&self.panel_inputs);
+        let jobs = Arc::clone(&self.jobs);
         let embedded = self.embedded;
         let mut watcher =
             match notify::recommended_watcher(move |event: Result<notify::Event, notify::Error>| {
@@ -1052,7 +1614,14 @@ impl LuaHost {
                     Err(_) => false, // a watcher error is not a change; the next real event reloads
                 };
                 if changes_content {
-                    spawn_from_gate(&dormant, &plugins_dir, &panel_inputs, embedded);
+                    spawn_from_gate(
+                        &dormant,
+                        &plugins_dir,
+                        &panel_inputs,
+                        embedded,
+                        &commands,
+                        &jobs,
+                    );
                     let _ = commands.send(HostCommand::Reload);
                     let _ = shell_wake.send(());
                 }
@@ -1079,14 +1648,39 @@ impl LuaHost {
     }
 }
 
+/// The owner's exit ends what still runs (plugin-jobs spec, best effort;
+/// the owner's ruling of 2026-12-08). The registry is the host's from its
+/// construction, so the jobs that stand when the shell drops it, the
+/// app's own exit, end here: one kill call a job, no wait for a reap,
+/// which is each runner's own. One line says how many, on stdout: the
+/// outbound channel's reading end is a field of this struct, and nothing
+/// drains it any more. A raw write over `println!`, since a panic inside
+/// `drop` at the app's exit would cost more than a line nobody reads.
+impl Drop for LuaHost {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let ended = end_running_jobs(&self.jobs);
+        if ended == 0 {
+            return;
+        }
+        let mut out = io::stdout().lock();
+        let _ = writeln!(out, "dropterm: plugins: {}", job_shutdown_line(ended));
+    }
+}
+
 /// Take the dormant channel halves and spawn the host thread, the shared
 /// spawner for the first [`LuaHost::send`] and the watcher's wake, both of
 /// them first work items. A no-op once spawned: the gate is spent.
+/// `inlet` is the command sender, which the host hands a job's worker so
+/// its result can post back, and `jobs` the owner's registry, which the
+/// host's job table enters its jobs into.
 fn spawn_from_gate(
     dormant: &Arc<Mutex<DormantChannels>>,
     plugins_dir: &Path,
     panel_inputs: &Arc<Mutex<InputSlots>>,
     embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
+    inlet: &Sender<HostCommand>,
+    jobs: &JobRegistry,
 ) {
     let Some((commands, events)) = dormant
         .lock()
@@ -1097,9 +1691,21 @@ fn spawn_from_gate(
     };
     let plugins_dir = plugins_dir.to_owned();
     let panel_inputs = Arc::clone(panel_inputs);
+    let inlet = inlet.clone();
+    let jobs = Arc::clone(jobs);
     let spawned = thread::Builder::new()
         .name("dropterm-lua-host".to_owned())
-        .spawn(move || host_thread(&plugins_dir, &commands, &events, &panel_inputs, embedded));
+        .spawn(move || {
+            host_thread(
+                &plugins_dir,
+                &commands,
+                &events,
+                &panel_inputs,
+                embedded,
+                &inlet,
+                jobs,
+            );
+        });
     if let Err(err) = spawned {
         println!("dropterm: plugins: host thread failed to spawn: {err}");
     }
@@ -1126,6 +1732,8 @@ pub struct LuaHostHandle {
     embedded: &'static [crate::core::plugins_manifest::EmbeddedPlugin],
     /// The rail fields' newest-text slots, for the spawning wake.
     panel_inputs: Arc<Mutex<InputSlots>>,
+    /// The owner's job registry, for the same spawning.
+    jobs: JobRegistry,
 }
 
 impl LuaHostHandle {
@@ -1154,6 +1762,8 @@ impl LuaHostHandle {
             &self.plugins_dir,
             &self.panel_inputs,
             self.embedded,
+            &self.commands,
+            &self.jobs,
         );
         let alive = self.commands.send(command).is_ok();
         if !alive {

@@ -133,6 +133,15 @@ libc = "0.2"
 # spec): the log facade the config store speaks.
 log = "0.4"
 
+# The link rules' capture matcher (link-rules spec): a rule's template
+# fills from its match's capture groups, and the grid scanner
+# (`RegexSearch`, the carried alacritty's) answers spans only. So each
+# compiled rule holds this crate's `Regex` beside it, run on the
+# matched text. Already in the lock and in the binary's build through
+# gpui-pre and gpui-component, so no crate is added; the spec names
+# the crate (criterion 2), approved 2026-12-05.
+regex = "1"
+
 # The session file's serde format.
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
