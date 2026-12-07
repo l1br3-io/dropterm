@@ -64,7 +64,7 @@ mod appearance;
 pub use appearance::{apply_kit_theme, resolve_theme};
 use bands::STATUS_REFUSAL_FLASH;
 use panels::{PanelInput, Parked};
-use plugins::{SpecsTable, SpecsWatch, plugin_surfaces};
+use plugins::{PendingLinkOpen, SpecsTable, SpecsWatch, plugin_surfaces};
 pub(crate) use settings_editor::load_summon_snapshot;
 use surface::{apply_action, hostname, seed_window_mode_output};
 use tabs::{RenameEdit, boot_tab_fleet};
@@ -619,8 +619,18 @@ pub(crate) struct Shell {
     /// chip, the look and the flash are its; only the stored text
     /// stands in its own field.
     link_verdict: Option<(String, Instant)>,
+    /// The links opened and not yet settled (link-open Task 4): each
+    /// under the token its ask rides, with the tab and the hit a
+    /// settle acts on. The first answer, the bound's timer, or a
+    /// host already gone takes its entry out; an answer for a token
+    /// no longer standing changes nothing.
+    link_opens: Vec<PendingLinkOpen>,
+    /// The token the next link open mints: bumped per open and never
+    /// reused within a run, so a late answer cannot match a later
+    /// open.
+    link_token: u64,
     /// The one door that opens an address: the drain's `OpenUrl` runs
-    /// it, and so will link-open's safety-net failure branch. The
+    /// it, and so does link-open's safety net (`apply_default`). The
     /// default wraps the images panel's own `open` call; tests set a
     /// recording or a failing closure, so nothing headless ever
     /// launches a program.
@@ -998,6 +1008,8 @@ impl Shell {
             band_font,
             paste_refusal: None,
             link_verdict: None,
+            link_opens: Vec::new(),
+            link_token: 0,
             open_url_opener: std::rc::Rc::new(|address: &str| {
                 open::that_detached(address).map_err(|err| err.to_string())
             }),

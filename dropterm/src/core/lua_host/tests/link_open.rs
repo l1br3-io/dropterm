@@ -81,3 +81,137 @@ mod default_rule {
         }
     }
 }
+
+// --- a dispatch that went stale (link-open Task 4) ---
+
+/// The pins the chunk's `just test stale_call` reaches, alone in a
+/// module so the filter selects exactly these.
+mod stale_call {
+    use super::*;
+
+    /// One `link-open` handler that outlives the soft bound and then
+    /// makes the call named: the popen sleep carries it past the
+    /// bound, the loop hands the hook the instructions that mark the
+    /// frame, and the claim ends the chain.
+    fn dawdle_then(call: &str) -> String {
+        format!(
+            "{PORT}\n\
+             d.on('link-open', function()\n\
+             io.popen('sleep 0.2'):close()\n\
+             local i = 0\n\
+             while i < 200000 do i = i + 1 end\n\
+             {call}\n\
+             return {{ handled = true }}\n\
+             end)"
+        )
+    }
+
+    /// Ask a link on a host whose only plugin dawdles before `call`:
+    /// the whole round, its reply and its stale mark.
+    fn stale_round(tag: &str, call: &str) -> (Vec<HostEvent>, LinkAnswer, bool) {
+        let dir = TempDir::new(tag);
+        script(&dir, "dawdle.lua", &dawdle_then(call));
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 21, 4, "https://example.org");
+        embedded_round(&host, 21)
+    }
+
+    /// The round every stale-call pin shares: the handler ran to its
+    /// claim past the bound, the stale line fired once, and the call
+    /// cost exactly the one line `dropped` names.
+    fn assert_the_round(tag: &str, call: &str, dropped: &str) -> Vec<HostEvent> {
+        let (events, answer, stale) = stale_round(tag, call);
+        assert_eq!(answer, LinkAnswer::Claimed, "the handler ran to its claim");
+        assert!(stale, "a unit past the soft bound replies stale");
+        let lines = bare_lines(log_lines(&events));
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("going stale"))
+                .count(),
+            1,
+            "the stale line fires once: {lines:?}"
+        );
+        let drops: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.contains("dropped"))
+            .copied()
+            .collect();
+        assert_eq!(
+            drops,
+            [dropped],
+            "the call costs exactly one line: {lines:?}"
+        );
+        events
+    }
+
+    #[test]
+    fn an_open_url_from_a_stale_dispatch_is_dropped_with_one_line() {
+        let events = assert_the_round(
+            "stale-open-url",
+            "d.open_url('https://example.org/late', { hide = true })",
+            "open_url dropped: the dispatch went stale",
+        );
+        assert!(
+            open_urls(&events).is_empty(),
+            "no open crossed to the shell: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_hide_from_a_stale_dispatch_is_dropped_with_one_line() {
+        let events = assert_the_round(
+            "stale-hide",
+            "d.hide()",
+            "hide dropped: the dispatch went stale",
+        );
+        assert!(
+            !events.iter().any(|event| matches!(event, HostEvent::Hide)),
+            "no hide crossed to the shell: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_run_from_a_stale_dispatch_is_dropped_with_one_line() {
+        let events = assert_the_round(
+            "stale-run",
+            "d.run('new-tab')",
+            "run dropped: the dispatch went stale",
+        );
+        assert!(
+            row_runs(&events).is_empty(),
+            "no row run crossed to the shell: {events:?}"
+        );
+    }
+
+    #[test]
+    fn try_send_answers_false_once_the_host_thread_is_gone() {
+        // A live host takes the command, the channel open and the
+        // thread its far end.
+        let dir = TempDir::new("try-send-live");
+        let live = LuaHost::new(&dir.0);
+        assert!(
+            live.try_send(HostCommand::Reload),
+            "a live host takes the command"
+        );
+
+        // A host whose thread took its halves with it: the gate reads
+        // as spent and the inlet is closed, so every send is refused
+        // and nothing is ever there to read.
+        let host = LuaHost {
+            plugins_dir: PathBuf::new(),
+            embedded: &[],
+            dormant: Arc::new(Mutex::new(None)),
+            commands: Mutex::new(mpsc::channel().0),
+            events: mpsc::channel().1,
+            panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
+            clipboard: None,
+        };
+        assert!(
+            !host.try_send(HostCommand::Reload),
+            "a gone host refuses the command"
+        );
+        assert!(host.try_event().is_none(), "and has nothing to read");
+        assert!(host.spawned(), "nothing is left for a first send to spawn");
+    }
+}

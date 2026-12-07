@@ -115,7 +115,10 @@ use tables::{Bounds, MAX_STATE_DEPTH, install_clipboard, parse_panel_bounds};
 /// with one log line at the moment, and the eventual result, once query
 /// surfaces exist to ask, is discarded at the drain so the asking surface
 /// keeps its prior value and never blocks. A constant, not a config key.
-const SOFT_BOUND: Duration = Duration::from_millis(100);
+/// Public for the one caller that times the same wait from its own side:
+/// the shell's link open starts its timer at this bound, so the two cannot
+/// drift apart.
+pub const SOFT_BOUND: Duration = Duration::from_millis(100);
 
 /// The hard cap past which the interpreter is torn down and recreated:
 /// registrations lost by design, scripts reloaded lazily on the next
@@ -943,19 +946,48 @@ impl LuaHost {
 
     /// Deliver one command, spawning the host first if it has never been
     /// spawned. Never blocks on the answer: the command crosses the channel
-    /// and control returns.
+    /// and control returns. A host that is gone costs the one line and
+    /// nothing else.
     pub fn send(&self, command: HostCommand) {
-        self.spawn_if_dormant();
-        let alive = self
-            .commands
-            .lock()
-            .expect("the lua host gate is only contended briefly")
-            .send(command)
-            .is_ok();
-        if !alive {
+        if !self.try_send(command) {
             // The host thread is gone (spawn failure or a panic) and
             // the channel that would carry the word died with it.
             println!("dropterm: plugins: host thread is gone; command dropped");
+        }
+    }
+
+    /// [`Self::send`]'s delivery with its outcome: `true` once the command
+    /// crossed, `false` when the host thread is gone (a spawn failure or a
+    /// panic took the channel with it). A caller with a floor under the
+    /// host — the shell's link open (link-open) — runs the floor at once
+    /// instead of waiting on an answer that cannot come.
+    pub fn try_send(&self, command: HostCommand) -> bool {
+        self.spawn_if_dormant();
+        self.commands
+            .lock()
+            .expect("the lua host gate is only contended briefly")
+            .send(command)
+            .is_ok()
+    }
+
+    /// A host whose thread is gone before it was ever asked: the gate
+    /// spent and the inlet closed, so [`Self::try_send`] answers `false`
+    /// for every command and [`Self::try_event`] reads nothing, forever.
+    /// Only a headless test builds one, to stand a dead host in for the
+    /// live one (the shell's link-open pins); no runtime path calls it,
+    /// and it is kept out of the docs.
+    #[doc(hidden)]
+    pub fn dead() -> Self {
+        let (commands, _) = mpsc::channel();
+        let (_, events) = mpsc::channel();
+        Self {
+            plugins_dir: PathBuf::new(),
+            embedded: &[],
+            dormant: Arc::new(Mutex::new(None)),
+            commands: Mutex::new(commands),
+            events,
+            panel_inputs: Arc::new(Mutex::new(InputSlots::new())),
+            clipboard: None,
         }
     }
 

@@ -342,8 +342,8 @@ fn a_newer_verdict_replaces_the_older(cx: &mut gpui::TestAppContext) {
 // --- link-hooks task 7: the drain of the three calls ---
 
 /// The opener's recording double: every address it is handed, in
-/// order, and every open a success.
-fn recording_opener() -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+/// order, and every open a success. The link-open settles borrow it.
+pub(super) fn recording_opener() -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let for_closure = std::rc::Rc::clone(&seen);
     let opener: OpenUrlOpener = std::rc::Rc::new(move |address: &str| {
@@ -356,7 +356,7 @@ fn recording_opener() -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<Stri
 /// The opener's refusing double: it records the hand too, then
 /// refuses — the refusal's own trace, the funnel's absence the
 /// test reads beside it.
-fn refusing_opener(
+pub(super) fn refusing_opener(
     reason: &'static str,
 ) -> (OpenUrlOpener, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));

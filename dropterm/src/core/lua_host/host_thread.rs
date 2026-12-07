@@ -1182,8 +1182,11 @@ pub(super) struct TimeoutFrame {
     /// What the timeout lines call the work ("a handler for 'x'",
     /// "loading x.lua").
     label: RefCell<String>,
-    /// The stale line fires once per unit.
-    soft_logged: Cell<bool>,
+    /// The stale line fires once per unit, and the same flag is the
+    /// dispatch's stale mark: the port's `open_url`, `hide` and `run`
+    /// read it and drop their call once a unit has tripped past the
+    /// soft bound (link-open).
+    pub(super) soft_logged: Cell<bool>,
     /// Set by the hook at the hard cap; the host loop's signal to
     /// recreate the interpreter.
     pub(super) hard_tripped: Cell<bool>,
