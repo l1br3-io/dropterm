@@ -308,10 +308,11 @@ one declares [`on_startup`](plugin-manifest.md#activation).
 
 The job is the app's, not the script's: a reload or a hard cap rebuilds
 the scripts and leaves it running, and its result then reaches the
-handlers the reloaded scripts registered. A job runs a command and no
-Lua of yours, so it cannot touch the plugin's live variables; what comes
-back is the result table alone.
+handlers the reloaded scripts registered. Quitting DropTerm ends the
+job; a crash or `kill -9` leaves it running. A job runs a command and
+no Lua of yours, so it cannot touch the plugin's live variables; what
+comes back is the result table alone.
 
-On Unix the timeout kills the command's children with it, its whole
-process group. On Windows only the command itself is killed, and what
-it started goes on.
+On Unix a timeout, or quitting, ends the command's children with it, its
+whole process group. On Windows only the command itself is killed, and
+what it started goes on.

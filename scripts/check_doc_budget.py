@@ -164,7 +164,11 @@ PAGE_CLASSES = {
 # picker's section first and the links-from-other-apps section
 # after it; it floors at ~2,020 words with every fact kept
 # (Feature class), at the owner's ruling of 2026-12-08 (link-picker
-# task 5), which scheme-registration task 7's section rides. All
+# task 5), which scheme-registration task 7's section rides;
+# plugins.md stood at 1,498 words, two under its bar, when the jobs
+# module added the Background jobs row to its capability table
+# (criterion 10); the page is exempt with the row, at the owner's
+# ruling of 2026-12-08 (plugin-jobs task 5). All
 # are measured and classed, and exempt from failing their bars.
 # DR32 does not touch this set.
 OVER_BAR_ALLOWED = frozenset(
@@ -178,6 +182,7 @@ OVER_BAR_ALLOWED = frozenset(
         "howto.md",
         "plugin-manifest.md",
         "links.md",
+        "plugins.md",
     }
 )
 

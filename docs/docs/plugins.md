@@ -111,6 +111,7 @@ live in the [gallery](plugin-gallery.md) on this site.
 | Clipboard change | told on every text copy, by permission | [clipboard-history](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/clipboard-history/README.md) | [clipboard change](plugin-state.md#clipboard-change) |
 | Link hooks | first say on a link opening: claim it, or refuse it with a verdict | [link-guard](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/link-guard/README.md) | [link events](plugin-runtime.md#link-events) |
 | Watching hovered links | the address under the pointer, by permission | none yet | [link events](plugin-runtime.md#link-events) |
+| Background jobs | a command that runs off the plugin thread, its result back as a bus event | [job-spawn](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/job-spawn/README.md) | [background jobs](plugin-runtime.md#background-jobs) |
 | Styles | restyle what the host and plugins paint - the manifest alone can | [accent-styles](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/accent-styles/README.md) | [the two sources](styling.md#the-two-sources) |
 | A band of your own | a docked strip at an edge | [bottom-band](https://github.com/l1br3-io/dropterm/blob/main/plugin-kit/examples/bottom-band/README.md) | [declaring a band](bands.md#declaring-a-band) |
 
