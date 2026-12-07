@@ -506,3 +506,70 @@ mod the_floor {
         assert!(seen.borrow().is_empty(), "and nothing opens");
     }
 }
+
+/// The menu's two link rows (link-open Task 5): the pins the chunk's
+/// `just test link_rows` reaches on the shell's side, alone in a
+/// module so the filter selects exactly these.
+mod link_rows {
+    use super::*;
+    use crate::context_menu::Pick;
+    use dropterm::core::context_menu::Item;
+
+    /// Pick a menu row on `shell`: a pick needs a window, and the
+    /// empty one stands for it.
+    fn pick(cx: &mut gpui::TestAppContext, shell: &Entity<Shell>, item: Item) {
+        cx.add_empty_window().update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.context_menu_pick(Pick::Item(item), window, cx);
+            });
+        });
+    }
+
+    /// The menu's Open link is the same door: the ask rides with the
+    /// menu's way in and the link the row carried, and a claim ends it
+    /// with nothing shown.
+    #[gpui::test]
+    fn open_link_from_the_menu_calls_the_same_open(cx: &mut gpui::TestAppContext) {
+        let (shell, seen, scratch) = link_shell("link-rows-open", CLAIM, cx);
+        pick(cx, &shell, Item::OpenLink(a_link("https://example.org/m")));
+        let settled = drain_until(&shell, cx, |shell| shell.link_opens.is_empty());
+        assert!(settled, "the claim settled the menu's open");
+        assert!(
+            seen.borrow().is_empty(),
+            "a claim opens nothing: {:?}",
+            seen.borrow()
+        );
+        assert_eq!(the_verdict(&shell, cx), None);
+        assert!(
+            std::fs::read_to_string(scratch.join("saw"))
+                .is_ok_and(|note| note.starts_with("menu\t")),
+            "the ask carried the menu's way in"
+        );
+    }
+
+    /// Copy link address puts the row's address on the clipboard, the
+    /// store the headless tests read, and asks nothing.
+    #[gpui::test]
+    fn copy_link_writes_the_address_to_the_test_clipboard_store(cx: &mut gpui::TestAppContext) {
+        let (shell, seen, _scratch) = link_shell("link-rows-copy", CLAIM, cx);
+        pick(
+            cx,
+            &shell,
+            Item::CopyLink("https://example.org/n".to_owned()),
+        );
+        let copied = cx
+            .update(|cx| cx.read_from_clipboard())
+            .and_then(|copied| copied.text());
+        assert_eq!(
+            copied,
+            Some("https://example.org/n".to_owned()),
+            "the address is on the clipboard"
+        );
+        assert!(
+            seen.borrow().is_empty(),
+            "a copy opens nothing: {:?}",
+            seen.borrow()
+        );
+        assert_eq!(opens_standing(&shell, cx), 0, "and asks nothing");
+    }
+}

@@ -16,6 +16,9 @@
 //! at each open. Plugin
 //! rows (context-menu-rows) join the composed list at each open: always
 //! enabled, each carrying the site it was composed over into its pick.
+//! The two link rows (link-open) stand right after Paste when the
+//! site has a link, and both route to the shell: Open link through the
+//! one door every open walks, Copy link address to the clipboard.
 
 pub(crate) use dropterm::core::context_menu::{Item, MoreItem};
 use dropterm::core::context_menu::{MORE_ROWS, MenuEntry, MenuSite, MoreState, PluginMenuRow, Row};
@@ -24,9 +27,11 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
 use crate::terminal::input::TermAction;
 
-/// The shell verb a pick routes to — one variant per shell call the
-/// tab menu's rows and the gear already make.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The shell verb a pick routes to — one per shell call the tab
+/// menu's rows and the gear already make, plus the two the link rows
+/// make (link-open). Not `Copy`: each link verb carries its link, or
+/// its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShellPick {
     NewTab,
     RenameTab,
@@ -35,6 +40,11 @@ pub(crate) enum ShellPick {
     /// End the event loop — the tray Quit's verb, queued for the
     /// tick's dispatch (the session persists first).
     Quit,
+    /// Open the link through the one door every open walks, the
+    /// menu's way in.
+    OpenLink(dropterm::core::links::LinkHit),
+    /// Put the link's address on the clipboard.
+    CopyLink(String),
 }
 
 /// Where a menu item's pick lands: the pane's action path (the same
@@ -49,7 +59,8 @@ pub(crate) enum PickRoute {
 
 /// The item→path mapping: the GPUI twin of the libcosmic front's
 /// `action(Item)` — each frontend maps core's items onto the actions
-/// its own paths carry.
+/// its own paths carry. The two link rows (link-open) both land in
+/// the shell, with what they carry.
 pub(crate) fn route(item: Item) -> PickRoute {
     match item {
         Item::NewTab => PickRoute::Shell(ShellPick::NewTab),
@@ -57,6 +68,8 @@ pub(crate) fn route(item: Item) -> PickRoute {
         Item::DuplicateTab => PickRoute::Shell(ShellPick::DuplicateTab),
         Item::Copy => PickRoute::Pane(TermAction::Copy),
         Item::Paste => PickRoute::Pane(TermAction::Paste),
+        Item::OpenLink(hit) => PickRoute::Shell(ShellPick::OpenLink(hit)),
+        Item::CopyLink(url) => PickRoute::Shell(ShellPick::CopyLink(url)),
         Item::SelectAll => PickRoute::Pane(TermAction::SelectAll),
         Item::ClearScrollback => PickRoute::Pane(TermAction::ClearScrollback),
         Item::Settings => PickRoute::Shell(ShellPick::Settings),
@@ -112,7 +125,7 @@ fn item_row(menu: PopupMenu, item: Item, pick: &PickFn) -> PopupMenu {
     let pick = std::rc::Rc::clone(pick);
     menu.item(
         PopupMenuItem::new(item.label()).on_click(move |_event, window, cx| {
-            pick(Pick::Item(item), window, cx);
+            pick(Pick::Item(item.clone()), window, cx);
         }),
     )
 }
@@ -254,7 +267,7 @@ pub(crate) fn build_menu(
     let mut menu = menu;
     for entry in entries {
         menu = match entry {
-            MenuEntry::Host(row) => host_row(menu, *row, profiles, more, pick, window, cx),
+            MenuEntry::Host(row) => host_row(menu, row.clone(), profiles, more, pick, window, cx),
             MenuEntry::Plugin(row) => command_row(menu, row.clone(), site, pick),
         };
     }
@@ -270,6 +283,14 @@ mod tests {
         // The clipboard/scrollback cluster lands in the pane's action
         // path — the exact TermAction its chord produces; the tab and
         // settings verbs land in the shell calls the tab menu uses.
+        let link = dropterm::core::links::LinkHit {
+            kind: dropterm::core::links::LinkKind::Tagged,
+            url: "https://example.org/c".to_owned(),
+            text: "https://example.org/c".to_owned(),
+            path: None,
+            line: None,
+            col: None,
+        };
         let expected = [
             (Item::NewTab, PickRoute::Shell(ShellPick::NewTab)),
             (Item::RenameTab, PickRoute::Shell(ShellPick::RenameTab)),
@@ -287,9 +308,20 @@ mod tests {
             (Item::Settings, PickRoute::Shell(ShellPick::Settings)),
             // Quit rides the shell verb the tray's Quit queues.
             (Item::Quit, PickRoute::Shell(ShellPick::Quit)),
+            // The link rows have no chord: both reach the shell with
+            // what they carry (link-open).
+            (
+                Item::CopyLink("https://example.org/c".to_owned()),
+                PickRoute::Shell(ShellPick::CopyLink("https://example.org/c".to_owned())),
+            ),
+            (
+                Item::OpenLink(link.clone()),
+                PickRoute::Shell(ShellPick::OpenLink(link)),
+            ),
         ];
         for (item, route) in expected {
-            assert_eq!(super::route(item), route, "{item:?} routes wrong");
+            let debug = format!("{item:?}");
+            assert_eq!(super::route(item), route, "{debug} routes wrong");
         }
     }
 
@@ -364,6 +396,7 @@ mod tests {
                 selection: Some("hunter2".to_owned()),
                 word: Some("hunter2".to_owned()),
                 cwd: Some("/secret/hunter2".to_owned()),
+                link: None,
             },
         });
         assert_eq!(format!("{pick:?}"), "Command(CommandPick(ops/upper))");

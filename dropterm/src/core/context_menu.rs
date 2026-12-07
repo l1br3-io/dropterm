@@ -20,14 +20,16 @@
 //! [`compose_tab_menu`] (plugin-tab-menu): the scan's order and the
 //! tab's plugin scope, with no list and no condition.
 
+use crate::core::links::LinkHit;
 use crate::core::plugins_manifest::{DeclaredMenuRow, DeclaredTabMenuRow, MenuWhen, ScannedPlugin};
 use crate::core::profile::{PluginScope, Profile};
 
 /// One rendered row of the context menu: an actionable item, the
 /// profiles submenu (only while ≥1 profile exists), the More
 /// submenu, or the divider separating the terminal actions from the
-/// app-level tail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// app-level tail. Cloned, never copied: the link rows carry the
+/// site's own link (link-open).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     /// A clickable item, rendered with its keybind as a hint.
     Item(Item),
@@ -53,10 +55,14 @@ pub enum Row {
     Divider,
 }
 
-/// A context-menu item. Every variant routes to an existing
+/// A context-menu item. Every static variant routes to an existing
 /// terminal action with existing apply handling — the menu
-/// introduces no behavior of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// introduces no behavior of its own. The two link rows (link-open)
+/// carry the site's link to the shell instead: Open link walks the
+/// one door every open walks, Copy link address goes to the
+/// clipboard. Neither is static; both are composed in for a site
+/// that has a link ([`compose_menu`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     NewTab,
     /// Start an inline rename of the active tab — the menu's twin of
@@ -70,6 +76,11 @@ pub enum Item {
     DuplicateTab,
     Copy,
     Paste,
+    /// Open the link the click landed on: the one door every open
+    /// walks, the menu's way in riding the ask.
+    OpenLink(LinkHit),
+    /// Put the link's address on the clipboard.
+    CopyLink(String),
     SelectAll,
     ClearScrollback,
     Settings,
@@ -98,13 +109,15 @@ pub const ROWS: &[Row] = &[
 
 impl Item {
     /// The item's display label.
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Item::NewTab => "New Tab",
             Item::RenameTab => "Rename Tab",
             Item::DuplicateTab => "Duplicate Tab",
             Item::Copy => "Copy",
             Item::Paste => "Paste",
+            Item::OpenLink(_) => "Open link",
+            Item::CopyLink(_) => "Copy link address",
             Item::SelectAll => "Select All",
             Item::ClearScrollback => "Clear Scrollback",
             // The ellipsis (U+2026) marks an item that opens a window,
@@ -210,10 +223,10 @@ pub fn rows(profiles: &[Profile]) -> Vec<Row> {
             // The switch folder slots in after DuplicateTab, before
             // the clipboard cluster begins at Copy.
             Row::Item(Item::DuplicateTab) => {
-                with_profiles.push(*row);
+                with_profiles.push(row.clone());
                 with_profiles.push(Row::SwitchProfileFolder);
             }
-            row => with_profiles.push(*row),
+            row => with_profiles.push(row.clone()),
         }
     }
     with_profiles
@@ -230,6 +243,10 @@ pub struct MenuSite {
     pub word: Option<String>,
     /// The pane's working directory as the engine reports it, or `None`.
     pub cwd: Option<String>,
+    /// The link under the clicked cell, or `None` (link-open). The
+    /// menu's own field: it stands the two link rows and is the one
+    /// value here no handler's ctx carries.
+    pub link: Option<LinkHit>,
 }
 
 impl MenuSite {
@@ -321,8 +338,11 @@ pub enum MenuEntry {
 }
 
 /// The menu one open shows over `site`, and the listed addresses
-/// nothing declares: `rows(profiles)` with the plugin group spliced in
-/// before the last divider, or untouched when no plugin row stands.
+/// nothing declares: `rows(profiles)` with the two link rows right
+/// after Paste when the site has a link (link-open), and the plugin
+/// group spliced in before the last divider, or untouched when no
+/// plugin row stands. A site without a link is `rows(profiles)`, entry
+/// for entry.
 /// Under `scope` a plugin the scope refuses contributes no row, while
 /// the host rows and the profile folders stand. `undeclared` is read
 /// off the whole list either way: a refused row is declared, not
@@ -370,7 +390,24 @@ pub fn compose_menu(
         .into_iter()
         .filter(|row| in_scope(scope, &row.plugin))
         .collect();
-    let host: Vec<MenuEntry> = rows(profiles).into_iter().map(MenuEntry::Host).collect();
+    let mut host: Vec<MenuEntry> = rows(profiles).into_iter().map(MenuEntry::Host).collect();
+    // The link rows (link-open): right after Paste, and only for a
+    // site that has a link. Each carries the link it acts on, so a
+    // pick never looks the cell up again.
+    if let Some(hit) = &site.link {
+        let after_paste = host
+            .iter()
+            .position(|entry| matches!(entry, MenuEntry::Host(Row::Item(Item::Paste))))
+            .map_or(host.len(), |at| at + 1);
+        host.insert(
+            after_paste,
+            MenuEntry::Host(Row::Item(Item::OpenLink(hit.clone()))),
+        );
+        host.insert(
+            after_paste + 1,
+            MenuEntry::Host(Row::Item(Item::CopyLink(hit.url.clone()))),
+        );
+    }
     if plugin_rows.is_empty() {
         return (host, undeclared);
     }
@@ -410,14 +447,30 @@ pub fn compose_tab_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::links::{LinkHit, LinkKind};
 
-    fn all_items() -> [Item; 9] {
+    /// A hit as a menu site carries it when the click landed on a
+    /// link (link-open).
+    fn a_link(url: &str) -> LinkHit {
+        LinkHit {
+            kind: LinkKind::Tagged,
+            url: url.to_owned(),
+            text: url.to_owned(),
+            path: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    fn all_items() -> [Item; 11] {
         [
             Item::NewTab,
             Item::RenameTab,
             Item::DuplicateTab,
             Item::Copy,
             Item::Paste,
+            Item::OpenLink(a_link("https://example.org")),
+            Item::CopyLink("https://example.org".to_owned()),
             Item::SelectAll,
             Item::ClearScrollback,
             Item::Settings,
@@ -550,11 +603,19 @@ mod tests {
 
     #[test]
     fn every_item_appears_in_rows_exactly_once() {
+        // The static rows: each of their items once. The two link rows
+        // are never static (each carries the site's own link), so the
+        // pair is counted over a composed menu, in `link_rows` below.
         for item in all_items() {
-            let occurrences = ROWS.iter().filter(|row| **row == Row::Item(item)).count();
+            let in_static_rows = !matches!(item, Item::OpenLink(_) | Item::CopyLink(_));
+            let occurrences = ROWS
+                .iter()
+                .filter(|row| matches!(row, Row::Item(standing) if *standing == item))
+                .count();
             assert_eq!(
-                occurrences, 1,
-                "{item:?} missing from or duplicated in ROWS"
+                occurrences,
+                usize::from(in_static_rows),
+                "{item:?} stands wrong in ROWS"
             );
         }
     }
@@ -643,6 +704,103 @@ mod tests {
         expected[0] = Row::ProfilesFolder;
         expected.insert(3, Row::SwitchProfileFolder);
         assert_eq!(with, expected);
+    }
+
+    // --- the link rows (link-open Task 5) ---
+
+    /// The pins the chunk's `just test link_rows` reaches on the
+    /// model's side, alone in a module so the filter selects exactly
+    /// these.
+    mod link_rows {
+        use super::*;
+
+        /// The two rows right after Paste, Open link then Copy link
+        /// address, each carrying the site's link: with no profile and
+        /// with one (the folders change nothing above the pair).
+        #[test]
+        fn a_site_with_a_link_shows_open_link_and_copy_link_after_paste() {
+            let hit = a_link("https://example.org/a");
+            let site = MenuSite {
+                link: Some(hit.clone()),
+                ..MenuSite::default()
+            };
+            assert_eq!(Item::OpenLink(hit.clone()).label(), "Open link");
+            assert_eq!(Item::CopyLink(hit.url.clone()).label(), "Copy link address");
+            let (flat, undeclared) = compose_menu(&[], &[], None, &site, None);
+            assert!(undeclared.is_empty());
+            let mut expected: Vec<MenuEntry> = ROWS
+                .iter()
+                .map(|row| MenuEntry::Host(row.clone()))
+                .collect();
+            let paste = expected
+                .iter()
+                .position(|entry| *entry == MenuEntry::Host(Row::Item(Item::Paste)))
+                .expect("Paste stands in the static rows");
+            expected.insert(
+                paste + 1,
+                MenuEntry::Host(Row::Item(Item::OpenLink(hit.clone()))),
+            );
+            expected.insert(
+                paste + 2,
+                MenuEntry::Host(Row::Item(Item::CopyLink(hit.url.clone()))),
+            );
+            assert_eq!(flat, expected, "the pair follows Paste, in order");
+            let profiles = [profile("ssh-web")];
+            let (foldered, _) = compose_menu(&profiles, &[], None, &site, None);
+            let paste = foldered
+                .iter()
+                .position(|entry| matches!(entry, MenuEntry::Host(Row::Item(Item::Paste))))
+                .expect("Paste stands with a profile");
+            assert_eq!(foldered.len(), rows(&profiles).len() + 2);
+            assert_eq!(
+                foldered[paste + 1],
+                MenuEntry::Host(Row::Item(Item::OpenLink(hit)))
+            );
+            assert_eq!(
+                foldered[paste + 2],
+                MenuEntry::Host(Row::Item(Item::CopyLink(
+                    "https://example.org/a".to_owned()
+                )))
+            );
+            assert_eq!(
+                foldered[paste + 3],
+                MenuEntry::Host(Row::Item(Item::SelectAll))
+            );
+        }
+
+        /// A site without a link is today's menu, entry for entry: the
+        /// site's other values and a configured profile change nothing
+        /// for the pair.
+        #[test]
+        fn a_site_without_a_link_shows_todays_rows() {
+            let with_values = MenuSite {
+                selection: Some("git status".to_owned()),
+                word: Some("status".to_owned()),
+                cwd: Some("/tmp/menu".to_owned()),
+                ..MenuSite::default()
+            };
+            for site in [MenuSite::default(), with_values] {
+                let (menu, undeclared) = compose_menu(&[], &[], None, &site, None);
+                assert!(undeclared.is_empty());
+                assert_eq!(
+                    menu,
+                    rows(&[])
+                        .into_iter()
+                        .map(MenuEntry::Host)
+                        .collect::<Vec<_>>()
+                );
+            }
+            let profiles = [profile("ssh-web")];
+            let (menu, _) = compose_menu(&profiles, &[], None, &MenuSite::default(), None);
+            assert_eq!(
+                menu,
+                rows(&profiles)
+                    .into_iter()
+                    .map(MenuEntry::Host)
+                    .collect::<Vec<_>>(),
+                "and with a profile"
+            );
+        }
     }
 
     // --- plugin rows: the site, the word rule, the composition

@@ -66,6 +66,7 @@ fn upper_pick() -> crate::context_menu::Pick {
             selection: Some("git status".to_owned()),
             word: Some("status".to_owned()),
             cwd: Some("/tmp/menu".to_owned()),
+            link: None,
         },
     })
 }

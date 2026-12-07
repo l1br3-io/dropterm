@@ -271,12 +271,13 @@ fn embedded_round(host: &LuaHost, token: u64) -> (Vec<HostEvent>, LinkAnswer, bo
     (events, answer, stale)
 }
 
-/// A site with all three values set.
+/// A site with all three values set and no link.
 fn full_site() -> MenuSite {
     MenuSite {
         selection: Some("git status".to_owned()),
         word: Some("status".to_owned()),
         cwd: Some("/home/jpt/src".to_owned()),
+        link: None,
     }
 }
 

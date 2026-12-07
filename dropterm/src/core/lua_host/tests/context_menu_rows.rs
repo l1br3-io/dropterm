@@ -186,3 +186,45 @@ fn a_menu_run_activates_a_lazy_plugin_like_a_palette_run() {
         "the run reaches the handler with its site: {lines:?}"
     );
 }
+
+// --- the site's link and the ctx (link-open Task 5) ---
+
+/// The pin the chunk's `just test link_rows` reaches on the host's
+/// side, alone in a module so the filter selects exactly it.
+mod link_rows {
+    use super::*;
+
+    /// A site that carries a link adds nothing to a menu run's ctx:
+    /// the site's three keys ride as before, and the link never does.
+    #[test]
+    fn a_menu_run_commands_ctx_still_has_exactly_its_three_keys() {
+        let dir = TempDir::new("menu-run-ctx-link");
+        script(&dir, "ctx.lua", &ctx_script());
+        let host = LuaHost::new(&dir.0);
+        let site = MenuSite {
+            link: Some(crate::core::links::LinkHit {
+                kind: crate::core::links::LinkKind::Tagged,
+                url: "https://example.org/a".to_owned(),
+                text: "https://example.org/a".to_owned(),
+                path: None,
+                line: None,
+                col: None,
+            }),
+            ..full_site()
+        };
+        menu_press(&host, "show", 4, site);
+        let lines = logs_until(&host, |line| line.contains("site 4|"), LONG_WAIT);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("ctx cwd,selection,settings,tab,word")),
+            "the site's three keys ride and nothing of the link: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("site 4|git status|status|/home/jpt/src")),
+            "each with the site's value: {lines:?}"
+        );
+    }
+}

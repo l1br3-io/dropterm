@@ -390,29 +390,38 @@ impl TerminalPane {
     }
 
     /// What a context-menu open learns about the click: the word under the
-    /// cell the pointer is on, the standing selection as Copy takes it, and
-    /// the pane's working directory, the site the shell freezes into each
-    /// plugin row's pick. `position` is the pointer's window point.
+    /// cell the pointer is on, the standing selection as Copy takes it, the
+    /// pane's working directory, and the link under the cell when one
+    /// stands there, the site the shell freezes into each plugin row's
+    /// pick. `position` is the pointer's window point.
     pub(crate) fn menu_site(&self, position: gpui::Point<Pixels>) -> MenuSite {
-        let position = self.pane_local(position);
-        let terminal = self.terminal.lock().expect("engine lock");
-        let size = terminal.size();
-        let (col, row) = selection::cell_in_grid(position.x.as_f32(), position.y.as_f32(), &size);
-        // The rows lock the term themselves, so they are read first and
-        // the selection in a block of its own: no term guard is ever
-        // held across the other read's lock, which would hang the pane
-        // on its first right-click.
-        let word = word_at(&terminal.visible_rows(), col, row);
-        let selection = {
-            let term = terminal.term.lock();
-            term.selection_to_string()
+        let (word, selection, cwd) = {
+            let local = self.pane_local(position);
+            let terminal = self.terminal.lock().expect("engine lock");
+            let size = terminal.size();
+            let (col, row) = selection::cell_in_grid(local.x.as_f32(), local.y.as_f32(), &size);
+            // The rows lock the term themselves, so they are read first and
+            // the selection in a block of its own: no term guard is ever
+            // held across the other read's lock, which would hang the pane
+            // on its first right-click.
+            let word = word_at(&terminal.visible_rows(), col, row);
+            let selection = {
+                let term = terminal.term.lock();
+                term.selection_to_string()
+            };
+            let cwd = terminal
+                .working_directory()
+                .map(|path| path.to_string_lossy().into_owned());
+            (word, selection, cwd)
         };
+        // The link takes the gesture's own door, which locks the
+        // engine itself: the guard above is gone by here (link-open).
+        let link = self.link_at(position);
         MenuSite {
             selection,
             word,
-            cwd: terminal
-                .working_directory()
-                .map(|path| path.to_string_lossy().into_owned()),
+            cwd,
+            link,
         }
     }
 
