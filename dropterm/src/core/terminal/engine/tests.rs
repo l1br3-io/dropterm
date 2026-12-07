@@ -669,6 +669,7 @@ mod link_hover;
 mod menu_toggle;
 mod overlay_pins;
 mod paste_image;
+mod path_links;
 mod path_suggest;
 mod rich_input;
 mod status_activity;

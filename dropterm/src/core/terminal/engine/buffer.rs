@@ -382,6 +382,11 @@ impl Terminal {
         // truth), hoisted for the same borrow reason: relative path
         // parents resolve against it.
         let working_directory = self.working_directory();
+        // The path links' tab facts (path-links spec, criterion 7):
+        // whether this tab's paths are spotted at all, and the folder
+        // relative candidates resolve against, read off the standing
+        // report and the cwd truth above, before the term lock.
+        let path_tab = self.path_tab(working_directory.as_deref());
         // The generator provider's cached sets (suggest-generators
         // spec), served spawn-free beside the cwd truth — the
         // stale-while-revalidate serving half. The fetch itself
@@ -485,6 +490,16 @@ impl Terminal {
                 // built-in's ahead of a rule's at equal length, so the
                 // first-containing lookup answers the winner.
                 self.regex_matches = resolve_overlaps(spotted, term.grid().columns());
+
+                // The path candidates (path-links spec), from the same
+                // visible rows under the same lock: each run shaped like
+                // a path that no spotted match or tagged cell holds.
+                self.path_links.scan(
+                    &term,
+                    &self.regex_matches,
+                    self.spawn_home.as_deref(),
+                    &path_tab,
+                );
 
                 // The observation + eligibility step (autosuggest
                 // spec): one cursor-line scrape off the same walked

@@ -91,7 +91,9 @@ pub(crate) use generators::{
 };
 
 use generators::GeneratorRunner;
-use links::{HintPostProcessor, grid_range_text, url_regex_search, visible_regex_match_iter};
+use links::{
+    HintPostProcessor, PathLinks, grid_range_text, url_regex_search, visible_regex_match_iter,
+};
 use menu::{gates_over, prompt_detection};
 
 #[cfg(test)]
@@ -163,6 +165,12 @@ pub struct TerminalOptions {
     /// construction. Spawn truth, never rewritten by `set_config` (a
     /// respawn is a fresh terminal, and its catalog with it).
     pub spawn_path: Option<String>,
+    /// Our own machine's name, read once per process (path-links spec,
+    /// criterion 7): the fact an OSC 7 report's host is compared against
+    /// to tell a local tab from a remote one. Spawn truth, never
+    /// rewritten by `set_config`; `None` (the read failed) takes a named
+    /// host at its word, remote.
+    pub hostname: Option<String>,
     /// Whether the path provider joins the autosuggest merge: resolved from
     /// the app config's `autosuggestions_paths_enabled`, flips apply at the
     /// next `set_config` pass, so a showing path ghost disappears the
@@ -287,6 +295,7 @@ impl Default for TerminalOptions {
             spawned_program: String::new(),
             spawn_home: None,
             spawn_path: None,
+            hostname: None,
             autosuggestions_paths_enabled: true,
             autosuggestions_commands_enabled: true,
             autosuggestions_specs_enabled: true,
@@ -492,6 +501,11 @@ pub struct Terminal {
     /// from: what a `set_config` pass compares the incoming list
     /// against, so an unchanged list compiles nothing again.
     link_rules_source: Vec<LinkRule>,
+    /// The path links' state (path-links spec): the last scan's
+    /// candidates, the paths the worker confirmed, the ones standing
+    /// queued, and the seam to the worker. Rebuilt in part by every
+    /// `update()`'s scan, beside the spotted list.
+    path_links: PathLinks,
     pub active_regex_match: Option<alacritty_terminal::term::search::Match>,
     pub active_hyperlink_id: Option<String>,
     bold_font_weight: Weight,
@@ -613,6 +627,10 @@ pub struct Terminal {
     /// The spawn-time HOME, the `~` root, read from spawn-resolved truth at
     /// every listing refresh.
     spawn_home: Option<String>,
+    /// Our own machine's name as the options brought it (path-links
+    /// spec, criterion 7): what an OSC 7 report's host is compared
+    /// against. Spawn truth, never rewritten by `set_config`.
+    hostname: Option<String>,
     /// The command catalog's spawn-time snapshot (command-catalog
     /// spec): the sorted executable basenames of the spawn-time
     /// `$PATH` — walked once at construction from the environment
@@ -1158,6 +1176,7 @@ impl Terminal {
             regex_matches: Vec::new(),
             link_rules: Vec::new(),
             link_rules_source: options.link_rules.clone(),
+            path_links: PathLinks::detached(),
             bold_font_weight: Weight(bold_font_weight),
             host,
             colors: *colors,
@@ -1204,6 +1223,7 @@ impl Terminal {
                     std::thread::spawn(move || crate::core::wsl::wsl_history_read(&distro, inner))
                 }),
             spawn_home: options.spawn_home.clone(),
+            hostname: options.hostname.clone(),
             command_catalog: command_catalog_from_path(options.spawn_path.as_deref()),
             path_cache: PathListingCache::default(),
             generator,

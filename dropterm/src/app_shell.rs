@@ -66,7 +66,7 @@ use bands::STATUS_REFUSAL_FLASH;
 use panels::{PanelInput, Parked};
 use plugins::{PendingLinkOpen, SpecsTable, SpecsWatch, plugin_surfaces};
 pub(crate) use settings_editor::load_summon_snapshot;
-use surface::{apply_action, hostname, seed_window_mode_output};
+use surface::{apply_action, seed_window_mode_output};
 use tabs::{RenameEdit, boot_tab_fleet};
 
 use appearance::{ThemeColors, apply_resolved_theme, theme_identity};
@@ -1026,7 +1026,7 @@ impl Shell {
             panels_mirror: Vec::new(),
             tab_scopes_pushed: TabScopes::new(),
             script_commands,
-            hostname: hostname(),
+            hostname: crate::terminal::suggest::hostname(),
             exit_at: exit_after.map(|after| boot + after),
             quit_at: None,
             tray_actions,
