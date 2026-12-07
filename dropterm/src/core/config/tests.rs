@@ -2774,3 +2774,104 @@ mod link_rules {
         );
     }
 }
+
+/// The `outside_link_namespaces` key (scheme-registration Task 1),
+/// alone in a module so the chunk's `just test outside_link_namespaces`
+/// reaches exactly these.
+mod outside_link_namespaces {
+    use super::*;
+
+    /// The gate at the outside door ships shut: nothing is listed, so
+    /// no link another program sends runs until the user lists a name.
+    #[test]
+    fn outside_link_namespaces_defaults_to_empty() {
+        assert!(DropTermConfig::default().outside_link_namespaces.is_empty());
+    }
+
+    /// A config from a version before the key: the section's
+    /// `#[serde(default)]` backfills the empty list, and the file
+    /// stays live.
+    #[test]
+    fn missing_outside_link_namespaces_key_loads_as_an_empty_list() {
+        let dir = TempDir::new("missing-outside-namespaces");
+        write_section(&dir, store::SETTINGS_FILE, "(height_percent: 70)");
+
+        let loaded = load_config(&dir);
+        assert!(loaded.outside_link_namespaces.is_empty());
+        assert_eq!(loaded.height_percent, 70);
+    }
+
+    /// The list holds slugs or nothing: an entry with an uppercase
+    /// letter, a dot, a space or no character at all is dropped at
+    /// load, each at one `dropterm:` line, and the slugs beside them
+    /// stand in their order. The rule is the grammar's own, the one
+    /// `parse_action` holds a link to.
+    #[test]
+    fn an_outside_namespace_that_is_not_a_slug_is_dropped_at_load() {
+        let dir = TempDir::new("outside-namespaces-slugs");
+        write_section(
+            &dir,
+            store::SETTINGS_FILE,
+            r#"(
+    outside_link_namespaces: ["agent", "Agent", "my.agent", "two words", "", "tool-2"],
+    height_percent: 70,
+)"#,
+        );
+
+        let loaded = load_config(&dir);
+        assert_eq!(
+            loaded.outside_link_namespaces,
+            ["agent", "tool-2"],
+            "only the slugs stand, in their order"
+        );
+        assert_eq!(loaded.height_percent, 70, "the rest of the file loads");
+    }
+
+    /// A list with no slug in it loads as the empty list, every entry
+    /// dropped: the gate shuts rather than passing anything on.
+    #[test]
+    fn a_list_of_only_non_slugs_loads_as_empty() {
+        let dir = TempDir::new("outside-namespaces-none");
+        write_section(
+            &dir,
+            store::SETTINGS_FILE,
+            r#"(
+    outside_link_namespaces: ["Agent", "my.agent", "two words"],
+)"#,
+        );
+
+        let loaded = load_config(&dir);
+        assert!(loaded.outside_link_namespaces.is_empty());
+    }
+
+    /// A reload filters as a load does: the list the config echo
+    /// brings in is slugs or nothing, the same rule on both roads.
+    #[test]
+    fn a_reload_filters_the_list_as_a_load_does() {
+        let dir = TempDir::new("outside-namespaces-reload");
+        let last = DropTermConfig::default();
+        write_section(
+            &dir,
+            store::SETTINGS_FILE,
+            r#"(
+    outside_link_namespaces: ["agent", "Agent"],
+)"#,
+        );
+
+        let reloaded = DropTermConfig::reload_from(&dir.0, &last);
+        assert_eq!(reloaded.outside_link_namespaces, ["agent"]);
+    }
+
+    /// The slugs survive a write and load cycle with equality.
+    #[test]
+    fn outside_link_namespaces_round_trips_through_the_store() {
+        let dir = TempDir::new("outside-namespaces-roundtrip");
+        let stored = DropTermConfig {
+            outside_link_namespaces: vec!["agent".to_owned(), "tool-2".to_owned()],
+            ..DropTermConfig::default()
+        };
+        save_sections(&dir, &stored);
+
+        assert_eq!(load_config(&dir), stored);
+    }
+}

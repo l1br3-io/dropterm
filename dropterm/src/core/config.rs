@@ -679,6 +679,17 @@ pub struct DropTermConfig {
     /// passive behavior stands byte-identical. Read once per spawn:
     /// a flip governs the shells spawned after it.
     pub shell_integration: bool,
+    /// The namespaces other programs may send in a `dropterm://` link
+    /// (scheme-registration spec): the allow-list at the outside door,
+    /// read when a link arrives from another program, never at a click.
+    /// Empty by default, so nothing from outside runs until a name is
+    /// listed; listing `dropterm` lets palette actions through from
+    /// outside, `quit` and the close sweeps included. An entry that is
+    /// not a lowercase slug (letters, digits, hyphens, the grammar's
+    /// namespace rule) costs one `dropterm:` line at load and is
+    /// dropped. A hand edit applies on the config echo. No script
+    /// writes the list: it is the user's.
+    pub outside_link_namespaces: Vec<String>,
 }
 
 impl Default for DropTermConfig {
@@ -751,6 +762,7 @@ impl Default for DropTermConfig {
             onboarding_start_at_login_settled: false,
             onboarding_plugins_settled: false,
             shell_integration: true,
+            outside_link_namespaces: Vec::new(),
         }
     }
 }
@@ -846,12 +858,30 @@ impl DropTermConfig {
     }
 
     /// One config out of its three sections: the settings section's
-    /// own keys with the other two sections' overlaid.
+    /// own keys with the other two sections' overlaid. The outside
+    /// namespaces are filtered here, where a load and a reload both
+    /// pass, so the list is slugs or nothing on either road.
     fn composed(settings: Self, profiles: ProfilesSection, keybinds: KeybindsSection) -> Self {
+        let outside_link_namespaces = settings
+            .outside_link_namespaces
+            .into_iter()
+            .filter(|entry| {
+                // Printed, the app's lines' shape: the app installs no
+                // `log` logger, and a logged line would be dropped.
+                let slug = crate::core::links::is_slug(entry);
+                if !slug {
+                    println!(
+                        "dropterm: outside_link_namespaces entry '{entry}' is dropped: a namespace is a lowercase name of letters, digits and hyphens"
+                    );
+                }
+                slug
+            })
+            .collect();
         Self {
             profiles: profiles.profiles,
             default_profile: profiles.default_profile,
             custom_key_binds: keybinds.custom_key_binds,
+            outside_link_namespaces,
             ..settings
         }
     }

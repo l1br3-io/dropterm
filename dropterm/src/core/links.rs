@@ -676,8 +676,9 @@ pub fn parse_action(url: &str) -> Result<ActionLink, ActionError> {
 }
 
 /// Whether a namespace is a slug: lowercase ASCII letters, digits and
-/// hyphens, at least one of them.
-fn is_slug(namespace: &str) -> bool {
+/// hyphens, at least one of them. The config's `outside_link_namespaces`
+/// entries are held to the same rule at load.
+pub(crate) fn is_slug(namespace: &str) -> bool {
     !namespace.is_empty()
         && namespace
             .bytes()
