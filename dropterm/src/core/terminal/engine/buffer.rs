@@ -257,6 +257,16 @@ impl Terminal {
             update = true;
         }
 
+        if self.link_rules_source != options.link_rules {
+            // The link rules' live flip (link-rules spec): a list that
+            // differs from the one compiled compiles again, a skipped
+            // rule printing its line, and the next update's scan runs
+            // the rules that stand.
+            self.link_rules_source.clone_from(&options.link_rules);
+            self.compile_link_rules();
+            update = true;
+        }
+
         if self.autosuggestions_specs_table != options.autosuggestions_specs_table
             || self.autosuggestions_specs_loading != options.autosuggestions_specs_loading
         {
@@ -451,6 +461,22 @@ impl Terminal {
                         .extend(matches.into_iter().map(|range| LinkMatch {
                             address: grid_range_text(&term, &range),
                             range,
+                        }));
+                }
+
+                // The configured rules scan after the built-in pattern
+                // (link-rules spec), in the same window and only here,
+                // where the built-in's cost is paid: never on a lookup.
+                // A rule's match is stored whole, the built-in's
+                // trimming never running on it; a span the capture
+                // matcher does not match again, the two compilers having
+                // disagreed, is dropped.
+                for rule in &mut self.link_rules {
+                    let ranges: Vec<_> = visible_regex_match_iter(&term, rule.scanner()).collect();
+                    self.regex_matches
+                        .extend(ranges.into_iter().filter_map(|range| {
+                            let address = rule.address(&grid_range_text(&term, &range))?;
+                            Some(LinkMatch { range, address })
                         }));
                 }
 

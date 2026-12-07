@@ -664,6 +664,7 @@ mod autosuggest;
 mod command_catalog;
 mod command_lifecycle;
 mod command_timer;
+mod custom_rules;
 mod link_hover;
 mod menu_toggle;
 mod overlay_pins;

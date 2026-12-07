@@ -5,7 +5,7 @@ use super::*;
 /// `terminal/grid.rs` probe door: no PTY, no shell echo, the bytes
 /// land exactly once where the test puts them. One `update()`
 /// afterwards rebuilds the spotted list the way the app's frame does.
-fn feed_term(terminal: &mut Terminal, bytes: &[u8]) {
+pub(super) fn feed_term(terminal: &mut Terminal, bytes: &[u8]) {
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
     let mut processor: Processor<StdSyncHandler> = Processor::new();
     {

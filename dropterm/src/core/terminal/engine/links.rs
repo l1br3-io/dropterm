@@ -21,7 +21,7 @@
 
 use super::{
     Boundary, Column, Dimensions, Direction, Flags, Line, LinkHit, LinkKind, MAX_SEARCH_LINES,
-    Match, Point, RegexSearch, Term, Terminal,
+    Match, Point, RegexSearch, Term, Terminal, compile_rules,
 };
 
 /// The URL-detection regex alacritty ships, verbatim:
@@ -402,5 +402,20 @@ impl Terminal {
     pub fn set_hovered_link(&mut self, link: Option<&LinkUnderPointer>) {
         self.active_hyperlink_id = link.and_then(|link| link.tagged_id.clone());
         self.active_regex_match = link.and_then(|link| link.range.clone());
+    }
+
+    /// Compile the configured link rules (link-rules spec), replacing
+    /// the ones standing: the rules that compiled, in config order, and
+    /// one line printed per rule skipped, saying which and why. Runs at
+    /// construction and at the `set_config` pass whose configured list
+    /// differs from the one the standing rules came from. The line is
+    /// printed, the plugins' lines' shape, since the app installs no
+    /// `log` logger and a `log::warn!` here would be dropped.
+    pub(super) fn compile_link_rules(&mut self) {
+        let (compiled, warnings) = compile_rules(&self.link_rules_source);
+        for line in warnings {
+            println!("dropterm: {line}");
+        }
+        self.link_rules = compiled;
     }
 }

@@ -212,9 +212,10 @@ pub fn no_action_named(name: &str) -> String {
 }
 
 /// One spotted link the engine's scan found: the on-screen range it
-/// covers and the address the link opens. Today the address is the
-/// range's own text (the built-in URL scan's rule); link-rules fills
-/// address templates that make the two differ.
+/// covers and the address the link opens. The built-in pattern's match
+/// opens its own text; a configured rule's match opens its template
+/// filled from the match's groups (link-rules spec), so the two differ
+/// there, and the on-screen text is read from the range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkMatch {
     pub range: alacritty_terminal::term::search::Match,

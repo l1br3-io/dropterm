@@ -60,8 +60,8 @@ use tokio::sync::mpsc;
 pub use alacritty_terminal::grid::Scroll as TerminalScroll;
 
 use super::host::TextHost;
-use crate::core::config::InputMode;
-use crate::core::links::{LinkHit, LinkKind, LinkMatch};
+use crate::core::config::{InputMode, LinkRule};
+use crate::core::links::{CompiledRule, LinkHit, LinkKind, LinkMatch, compile_rules};
 use crate::core::tabs::TabId;
 use crate::core::terminal::suggest::{self, AcceptKind, Suggest};
 
@@ -252,6 +252,14 @@ pub struct TerminalOptions {
     pub input_icons: bool,
     pub input_argument_hint: bool,
     pub input_compact_rows: bool,
+    /// The configured link rules (link-rules spec): the config's
+    /// `link_rules` list as written, carried whole and in config order.
+    /// The options only carry them: the engine compiles a list that
+    /// differs from the one standing, at construction and at the
+    /// `set_config` pass that brings it, and every update's scan then
+    /// runs the compiled rules beside the built-in pattern. Empty (the
+    /// default) keeps the scan as it was, byte for byte.
+    pub link_rules: Vec<LinkRule>,
     /// The WSL tab's seed facts (windows-wsl, P62): the distribution
     /// its `-d` pair named and the inner shell the reads answered.
     /// Spawn truth, never rewritten by `set_config` (a respawn is a
@@ -294,6 +302,7 @@ impl Default for TerminalOptions {
             input_icons: true,
             input_argument_hint: true,
             input_compact_rows: false,
+            link_rules: Vec::new(),
             autosuggestions_menu_fuzzy: true,
             spawn_env_names: Arc::from(Vec::new()),
             spawn_wsl: None,
@@ -468,9 +477,19 @@ pub struct Terminal {
     pub url_regex_search: RegexSearch,
     /// The scan's spotted links, rebuilt every `update()` (link-hover
     /// spec): each entry carries its range and the address it opens,
-    /// today the range's own text. The one list `link_at` reads — no
-    /// regex ever runs on a lookup.
+    /// the range's own text for the built-in pattern's matches and a
+    /// rule's filled template for its matches (link-rules spec). The
+    /// one list `link_at` reads — no regex ever runs on a lookup.
     pub regex_matches: Vec<LinkMatch>,
+    /// The configured link rules, compiled (link-rules spec): the ones
+    /// that compiled, in config order, standing ready for every
+    /// update's scan beside the built-in pattern. Replaced by
+    /// `compile_link_rules` when the configured list changes.
+    link_rules: Vec<CompiledRule>,
+    /// The configured list the standing `link_rules` were compiled
+    /// from: what a `set_config` pass compares the incoming list
+    /// against, so an unchanged list compiles nothing again.
+    link_rules_source: Vec<LinkRule>,
     pub active_regex_match: Option<alacritty_terminal::term::search::Match>,
     pub active_hyperlink_id: Option<String>,
     bold_font_weight: Weight,
@@ -1130,11 +1149,13 @@ impl Terminal {
         )]
         let spawn_grid = (size.columns() as u16, size.screen_lines() as u16);
 
-        let terminal = Self {
+        let mut terminal = Self {
             active_regex_match: None,
             active_hyperlink_id: None,
             url_regex_search: url_regex_search(),
             regex_matches: Vec::new(),
+            link_rules: Vec::new(),
+            link_rules_source: options.link_rules.clone(),
             bold_font_weight: Weight(bold_font_weight),
             host,
             colors: *colors,
@@ -1251,6 +1272,9 @@ impl Terminal {
                 .generator
                 .revalidate(terminal.working_directory().as_deref());
         }
+        // The rules compile once here; a `set_config` pass whose list
+        // differs compiles them again.
+        terminal.compile_link_rules();
         Ok(terminal)
     }
 
