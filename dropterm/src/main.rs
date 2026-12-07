@@ -219,7 +219,7 @@ fn boot_line(verdict: transport::Verdict) -> String {
 fn main() {
     pin_malloc_trim_threshold();
     setup_pane_env();
-    let args = cli::Args::parse();
+    let mut args = cli::Args::parse();
     // P71: a launch that wants to print claims the parent's console
     // first — under the GUI subsystem a verb's stdout and exit code
     // would otherwise go nowhere. The gate is pure and ungated; only
@@ -237,6 +237,16 @@ fn main() {
             use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
             AttachConsole(ATTACH_PARENT_PROCESS);
         }
+    }
+    // The links another program sent (scheme-registration, door one):
+    // the desktop hands a bare launch the words, and they become the
+    // one action here. After the console gate, so a launch holding
+    // only links claims no console; before the query and the boots,
+    // so each sees one action or none. A word that is no link is
+    // dropped inside, at one line; with no link left the launch stays
+    // the bare one clap parsed.
+    if let Some(links) = cli::uri_action(&args.uris) {
+        args.action = Some(links);
     }
     // The query path exits before any bus-name attempt and before the
     // dispatch reads the environment: it creates no surfaces, and its
@@ -302,6 +312,23 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         windows_boot_frontend(args);
+    }
+}
+
+/// The lines a first launch prints for the action it could not
+/// forward: the tab verbs' starting-plain line, and, for a link
+/// another program sent, one line a link (scheme-registration,
+/// criterion 7): startup cannot promise the forward's bound, so the
+/// link is dropped, never queued into a boot. The three boots print
+/// the same lines.
+fn print_startup_degradation(action: &cli::Action, startup: &cli::Action) {
+    if startup != action {
+        println!("dropterm: {action} with no running instance: starting plain");
+    }
+    if let cli::Action::OpenLinks { uris } = action {
+        for uri in uris {
+            println!("dropterm: link dropped with no running instance: {uri}");
+        }
     }
 }
 
@@ -480,9 +507,7 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
     // degradation logged the libcosmic way); the surface verbs and a
     // `new-tab` keep startup application — the boot applies them.
     let startup = cli::startup_action(&action);
-    if startup != action {
-        println!("dropterm: {action} with no running instance: starting plain");
-    }
+    print_startup_degradation(&action, &startup);
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
     let placement = Arc::clone(&served.placement);
@@ -615,9 +640,7 @@ fn popup_boot_frontend(args: cli::Args) {
         return;
     }
     let startup = cli::startup_action(&action);
-    if startup != action {
-        println!("dropterm: {action} with no running instance: starting plain");
-    }
+    print_startup_degradation(&action, &startup);
     let surface_mode = startup::surface_mode_or_exit();
     let served = match owned {
         Some((_path, listener)) => dbus::spawn_socket_service(listener),
@@ -662,9 +685,7 @@ fn popup_boot_frontend(args: cli::Args) {
 fn windows_boot_frontend(args: cli::Args) {
     let action = args.action.unwrap_or_default();
     let startup = cli::startup_action(&action);
-    if startup != action {
-        println!("dropterm: {action} with no running instance: starting plain");
-    }
+    print_startup_degradation(&action, &startup);
     let surface_mode = startup::surface_mode_or_exit();
     // The arcs the shell shares with the served mirror, standing in
     // for `dbus::plain_served`'s (dbus_state's types, core's): no
@@ -1676,15 +1697,26 @@ mod tests {
         // parent's console.
         let bare = cli::Args {
             is_visible: false,
+            uris: Vec::new(),
             action: None,
         };
         let query = cli::Args {
             is_visible: true,
+            uris: Vec::new(),
             action: None,
         };
         let verb = cli::Args {
             is_visible: false,
+            uris: Vec::new(),
             action: Some(cli::Action::Toggle),
+        };
+        // The links another program sent are words of their own until
+        // `main` maps them, after this gate: a launch holding only
+        // links claims no console.
+        let links = cli::Args {
+            is_visible: false,
+            uris: vec!["dropterm://dropterm.toggle_status_bar".to_owned()],
+            action: None,
         };
         assert!(
             !cli::wants_parent_console(&bare),
@@ -1697,6 +1729,10 @@ mod tests {
         assert!(
             cli::wants_parent_console(&verb),
             "a verb attaches to the parent console"
+        );
+        assert!(
+            !cli::wants_parent_console(&links),
+            "a launch holding only links stays console-free"
         );
     }
 

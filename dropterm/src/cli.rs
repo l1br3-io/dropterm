@@ -26,6 +26,13 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) is_visible: bool,
 
+    /// `dropterm://` links another program sent, as a bare launch's
+    /// words (the desktop's `dropterm %U`): they forward to the running
+    /// instance as one action. A word that is no such link is dropped
+    /// with a line, and no verb and no `--is-visible` rides beside them.
+    #[arg(value_name = "URI", conflicts_with = "is_visible")]
+    pub(crate) uris: Vec<String>,
+
     #[command(subcommand)]
     pub(crate) action: Option<Action>,
 }
@@ -142,6 +149,14 @@ pub(crate) enum Action {
         #[command(subcommand)]
         command: PluginCommand,
     },
+    /// The links another program sent, as the one action both doors
+    /// forward (scheme-registration, door one). No verb to type: clap
+    /// skips it, the words arrive bare and [`uri_action`] builds it.
+    #[command(skip)]
+    OpenLinks {
+        /// The `dropterm://` addresses, in the order sent.
+        uris: Vec<String>,
+    },
 }
 
 /// The offline plugin verbs' own subcommands (plugin-verbs chunk):
@@ -213,6 +228,10 @@ pub(crate) enum PluginCommand {
     },
 }
 
+/// The wire name of the links' action (scheme-registration): the one
+/// action's name clap does not spell as a subcommand.
+const OPEN_LINKS: &str = "open-links";
+
 impl std::fmt::Display for Action {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
@@ -227,6 +246,7 @@ impl std::fmt::Display for Action {
             Self::SwitchProfileTab { .. } => "switch-profile-tab",
             Self::Quit => "quit",
             Self::Plugin { .. } => "plugin",
+            Self::OpenLinks { .. } => OPEN_LINKS,
         };
         f.write_str(name)
     }
@@ -285,6 +305,7 @@ pub(crate) fn forward_words(action: &Action) -> Vec<String> {
                 forwarded.push(index.to_string());
             }
         }
+        Action::OpenLinks { uris } => forwarded.extend(uris.iter().cloned()),
         _ => {}
     }
     forwarded
@@ -297,14 +318,17 @@ pub(crate) fn forward_words(action: &Action) -> Vec<String> {
 /// duplicate, or profile switch on a restored-or-fresh session; only
 /// `new-tab` carries startup application (the boot opens that tab
 /// alongside any restored session tabs), and the surface verbs apply
-/// as-is.
+/// as-is. A link another program sent degrades the same way, and is
+/// dropped, never queued into a boot (scheme-registration, criterion
+/// 7): the boots print one line a link.
 pub(crate) fn startup_action(action: &Action) -> Action {
     match action {
         Action::CloseTab { .. }
         | Action::SelectTab { .. }
         | Action::RenameTab { .. }
         | Action::DuplicateTab { .. }
-        | Action::SwitchProfileTab { .. } => Action::Toggle,
+        | Action::SwitchProfileTab { .. }
+        | Action::OpenLinks { .. } => Action::Toggle,
         startup => startup.clone(),
     }
 }
@@ -318,11 +342,46 @@ pub(crate) fn first_launch_exits_zero(action: &Action) -> bool {
     matches!(action, Action::Quit)
 }
 
+/// The `dropterm://` links among a launch's words, in their order,
+/// each other word dropped at one `dropterm:` line naming it. Printed,
+/// the app's lines' shape: the app installs no `log` logger, and a
+/// logged line would be dropped.
+fn links_among(words: &[String]) -> Vec<String> {
+    let mut links = Vec::new();
+    for word in words {
+        if word.starts_with(dropterm::core::links::ACTION_PREFIX) {
+            links.push(word.clone());
+        } else {
+            println!("dropterm: '{word}' is not a dropterm:// link: dropped");
+        }
+    }
+    links
+}
+
+/// The links another program sent a launch, as the one action both
+/// doors forward (scheme-registration, door one): the `dropterm://`
+/// words in their order. `None` when no word is one: there is no
+/// action and nothing forwards, and the launch is the bare one.
+pub(crate) fn uri_action(uris: &[String]) -> Option<Action> {
+    let uris = links_among(uris);
+    (!uris.is_empty()).then_some(Action::OpenLinks { uris })
+}
+
 /// Parses a forwarded action — the action name plus any arguments
 /// the second launch sent along — back into an [`Action`], reusing
 /// the clap definitions above as the single source of truth for the
 /// surface. `None` when the words do not form a valid action.
 pub(crate) fn parse_forwarded_action(words: &[String]) -> Option<Action> {
+    // The links' action is the one clap does not spell: its name, then
+    // the links. With no link left it is still that action, an empty
+    // one the surface loop answers with nothing: never the plain
+    // toggle a malformed payload degrades to, for a link that arrived
+    // must not summon the terminal (scheme-registration).
+    if words.first().is_some_and(|word| word == OPEN_LINKS) {
+        return Some(Action::OpenLinks {
+            uris: links_among(&words[1..]),
+        });
+    }
     let argv: Vec<String> = std::iter::once("dropterm".to_string())
         .chain(words.iter().cloned())
         .collect();
@@ -427,6 +486,107 @@ mod tests {
             .map(ToString::to_string)
             .collect();
         assert_eq!(parse_forwarded_action(&words), None);
+    }
+
+    /// Door one (scheme-registration): a launch holding the links
+    /// another program sent parses to the URI words, which become one
+    /// action carrying all of them, in their order; a verb cannot ride
+    /// beside them.
+    #[test]
+    fn uri_words_become_the_link_action() {
+        let one = "dropterm://dropterm.toggle_status_bar";
+        let args =
+            Args::try_parse_from(["dropterm", one]).expect("a bare launch with a link parses");
+        assert_eq!(args.uris, [one]);
+        assert_eq!(args.action, None, "the words carry no verb");
+        assert_eq!(
+            uri_action(&args.uris),
+            Some(Action::OpenLinks {
+                uris: vec![one.to_owned()]
+            })
+        );
+
+        let two = "dropterm://agent.ping?x=1";
+        let three = "dropterm://dropterm.scheme:Dracula";
+        let args =
+            Args::try_parse_from(["dropterm", one, two, three]).expect("several links parse");
+        assert_eq!(
+            uri_action(&args.uris),
+            Some(Action::OpenLinks {
+                uris: vec![one.to_owned(), two.to_owned(), three.to_owned()]
+            })
+        );
+        assert_eq!(
+            Action::OpenLinks { uris: Vec::new() }.to_string(),
+            "open-links"
+        );
+
+        // A verb never rides beside the links: after a link its name
+        // is only a word, dropped as any other; before one, clap
+        // refuses the launch.
+        let verb_after = Args::try_parse_from(["dropterm", one, "show"])
+            .expect("a verb's name after a link is a word here");
+        assert_eq!(verb_after.uris, [one, "show"]);
+        assert_eq!(verb_after.action, None);
+        assert_eq!(
+            uri_action(&verb_after.uris),
+            Some(Action::OpenLinks {
+                uris: vec![one.to_owned()]
+            })
+        );
+        assert!(Args::try_parse_from(["dropterm", "show", one]).is_err());
+        assert!(Args::try_parse_from(["dropterm", "--is-visible", one]).is_err());
+    }
+
+    /// A word that is no `dropterm://` link is dropped, at one line
+    /// each, and the links around it still forward; words with no link
+    /// among them make no action, and the launch is the bare one. The
+    /// receiving side reads the same links out of the wire's words.
+    #[test]
+    fn uri_words_filter_to_dropterm_links() {
+        let words = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let first = "dropterm://dropterm.toggle_status_bar";
+        let second = "dropterm://agent.ping";
+        assert_eq!(
+            uri_action(&words(&[
+                "https://example.org",
+                first,
+                "DROPTERM://dropterm.show",
+                second,
+                "show"
+            ])),
+            Some(Action::OpenLinks {
+                uris: vec![first.to_owned(), second.to_owned()]
+            })
+        );
+        assert_eq!(uri_action(&words(&["show", "https://example.org"])), None);
+        assert_eq!(uri_action(&[]), None);
+        assert_eq!(
+            parse_forwarded_action(&words(&["open-links", "https://example.org", first])),
+            Some(Action::OpenLinks {
+                uris: vec![first.to_owned()]
+            })
+        );
+    }
+
+    /// A link sent with no running instance is dropped, never queued
+    /// into a boot: the launch starts plain, the tab verbs' own
+    /// degradation (scheme-registration, criterion 7).
+    #[test]
+    fn a_link_launch_with_no_instance_starts_plain() {
+        let links = Action::OpenLinks {
+            uris: vec!["dropterm://dropterm.toggle_status_bar".to_owned()],
+        };
+        assert_eq!(startup_action(&links), Action::Toggle);
+        assert!(
+            !first_launch_exits_zero(&links),
+            "the launch boots; the links are what drop"
+        );
     }
 
     // ── the plugin verbs (plugin-verbs chunk): parse/dispatch pins ──
@@ -691,6 +851,16 @@ mod tests {
                 profile: "ssh-web".to_string(),
                 tab_index: Some(2),
             },
+            Action::OpenLinks {
+                uris: vec![
+                    "dropterm://dropterm.toggle_status_bar".to_string(),
+                    "dropterm://agent.ping?x=1".to_string(),
+                ],
+            },
+            // The links' action with no link left is still itself: an
+            // empty one, which opens nothing, never the toggle a
+            // malformed payload degrades to.
+            Action::OpenLinks { uris: Vec::new() },
         ];
         for action in actions {
             let words = std::iter::once(action.to_string())

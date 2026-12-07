@@ -1212,6 +1212,31 @@ mod tests {
                         ]
                     })
                 );
+
+                // The links another program sent ride the same member
+                // as one action: the wire name, then the links
+                // (scheme-registration, door one).
+                proxy
+                    .activate_action(
+                        "open-links",
+                        vec![
+                            "dropterm://dropterm.toggle_status_bar",
+                            "dropterm://agent.ping?x=1",
+                        ],
+                        no_platform_data(),
+                    )
+                    .await
+                    .expect("activate_action");
+                assert_eq!(
+                    rx.recv().await,
+                    Some(Forwarded::ActivateAction {
+                        action: "open-links".to_string(),
+                        args: vec![
+                            "dropterm://dropterm.toggle_status_bar".to_string(),
+                            "dropterm://agent.ping?x=1".to_string()
+                        ]
+                    })
+                );
             })
             .await
             .expect("wire test timed out");

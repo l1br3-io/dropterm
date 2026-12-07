@@ -71,6 +71,7 @@ Each CLI verb is one `ActivateAction` call - the verb's own name plus its argume
 | `dropterm rename-tab TITLE [--tab-index N]` | `ActivateAction("rename-tab", [TITLE, "--tab-index", N])` - TITLE first, always |
 | `dropterm duplicate-tab [--tab-index N]` | `ActivateAction("duplicate-tab", ["--tab-index", N])` when given |
 | `dropterm switch-profile-tab --profile NAME [--tab-index N]` | `ActivateAction("switch-profile-tab", ["--profile", NAME, "--tab-index", N])` |
+| `dropterm dropterm://…` | `ActivateAction("open-links", [URI, …])` - the [DropTerm links](dropterm-links.md) another program sent, typed bare with no verb name; only the `dropterm://` words, in their order |
 | `dropterm --is-visible` | not a member - a `Properties.Get` of `Visible` on the V1 interface |
 
 Full verb semantics (indices 1-based, quiet vs. showing verbs, startup behavior) are the [CLI reference](cli.md)'s; the wire carries exactly those verbs, nothing separate.

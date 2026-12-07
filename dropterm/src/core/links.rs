@@ -598,7 +598,9 @@ pub fn resolve(path: &str, home: Option<&str>, folder: Option<&Path>) -> Option<
 // --- DropTerm's own link scheme (dropterm-scheme spec) ---
 
 /// The prefix of `DropTerm`'s own link scheme, matched lowercase only.
-const ACTION_PREFIX: &str = "dropterm://";
+/// The launch reads it too, to tell the links another program sent
+/// from the other words beside them.
+pub const ACTION_PREFIX: &str = "dropterm://";
 
 /// The one namespace `DropTerm` looks inside: its own.
 const OWN_NAMESPACE: &str = "dropterm";
