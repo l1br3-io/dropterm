@@ -9,7 +9,7 @@ const CLAIM: &str = "return { handled = true }";
 const WARN: &str = "return { warn = 'not from this plugin' }";
 
 /// The pass: the plugin leaves the link to the floor.
-const PASS: &str = "return nil";
+pub(super) const PASS: &str = "return nil";
 
 /// A handler that outlives the bound before it claims: nothing
 /// answers inside the 100 ms, and what answers then is stale.
@@ -71,7 +71,7 @@ fn link_shell_tabless(
 
 /// `link_shell_tabless` with one tab standing: the rig every settle
 /// test drives.
-fn link_shell(
+pub(super) fn link_shell(
     tag: &str,
     answer: &str,
     cx: &mut gpui::TestAppContext,
@@ -111,7 +111,7 @@ fn open_a_link(
 /// Drain the host until `done` holds, the lua-host tests' wait rule:
 /// no silence heuristic, the deadline bounds the loop. Whether it ever
 /// held is the caller's first assert.
-fn drain_until(
+pub(super) fn drain_until(
     shell: &Entity<Shell>,
     cx: &mut gpui::TestAppContext,
     done: impl Fn(&Shell) -> bool,
@@ -168,7 +168,7 @@ fn let_the_timer_fire(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
 }
 
-fn opens_standing(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> usize {
+pub(super) fn opens_standing(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> usize {
     cx.update(|cx| shell.read(cx).link_opens.len())
 }
 

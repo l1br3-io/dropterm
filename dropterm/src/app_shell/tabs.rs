@@ -508,6 +508,9 @@ impl Shell {
                     });
             }
             crate::terminal::input::TermAction::CommandPalette => self.toggle_palette(window, cx),
+            // The link picker's chord: the picker's own toggle, over
+            // the active pane's screen.
+            crate::terminal::input::TermAction::LinkPicker => self.toggle_link_picker(window, cx),
             // Quit (the palette's row): the tray Quit's own action,
             // queued for the tick's dispatch — the session persists,
             // then the loop ends.

@@ -18,6 +18,7 @@
 use std::rc::Rc;
 
 use dropterm::core::keybinds::Binding;
+use dropterm::core::links::LinkHit;
 use dropterm::core::palette::{Command, Section, Verb};
 use dropterm::core::profile::Profile;
 use dropterm::core::settings::SettingsPage;
@@ -69,6 +70,10 @@ pub(crate) enum Route {
     /// `RunCommand` dispatch, the palette's append-by-id row (the
     /// plugins initiative's advertising).
     ScriptCommand(String),
+    /// Open the link through `Shell::open_link` with `LinkVia::Picker`
+    /// (link-picker spec): the one door the click and the menu row
+    /// walk (link-open), the hit whole as the picker's row carried it.
+    OpenLink(LinkHit),
 }
 
 /// The Verb→funnel table. `None` is a swallowed no-op by design: a
@@ -106,10 +111,49 @@ pub(crate) fn route(verb: Verb, profiles: &[Profile], tab_len: usize) -> Option<
         // A Panel's summon is a shell verb too (panel-float): the
         // pick and the chord meet in `shell_verb`.
         Verb::PanelSummon(id) => Some(Route::ShellVerb(TermAction::PanelSummon(id))),
+        // A link row's pick walks the one open door, the click's own.
+        Verb::OpenLink(hit) => Some(Route::OpenLink(hit)),
     }
 }
 
+/// The link picker's rows (link-picker spec, criterion 2): one per
+/// hit, in the order given, the label the link's text trimmed to its
+/// first line and the subtitle its address. The id is the row's place
+/// in the list: the catalog is built afresh at every open over the
+/// screen that stands then, so nothing outlives the picker to look a
+/// row up by it.
+pub(crate) fn link_rows(hits: &[LinkHit]) -> Vec<Command> {
+    hits.iter()
+        .enumerate()
+        .map(|(index, hit)| Command {
+            id: format!("link:{index}"),
+            label: hit
+                .text
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+            subtitle: Some(hit.url.clone()),
+            section: Section::Links,
+            chord: None,
+            verb: Verb::OpenLink(hit.clone()),
+        })
+        .collect()
+}
+
 // --- the surface (the close-confirm's shape, the Kit List's innards) ---
+
+/// One shell verb's effective chord: the first the map holds it on.
+/// The two toggle readers below differ only in the verb they name.
+fn verb_chord(
+    custom_binds: &std::collections::BTreeMap<String, Binding>,
+    verb: &TermAction,
+) -> Option<Chord> {
+    effective_key_binds(custom_binds)
+        .into_iter()
+        .find_map(|(chord, action)| (action == *verb).then_some(chord))
+}
 
 /// The chord that dismisses the palette: the one that opens it. The
 /// palette holds the keyboard while it stands, so the open chord never
@@ -121,9 +165,16 @@ pub(crate) fn route(verb: Verb, profiles: &[Profile], tab_len: usize) -> Option<
 pub(crate) fn toggle_chord(
     custom_binds: &std::collections::BTreeMap<String, Binding>,
 ) -> Option<Chord> {
-    effective_key_binds(custom_binds)
-        .into_iter()
-        .find_map(|(chord, action)| (action == TermAction::CommandPalette).then_some(chord))
+    verb_chord(custom_binds, &TermAction::CommandPalette)
+}
+
+/// The link picker's own toggle chord ([`toggle_chord`]'s twin): the
+/// `link_picker` row's effective chord, so the picker closes on the
+/// chord that opened it and a rebind moves with the row.
+pub(crate) fn link_picker_toggle_chord(
+    custom_binds: &std::collections::BTreeMap<String, Binding>,
+) -> Option<Chord> {
+    verb_chord(custom_binds, &TermAction::LinkPicker)
 }
 
 /// The settings action's effective chord as gpui keystroke syntax
@@ -610,6 +661,26 @@ impl Palette {
     pub(crate) fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
         self.list.read(cx).focus_handle(cx)
     }
+
+    /// The shell's pins read a standing picker through these three:
+    /// the rows it was built over, in their own order; the line it
+    /// shows when no row stands; and the highlighted row.
+    #[cfg(test)]
+    pub(crate) fn catalog(&self, cx: &App) -> Vec<Command> {
+        self.list.read(cx).delegate().catalog.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn empty_line(&self, cx: &App) -> Option<&'static str> {
+        self.list.read(cx).delegate().empty
+    }
+
+    #[cfg(test)]
+    pub(crate) fn highlighted_row(&self, cx: &App) -> Option<Command> {
+        let list = self.list.read(cx);
+        list.selected_index()
+            .and_then(|ix| list.delegate().command_at(ix).cloned())
+    }
 }
 
 impl Render for Palette {
@@ -745,6 +816,17 @@ mod tests {
             Binding {
                 modifiers: vec![ModifierName::Alt],
                 key: "P".to_string(),
+            },
+        )])
+    }
+
+    /// `link_picker` rebound to Alt+Y, a chord no default holds.
+    fn alt_y_link_picker() -> std::collections::BTreeMap<String, Binding> {
+        std::collections::BTreeMap::from([(
+            "link_picker".to_string(),
+            Binding {
+                modifiers: vec![ModifierName::Alt],
+                key: "Y".to_string(),
             },
         )])
     }
@@ -1559,6 +1641,154 @@ mod tests {
             Some(Route::ShellVerb(TermAction::PanelSummon(
                 "review".to_owned()
             )))
+        );
+    }
+
+    // --- the link picker's verb, rows and chord (link-picker) ---
+
+    /// A tagged hit whose text is `text`, the way the screen's gather
+    /// reads a link: the text the row shows, the address it opens.
+    fn a_hit(text: &str, url: &str) -> LinkHit {
+        LinkHit {
+            kind: dropterm::core::links::LinkKind::Tagged,
+            url: url.to_owned(),
+            text: text.to_owned(),
+            path: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    /// A link row's pick lands on the open path (link-picker spec,
+    /// criteria 3 and 5): the route is its own arm, carrying the hit
+    /// whole, and the shell's arm is the one call to `open_link`.
+    #[test]
+    fn the_link_picker_s_verb_routes_to_the_open_path() {
+        let hit = a_hit("the docs", "https://example.org/guide");
+        assert_eq!(
+            route(Verb::OpenLink(hit.clone()), &[], 0),
+            Some(Route::OpenLink(hit)),
+            "a link row routes to the open path with its hit"
+        );
+    }
+
+    /// One hit is one row showing both of its fields (link-picker spec,
+    /// criterion 2): the label the text's first line, trimmed, the
+    /// subtitle the address, the section `Links`, no chord to show, and
+    /// the verb carrying the hit whole.
+    #[test]
+    fn the_link_picker_s_rows_show_the_text_and_the_address() {
+        let hit = a_hit("  the docs\nthe second line  ", "https://example.org/guide");
+        let rows = link_rows(std::slice::from_ref(&hit));
+        assert_eq!(rows.len(), 1, "one hit is one row");
+        let row = &rows[0];
+        assert_eq!(
+            row.label, "the docs",
+            "the label is the text's first line, trimmed"
+        );
+        assert_eq!(
+            row.subtitle.as_deref(),
+            Some("https://example.org/guide"),
+            "the subtitle is the address"
+        );
+        assert_eq!(row.section, Section::Links, "the row sits under Links");
+        assert_eq!(row.chord, None, "a link row has no chord to show");
+        assert_eq!(
+            row.verb,
+            Verb::OpenLink(hit),
+            "the verb carries the hit whole"
+        );
+
+        let bare = a_hit("", "/home/me/src/main.rs");
+        let rows = link_rows(std::slice::from_ref(&bare));
+        assert_eq!(rows[0].label, "", "no text leaves the label empty");
+    }
+
+    /// A link row's id is its place in the list (link-picker spec,
+    /// criterion 2): `link:<index>`, numbered from zero in the order
+    /// the hits were given, each row's verb its own hit.
+    #[test]
+    fn the_link_picker_s_rows_id_by_position() {
+        let hits = [
+            a_hit("Read the docs", "https://example.org/guide"),
+            a_hit("src/main.rs", "/home/me/src/main.rs"),
+            a_hit("the issue", "https://example.org/ticket/7"),
+        ];
+        let rows = link_rows(&hits);
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["link:0", "link:1", "link:2"],
+            "the ids number the rows from zero, in the order given"
+        );
+        for (row, hit) in rows.iter().zip(&hits) {
+            assert_eq!(row.label, hit.text, "a row shows its own hit's text");
+            assert_eq!(
+                row.verb,
+                Verb::OpenLink(hit.clone()),
+                "and carries its own hit"
+            );
+        }
+
+        // The order is the caller's, never sorted.
+        let mut flipped = hits.clone();
+        flipped.reverse();
+        let rows = link_rows(&flipped);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["the issue", "src/main.rs", "Read the docs"],
+            "the hits given the other way round give the rows the other way round"
+        );
+        assert_eq!(
+            rows[0].verb,
+            Verb::OpenLink(hits[2].clone()),
+            "and the first row is the first hit given"
+        );
+    }
+
+    /// The link picker's toggle chord is the keybind map's own entry
+    /// (link-picker spec, criterion 7): the default, the rebind, and
+    /// nothing once the row is cleared.
+    #[test]
+    fn the_link_picker_s_chord_reads_off_the_effective_map() {
+        const PRIMARY_SHIFT_E: &str = if cfg!(target_os = "macos") {
+            "cmd-shift-e"
+        } else {
+            "ctrl-shift-e"
+        };
+        // The default: the registry's Primary+Shift+E, matched the way
+        // the pane matches it.
+        let chord =
+            link_picker_toggle_chord(&no_binds()).expect("the registry carries link_picker");
+        assert!(chord_matches(
+            &chord,
+            &Keystroke::parse(PRIMARY_SHIFT_E).expect("a keystroke")
+        ));
+        assert!(!chord_matches(
+            &chord,
+            &Keystroke::parse(PRIMARY_SHIFT_P).expect("a keystroke")
+        ));
+
+        // A custom bind moves the toggle with it.
+        let chord =
+            link_picker_toggle_chord(&alt_y_link_picker()).expect("the custom bind resolves");
+        assert!(chord_matches(
+            &chord,
+            &Keystroke::parse("alt-y").expect("a keystroke")
+        ));
+        assert!(!chord_matches(
+            &chord,
+            &Keystroke::parse(PRIMARY_SHIFT_E).expect("a keystroke")
+        ));
+
+        // A cleared row binds the toggle to nothing.
+        let cleared =
+            |id: &str| std::collections::BTreeMap::from([(id.to_string(), Binding::cleared())]);
+        assert_eq!(
+            link_picker_toggle_chord(&cleared("link_picker")),
+            None,
+            "a cleared row lends its chord to no surface"
         );
     }
 }

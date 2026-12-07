@@ -1513,6 +1513,7 @@ mod keybind_clear;
 mod left_rail;
 mod link_hooks;
 mod link_open;
+mod link_picker;
 mod output_channels;
 mod panel_bands;
 mod panel_controls;

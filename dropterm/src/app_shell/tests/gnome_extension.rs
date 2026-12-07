@@ -523,7 +523,7 @@ fn wizard_rig(
 /// open over it — the settings rig's window before its Settings
 /// opens. The wizard tests click their `onboarding-*` selectors in
 /// it and read the shell's state, as the settings tests do.
-fn terminal_window(
+pub(super) fn terminal_window(
     shell: &Entity<Shell>,
     cx: &mut gpui::TestAppContext,
 ) -> gpui::VisualTestContext {

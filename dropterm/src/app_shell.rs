@@ -509,13 +509,16 @@ pub(crate) struct Shell {
     /// presses — the dialog slot's own shape. Reset at every arm and
     /// every resolution, so a fresh modal opens unarmed.
     close_confirm_focused: Option<usize>,
-    /// The command palette: `Some` while the palette stands open. The
-    /// entity is built at open over a fresh compose (the live inputs
-    /// read at open: tab titles, profile list, scheme names, custom
-    /// binds), dropped at every dismissal, and cleared at every show
-    /// (`reset_show_watch`), so the palette dies with the surface and
-    /// never re-opens on show. The keyboard lives on the palette's own
-    /// list handle; the pane's claim defers to any holder.
+    /// The palette seat: `Some` while the command palette or the link
+    /// picker stands open, one key-context modal at a time, so each
+    /// chord closes the other's surface. The entity is built at open
+    /// over a fresh compose (the live inputs read at open: tab titles,
+    /// profile list, scheme names, custom binds; the links on the
+    /// active pane's screen for the picker), dropped at every
+    /// dismissal, and cleared at every show (`reset_show_watch`), so
+    /// the surface dies with it and never re-opens on show. The
+    /// keyboard lives on the palette's own list handle; the pane's
+    /// claim defers to any holder.
     pub(crate) palette: Option<gpui::Entity<crate::palette::Palette>>,
     /// The open dialog: the script-opened modal, one live seat, the
     /// second open replacing the first, logged.

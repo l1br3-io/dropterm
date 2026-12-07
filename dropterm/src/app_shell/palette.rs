@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! the command palette: its catalog, its open and close, the pick's routing
+//! the command palette: its catalog, its open and close, the pick's
+//! routing; and the link picker, which mounts the same surface over
+//! the screen's links
 
 use std::time::Instant;
 
@@ -8,6 +10,11 @@ use super::{Context, STATUS_REFUSAL_FLASH, Shell, TabId, Window};
 
 use gpui::div;
 use gpui::prelude::*;
+
+/// What the link picker says when no link stands on the screen
+/// (link-picker spec, criterion 6).
+const NO_LINKS_ON_THIS_SCREEN: &str = "No links on this screen";
+
 impl Shell {
     /// The catalog the palette opens over: the live inputs (tab
     /// titles, profile list, scheme names, custom binds) and the two
@@ -82,29 +89,86 @@ impl Shell {
     /// open, and a pick that went stale while the palette stood
     /// dies in `route`.
     pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending_close.is_some() {
-            println!(
-                "dropterm: palette chord swallowed (the close-confirm holds the modal) at +{}ms",
-                self.boot.elapsed().as_millis()
-            );
-            return;
-        }
-        // One thing over the terminal: while a popup shows, the
-        // palette does not open.
-        if self.settings.open {
-            println!(
-                "dropterm: palette chord swallowed (Settings shows) at +{}ms",
-                self.boot.elapsed().as_millis()
-            );
-            return;
-        }
-        if self.palette.is_some() {
-            self.close_palette(cx);
+        if self.palette_chord_ends_here("palette", cx) {
             return;
         }
         let catalog = self.palette_catalog();
-        // The palette's two callbacks, the wiring only: the pick
-        // closes the palette then routes, every dismissal closes.
+        let toggle = crate::palette::toggle_chord(&self.config.custom_key_binds);
+        self.stand_palette(catalog, None, toggle, "command palette", window, cx);
+    }
+
+    /// The link picker's toggle (link-picker spec): the `link_picker`
+    /// chord's shell arm, and the chord again while the picker stands,
+    /// under the command palette's own guards. The rows are the links
+    /// on the active pane's visible screen, gathered at the open in
+    /// reading order; with no pane, or none on the screen, the picker
+    /// stands on no rows and says so.
+    pub(super) fn toggle_link_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_chord_ends_here("link picker", cx) {
+            return;
+        }
+        let links = self
+            .active_pane()
+            .map(|pane| {
+                let engine = pane.read(cx).terminal.clone();
+                engine.lock().expect("engine lock").links_on_screen()
+            })
+            .unwrap_or_default();
+        let toggle = crate::palette::link_picker_toggle_chord(&self.config.custom_key_binds);
+        self.stand_palette(
+            crate::palette::link_rows(&links),
+            Some(NO_LINKS_ON_THIS_SCREEN),
+            toggle,
+            "link picker",
+            window,
+            cx,
+        );
+    }
+
+    /// The two toggles' shared head, answering whether the chord ends
+    /// here: swallowed under a pending close-confirm, one key-context
+    /// modal at a time (the inverse ordering cannot arise, since the
+    /// close-confirm is reached only through a close flow, which a
+    /// palette row routes through the gate after the palette has
+    /// closed); swallowed while Settings shows, one thing over the
+    /// terminal; or spent closing the surface that already stands in
+    /// the seat, whichever of the two it is.
+    fn palette_chord_ends_here(&mut self, surface: &str, cx: &mut Context<Self>) -> bool {
+        if self.pending_close.is_some() {
+            println!(
+                "dropterm: {surface} chord swallowed (the close-confirm holds the modal) at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            return true;
+        }
+        if self.settings.open {
+            println!(
+                "dropterm: {surface} chord swallowed (Settings shows) at +{}ms",
+                self.boot.elapsed().as_millis()
+            );
+            return true;
+        }
+        if self.palette.is_some() {
+            self.close_palette(cx);
+            return true;
+        }
+        false
+    }
+
+    /// The two toggles' shared tail: the surface mounted over its
+    /// catalog in the one seat, the keyboard on it, the close path's
+    /// repair handle captured. The surface's two callbacks are the
+    /// wiring only: the pick closes the surface then routes, every
+    /// dismissal closes.
+    fn stand_palette(
+        &mut self,
+        catalog: Vec<dropterm::core::palette::Command>,
+        empty: Option<&'static str>,
+        toggle: Option<crate::terminal::input::Chord>,
+        surface: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let shell = cx.entity();
         let pick_shell = shell.clone();
         let on_pick: crate::palette::PickFn = std::rc::Rc::new(move |command, window, cx| {
@@ -119,9 +183,8 @@ impl Shell {
             shell.update(cx, Shell::close_palette);
         });
         let row_count = catalog.len();
-        let toggle = crate::palette::toggle_chord(&self.config.custom_key_binds);
         let palette = cx.new(|cx| {
-            crate::palette::Palette::new(catalog, None, toggle, on_pick, on_dismiss, window, cx)
+            crate::palette::Palette::new(catalog, empty, toggle, on_pick, on_dismiss, window, cx)
         });
         palette.update(cx, |palette, cx| palette.focus(window, cx));
         // The close path's repair handle, captured while the read is
@@ -129,7 +192,7 @@ impl Shell {
         // makes a close-time read panic has not armed yet.
         self.palette_focus = Some(palette.read(cx).focus_handle(cx));
         println!(
-            "dropterm: command palette opened ({row_count} rows) at +{}ms",
+            "dropterm: {surface} opened ({row_count} rows) at +{}ms",
             self.boot.elapsed().as_millis()
         );
         self.palette = Some(palette);
@@ -278,6 +341,12 @@ impl Shell {
                 };
                 self.lua_host
                     .send(dropterm::core::lua_host::HostCommand::RunCommand { name, tab: id.0 });
+            }
+            // The link picker's row (link-picker spec, criterion 5): the
+            // one door every open walks, with nothing of its own here,
+            // no timer, no ask and no verdict.
+            Route::OpenLink(hit) => {
+                self.open_link(dropterm::core::links::LinkVia::Picker, hit, cx);
             }
         }
     }

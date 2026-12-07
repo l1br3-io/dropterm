@@ -15,6 +15,7 @@
 //! `SPEC-command-palette.md`.
 
 use crate::core::keybinds::{Binding, BindingRow, band_toggle_id, binding_rows, effective_binding};
+use crate::core::links::LinkHit;
 use crate::core::plugins_manifest::{CHIPS_BAND_ID, SHELL_BAND_ID};
 use crate::core::profile::Profile;
 use crate::core::settings::{SettingsPage, page_title};
@@ -122,6 +123,12 @@ pub enum Verb {
     /// routed into the shell's `PanelSummon` verb, where the Panel's
     /// chord lands too.
     PanelSummon(String),
+    /// Open the link as the link picker's highlighted row (link-picker
+    /// spec): the hit whole, as the screen's gather read it, routed
+    /// into `Shell::open_link`, the one door the click and the menu
+    /// row already walk. Only the link picker's rows carry it; the
+    /// command palette's catalog never holds one.
+    OpenLink(LinkHit),
 }
 
 /// One palette row: pure data the bin renders and routes — the
