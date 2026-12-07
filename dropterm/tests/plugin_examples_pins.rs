@@ -57,7 +57,7 @@ fn example_dirs() -> Vec<PathBuf> {
 }
 
 /// The ruled verdict over the gallery: the pinned line, zero faults,
-/// zero warnings, twelve advisory notes. Every dir scans as a plugin,
+/// zero warnings, thirteen advisory notes. Every dir scans as a plugin,
 /// every script byte-compiles, and no script-side lint finds anything
 /// to say about a shipped example. The standing count derives from the
 /// dir itself, so every example dir standing up is the pin and a new
@@ -90,7 +90,7 @@ fn examples_pin_the_gallery_checks_green_through_the_check_function() {
     );
     assert_eq!(
         verdict.advisory_count(),
-        12,
+        13,
         "the gallery's advisory notes, all container words: {:?}",
         verdict.findings
     );
