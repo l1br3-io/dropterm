@@ -187,6 +187,9 @@ dev-mac-data-dir := home_directory() / 'Library' / 'Application Support'
 # generator itself (the res/ original lists the release icon, so it
 # carries no flag to inherit): the dev build stays a keybind app,
 # not a second app-grid entry beside the release icon.
+# The res/ original's MimeType line is dropped on the way: only the
+# installed release registers the dropterm:// scheme, since two
+# handlers for one scheme would shadow each other.
 dev-desktop := dev-data-dir / 'applications' / (appid + '.Dev.desktop')
 
 # `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test` +
@@ -1219,7 +1222,7 @@ dev-install: (build-debug dev-identity-args) dev-image-install
         install -m0644 {{completions-extended-src}} "{{dev-mac-data-dir / (appid + '.Dev') / 'completions-extended.toml'}}"
     else
         install -d {{dev-data-dir / 'applications'}}
-        sed -e 's/^Name=.*/Name=DropTerm (Dev)/' -e 's/^Exec=.*/Exec={{name}}-dev/' -e 's/^StartupWMClass=.*/StartupWMClass={{appid}}.Dev/' -e '$a NoDisplay=true' {{desktop-src}} > {{dev-desktop}}
+        sed -e 's/^Name=.*/Name=DropTerm (Dev)/' -e 's/^Exec=.*/Exec={{name}}-dev/' -e 's/^StartupWMClass=.*/StartupWMClass={{appid}}.Dev/' -e '/^MimeType=/d' -e '$a NoDisplay=true' {{desktop-src}} > {{dev-desktop}}
         # The installed extended tier for the dev identity: both seats,
         # so the .Dev walk's primary and its un-suffixed fallback both
         # find what a release install stages.

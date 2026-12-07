@@ -1153,10 +1153,12 @@ mod tests {
         // line — nor to an identity the surface never claims: without
         // StartupWMClass matching the surface's app id, a launcher
         // cannot associate the booted windowless process back to its
-        // icon. Exec stays the bare toggle verb: a cold click
-        // boots-and-shows through the default startup action, a warm
-        // click forwards `toggle` and exits at the single-instance
-        // seam.
+        // icon. Exec stays the bare verb, behind a launcher's `%U`: a
+        // click hands no word, so a cold click boots-and-shows through
+        // the default startup action and a warm click forwards
+        // `toggle`, exiting at the single-instance seam. A
+        // `dropterm://` link the launcher opens hands its address
+        // instead (scheme-registration Task 6).
         let entry = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../res/io.github.l1br3_io.dropterm.desktop"
@@ -1167,7 +1169,7 @@ mod tests {
             "the entry must list in launchers — NoDisplay has no business here:\n{entry}"
         );
         for field in [
-            "Exec=dropterm",
+            "Exec=dropterm %U",
             "Type=Application",
             "Terminal=false",
             "StartupWMClass=io.github.l1br3_io.dropterm",
@@ -1186,6 +1188,30 @@ mod tests {
             dropterm::core::APP_ID,
             "io.github.l1br3_io.dropterm",
             "the entry's StartupWMClass and the surface app id have drifted apart"
+        );
+    }
+
+    #[test]
+    fn the_desktop_file_registers_the_dropterm_scheme() {
+        // Scheme registration (scheme-registration Task 6): the
+        // installed release is the one handler of `dropterm://`, and
+        // both halves live in this one file. `MimeType` is what the
+        // desktop database offers the address to, and `%U` is what
+        // hands the address to the launch, the words door one reads.
+        // Either line alone registers nothing that opens, so neither
+        // can drift.
+        let path = format!(
+            "{}/../res/io.github.l1br3_io.dropterm.desktop",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let entry = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let missing: Vec<&str> = ["MimeType=x-scheme-handler/dropterm;", "Exec=dropterm %U"]
+            .into_iter()
+            .filter(|line| !entry.lines().any(|l| l == *line))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "the shipped desktop entry must carry each of these, and lacks {missing:?}:\n{entry}"
         );
     }
 
