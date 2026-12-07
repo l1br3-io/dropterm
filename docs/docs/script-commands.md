@@ -23,7 +23,7 @@ gives Settings a `paste-uptime` row. Bind it, press the chord, and the uptime la
 
 ## Register a command
 
-The call is `dropterm.command(name, description, handler)`.
+The call is `dropterm.command(name, description, handler)`, with an optional fourth argument for a command that takes a link's arguments ([below](#link-arguments)).
 
 - The name is a slug: lowercase letters, digits, hyphens, at most 64 characters. It is the command's identity for keeps - the keybindings file stores its chord under `script/<name>` ([keybindings](keybindings.md)). Anything else is refused with one `dropterm:` log line. The call does not raise.
 - Registering a name again replaces the earlier command - its description and handler - with one log line.
@@ -35,14 +35,29 @@ Bind in Settings, the same capture as a built-in row: click the row's binding ch
 
 ## Run a command
 
-Four ways in:
+Five ways in:
 
 - **A bound chord** - press it in the pane.
 - **The palette** - every live command sits in the palette's **Script commands** section, bound or not.
 - **The context menu** - a manifest's [`menu` rows](plugins.md#menu-rows) place declared commands at the pointer. A pick runs the command through the same dispatch, and which rows show is your say through `context_menu_rows` ([configuration](configuration.md#context-menu)).
 - **A tab's own right-click menu** - a manifest's [`tab-menu`](plugin-manifest.md#tab-menu-rows) rows stand on every tab under one `Plugins` entry. A pick runs the command on the clicked tab, active or not, and nothing activates it - through the same dispatch, a lazy plugin loading for it the way a chord press does.
+- **A link** - a `dropterm://dropterm.script/<name>` address printed in the pane ([links](links.md)), run by `Ctrl+click` with the terminal left open. A query on the link rides in as `args` ([below](#link-arguments)).
 
-All four dispatch the same: fire-and-forget - the handler runs under the same one-second cap as any plugin call ([plugins](plugins.md)) - and nothing waits on it. A chord run's handler receives `{ tab }`, the id of the pane the chord landed in: the same opaque number the [terminal events](plugins.md#terminal-events) carry. A `tab-menu` run receives the chord-run keys, its `tab` the clicked tab's id. A menu run receives those keys plus three more, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), `cwd` (the pane's working directory). A handler that raises costs one log line, and the terminal and every other command are unaffected. When the tab the command ran on wears a [label](bands.md#the-core-labels), the ctx carries it as `label`, a `{ text, color }` table, on chord, palette, terminal-menu, and tab-menu runs alike; a tab with no label has no key. A press on a command that is no longer registered - or never was - dispatches to nobody, with one log line.
+All five dispatch the same: fire-and-forget - the handler runs under the same one-second cap as any plugin call ([plugins](plugins.md)) - and nothing waits on it. A chord run's handler receives `{ tab }`, the id of the pane the chord landed in: the same opaque number the [terminal events](plugins.md#terminal-events) carry. A `tab-menu` run receives the chord-run keys, its `tab` the clicked tab's id. A menu run receives those keys plus three more, each a string or nil: `selection` (the selected text), `word` (the run of non-blank characters around the clicked cell), `cwd` (the pane's working directory). A link run receives the chord-run keys plus `args`, the link's query as a table of strings, its `tab` the tab the link sits on. A handler that raises costs one log line, and the terminal and every other command are unaffected. When the tab the command ran on wears a [label](bands.md#the-core-labels), the ctx carries it as `label`, a `{ text, color }` table, on chord, palette, terminal-menu, tab-menu, and link runs alike; a tab with no label has no key. A press on a command that is no longer registered - or never was - dispatches to nobody, with one log line.
+
+## Link arguments
+
+A command can take its input from a [DropTerm link](links.md), which carries a query after the row's name: `dropterm://dropterm.script/deploy?env=prod`. The call's fourth argument opts the command in:
+
+```lua
+dropterm.command('deploy', 'Deploy the pane', function(p)
+  dropterm.send_text('deploying to ' .. (p.args.env or 'staging'))
+end, { link_args = true })
+```
+
+- **`p.args` is a table of strings**, the query's keys and values percent-decoded: `env` is `'prod'` for the link above. A link with no query gives an empty table.
+- **Only a command that opted in receives a query.** Sent to any other row, the link gets the verdict "This action takes no arguments" and nothing runs.
+- **A bad option costs one `dropterm:` log line**, and the command still registers.
 
 ## `send_text` - write into the pane
 
