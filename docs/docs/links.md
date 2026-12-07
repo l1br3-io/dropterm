@@ -2,7 +2,7 @@
 title: Links
 sidebar_label: Links
 hide_title: true
-description: "Hover a link to see where it really points; opening comes later."
+description: "Hover a link to see where it really points; Ctrl+click opens it, your plugins asked first."
 redirect_from:
   - /links/
 ---
@@ -19,14 +19,41 @@ Hover a link and three things happen, all of them reversible by moving away:
 - The pointer becomes a **pointing hand** over the link and the text cursor again over plain text. Nothing changes while the pointer is outside the pane.
 - A **tooltip shows the address the link really points to** - the tagged address, never the label dressed up as one. It appears at once, beside the pointer, under the link's own row, and stays where the link was entered until you move to a different link.
 
-Nothing is opened yet. Hovering is read-only: no mouse reporting reaches the program, no click opens anything, and a hover never changes what the terminal sends.
+Hovering on its own opens nothing. It is read-only: no mouse reporting reaches the program, and a hover never changes what the terminal sends. Opening is a click.
+
+## Opening a link
+
+Open a link with `Ctrl+click` on Linux and Windows, `Cmd+click` on macOS. Or right-click the link and pick **Open link**. Both go the same way: your plugins are asked first ([below](#what-a-plugin-can-change)), and when none of them takes the link the core rules decide.
+
+- **The chord is fixed.** It is not a binding: it has no row on the Keybindings page, and `custom_key_binds` cannot change it ([keybindings](keybindings.md#why-some-bare-keys-stay-free)).
+- **The press and the release must agree.** The press takes the link under the pointer, and the release opens it only when it lands on that same link. Press on a link, move over plain text, release: nothing opens and nothing is selected.
+- **It works inside a program that takes the mouse** - vim with `set mouse=a`, tmux. A `Ctrl+click` on a link is the terminal's own and never reaches the program. A `Ctrl+click` on plain text, and every click without the modifier, reach the program as before.
+- **A double `Ctrl+click` opens once.**
+- **The two menu rows stand only over a link**, right after Paste: **Open link**, the same door the chord uses (a plugin sees it as `via = 'menu'`), and **Copy link address**, which puts the address on the clipboard the way Copy does. Right-click plain text and neither row is there.
+
+### When no plugin of yours takes a link
+
+Your plugins' `link-open` handlers are asked first, and the first decided answer wins: one may take the link, or refuse it with a message that shows as the verdict. A handler that passes hands the link on.
+
+When none of yours decides, the core rules do: the embedded `core-links` plugin, asked last. It reads the address alone, in four branches:
+
+| The address | What happens |
+|---|---|
+| `dropterm://dropterm.<name>` | the command palette's row `<name>` runs; when no row carries that name, the verdict is `There is no action named <name>` |
+| any other `dropterm://` address | nothing opens; the verdict "No plugin handles this link" |
+| a `file://` address on another machine, as `file://otherhost/etc/passwd` | nothing opens; the verdict "That file is on another machine" |
+| anything else, web and `mailto:` addresses included | the system's own app for it opens, and the terminal gets out of its way once the launch lands, with `hide_on_focus_loss` on and with it off |
+
+The same four branches are written a second time, in Rust, as the floor under the chain. The floor acts when the plugin host is gone, and when 100 ms have passed since the click without a decision; an answer that comes after that changes nothing. On the floor, an address the system's opener refuses shows the verdict "Nothing on this system opens this kind of link".
+
+A verdict is one short line in the chips band, in the seat a refused paste uses, and it retires on its own after three seconds. Nothing else moves: the terminal stays where it is.
 
 ## What a plugin can change
 
 Hovering tells a plugin where you point, and a plugin gets the first say on what a click does.
 
 - **Watching.** A plugin that declares the `link-watch` permission is told each link the pointer comes onto - its address, its text, its kind - and once more when the pointer leaves. It cannot change the hover: the underline, the hand and the tooltip stay the terminal's.
-- **Answering a click.** Before a link opens, the plugins' `link-open` handlers are asked in order. One may take the link (`{ handled = true }`), or refuse it with a message (`{ warn = 'text' }`) that shows as a brief verdict in the pane. A handler that returns nothing passes the link on.
+- **Answering a click.** Before a link opens, the plugins' `link-open` handlers are asked in order. One may take the link (`{ handled = true }`), or refuse it with a message (`{ warn = 'text' }`) that shows as a brief verdict in the chips band. A handler that returns nothing passes the link on.
 - **Replacing the core rules.** What a link does when no plugin of yours answers is itself a plugin, `core-links`, embedded in the app and asked after every plugin of your own. A folder in `plugins/` named `core-links` replaces it whole.
 
 The events, their payloads and the three answers: [Link events](plugin-runtime.md#link-events).

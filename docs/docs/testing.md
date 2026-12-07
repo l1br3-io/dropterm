@@ -141,6 +141,12 @@ Against an installed release build on a desktop with an SNI host; the degrade ro
 - [ ] With `link-guard` installed: Ctrl+clicking `dropterm://dropterm.quit` shows the verdict and DropTerm stays open. Without it the action runs. [Windows: applies]
 - [ ] A plugin whose `link-open` handler claims `mailto:` links and opens a dialog: Ctrl+click on a mail link shows that dialog and no mail app opens. With the plugin removed, the core rule runs and the mail app opens. [Windows: applies]
 - [ ] A user dir named `core-links` whose script refuses every web link replaces the core rules; deleting it brings them back after the reload. [Windows: applies]
+- [ ] `printf 'https://example.com\n'`: Ctrl+click opens the browser and the terminal slides away, with `hide_on_focus_loss` on and with it off. [Windows: applies]
+- [ ] Press on a link, move over plain text, release: nothing opens and nothing is selected. [Windows: applies]
+- [ ] In vim with `set mouse=a`: Ctrl+click a link opens it and vim shows no click; Ctrl+click on plain text reaches vim as before; a plain click is vim's. [Windows: applies]
+- [ ] Right-click a link: Open link and Copy link address are present and both work. Right-click plain text: the two rows are absent. [Windows: applies]
+- [ ] `printf 'file://otherhost/etc/passwd\n'`: the hover shows the address; Ctrl+click shows the verdict and nothing opens. [Windows: applies]
+- [ ] A `mailto:` link: the mail app opens and the terminal slides away. [Windows: applies]
 
 ### Notifications
 

@@ -66,6 +66,8 @@ Shortcuts sit behind `Ctrl+Shift+` because the bare `Ctrl+` chord is a byte the 
 
 The zoom chords come in Shift-optional pairs: matching is exact on modifiers, and typing `+` holds Shift on US-style layouts, so without the Shift-held forms a literal `Ctrl++` press arrives dead. `Ctrl+Shift+_` is the one form deliberately left unbound - on those layouts it is how a Shift-held `Ctrl+-` arrives, and that byte belongs to the shell (0x1F, readline undo).
 
+`Ctrl+click` on a link ([links](links.md#opening-a-link)) is not a rebindable chord either, and has no row and no action id: it is fixed, `Ctrl` on Linux and Windows and `Cmd` on macOS, and `custom_key_binds` cannot change it. It is a pointer click with a modifier held, never a key press, so no bare `Ctrl+` chord above is taken.
+
 ## Customizing
 
 One binding per action. In the [Settings](settings.md#keybindings-page) editor, click the row's binding chip to arm the capture, then press the chord - a chord another action holds is refused, with the holder named. `Escape` cancels. By hand, edit `custom_key_binds` in the config file ([configuration](configuration.md#keybindings)).
