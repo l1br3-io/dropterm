@@ -1515,6 +1515,7 @@ mod link_hooks;
 mod link_open;
 mod link_picker;
 mod output_channels;
+mod outside_links;
 mod panel_bands;
 mod panel_controls;
 mod panel_float;

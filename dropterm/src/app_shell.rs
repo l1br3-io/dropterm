@@ -1082,13 +1082,14 @@ impl Shell {
     /// One forwarded action's dispatch: the toggle debounce guards
     /// every verb, surface and tab alike, because a compositor
     /// double-delivery must neither toggle twice nor spawn two tabs
-    /// (the libcosmic `debounced_toggle` rule). Then the surface
-    /// verbs run the machine funnel and the tab verbs queue for the
-    /// tick's App-level apply point.
+    /// (the libcosmic `debounced_toggle` rule). Quit and the links
+    /// another program sent peel off ahead of it, each for its own
+    /// reason. Then the surface verbs run the machine funnel and the
+    /// tab verbs queue for the tick's App-level apply point.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn dispatch(
         &mut self,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
         action: cli::Action,
         actions: &mut Vec<Action>,
         tab_verbs: &mut Vec<cli::Action>,
@@ -1109,6 +1110,15 @@ impl Shell {
                 self.write_session(cx);
             }
             self.quit_at = Some(Instant::now());
+            return;
+        }
+        // The links another program sent peel off the same way
+        // (scheme-registration): the outside gate decides each one
+        // and the debounce never sees them, so a link right after a
+        // toggle still opens. The arm shows, toggles and focuses
+        // nothing, so no machine decision runs.
+        if let cli::Action::OpenLinks { uris } = action {
+            self.outside_links(&uris, cx);
             return;
         }
         if !self.machine.toggle_accepted(Instant::now()) {
@@ -1183,6 +1193,26 @@ impl Shell {
             }
         }
     }
+
+    /// The links another program sent (scheme-registration): each one
+    /// runs through the outside gate against the live list, and an
+    /// accepted one opens from the active tab as a click does, the
+    /// outside way in riding the ask ([`Self::open_link`]). Everything
+    /// else costs one `dropterm:` line and opens nothing: a refused
+    /// link with its reason, an accepted one when no tab stands. The
+    /// tab is read once, so every link of one action is asked on the
+    /// tab that was active when the action arrived. Nothing here
+    /// shows, toggles or focuses: the terminal is usually hidden when
+    /// a link arrives, and the line is the record.
+    fn outside_links(&mut self, uris: &[String], cx: &mut Context<Self>) {
+        let tab = self.tabs.active_id();
+        for uri in uris {
+            match outside_link_outcome(uri, &self.config.outside_link_namespaces, tab) {
+                Ok(hit) => self.open_link(dropterm::core::links::LinkVia::Outside, hit, cx),
+                Err(line) => println!("{line}"),
+            }
+        }
+    }
 }
 
 /// One pump's outcome: the window actions to apply at App level, and
@@ -1198,6 +1228,26 @@ struct Pumped {
     /// where pane spawning's App context lives.
     tab_verbs: Vec<cli::Action>,
     quit: bool,
+}
+
+/// One link another program sent, run through the outside gate for
+/// the tab that stands (`None` when none does): the hit the door
+/// opens, or the one `dropterm:` line it costs instead
+/// (scheme-registration). Pure: the shell prints the line or opens
+/// the hit, and a headless test, which cannot read a printed line,
+/// counts the lines here.
+fn outside_link_outcome(
+    uri: &str,
+    allowed: &[String],
+    tab: Option<TabId>,
+) -> Result<dropterm::core::links::LinkHit, String> {
+    match dropterm::core::links::outside_link(uri, allowed) {
+        Ok(hit) if tab.is_some() => Ok(hit),
+        Ok(_) => Err(format!(
+            "dropterm: outside link '{uri}' dropped: no tab stands"
+        )),
+        Err(reason) => Err(format!("dropterm: outside link '{uri}' refused: {reason}")),
+    }
 }
 
 impl Shell {
