@@ -150,6 +150,11 @@ Against an installed release build on a desktop with an SNI host; the degrade ro
 - [ ] With the `issue` rule: `git log --oneline` output turns every `#123` into a link; hovering shows the issue page's address; Ctrl+click opens it in the browser. [Windows: applies]
 - [ ] With the `deploy-ticket` rule and a plugin answering `agent.`: `DEP-45` is a link and Ctrl+click reaches that plugin with `id=45`. [Windows: applies]
 - [ ] A rule whose pattern is `#(` (rejected): DropTerm starts, the log carries one line naming that rule, and the other rules work. [Windows: applies]
+- [ ] `ls -la` in a project folder: the entries are links after a moment; Ctrl+click on a file opens it in the system's app and on a folder in the file manager; the terminal slides away. [Windows: applies]
+- [ ] `grep -n fn src/main.rs`: `src/main.rs:42` is a link; the tooltip shows the resolved path with `:42`; Ctrl+click opens the file. [Windows: applies]
+- [ ] `echo ~/Documents` and `echo ./missing-thing`: the first is a link, the second is plain text. [Windows: applies]
+- [ ] In an SSH tab whose shell reports OSC 7 with the remote hostname: paths are not links. In an SSH tab with no report, a path that exists on the local machine is a link (the known limit). [Windows: applies]
+- [ ] `cat` a file on an unreachable network mount: the terminal stays responsive while the check hangs. [Windows: applies]
 
 ### Notifications
 

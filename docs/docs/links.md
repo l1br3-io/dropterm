@@ -9,7 +9,7 @@ redirect_from:
 
 # Links
 
-Text in the terminal becomes something you can act on. Two kinds of link exist today: one the program itself marked with OSC 8 - a hyperlink escape sequence, so the label may read `click me` while the address underneath is anything - and one a spotting rule guessed: a web address printed as plain text, recognized by its shape, or a match of a rule of your own ([below](#custom-rules)). Tagged wins where both sit on the same cells; the program said what the link is, and the rule only guesses.
+Text in the terminal becomes something you can act on. Three kinds of link exist today: one the program itself marked with OSC 8 - a hyperlink escape sequence, so the label may read `click me` while the address underneath is anything - one a spotting rule guessed: a web address printed as plain text, recognized by its shape, or a match of a rule of your own ([below](#custom-rules)); and one a file path that is on this machine ([below](#file-paths)). Tagged wins where two sit on the same cells; the program said what the link is, and the rule only guesses.
 
 ## Hovering a link
 
@@ -57,6 +57,15 @@ Hovering tells a plugin where you point, and a plugin gets the first say on what
 - **Replacing the core rules.** What a link does when no plugin of yours answers is itself a plugin, `core-links`, embedded in the app and asked after every plugin of your own. A folder in `plugins/` named `core-links` replaces it whole.
 
 The events, their payloads and the three answers: [Link events](plugin-runtime.md#link-events).
+
+## File paths
+
+A file path in the output is a link once the terminal has checked that the file is on this machine: `/etc/hosts`, `~/Documents`, or one read from the tab's working directory (`src/main.rs`, `../Cargo.toml`), with an optional position after it (`src/main.rs:42`, `src/main.rs:42:7`). The tooltip shows the resolved path with its position. `Ctrl+click` opens the file in the system's usual app, a folder in the file manager; the position is ignored there and rides the payload to your plugins instead, so an editor that jumps to a line is a plugin's job ([Link events](plugin-runtime.md#link-events)).
+
+- **Only a file that exists is a link.** The check runs away from the terminal's own thread: a dead disk delays only its own path. A path that is not there is plain text, and is asked about again two seconds later at the earliest, whenever the screen changes.
+- **A path is one word:** a space ends it, so `my docs/x.txt` reads as `docs/x.txt`. A web address is never a path, a tagged or spotted link wins over a path on the same cells, and a path wrapped onto a second row is read as two pieces.
+- **Another machine's files are not links.** In a tab whose shell reports a working directory on another host, an SSH tab's ([OSC 7](shell-integration.md#the-working-directory-osc-7)), no path is a link. A tab with no report is read as local, so a path of its output that exists on this machine is one: the known limit.
+- **On Windows a path needs forward slashes** (`C:/Users/me/notes.txt`); one written with backslashes is not a link.
 
 ## Custom rules
 
