@@ -52,6 +52,7 @@ the brief that teaches the surface.
 | `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
 | offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/docs/plugins.md#profiles) |
 | to refuse one action from a link | [link-guard](link-guard/README.md) | [link events](../../docs/docs/plugin-runtime.md#link-events) |
+| a command that runs off the plugin thread, its result back as an event | [job-spawn](job-spawn/README.md) | [background jobs](../../docs/docs/plugin-runtime.md#background-jobs) |
 
 ## Every example
 
@@ -82,6 +83,7 @@ the brief that teaches the surface.
 | [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
 | [link-guard](link-guard/README.md) | one action refused from a link | the `link-open` event, a `warn` answer, `activation` |
+| [job-spawn](job-spawn/README.md) | a two-second job whose result lands in the plugin's log | `spawn`, the `output` module, `dropterm.command`, `activation` |
 
 Start with paste-uptime - it is the whole loop (declare, register,
 dispatch) at its smallest - then take the surfaces one at a time;

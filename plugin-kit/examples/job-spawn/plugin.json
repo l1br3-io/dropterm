@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Job spawn",
+  "commands": [
+    { "id": "job-spawn", "description": "Start a two-second job and report when it ends" }
+  ],
+  "activation": ["on_startup"]
+}
