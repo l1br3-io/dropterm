@@ -684,6 +684,42 @@ fn sync_title_latches_the_report_and_the_cwd_and_never_a_title() {
     assert!(!list.sync_title(TabId(99), Some("x".to_string()), None));
 }
 
+/// A latched directory is a move `cwd-changed` tells the plugins of
+/// only when it is a known directory that differs from the last value
+/// latched for the tab (event-cwd spec, the latch table).
+#[test]
+fn cwd_moved_fires_on_a_tabs_first_latched_directory() {
+    assert!(cwd_moved(None, Some(Path::new("/home/jpt"))));
+}
+
+#[test]
+fn cwd_moved_stays_quiet_on_the_same_directory() {
+    let same = Some(Path::new("/home/jpt"));
+    assert!(!cwd_moved(same, same));
+}
+
+#[test]
+fn cwd_moved_fires_on_a_different_directory() {
+    assert!(cwd_moved(
+        Some(Path::new("/home/jpt")),
+        Some(Path::new("/tmp"))
+    ));
+}
+
+#[test]
+fn cwd_moved_stays_quiet_when_no_directory_is_found() {
+    assert!(!cwd_moved(Some(Path::new("/tmp")), None));
+}
+
+#[test]
+fn cwd_moved_compares_against_the_last_latched_value() {
+    // /tmp, then none, then /tmp: the comparison is against `None`
+    // at the third latch, so it fires although the directory is the
+    // one the tab had before.
+    assert!(!cwd_moved(Some(Path::new("/tmp")), None));
+    assert!(cwd_moved(None, Some(Path::new("/tmp"))));
+}
+
 // -- helpers ------------------------------------------------------
 
 fn rgb_hsla(r: u8, g: u8, b: u8) -> gpui::Hsla {

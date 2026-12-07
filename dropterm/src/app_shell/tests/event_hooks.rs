@@ -162,3 +162,72 @@ fn focus_flips_reach_the_channel_in_every_session(cx: &mut gpui::TestAppContext)
         );
     });
 }
+
+// --- event-cwd Task 2: a moved directory reaches the bus ---
+
+#[gpui::test]
+fn a_moved_directory_reaches_the_bus_once_per_move(cx: &mut gpui::TestAppContext) {
+    // event-cwd's pin: the title sync's latch step answers a move only
+    // when the working directory moves to a different known directory,
+    // and the forward delivers one `cwd-changed` per move, in order,
+    // with the tab and the directory. The floor carries no panes, so
+    // the latches hand the poll's facts to the step directly.
+    let script = r"
+local d = require('dropterm')
+d.on('cwd-changed', function(p) print('EH cwd-changed tab=' .. tostring(p.tab) .. ' cwd=' .. tostring(p.cwd)) end)
+";
+    let dir = FocusPluginsDir::new("cwd", script);
+    let (shell, tab, cx) = shell_over_lua_plugins(cx, dir.0.clone());
+    let one = std::path::PathBuf::from("/tmp/one");
+    let two = std::path::PathBuf::from("/tmp/two");
+    cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            let mut moved = Vec::new();
+            // No directory, then /tmp/one: a move. The same again: none.
+            moved.extend(shell.latch_tab_facts(tab, None, Some(one.clone())));
+            moved.extend(shell.latch_tab_facts(tab, None, Some(one.clone())));
+            // A different directory: a move. No directory: none.
+            moved.extend(shell.latch_tab_facts(tab, None, Some(two.clone())));
+            moved.extend(shell.latch_tab_facts(tab, None, None));
+            // A tab the list does not hold latches nothing.
+            moved.extend(shell.latch_tab_facts(TabId(99), None, Some(one)));
+            shell.forward_cwd_moves(&moved);
+        });
+    });
+    let lines = shell_lua_lines_until(&shell, cx, |line| line.contains("cwd=/tmp/two"));
+    let seq: Vec<String> = lines
+        .iter()
+        .filter_map(|line| line.split("EH ").nth(1))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        seq,
+        [
+            format!("cwd-changed tab={} cwd=/tmp/one", tab.0),
+            format!("cwd-changed tab={} cwd=/tmp/two", tab.0),
+        ],
+        "one event per move, the tab and the directory each time — saw {lines:?}"
+    );
+}
+
+#[gpui::test]
+fn a_moved_directory_reaches_the_channel_in_every_session(cx: &mut gpui::TestAppContext) {
+    // The bus stands in every session (panel-bands decision 11): with
+    // no plugins dir at all a moved directory still reaches the channel
+    // and wakes the host.
+    let absent = std::env::temp_dir().join(format!(
+        "dropterm-eh-cwd-absent-{}-never",
+        std::process::id()
+    ));
+    let (shell, tab, cx) = shell_over_lua_plugins(cx, absent);
+    cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            shell.forward_cwd_moves(&[(tab, std::path::PathBuf::from("/tmp/one"))]);
+        });
+        let spawned = shell.read(cx).lua_host.spawned();
+        assert!(
+            spawned,
+            "a moved directory on the standing bus reaches the channel and wakes the host"
+        );
+    });
+}

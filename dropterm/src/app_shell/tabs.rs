@@ -1353,6 +1353,46 @@ impl Shell {
         cx.notify();
     }
 
+    /// One tab's latch step of the title sync: the polled report and
+    /// cwd land through `TabList::sync_title`, and the directory comes
+    /// back as a move when it differs from the last value latched for
+    /// the tab. A tab the list does not hold latches nothing.
+    pub(super) fn latch_tab_facts(
+        &mut self,
+        id: TabId,
+        report: Option<String>,
+        cwd: Option<std::path::PathBuf>,
+    ) -> Option<(TabId, std::path::PathBuf)> {
+        let Some(record) = self.tabs.records().iter().find(|tab| tab.id == id) else {
+            return None;
+        };
+        let previous = record.cwd.as_deref();
+        let moved = cwd
+            .as_deref()
+            .is_some_and(|next| tab_bar::cwd_moved(previous, Some(next)));
+        if !moved {
+            self.tabs.sync_title(id, report, cwd);
+            return None;
+        }
+        self.tabs.sync_title(id, report, cwd.clone());
+        cwd.map(|cwd| (id, cwd))
+    }
+
+    /// The `cwd-changed` forwards of one title sync: one bus event per
+    /// moved directory, fire-and-forget, with the directory spelled the
+    /// way the tab-chips rows spell it.
+    pub(super) fn forward_cwd_moves(&self, moved: &[(TabId, std::path::PathBuf)]) {
+        let Some(bus) = self.lua_bus.as_ref() else {
+            return;
+        };
+        for (tab, cwd) in moved {
+            bus.emit(
+                "cwd-changed",
+                serde_json::json!({ "tab": tab.0, "cwd": cwd.to_string_lossy() }),
+            );
+        }
+    }
+
     /// One title sync (the tick's apply point): each pane's polled
     /// OSC 0/2 report and cwd read are latched on its record. The
     /// report is the ask's material and never a title's (panel-bands
@@ -1365,9 +1405,12 @@ impl Shell {
     /// whole list (panel-bands decision 13; tab-rows spec). The tab
     /// rows row carries the tab's name too, so a rename is a change
     /// for that seat alone. Change-gated, never a per-tick ask, and
-    /// nobody is asked with no provider known (tab-titles spec).
+    /// nobody is asked with no provider known (tab-titles spec). A
+    /// directory that moved on the latch crosses to the Lua bus at the
+    /// end of the pass as `cwd-changed`.
     pub(super) fn sync_tab_titles(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<TabId> = self.tabs.records().iter().map(|tab| tab.id).collect();
+        let mut moved = Vec::new();
         for id in ids {
             let Some(pane) = self.panes.get(&id) else {
                 continue;
@@ -1376,8 +1419,9 @@ impl Shell {
                 let pane = pane.read(cx);
                 (pane.shell_title(), pane.working_directory())
             };
-            self.tabs.sync_title(id, report, cwd);
+            moved.extend(self.latch_tab_facts(id, report, cwd));
         }
+        self.forward_cwd_moves(&moved);
         let rows = self.tabs.ask_rows();
         let titles = self.tab_titles.ask_due(&rows);
         let chips = self.tabs.chips_ask_rows();
