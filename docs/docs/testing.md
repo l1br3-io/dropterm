@@ -161,6 +161,10 @@ Against an installed release build on a desktop with an SNI host; the degrade ro
 - [ ] `echo ~/Documents` and `echo ./missing-thing`: the first is a link, the second is plain text. [Windows: applies]
 - [ ] In an SSH tab whose shell reports OSC 7 with the remote hostname: paths are not links. In an SSH tab with no report, a path that exists on the local machine is a link (the known limit). [Windows: applies]
 - [ ] `cat` a file on an unreachable network mount: the terminal stays responsive while the check hangs. [Windows: applies]
+- [ ] With a web address, a file path and a `dropterm://` link on screen: Ctrl+Shift+E lists all three in reading order; typing narrows; Enter opens the highlighted one; Escape closes and typing goes to the shell again. [Windows: applies]
+- [ ] In vim with `set mouse=a`: Ctrl+Shift+E still opens the picker and Enter opens the link. [Windows: applies]
+- [ ] On a screen with no links: the picker says so and Escape closes it. [Windows: applies]
+- [ ] Rebind the row in the keybind file to another chord: the new chord works and Ctrl+Shift+E no longer opens it. [Windows: applies]
 
 ### Notifications
 
