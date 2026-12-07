@@ -141,10 +141,19 @@ pub fn leave_payload(tab: u32) -> serde_json::Value {
     serde_json::json!({ "tab": tab })
 }
 
+/// The start of a `dropterm.` link's tooltip; the action's decoded
+/// name follows it.
+const ACTION_TOOLTIP: &str = "DropTerm action: ";
+
 /// What the hover shows for a link: its address, the better to say what
 /// a click will act on, never the label dressed up as one. A path
 /// answers the resolved path, with its position when the text carried
-/// one (path-links spec, criterion 8).
+/// one (path-links spec, criterion 8). A `dropterm.` link names the
+/// action the parser reads in it, by its decoded name, and when the
+/// link carries a query the full address as written follows on a
+/// second line (dropterm-scheme). Any other `dropterm://` address,
+/// another namespace or a malformed one, stands as written, as every
+/// other link's does.
 pub fn tooltip(hit: &LinkHit) -> String {
     match hit.kind {
         LinkKind::Path => match (hit.line, hit.col) {
@@ -152,7 +161,15 @@ pub fn tooltip(hit: &LinkHit) -> String {
             (Some(line), None) => format!("{}:{line}", hit.url),
             _ => hit.url.clone(),
         },
-        LinkKind::Tagged | LinkKind::Spotted => hit.url.clone(),
+        LinkKind::Tagged | LinkKind::Spotted => match parse_action(&hit.url) {
+            Ok(ActionLink::Dropterm { name, args }) if args.is_empty() => {
+                format!("{ACTION_TOOLTIP}{name}")
+            }
+            Ok(ActionLink::Dropterm { name, .. }) => {
+                format!("{ACTION_TOOLTIP}{name}\n{}", hit.url)
+            }
+            _ => hit.url.clone(),
+        },
     }
 }
 
@@ -2015,5 +2032,115 @@ mod parse_action {
             dropterm("dropterm://dropterm.script/deploy?dry="),
             ("script/deploy".to_owned(), pairs(&[("dry", "")]))
         );
+    }
+}
+
+/// The hover's tooltip pins for the scheme (dropterm-scheme Task 7),
+/// alone in a module so the chunk's `just test tooltip` reaches them
+/// beside the spine's two in `tests`: a `dropterm.` link names the
+/// action a click runs, and the address stands for everything else.
+#[cfg(test)]
+mod tooltip {
+    use super::*;
+
+    fn hit(kind: LinkKind, url: &str) -> LinkHit {
+        LinkHit {
+            kind,
+            url: url.to_string(),
+            text: url.to_string(),
+            path: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    #[test]
+    fn a_dropterm_action_s_tooltip_names_the_action() {
+        // A registry row, a dotted one and a script row, by the name
+        // the address carries; no query, so no second line.
+        for url in [
+            "dropterm://dropterm.quit",
+            "dropterm://dropterm.toggle_tab_strip",
+            "dropterm://dropterm.script/deploy",
+        ] {
+            let expected = format!(
+                "DropTerm action: {}",
+                url.strip_prefix("dropterm://dropterm.").unwrap()
+            );
+            assert_eq!(tooltip(&hit(LinkKind::Tagged, url)), expected, "{url}");
+        }
+        // A spotted link, the built-in pattern's, reads the same.
+        assert_eq!(
+            tooltip(&hit(LinkKind::Spotted, "dropterm://dropterm.quit")),
+            "DropTerm action: quit"
+        );
+        // The address is read, never the label a tagged link shows.
+        let mut labelled = hit(LinkKind::Tagged, "dropterm://dropterm.quit");
+        labelled.text = "quit now".to_owned();
+        assert_eq!(tooltip(&labelled), "DropTerm action: quit");
+    }
+
+    #[test]
+    fn a_query_adds_the_full_address_on_a_second_line() {
+        assert_eq!(
+            tooltip(&hit(
+                LinkKind::Tagged,
+                "dropterm://dropterm.script/deploy?env=prod"
+            )),
+            "DropTerm action: script/deploy\ndropterm://dropterm.script/deploy?env=prod"
+        );
+        // As written: the name decoded on the first line, escapes and
+        // all on the second.
+        assert_eq!(
+            tooltip(&hit(
+                LinkKind::Spotted,
+                "dropterm://dropterm.Solarized%20(dark)?colour=blue"
+            )),
+            "DropTerm action: Solarized (dark)\ndropterm://dropterm.Solarized%20(dark)?colour=blue"
+        );
+    }
+
+    #[test]
+    fn a_percent_encoded_name_shows_decoded_in_the_tooltip() {
+        assert_eq!(
+            tooltip(&hit(
+                LinkKind::Tagged,
+                "dropterm://dropterm.Solarized%20(dark)"
+            )),
+            "DropTerm action: Solarized (dark)"
+        );
+    }
+
+    #[test]
+    fn another_namespace_s_tooltip_is_the_address_as_written() {
+        for url in [
+            "dropterm://agent.review",
+            "dropterm://agent.review?env=prod",
+            "dropterm://agent.diff/a/b",
+        ] {
+            assert_eq!(tooltip(&hit(LinkKind::Tagged, url)), url, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_dropterm_address_s_tooltip_is_the_address_as_written() {
+        // Nothing to name in what the parser refuses: the address
+        // stands as written, the click's refusal being the verdict's to
+        // say.
+        let seats = (1..=17)
+            .map(|seat| format!("k{seat}=v"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let urls = [
+            "dropterm://x".to_owned(),
+            "dropterm://dropterm.".to_owned(),
+            "dropterm://Dropterm.quit".to_owned(),
+            "dropterm://dropterm.deploy?broken".to_owned(),
+            "dropterm://dropterm.deploy?k=%zz".to_owned(),
+            format!("dropterm://dropterm.deploy?{seats}"),
+        ];
+        for url in urls {
+            assert_eq!(tooltip(&hit(LinkKind::Tagged, &url)), url, "{url}");
+        }
     }
 }
