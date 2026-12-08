@@ -212,24 +212,43 @@ pub const THIS_ACTION_TAKES_NO_ARGUMENTS: &str = "This action takes no arguments
 /// `RunRow` end at the same seat.
 pub const NO_ACTION_NAMED: &str = "There is no action named ";
 
+/// The file scheme, the one other address the floor reads past: its
+/// host says whether the file stands on this machine.
+const FILE_SCHEME: &str = "file://";
+
+/// Whether `url` carries `scheme`, the scheme's own letters in any
+/// ASCII case: a scheme reads the same to the desktop in any case, so
+/// the two the floor decides by are matched that way. Nothing past the
+/// scheme changes by it: the grammar stays lowercase only
+/// ([`parse_action`] reads its prefix byte for byte).
+fn has_scheme(url: &str, scheme: &str) -> bool {
+    url.get(..scheme.len())
+        .is_some_and(|head| head.as_bytes().eq_ignore_ascii_case(scheme.as_bytes()))
+}
+
 /// The core rules, pure, a function of the address alone (whatever the
 /// hit's kind): an action of the host's own namespace runs its palette
 /// row, taken apart by [`parse_action`], the decoded name and the
-/// query's arguments riding the run; any other `dropterm://` address —
-/// another namespace, a malformed one, a query past the caps — is
-/// refused, so the scheme never reaches the system's opener from here;
-/// a `file://` address whose host is neither empty nor `localhost`
+/// query's arguments riding the run; any other `dropterm://` address -
+/// another namespace, a malformed one, a query past the caps, the
+/// scheme written in another case - is refused, so the scheme never
+/// reaches the system's opener from here; a `file://` address, its
+/// scheme in any case, whose host is neither empty nor `localhost`
 /// names another machine and is refused; anything else opens as it
 /// stands.
 pub fn default_rule(hit: &LinkHit) -> DefaultAction {
     let url = &hit.url;
-    if url.starts_with(ACTION_PREFIX) {
+    if has_scheme(url, ACTION_PREFIX) {
+        // The parser reads its prefix in lowercase alone, so an
+        // address in another case is malformed on its road: the
+        // verdict, never an open.
         return match parse_action(url) {
             Ok(ActionLink::Dropterm { name, args }) => DefaultAction::RunRow { name, args },
             _ => DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
         };
     }
-    if let Some(after_scheme) = url.strip_prefix("file://") {
+    if has_scheme(url, FILE_SCHEME) {
+        let after_scheme = &url[FILE_SCHEME.len()..];
         let host = after_scheme.split('/').next().unwrap_or_default();
         if !host.is_empty() && host != "localhost" {
             return DefaultAction::Verdict(THAT_FILE_IS_ON_ANOTHER_MACHINE.to_owned());
@@ -599,7 +618,9 @@ pub fn resolve(path: &str, home: Option<&str>, folder: Option<&Path>) -> Option<
 
 /// The prefix of `DropTerm`'s own link scheme, matched lowercase only.
 /// The launch reads it too, to tell the links another program sent
-/// from the other words beside them.
+/// from the other words beside them. The floor reads the scheme's own
+/// letters in any case ([`has_scheme`]), so an address written in
+/// another case is refused, never opened.
 pub const ACTION_PREFIX: &str = "dropterm://";
 
 /// The one namespace `DropTerm` looks inside: its own.
@@ -743,6 +764,36 @@ fn percent_decode(input: &str) -> Result<String, ActionError> {
     String::from_utf8(out).map_err(|_| ActionError::BadEscape)
 }
 
+// --- An address on one printed line ---
+
+/// The most characters of an address one printed line carries
+/// ([`printable`]): a line names the link, it does not copy it.
+pub const PRINTED_LINK_CHARS: usize = 256;
+
+/// An address as one printed line carries it. Every `dropterm:` line
+/// that names a link, dropped, refused or outside, quotes it through
+/// here: the address comes off the screen or off another program's
+/// command line, so a control character in it is escaped (a newline
+/// would forge a line of the app's own, an escape would reach the
+/// terminal the app was launched from), and it is cut at
+/// [`PRINTED_LINK_CHARS`] characters, the cut marked. An address with
+/// neither is given back as it stands.
+pub fn printable(url: &str) -> String {
+    let mut out = String::with_capacity(url.len().min(PRINTED_LINK_CHARS * 4));
+    let mut chars = url.chars();
+    for c in chars.by_ref().take(PRINTED_LINK_CHARS) {
+        if c.is_control() {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    if chars.next().is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
 // --- The outside gate (scheme-registration spec) ---
 
 /// The verdict for a link another program sent whose namespace is not
@@ -777,7 +828,9 @@ pub fn outside_link(url: &str, allowed: &[String]) -> Result<LinkHit, String> {
     let namespace = match &parsed {
         Ok(ActionLink::Dropterm { .. }) => OWN_NAMESPACE,
         Ok(ActionLink::Foreign { namespace, .. }) => namespace.as_str(),
-        Err(_) => return Err(outside_link_not_allowed(refused_namespace(url))),
+        Err(_) => {
+            return Err(outside_link_not_allowed(&printable(refused_namespace(url))));
+        }
     };
     if !allowed.iter().any(|listed| listed == namespace) {
         return Err(outside_link_not_allowed(namespace));
@@ -797,8 +850,8 @@ pub fn outside_link(url: &str, allowed: &[String]) -> Result<LinkHit, String> {
 /// written when it does not (one that has no dot, whose leading name
 /// is no slug, or that is no `dropterm://` address at all). The
 /// refusal's road alone: nothing is decided here, the parser has
-/// already refused, and the line that logs the refusal names the raw
-/// address.
+/// already refused, and the verdict is given the address as one
+/// printed line carries it ([`printable`]).
 fn refused_namespace(url: &str) -> &str {
     let Some((lead, _)) = url
         .strip_prefix(ACTION_PREFIX)
@@ -1176,6 +1229,46 @@ mod default_rule {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn a_dropterm_address_in_another_case_is_refused_never_opened() {
+        // A scheme reads the same to the desktop in any case, and the
+        // grammar here is lowercase only: the address is the scheme's
+        // and nobody's to open, so it takes the verdict, like one the
+        // parser refuses.
+        for url in [
+            "DROPTERM://dropterm.quit",
+            "DropTerm://dropterm.quit",
+            "DROPTERM://other.greet",
+            "DROPTERM://",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Tagged, url)),
+                DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
+                "{url}: refused, never the opener"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_address_in_another_case_reads_its_host() {
+        // The host decides for the file scheme in any case, as in
+        // lowercase: another machine is refused, this one opens.
+        for url in [
+            "FILE://otherhost/etc/passwd",
+            "File://bigbox/share/report.pdf",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Spotted, url)),
+                DefaultAction::Verdict(THAT_FILE_IS_ON_ANOTHER_MACHINE.to_owned()),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            default_rule(&hit(LinkKind::Spotted, "FILE:///home/me/notes.txt")),
+            DefaultAction::Open("FILE:///home/me/notes.txt".to_owned())
+        );
     }
 
     #[test]
@@ -2313,6 +2406,27 @@ mod outside_link {
         );
     }
 
+    /// The slot of a refused address is the address as one printed
+    /// line carries it ([`printable`]): a control character another
+    /// program sent never reaches the line raw, and a long address is
+    /// cut, so the verdict is one line whatever came in.
+    #[test]
+    fn a_refused_verdict_names_the_address_as_one_line() {
+        let verdict = outside_link("https://example.org/x\nY", &[]).expect_err("refused");
+        assert_eq!(
+            verdict,
+            "Outside links from 'https://example.org/x\\nY' are not allowed"
+        );
+        let long = format!("https://example.org/{}", "a".repeat(PRINTED_LINK_CHARS));
+        assert_eq!(
+            outside_link(&long, &[]),
+            Err(format!(
+                "Outside links from '{}...' are not allowed",
+                &long[..PRINTED_LINK_CHARS]
+            ))
+        );
+    }
+
     /// `DropTerm`'s own namespace is on the list or off it like any
     /// other: a palette action passes from outside only when the user
     /// listed `dropterm`, and it passes as sent, a query included.
@@ -2352,6 +2466,58 @@ mod outside_link {
         assert_eq!(
             outside_link_not_allowed("a<namespace>b"),
             "Outside links from 'a<namespace>b' are not allowed"
+        );
+    }
+
+    // --- an address on one printed line ---
+
+    /// An address that needs neither is given back as it stands, up to
+    /// the cap exactly.
+    #[test]
+    fn a_clean_address_is_printed_as_it_stands() {
+        assert_eq!(printable(""), "");
+        assert_eq!(
+            printable("https://example.org/a?b=c"),
+            "https://example.org/a?b=c"
+        );
+        let at_the_cap = "a".repeat(PRINTED_LINK_CHARS);
+        assert_eq!(printable(&at_the_cap), at_the_cap);
+    }
+
+    /// Every control character is escaped, on both ranges and the
+    /// three named: nothing a terminal or the journal reads as a line
+    /// break or an escape is left in the printed line.
+    #[test]
+    fn a_control_character_in_an_address_never_reaches_the_line_raw() {
+        for control in [
+            '\n', '\r', '\t', '\0', '\u{1b}', '\u{7f}', '\u{85}', '\u{9b}',
+        ] {
+            let printed = printable(&format!("a{control}b"));
+            assert!(
+                !printed.chars().any(char::is_control),
+                "{control:?} reached the line raw: {printed:?}"
+            );
+            assert!(
+                printed.starts_with('a') && printed.ends_with('b'),
+                "the address is still named: {printed:?}"
+            );
+        }
+        assert_eq!(printable("x\ny\rz\tw"), "x\\ny\\rz\\tw");
+        assert_eq!(printable("x\u{1b}[31my"), "x\\u{1b}[31my");
+        assert_eq!(printable("x\u{9b}y"), "x\\u{9b}y");
+    }
+
+    /// Past the cap the address is cut and the cut is marked, counted
+    /// in characters, so a multi-byte letter costs one like the rest.
+    #[test]
+    fn an_address_past_the_cap_is_cut_with_a_mark() {
+        let cut = format!("{}...", "a".repeat(PRINTED_LINK_CHARS));
+        assert_eq!(printable(&"a".repeat(PRINTED_LINK_CHARS + 1)), cut);
+        let wide = format!("{}...", "é".repeat(PRINTED_LINK_CHARS));
+        assert_eq!(printable(&"é".repeat(PRINTED_LINK_CHARS + 1)), wide);
+        assert_eq!(
+            printable(&format!("{}é", "a".repeat(PRINTED_LINK_CHARS))),
+            cut
         );
     }
 }

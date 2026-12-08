@@ -2,6 +2,8 @@
 
 //! Every call out to plugin handlers: audiences, the link chain, providers, scripts, commands.
 
+use std::time::Instant;
+
 use super::host_thread::{
     ActivationState, Generation, SharedManifests, SharedSettings, TimeoutFrame, settings_object,
 };
@@ -194,16 +196,44 @@ pub(super) fn dispatch(
 /// every per-tab dispatch follows). A raising handler costs one line and
 /// passes; the hard cap's abort unwinds with no reply, as every ask's does.
 /// Exactly one [`HostEvent::LinkAnswer`] is sent, one per ask, stale-marked
-/// past the soft bound.
+/// past the soft bound. The bound is the ask's own `deadline`, the one the
+/// shell times the same wait by: an ask reached past it is stale before
+/// anyone is asked, and the walk's unit runs on it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the walk's seats one each: the ask's four facts (token, tab, link and the deadline the shell times it by), the scopes, the generation, the events and the frame"
+)]
 pub(super) fn ask_link_open(
     generation: &Generation,
     token: u64,
     tab: u32,
     link: &LinkAsk,
+    deadline: Instant,
     scopes: &TabScopes,
     events: &Sender<HostEvent>,
     frame: &Rc<TimeoutFrame>,
 ) {
+    if Instant::now() >= deadline {
+        // The shell's floor has acted at the bound, or is about to: a
+        // walk now would act a second time.
+        log(
+            events,
+            "the link-open ask reached the host past its bound: stale, nobody asked",
+        );
+        let _ = events.send(HostEvent::LinkAnswer {
+            token,
+            answer: LinkAnswer::Pass,
+            stale: true,
+        });
+        return;
+    }
+    // The walk's unit begins here, on the ask's own deadline: the soft
+    // bound arms over the whole trip, the reply marks what outlived it.
+    // The link's tab is the ctx tab from here on, so a handler's calls
+    // act on the link's own pane.
+    frame.begin(true, format_args!("the link-open ask"));
+    frame.soft_deadline.set(deadline);
+    frame.ctx_tab.set(Some(tab));
     let handlers: Option<Table> = match generation.registry.get(LINK_OPEN_EVENT) {
         Ok(handlers) => handlers,
         Err(err) => {
@@ -250,12 +280,6 @@ pub(super) fn ask_link_open(
         };
         entries.push(entry);
     }
-    // The walk's unit begins here, the asks' shape: the soft bound
-    // arms over the whole trip, the reply marks what outlived it. The
-    // link's tab is the ctx tab from here on, so a handler's calls
-    // act on the link's own pane.
-    frame.begin(true, format_args!("the link-open ask"));
-    frame.ctx_tab.set(Some(tab));
     // The walk: two passes over the same registration order, the user
     // handlers then `core-links`. A decision ends both.
     let mut answer = LinkAnswer::Pass;
@@ -324,14 +348,14 @@ pub(super) fn ask_link_open(
 }
 
 /// Send the chain's one reply: the answer as the walk left it, stale when
-/// the unit outlived the soft bound.
+/// the unit outlived its soft bound (the ask's deadline).
 fn reply_link_answer(
     events: &Sender<HostEvent>,
     token: u64,
     answer: LinkAnswer,
     frame: &TimeoutFrame,
 ) {
-    let stale = frame.started.get().elapsed() >= SOFT_BOUND;
+    let stale = frame.past_soft_bound();
     let _ = events.send(HostEvent::LinkAnswer {
         token,
         answer,

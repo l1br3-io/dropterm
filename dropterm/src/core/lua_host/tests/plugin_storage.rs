@@ -1174,14 +1174,15 @@ fn the_walk_fixture_counts_per_plugin_and_across_a_relaunch() {
     let mut lines = logs_until(&host, |line| line.contains("runs\t3"), LONG_WAIT);
     lines.extend(logs_until_quiet(&host));
     // Quit, and relaunch over the same plugins dir. The handle's
-    // drop disconnects the channel; the thread notices, exits, and
-    // its exit flush lands some time after — a whole-file write of
-    // this host's own store. The relaunch reads and writes the
-    // same file, so the wait below holds the relaunch until the
-    // exit flush's signature (runs back to 3 on disk) has landed:
-    // past it the first host never writes again, and the second
-    // host's blocks cannot be clobbered by a stale whole-file
-    // write arriving late.
+    // drop does not end the thread, which holds a command sender of
+    // its own and stays parked on its next command. The store lands
+    // by the loop's own flush, at the end of the unit that printed,
+    // a whole-file write of this host's store, and the line above
+    // can be read before that flush has run. So the wait below holds
+    // the relaunch until the file holds runs at 3: past it the first
+    // host writes nothing more, its store clean and nothing left to
+    // cross, and the second host's blocks cannot be clobbered by a
+    // whole-file write arriving late.
     drop(host);
     let exit_flush = Instant::now() + LONG_WAIT;
     loop {
@@ -1195,7 +1196,7 @@ fn the_walk_fixture_counts_per_plugin_and_across_a_relaunch() {
         }
         assert!(
             Instant::now() < exit_flush,
-            "the first host's exit flush never landed: {lines:?}"
+            "the first host's flush never landed: {lines:?}"
         );
         std::thread::sleep(Duration::from_millis(5));
     }

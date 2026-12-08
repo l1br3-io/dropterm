@@ -9,7 +9,7 @@ description: "Anything can print a dropterm:// link; opening one runs the palett
 
 A link can point at DropTerm itself. Anything that prints a `dropterm://` address makes it a link, spotted by its shape like a web address, and opening it runs what it names without the terminal going anywhere. It opens as every link does ([links](links.md)): a `Ctrl+click`, the menu's **Open link** row, or the keyboard picker.
 
-The address is `dropterm://<namespace>.<rest>`, cut at the first dot, and the namespace says whose it is. Write the scheme and the namespace lowercase, the namespace a name of letters, digits and hyphens: with an uppercase letter in either, the address is plain text, never a link.
+The address is `dropterm://<namespace>.<rest>`, cut at the first dot, and the namespace says whose it is. Write the scheme and the namespace lowercase, the namespace a name of letters, digits and hyphens: with an uppercase letter in either, the address is plain text, never a link, and one a program tags itself is refused when clicked, never opened.
 
 | Namespace | Whose it is | What opening it does |
 |---|---|---|

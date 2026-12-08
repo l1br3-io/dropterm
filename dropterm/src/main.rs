@@ -327,7 +327,10 @@ fn print_startup_degradation(action: &cli::Action, startup: &cli::Action) {
     }
     if let cli::Action::OpenLinks { uris } = action {
         for uri in uris {
-            println!("dropterm: link dropped with no running instance: {uri}");
+            println!(
+                "dropterm: link dropped with no running instance: {}",
+                dropterm::core::links::printable(uri)
+            );
         }
     }
 }

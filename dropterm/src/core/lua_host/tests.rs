@@ -156,8 +156,15 @@ fn ask_chips(host: &LuaHost, token: u64, tabs: &[TabChipsAsk]) {
 }
 
 /// Send one link ask under `token`: a tagged link for `url`,
-/// clicked on `tab`. The shape every chain test asks with.
+/// clicked on `tab`, its wait ending one soft bound from now, the
+/// shape the shell sends. The shape every chain test asks with.
 fn ask_link(host: &LuaHost, token: u64, tab: u32, url: &str) {
+    ask_link_by(host, token, tab, url, Instant::now() + SOFT_BOUND);
+}
+
+/// [`ask_link`] with the deadline named: one sent already spent is
+/// the ask a busy host reaches late.
+fn ask_link_by(host: &LuaHost, token: u64, tab: u32, url: &str, deadline: Instant) {
     host.send(HostCommand::LinkOpen {
         token,
         tab,
@@ -172,6 +179,7 @@ fn ask_link(host: &LuaHost, token: u64, tab: u32, url: &str) {
             },
             via: LinkVia::Click,
         },
+        deadline,
     });
 }
 

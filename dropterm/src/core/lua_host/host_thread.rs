@@ -328,9 +328,12 @@ fn pull_command(commands: &Receiver<HostCommand>, deferred: bool) -> Pulled {
 /// rescan's lines land at edit time, not at some later dispatch); a
 /// generation born mid-work (the spawn, or a hard-cap recreate) scans
 /// before its first dispatch, so a load-time runaway costs one interpreter
-/// cycle per command, never a free-spinning reload loop. Returns when the
-/// handle drops (the command channel dies) and drops the interpreter on the
-/// way out.
+/// cycle per command, never a free-spinning reload loop. Returns when a
+/// generation will not build, and drops the interpreter on the way out.
+/// The dead channel is the other way out in principle, but the handle's
+/// drop cannot reach it: the thread holds a command sender of its own
+/// (the inlet a job's result posts back through), so in the app it stands
+/// until the process exits.
 pub(super) fn host_thread(
     plugins_dir: &Path,
     commands: &Receiver<HostCommand>,
@@ -635,7 +638,12 @@ pub(super) fn host_thread(
                         break;
                     }
                 }
-                HostCommand::LinkOpen { token, tab, link } => {
+                HostCommand::LinkOpen {
+                    token,
+                    tab,
+                    link,
+                    deadline,
+                } => {
                     if !scanned {
                         load(&mut state);
                         scanned = true;
@@ -644,7 +652,16 @@ pub(super) fn host_thread(
                         }
                     }
                     let scopes = tab_scopes.borrow();
-                    ask_link_open(&generation, token, tab, &link, &scopes, events, &frame);
+                    ask_link_open(
+                        &generation,
+                        token,
+                        tab,
+                        &link,
+                        deadline,
+                        &scopes,
+                        events,
+                        &frame,
+                    );
                     if frame.hard_tripped.get() {
                         break;
                     }
@@ -1317,6 +1334,12 @@ pub(super) struct TimeoutFrame {
     /// read it and drop their call once a unit has tripped past the
     /// soft bound (link-open).
     pub(super) soft_logged: Cell<bool>,
+    /// When this unit goes stale: its start plus the soft bound, or
+    /// for a link ask the deadline the shell sent with it. The hook
+    /// looks every [`HOOK_EVERY_N_INSTRUCTIONS`] instructions; the
+    /// port's gate reads the clock against this between its looks,
+    /// where a handler back from a C call has none to hand it.
+    pub(super) soft_deadline: Cell<Instant>,
     /// Set by the hook at the hard cap; the host loop's signal to
     /// recreate the interpreter.
     pub(super) hard_tripped: Cell<bool>,
@@ -1343,6 +1366,7 @@ impl TimeoutFrame {
             started: Cell::new(Instant::now()),
             label: RefCell::new(String::new()),
             soft_logged: Cell::new(false),
+            soft_deadline: Cell::new(Instant::now()),
             hard_tripped: Cell::new(false),
             soft_armed: Cell::new(false),
             ctx_tab: Cell::new(None),
@@ -1356,10 +1380,19 @@ impl TimeoutFrame {
         self.started.set(Instant::now());
         self.soft_armed.set(soft_armed);
         self.soft_logged.set(false);
+        self.soft_deadline.set(self.started.get() + SOFT_BOUND);
         self.hard_tripped.set(false);
         self.ctx_tab.set(None);
         *self.ctx_plugin.borrow_mut() = None;
         *self.label.borrow_mut() = label.to_string();
+    }
+
+    /// Whether this unit is past its soft bound: the hook's mark, or
+    /// the clock against the unit's deadline. A unit that armed no
+    /// soft bound (a load) never is.
+    pub(super) fn past_soft_bound(&self) -> bool {
+        self.soft_logged.get()
+            || (self.soft_armed.get() && Instant::now() >= self.soft_deadline.get())
     }
 
     /// Stamp `owner` as the dispatching plugin for the enclosing
@@ -1561,7 +1594,9 @@ fn install_bounds(
                     "the dropterm hard cap was exceeded".into(),
                 ));
             }
-            if hook_frame.soft_armed.get() && !hook_frame.soft_logged.get() && elapsed >= SOFT_BOUND
+            if hook_frame.soft_armed.get()
+                && !hook_frame.soft_logged.get()
+                && Instant::now() >= hook_frame.soft_deadline.get()
             {
                 hook_frame.soft_logged.set(true);
                 log(

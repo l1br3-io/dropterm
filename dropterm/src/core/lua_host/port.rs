@@ -305,11 +305,13 @@ pub(super) fn install_port(
     // emits nothing, and `run` reads the frame's ctx tab the way
     // `send_text` does. A call from a dispatch that already went stale
     // drops the same way (link-open): the shell's floor acts on a stale
-    // unit's behalf, and the two must never both act.
+    // unit's behalf, and the two must never both act. The gate reads the
+    // clock, not the hook's mark alone, since a handler back from a C
+    // call has run no instruction the hook could look at.
     let open_url_events = events.clone();
     let open_url_frame = frame.clone();
     let open_url = lua.create_function(move |_lua, (url, opts): (Value, Value)| {
-        if open_url_frame.soft_logged.get() {
+        if open_url_frame.past_soft_bound() {
             log(
                 &open_url_events,
                 "open_url dropped: the dispatch went stale",
@@ -331,7 +333,7 @@ pub(super) fn install_port(
     let hide_events = events.clone();
     let hide_frame = frame.clone();
     let hide = lua.create_function(move |_, ()| {
-        if hide_frame.soft_logged.get() {
+        if hide_frame.past_soft_bound() {
             log(&hide_events, "hide dropped: the dispatch went stale");
             return Ok(());
         }
@@ -347,7 +349,7 @@ pub(super) fn install_port(
     let run_events = events.clone();
     let run_frame = frame.clone();
     let run = lua.create_function(move |_lua, (name, options): (Value, Option<Value>)| {
-        if run_frame.soft_logged.get() {
+        if run_frame.past_soft_bound() {
             log(&run_events, "run dropped: the dispatch went stale");
             return Ok(());
         }

@@ -130,8 +130,9 @@ use tables::{Bounds, MAX_STATE_DEPTH, install_clipboard, parse_panel_bounds};
 /// surfaces exist to ask, is discarded at the drain so the asking surface
 /// keeps its prior value and never blocks. A constant, not a config key.
 /// Public for the one caller that times the same wait from its own side:
-/// the shell's link open starts its timer at this bound, so the two cannot
-/// drift apart.
+/// the shell's link open starts its timer at this bound and sends the
+/// ask its end ([`HostCommand::LinkOpen`]'s `deadline`), so the shell's
+/// floor and the host's walk read one clock and cannot both act.
 pub const SOFT_BOUND: Duration = Duration::from_millis(100);
 
 /// The hard cap past which the interpreter is torn down and recreated:
@@ -424,6 +425,11 @@ pub enum HostCommand {
         tab: u32,
         /// What was opened, and how.
         link: LinkAsk,
+        /// When the shell's own wait for this ask ends, the send's
+        /// instant plus [`SOFT_BOUND`]: the host reads the same
+        /// clock, so an ask it reaches late is stale before anyone is
+        /// asked, and a handler's call past this instant is dropped.
+        deadline: Instant,
     },
     /// The hovered link changed, or the pointer left the last link:
     /// delivered to the handlers of the plugins that declare `link-watch`
@@ -1311,10 +1317,12 @@ fn lock_slots(slots: &Arc<Mutex<InputSlots>>) -> std::sync::MutexGuard<'_, Input
 
 /// The Lua host handle. Construction is free, channels and nothing else,
 /// and the first [`LuaHost::send`] materializes the thread: no command, no
-/// thread, no scan, no log. The shell is its one owner; the thread lives
-/// until the handle drops, then takes its interpreter with it. The jobs
-/// still running are the handle's from construction, and its drop ends
-/// them: the app's exit.
+/// thread, no scan, no log. The shell is its one owner. The thread
+/// outlives the handle: it holds a command sender of its own (the inlet
+/// a job's result posts back through, `spawn_from_gate`), so the handle's
+/// drop leaves the channel open and the thread parked on its next
+/// command until the process exits. The jobs still running are the
+/// handle's from construction, and its drop ends them: the app's exit.
 pub struct LuaHost {
     /// The plugins dir the first scan (and every future reload) reads: one
     /// plugin dir per child, the dir-per-plugin layout.

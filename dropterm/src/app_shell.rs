@@ -1233,20 +1233,24 @@ struct Pumped {
 /// One link another program sent, run through the outside gate for
 /// the tab that stands (`None` when none does): the hit the door
 /// opens, or the one `dropterm:` line it costs instead
-/// (scheme-registration). Pure: the shell prints the line or opens
-/// the hit, and a headless test, which cannot read a printed line,
-/// counts the lines here.
+/// (scheme-registration). The address is named as one printed line
+/// carries it, whatever it came with. Pure: the shell prints the line
+/// or opens the hit, and a headless test, which cannot read a printed
+/// line, counts the lines here.
 fn outside_link_outcome(
     uri: &str,
     allowed: &[String],
     tab: Option<TabId>,
 ) -> Result<dropterm::core::links::LinkHit, String> {
+    let printed = dropterm::core::links::printable(uri);
     match dropterm::core::links::outside_link(uri, allowed) {
         Ok(hit) if tab.is_some() => Ok(hit),
         Ok(_) => Err(format!(
-            "dropterm: outside link '{uri}' dropped: no tab stands"
+            "dropterm: outside link '{printed}' dropped: no tab stands"
         )),
-        Err(reason) => Err(format!("dropterm: outside link '{uri}' refused: {reason}")),
+        Err(reason) => Err(format!(
+            "dropterm: outside link '{printed}' refused: {reason}"
+        )),
     }
 }
 

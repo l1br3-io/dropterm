@@ -47,7 +47,7 @@ mod default_rule {
     #[test]
     fn the_core_plugin_and_the_default_rule_agree_on_every_branch() {
         // The embedded `core-links` plugin and the Rust floor
-        // answer the same five links the same way, so the two
+        // answer the same seven links the same way, so the two
         // cannot drift: a later module that adds an address shape
         // extends both, and this pin keeps them equal.
         let dir = TempDir::new("core-links-parity");
@@ -60,6 +60,14 @@ mod default_rule {
             (
                 "file://bigbox/share/report.pdf",
                 "a foreign file:// address",
+            ),
+            (
+                "DROPTERM://dropterm.quit",
+                "a dropterm. address in another case",
+            ),
+            (
+                "FILE://otherhost/etc/passwd",
+                "a foreign file:// address in another case",
             ),
         ];
         for (token, (url, what)) in (1..).zip(links) {
@@ -182,6 +190,193 @@ mod stale_call {
         assert!(
             row_runs(&events).is_empty(),
             "no row run crossed to the shell: {events:?}"
+        );
+    }
+
+    /// One `link-open` handler that blocks inside a C call past the
+    /// bound and then makes the call named, and nothing else: a
+    /// handful of VM instructions after the block, fewer than the
+    /// hook counts between its looks, so no hook marks the frame and
+    /// only the clock can.
+    fn block_then(call: &str) -> String {
+        format!(
+            "{PORT}\n\
+             d.on('link-open', function()\n\
+             io.popen('sleep 0.2'):close()\n\
+             {call}\n\
+             return {{ handled = true }}\n\
+             end)"
+        )
+    }
+
+    #[test]
+    fn a_call_after_a_block_past_the_bound_is_dropped_with_one_line() {
+        // The port's gate read the hook's mark alone, and a handler
+        // blocked inside a C call never ran the instructions that
+        // hand the hook a look: its `open_url`, `hide` or `run`
+        // crossed after the shell's floor had already acted. The gate
+        // reads the clock against the unit's bound now. (On the code
+        // before the fix the hook's count lands inside those few
+        // instructions about once in a hundred runs, and the pin
+        // passes there by that chance alone.)
+        for (tag, call, dropped) in [
+            (
+                "block-open-url",
+                "d.open_url('https://example.org/late', { hide = true })",
+                "open_url dropped: the dispatch went stale",
+            ),
+            (
+                "block-hide",
+                "d.hide()",
+                "hide dropped: the dispatch went stale",
+            ),
+            (
+                "block-run",
+                "d.run('new-tab')",
+                "run dropped: the dispatch went stale",
+            ),
+        ] {
+            let dir = TempDir::new(tag);
+            script(&dir, "block.lua", &block_then(call));
+            let host = LuaHost::new(&dir.0);
+            ask_link(&host, 31, 4, "https://example.org");
+            let (events, answer, stale) = embedded_round(&host, 31);
+
+            assert_eq!(
+                answer,
+                LinkAnswer::Claimed,
+                "{tag}: the handler ran to its claim"
+            );
+            assert!(stale, "{tag}: a unit past the soft bound replies stale");
+            let lines = bare_lines(log_lines(&events));
+            let drops: Vec<&str> = lines
+                .iter()
+                .filter(|line| line.contains("dropped"))
+                .copied()
+                .collect();
+            assert_eq!(
+                drops,
+                [dropped],
+                "{tag}: the call costs exactly one line: {lines:?}"
+            );
+            assert!(
+                open_urls(&events).is_empty()
+                    && !events.iter().any(|event| matches!(event, HostEvent::Hide))
+                    && row_runs(&events).is_empty(),
+                "{tag}: nothing crossed to the shell: {events:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ask_the_host_reaches_past_its_bound_is_stale_before_anyone_is_asked() {
+        // One clock for an open: the shell's timer starts at the
+        // send, and the ask carries its end. The first ask blocks
+        // the host inside a C call for 300 ms; the second, sent
+        // right behind it, is reached with its bound spent, since
+        // the host serves asks one at a time. Nobody is asked for it
+        // (the handler's line never prints), and its reply is stale,
+        // so the shell drops it: the floor, which ran at the bound,
+        // is the one act.
+        let dir = TempDir::new("queued-past-bound");
+        script(
+            &dir,
+            "queue.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                 if p.url == 'https://example.org/slow' then\n\
+                 io.popen('sleep 0.3'):close()\n\
+                 else\n\
+                 print('asked', p.url)\n\
+                 end\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 41, 4, "https://example.org/slow");
+        ask_link(&host, 42, 4, "https://example.org/fast");
+        let events = events_until(
+            &host,
+            |event| matches!(event, HostEvent::LinkAnswer { token: 42, .. }),
+            LONG_WAIT,
+        );
+
+        let answer = |token: u64| {
+            events.iter().find_map(|event| match event {
+                HostEvent::LinkAnswer {
+                    token: seen,
+                    answer,
+                    stale,
+                } if *seen == token => Some((answer.clone(), *stale)),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            answer(41),
+            Some((LinkAnswer::Pass, true)),
+            "the blocked ask outlives its bound: stale"
+        );
+        assert_eq!(
+            answer(42),
+            Some((LinkAnswer::Pass, true)),
+            "the ask reached past its bound: a pass nobody decided, stale"
+        );
+        let lines = bare_lines(log_lines(&events));
+        assert!(
+            !lines.iter().any(|line| line.contains("asked\thttps://")),
+            "nobody is asked for an ask reached past its bound: {lines:?}"
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("reached the host past its bound"))
+                .count(),
+            1,
+            "the late ask costs one line: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn an_ask_whose_bound_is_already_spent_is_stale_before_anyone_is_asked() {
+        // The same contract read straight: an ask sent with its
+        // deadline in the past is never walked. A live ask first
+        // proves the plugin stands loaded and that its handler is
+        // asked for an ask inside its bound.
+        let dir = TempDir::new("spent-bound");
+        script(
+            &dir,
+            "spent.lua",
+            &format!(
+                "{PORT}\n\
+                 d.on('link-open', function(p)\n\
+                 print('asked', p.url)\n\
+                 end)"
+            ),
+        );
+        let host = LuaHost::new(&dir.0);
+        ask_link(&host, 51, 4, "https://example.org/live");
+        let (events, answer, stale) = embedded_round(&host, 51);
+        assert_eq!(answer, LinkAnswer::Pass, "nobody decides: a pass");
+        assert!(!stale, "a live ask answers inside its bound");
+        assert!(
+            bare_lines(log_lines(&events))
+                .iter()
+                .any(|line| line.contains("asked\thttps://")),
+            "the handler is asked for the live ask: {events:?}"
+        );
+
+        // The deadline taken before the send: spent by the time the
+        // host reads the ask, the clock never running backwards.
+        let spent = Instant::now();
+        ask_link_by(&host, 52, 4, "https://example.org/late", spent);
+        let (events, answer, stale) = embedded_round(&host, 52);
+        assert_eq!(answer, LinkAnswer::Pass, "a pass nobody decided");
+        assert!(stale, "the ask's bound was spent before the host read it");
+        let lines = bare_lines(log_lines(&events));
+        assert!(
+            !lines.iter().any(|line| line.contains("asked\thttps://")),
+            "nobody is asked: {lines:?}"
         );
     }
 
