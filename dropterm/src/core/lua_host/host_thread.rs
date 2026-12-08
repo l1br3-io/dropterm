@@ -328,9 +328,12 @@ fn pull_command(commands: &Receiver<HostCommand>, deferred: bool) -> Pulled {
 /// rescan's lines land at edit time, not at some later dispatch); a
 /// generation born mid-work (the spawn, or a hard-cap recreate) scans
 /// before its first dispatch, so a load-time runaway costs one interpreter
-/// cycle per command, never a free-spinning reload loop. Returns when the
-/// handle drops (the command channel dies) and drops the interpreter on the
-/// way out.
+/// cycle per command, never a free-spinning reload loop. Returns when a
+/// generation will not build, and drops the interpreter on the way out.
+/// The dead channel is the other way out in principle, but the handle's
+/// drop cannot reach it: the thread holds a command sender of its own
+/// (the inlet a job's result posts back through), so in the app it stands
+/// until the process exits.
 pub(super) fn host_thread(
     plugins_dir: &Path,
     commands: &Receiver<HostCommand>,

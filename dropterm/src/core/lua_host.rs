@@ -1317,10 +1317,12 @@ fn lock_slots(slots: &Arc<Mutex<InputSlots>>) -> std::sync::MutexGuard<'_, Input
 
 /// The Lua host handle. Construction is free, channels and nothing else,
 /// and the first [`LuaHost::send`] materializes the thread: no command, no
-/// thread, no scan, no log. The shell is its one owner; the thread lives
-/// until the handle drops, then takes its interpreter with it. The jobs
-/// still running are the handle's from construction, and its drop ends
-/// them: the app's exit.
+/// thread, no scan, no log. The shell is its one owner. The thread
+/// outlives the handle: it holds a command sender of its own (the inlet
+/// a job's result posts back through, `spawn_from_gate`), so the handle's
+/// drop leaves the channel open and the thread parked on its next
+/// command until the process exits. The jobs still running are the
+/// handle's from construction, and its drop ends them: the app's exit.
 pub struct LuaHost {
     /// The plugins dir the first scan (and every future reload) reads: one
     /// plugin dir per child, the dir-per-plugin layout.
