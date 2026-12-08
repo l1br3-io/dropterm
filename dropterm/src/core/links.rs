@@ -212,24 +212,43 @@ pub const THIS_ACTION_TAKES_NO_ARGUMENTS: &str = "This action takes no arguments
 /// `RunRow` end at the same seat.
 pub const NO_ACTION_NAMED: &str = "There is no action named ";
 
+/// The file scheme, the one other address the floor reads past: its
+/// host says whether the file stands on this machine.
+const FILE_SCHEME: &str = "file://";
+
+/// Whether `url` carries `scheme`, the scheme's own letters in any
+/// ASCII case: a scheme reads the same to the desktop in any case, so
+/// the two the floor decides by are matched that way. Nothing past the
+/// scheme changes by it: the grammar stays lowercase only
+/// ([`parse_action`] reads its prefix byte for byte).
+fn has_scheme(url: &str, scheme: &str) -> bool {
+    url.get(..scheme.len())
+        .is_some_and(|head| head.as_bytes().eq_ignore_ascii_case(scheme.as_bytes()))
+}
+
 /// The core rules, pure, a function of the address alone (whatever the
 /// hit's kind): an action of the host's own namespace runs its palette
 /// row, taken apart by [`parse_action`], the decoded name and the
-/// query's arguments riding the run; any other `dropterm://` address —
-/// another namespace, a malformed one, a query past the caps — is
-/// refused, so the scheme never reaches the system's opener from here;
-/// a `file://` address whose host is neither empty nor `localhost`
+/// query's arguments riding the run; any other `dropterm://` address -
+/// another namespace, a malformed one, a query past the caps, the
+/// scheme written in another case - is refused, so the scheme never
+/// reaches the system's opener from here; a `file://` address, its
+/// scheme in any case, whose host is neither empty nor `localhost`
 /// names another machine and is refused; anything else opens as it
 /// stands.
 pub fn default_rule(hit: &LinkHit) -> DefaultAction {
     let url = &hit.url;
-    if url.starts_with(ACTION_PREFIX) {
+    if has_scheme(url, ACTION_PREFIX) {
+        // The parser reads its prefix in lowercase alone, so an
+        // address in another case is malformed on its road: the
+        // verdict, never an open.
         return match parse_action(url) {
             Ok(ActionLink::Dropterm { name, args }) => DefaultAction::RunRow { name, args },
             _ => DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
         };
     }
-    if let Some(after_scheme) = url.strip_prefix("file://") {
+    if has_scheme(url, FILE_SCHEME) {
+        let after_scheme = &url[FILE_SCHEME.len()..];
         let host = after_scheme.split('/').next().unwrap_or_default();
         if !host.is_empty() && host != "localhost" {
             return DefaultAction::Verdict(THAT_FILE_IS_ON_ANOTHER_MACHINE.to_owned());
@@ -599,7 +618,9 @@ pub fn resolve(path: &str, home: Option<&str>, folder: Option<&Path>) -> Option<
 
 /// The prefix of `DropTerm`'s own link scheme, matched lowercase only.
 /// The launch reads it too, to tell the links another program sent
-/// from the other words beside them.
+/// from the other words beside them. The floor reads the scheme's own
+/// letters in any case ([`has_scheme`]), so an address written in
+/// another case is refused, never opened.
 pub const ACTION_PREFIX: &str = "dropterm://";
 
 /// The one namespace `DropTerm` looks inside: its own.
@@ -1176,6 +1197,46 @@ mod default_rule {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn a_dropterm_address_in_another_case_is_refused_never_opened() {
+        // A scheme reads the same to the desktop in any case, and the
+        // grammar here is lowercase only: the address is the scheme's
+        // and nobody's to open, so it takes the verdict, like one the
+        // parser refuses.
+        for url in [
+            "DROPTERM://dropterm.quit",
+            "DropTerm://dropterm.quit",
+            "DROPTERM://other.greet",
+            "DROPTERM://",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Tagged, url)),
+                DefaultAction::Verdict(NO_PLUGIN_HANDLES_THIS_LINK.to_owned()),
+                "{url}: refused, never the opener"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_address_in_another_case_reads_its_host() {
+        // The host decides for the file scheme in any case, as in
+        // lowercase: another machine is refused, this one opens.
+        for url in [
+            "FILE://otherhost/etc/passwd",
+            "File://bigbox/share/report.pdf",
+        ] {
+            assert_eq!(
+                default_rule(&hit(LinkKind::Spotted, url)),
+                DefaultAction::Verdict(THAT_FILE_IS_ON_ANOTHER_MACHINE.to_owned()),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            default_rule(&hit(LinkKind::Spotted, "FILE:///home/me/notes.txt")),
+            DefaultAction::Open("FILE:///home/me/notes.txt".to_owned())
+        );
     }
 
     #[test]

@@ -516,6 +516,55 @@ fn a_foreign_namespace_yields_a_pass() {
 }
 
 #[test]
+fn a_dropterm_address_in_another_case_yields_a_pass_never_an_open() {
+    // A scheme reads the same to the desktop in any case, and the
+    // grammar is lowercase only: the address is the scheme's and
+    // nobody's to open here, so the embedded plugin passes and the
+    // host's floor refuses it. A web ask first proves the plugin
+    // stands loaded and answering.
+    let dir = TempDir::new("core-links-another-case");
+    let host = LuaHost::with_embedded(dir.0.clone(), plugins_manifest::core_plugins());
+    ask_link(&host, 1, 2, "https://example.org/proof");
+    let (events, answer, _stale) = embedded_round(&host, 1);
+    assert_eq!(answer, LinkAnswer::Claimed, "the floor stands loaded");
+    assert_eq!(open_urls(&events).len(), 1, "and it opens");
+    for (token, url) in [
+        (2, "DROPTERM://dropterm.quit"),
+        (3, "DROPTERM://other.greet"),
+    ] {
+        ask_link(&host, token, 2, url);
+        let (events, answer, _stale) = embedded_round(&host, token);
+        assert_eq!(
+            answer,
+            LinkAnswer::Pass,
+            "{url}: the scheme's in any case and nobody's to open here"
+        );
+        assert!(
+            open_urls(&events).is_empty() && row_runs(&events).is_empty(),
+            "the pass emits nothing: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_address_in_another_case_yields_the_warn() {
+    // The file scheme's host decides in any case, as in lowercase.
+    let dir = TempDir::new("core-links-file-another-case");
+    let host = LuaHost::with_embedded(dir.0.clone(), plugins_manifest::core_plugins());
+    ask_link(&host, 1, 2, "FILE://bigbox/share/report.pdf");
+    let (events, answer, _stale) = embedded_round(&host, 1);
+    assert_eq!(
+        answer,
+        LinkAnswer::Warn("That file is on another machine".to_owned()),
+        "the foreign host's file is refused in any case"
+    );
+    assert!(
+        open_urls(&events).is_empty(),
+        "nothing opens for a foreign file: {events:?}"
+    );
+}
+
+#[test]
 fn a_link_ask_loads_the_embedded_plugin_in_a_session_with_no_plugins_dir() {
     // The plugins dir does not exist at all: the ask loads the
     // embedded plugin and gets its answer anyway (criterion 10's

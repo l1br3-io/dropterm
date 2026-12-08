@@ -18,6 +18,16 @@ local function starts_with(text, prefix)
   return text:sub(1, #prefix) == prefix
 end
 
+-- True when `text` begins with `prefix`, the prefix's own letters in
+-- any ASCII case (`has_scheme` in `core/links.rs`): a scheme reads the
+-- same to the desktop in any case, so the floor tells the two it
+-- decides by that way. The grammar past the scheme is unchanged and
+-- lowercase only, and `parse_action` below still reads its prefix byte
+-- for byte.
+local function has_scheme(text, prefix)
+  return text:sub(1, #prefix):lower() == prefix
+end
+
 -- `text` cut at its first `sep`: what stands before it, and the rest
 -- after it, nil when `sep` never comes.
 local function cut(text, sep)
@@ -122,26 +132,26 @@ local function parse_action(url)
   return name, args
 end
 
--- True for a `file://` address naming another machine: the host part
--- is neither empty nor `localhost`.
+-- True for a `file://` address, the scheme in any case, naming
+-- another machine: the host part is neither empty nor `localhost`.
 local function foreign_file(url)
-  local host = string.match(url, '^file://([^/]*)')
+  local host = string.match(url, '^[Ff][Ii][Ll][Ee]://([^/]*)')
   return host ~= nil and host ~= '' and host ~= 'localhost'
 end
 
 d.on('link-open', function(link)
   local url = link.url
-  if starts_with(url, PREFIX) then
+  if has_scheme(url, PREFIX) then
     local name, args = parse_action(url)
     if name then
       d.run(name, { args = args })
       return { handled = true }
     end
     -- Any other dropterm:// address, another namespace, a malformed
-    -- one or a query past the caps, passes: nothing runs before the
-    -- caps are met, its owner answers, and where no owner does the
-    -- host's own floor refuses it. The scheme never leaves for the
-    -- desktop from here.
+    -- one, a query past the caps, the scheme written in another case,
+    -- passes: nothing runs before the caps are met, its owner
+    -- answers, and where no owner does the host's own floor refuses
+    -- it. The scheme never leaves for the desktop from here.
     return
   end
   if foreign_file(url) then

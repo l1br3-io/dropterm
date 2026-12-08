@@ -47,7 +47,7 @@ mod default_rule {
     #[test]
     fn the_core_plugin_and_the_default_rule_agree_on_every_branch() {
         // The embedded `core-links` plugin and the Rust floor
-        // answer the same five links the same way, so the two
+        // answer the same seven links the same way, so the two
         // cannot drift: a later module that adds an address shape
         // extends both, and this pin keeps them equal.
         let dir = TempDir::new("core-links-parity");
@@ -60,6 +60,14 @@ mod default_rule {
             (
                 "file://bigbox/share/report.pdf",
                 "a foreign file:// address",
+            ),
+            (
+                "DROPTERM://dropterm.quit",
+                "a dropterm. address in another case",
+            ),
+            (
+                "FILE://otherhost/etc/passwd",
+                "a foreign file:// address in another case",
             ),
         ];
         for (token, (url, what)) in (1..).zip(links) {
