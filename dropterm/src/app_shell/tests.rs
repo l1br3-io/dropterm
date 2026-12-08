@@ -27,33 +27,6 @@ use scratch::*;
 use settings_rigs::*;
 use shell_rigs::*;
 
-/// The module's production text: the root's, then every area file's
-/// directly under `app_shell/` — what the module-wide source pins
-/// read, so a phrase count survives the areas leaving the root.
-pub(super) fn module_text() -> String {
-    let mut text =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
-            .expect("the shell's root beside the crate root");
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app_shell");
-    let mut names: Vec<_> = std::fs::read_dir(&dir)
-        .expect("the shell's directory beside the crate root")
-        .filter_map(std::result::Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension().is_some_and(|ext| ext == "rs")
-                && path.file_name().is_some_and(|name| name != "tests.rs")
-        })
-        .collect();
-    names.sort();
-    for path in names {
-        text.push('\n');
-        text.push_str(
-            &std::fs::read_to_string(&path).expect("the area file beside the crate root"),
-        );
-    }
-    text
-}
-
 /// One section painter, two callers (panel-float spec): the rail's
 /// view painter is a `Shell` method and its channel painter a
 /// `Shell` function, which a floating Panel calls too, and every

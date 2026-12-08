@@ -3,6 +3,7 @@
 //! the window: its outputs, the show and hide intents, the window
 //! actions, the tray and hotkey triggers, the measuring probe
 
+#[cfg(target_os = "linux")]
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -13,7 +14,9 @@ use dropterm::core::surface_lifecycle::{SurfaceInputs, SurfaceState};
 
 use crate::cli;
 
-use gpui::{Pixels, div, prelude::*};
+#[cfg(target_os = "linux")]
+use gpui::div;
+use gpui::{Pixels, prelude::*};
 
 use gpui_component::Root as KitRoot;
 

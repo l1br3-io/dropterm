@@ -23,7 +23,6 @@ use std::time::{Duration, Instant};
 use gpui::{App, Bounds, Context, Entity, Pixels, Window, prelude::*};
 
 use dropterm::core::config::DropTermConfig;
-#[cfg(target_os = "linux")]
 use dropterm::core::dbus_state::{Placement, SurfacePhase};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use dropterm::core::intent::{ExclusiveZone, KeyboardHold};
@@ -61,12 +60,19 @@ use resize::resize_probe;
 
 mod appearance;
 
-pub use appearance::{apply_kit_theme, resolve_theme};
+#[cfg(target_os = "linux")]
+pub use appearance::apply_kit_theme;
+pub use appearance::resolve_theme;
 use bands::STATUS_REFUSAL_FLASH;
 use panels::{PanelInput, Parked};
 use plugins::{PendingLinkOpen, SpecsTable, SpecsWatch, plugin_surfaces};
+#[cfg(target_os = "linux")]
 pub(crate) use settings_editor::load_summon_snapshot;
-use surface::{apply_action, seed_window_mode_output};
+use surface::apply_action;
+#[cfg(target_os = "windows")]
+use surface::seed_popup_output;
+#[cfg(target_os = "linux")]
+use surface::seed_window_mode_output;
 use tabs::{RenameEdit, boot_tab_fleet};
 
 use appearance::{ThemeColors, apply_resolved_theme, theme_identity};
@@ -86,9 +92,13 @@ mod settings_editor;
 mod surface;
 mod tabs;
 
-pub(crate) use pages::{LookPurpose, start_shell_extension_look};
+pub(crate) use pages::LookPurpose;
+#[cfg(target_os = "linux")]
+pub(crate) use pages::start_shell_extension_look;
 
-use pages::{ShellExtensionSeams, StandingWizard, maybe_open_onboarding_at_boot};
+use pages::ShellExtensionSeams;
+#[cfg(target_os = "linux")]
+use pages::{StandingWizard, maybe_open_onboarding_at_boot};
 
 use config_reload::{SessionShape, session_shape};
 
@@ -1910,6 +1920,34 @@ pub(crate) fn boot(
         }
     })
     .detach();
+}
+
+/// The module's production text: the root's, then every area file's
+/// directly under `app_shell/` — what the module-wide source pins
+/// read, so a phrase count survives the areas leaving the root.
+#[cfg(test)]
+fn module_text() -> String {
+    let mut text =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+            .expect("the shell's root beside the crate root");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app_shell");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .expect("the shell's directory beside the crate root")
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "rs")
+                && path.file_name().is_some_and(|name| name != "tests.rs")
+        })
+        .collect();
+    names.sort();
+    for path in names {
+        text.push('\n');
+        text.push_str(
+            &std::fs::read_to_string(&path).expect("the area file beside the crate root"),
+        );
+    }
+    text
 }
 
 // Linux-only: the suite pins the layer-shell strategy's shell

@@ -19,7 +19,9 @@
 
 //! What the status band reads: the foreground process, the ssh stand-in, the shell's reports, the command timer.
 
-use super::{Duration, Instant, PathBuf, PromptZone, Terminal, fs};
+#[cfg(target_os = "linux")]
+use super::fs;
+use super::{Duration, Instant, PathBuf, PromptZone, Terminal};
 
 /// Whether a process group other than the shell's holds this terminal's
 /// foreground, kitty's check: `tcgetpgrp` on a dup of the PTY master
@@ -258,7 +260,7 @@ fn read_ssh_destination(pid: i32) -> Option<String> {
     clippy::similar_names,
     reason = "argc/argv are the kernel layout's own names"
 )]
-fn read_cmdline_argv(pid: i32) -> Option<Vec<String>> {
+pub(super) fn read_cmdline_argv(pid: i32) -> Option<Vec<String>> {
     // macOS's ARG_MAX — the ceiling on one process's argv+env, so
     // the size probe can never make an unbounded allocation.
     const MAX_ARG_BYTES: usize = 1024 * 1024;

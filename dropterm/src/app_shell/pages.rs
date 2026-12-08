@@ -4,9 +4,13 @@
 
 use std::sync::Arc;
 
-use super::{Action, App, Context, Entity, Shell, Window, shell_extension};
+#[cfg(target_os = "linux")]
+use super::{Action, Entity};
+use super::{App, Context, Shell, Window, shell_extension};
 
+#[cfg(target_os = "linux")]
 use dropterm::core::config::InputMode;
+#[cfg(target_os = "linux")]
 use dropterm::core::transport::Verdict;
 use gpui::div;
 use gpui::prelude::*;

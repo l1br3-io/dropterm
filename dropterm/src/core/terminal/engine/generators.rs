@@ -19,9 +19,9 @@
 
 //! The suggestion generators: their argv, cache, runner and deadline.
 
-use super::{
-    Arc, Duration, Event, HashMap, HashSet, Mutex, Path, PathBuf, TabId, fs, mpsc, suggest,
-};
+#[cfg(unix)]
+use super::fs;
+use super::{Arc, Duration, Event, HashMap, HashSet, Mutex, Path, PathBuf, TabId, mpsc, suggest};
 
 // The generator contract: the program list is this crate's own reviewed
 // argv, because data files never carry scripts, the record's permanent

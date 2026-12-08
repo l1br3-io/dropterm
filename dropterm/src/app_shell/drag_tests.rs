@@ -1,5 +1,4 @@
 use super::resize::{DRAG_EDGE_CURSOR, DRAG_HELD_CURSOR, RAIL_DRAG_CURSOR};
-use super::tests::module_text;
 use super::*;
 use crate::panels::RailEdge;
 use gpui::px;

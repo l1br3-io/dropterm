@@ -101,6 +101,8 @@ use menu::{gates_over, prompt_detection};
 #[cfg(test)]
 use generators::{GenCached, generator_command, resolve_generator_binary, run_under_deadline};
 
+#[cfg(all(test, target_os = "macos"))]
+use status::read_cmdline_argv;
 #[cfg(test)]
 use status::{
     foreground_child_running, foreground_process_name, foreground_ssh_destination, read_comm,

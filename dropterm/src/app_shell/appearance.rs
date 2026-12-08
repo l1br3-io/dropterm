@@ -113,8 +113,8 @@ pub(super) fn apply_resolved_theme(cx: &mut App, theme: &ResolvedTheme) {
 /// The boot-time apply: resolve the config's theme and apply it
 /// before any window opens, and the kill check's entry onto the
 /// same route, so its chrome evidences the real path.
-// Its callers are the walk harness, Linux's, and the tests.
-#[cfg(any(target_os = "linux", test))]
+// Its callers are the walk harness and its Linux tests.
+#[cfg(target_os = "linux")]
 pub fn apply_kit_theme(
     cx: &mut App,
     config: &DropTermConfig,

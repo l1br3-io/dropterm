@@ -538,6 +538,7 @@ pub fn shell_dropdown_selected(options: &[String], stored: Option<&str>) -> Opti
 /// `/etc/shells` content, `None` when the file cannot be read — the
 /// picker's fallback trigger. Options are built per view (ruling 1),
 /// so the view and the pick handler each read it fresh.
+#[cfg(not(target_os = "windows"))]
 pub fn etc_shells_content() -> Option<String> {
     std::fs::read_to_string("/etc/shells").ok()
 }

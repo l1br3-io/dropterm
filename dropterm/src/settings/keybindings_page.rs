@@ -6,7 +6,9 @@ use super::{
     App, Button, ButtonVariants, Entity, Input, SettingsWindow, Shell, Sizable, h_flex, v_flex,
 };
 
-use super::controls::{small_button, standalone_button};
+use super::controls::small_button;
+#[cfg(target_os = "linux")]
+use super::controls::standalone_button;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::ButtonCustomVariant;
