@@ -764,6 +764,36 @@ fn percent_decode(input: &str) -> Result<String, ActionError> {
     String::from_utf8(out).map_err(|_| ActionError::BadEscape)
 }
 
+// --- An address on one printed line ---
+
+/// The most characters of an address one printed line carries
+/// ([`printable`]): a line names the link, it does not copy it.
+pub const PRINTED_LINK_CHARS: usize = 256;
+
+/// An address as one printed line carries it. Every `dropterm:` line
+/// that names a link, dropped, refused or outside, quotes it through
+/// here: the address comes off the screen or off another program's
+/// command line, so a control character in it is escaped (a newline
+/// would forge a line of the app's own, an escape would reach the
+/// terminal the app was launched from), and it is cut at
+/// [`PRINTED_LINK_CHARS`] characters, the cut marked. An address with
+/// neither is given back as it stands.
+pub fn printable(url: &str) -> String {
+    let mut out = String::with_capacity(url.len().min(PRINTED_LINK_CHARS * 4));
+    let mut chars = url.chars();
+    for c in chars.by_ref().take(PRINTED_LINK_CHARS) {
+        if c.is_control() {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    if chars.next().is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
 // --- The outside gate (scheme-registration spec) ---
 
 /// The verdict for a link another program sent whose namespace is not
@@ -798,7 +828,9 @@ pub fn outside_link(url: &str, allowed: &[String]) -> Result<LinkHit, String> {
     let namespace = match &parsed {
         Ok(ActionLink::Dropterm { .. }) => OWN_NAMESPACE,
         Ok(ActionLink::Foreign { namespace, .. }) => namespace.as_str(),
-        Err(_) => return Err(outside_link_not_allowed(refused_namespace(url))),
+        Err(_) => {
+            return Err(outside_link_not_allowed(&printable(refused_namespace(url))));
+        }
     };
     if !allowed.iter().any(|listed| listed == namespace) {
         return Err(outside_link_not_allowed(namespace));
@@ -818,8 +850,8 @@ pub fn outside_link(url: &str, allowed: &[String]) -> Result<LinkHit, String> {
 /// written when it does not (one that has no dot, whose leading name
 /// is no slug, or that is no `dropterm://` address at all). The
 /// refusal's road alone: nothing is decided here, the parser has
-/// already refused, and the line that logs the refusal names the raw
-/// address.
+/// already refused, and the verdict is given the address as one
+/// printed line carries it ([`printable`]).
 fn refused_namespace(url: &str) -> &str {
     let Some((lead, _)) = url
         .strip_prefix(ACTION_PREFIX)
@@ -2374,6 +2406,27 @@ mod outside_link {
         );
     }
 
+    /// The slot of a refused address is the address as one printed
+    /// line carries it ([`printable`]): a control character another
+    /// program sent never reaches the line raw, and a long address is
+    /// cut, so the verdict is one line whatever came in.
+    #[test]
+    fn a_refused_verdict_names_the_address_as_one_line() {
+        let verdict = outside_link("https://example.org/x\nY", &[]).expect_err("refused");
+        assert_eq!(
+            verdict,
+            "Outside links from 'https://example.org/x\\nY' are not allowed"
+        );
+        let long = format!("https://example.org/{}", "a".repeat(PRINTED_LINK_CHARS));
+        assert_eq!(
+            outside_link(&long, &[]),
+            Err(format!(
+                "Outside links from '{}...' are not allowed",
+                &long[..PRINTED_LINK_CHARS]
+            ))
+        );
+    }
+
     /// `DropTerm`'s own namespace is on the list or off it like any
     /// other: a palette action passes from outside only when the user
     /// listed `dropterm`, and it passes as sent, a query included.
@@ -2413,6 +2466,58 @@ mod outside_link {
         assert_eq!(
             outside_link_not_allowed("a<namespace>b"),
             "Outside links from 'a<namespace>b' are not allowed"
+        );
+    }
+
+    // --- an address on one printed line ---
+
+    /// An address that needs neither is given back as it stands, up to
+    /// the cap exactly.
+    #[test]
+    fn a_clean_address_is_printed_as_it_stands() {
+        assert_eq!(printable(""), "");
+        assert_eq!(
+            printable("https://example.org/a?b=c"),
+            "https://example.org/a?b=c"
+        );
+        let at_the_cap = "a".repeat(PRINTED_LINK_CHARS);
+        assert_eq!(printable(&at_the_cap), at_the_cap);
+    }
+
+    /// Every control character is escaped, on both ranges and the
+    /// three named: nothing a terminal or the journal reads as a line
+    /// break or an escape is left in the printed line.
+    #[test]
+    fn a_control_character_in_an_address_never_reaches_the_line_raw() {
+        for control in [
+            '\n', '\r', '\t', '\0', '\u{1b}', '\u{7f}', '\u{85}', '\u{9b}',
+        ] {
+            let printed = printable(&format!("a{control}b"));
+            assert!(
+                !printed.chars().any(char::is_control),
+                "{control:?} reached the line raw: {printed:?}"
+            );
+            assert!(
+                printed.starts_with('a') && printed.ends_with('b'),
+                "the address is still named: {printed:?}"
+            );
+        }
+        assert_eq!(printable("x\ny\rz\tw"), "x\\ny\\rz\\tw");
+        assert_eq!(printable("x\u{1b}[31my"), "x\\u{1b}[31my");
+        assert_eq!(printable("x\u{9b}y"), "x\\u{9b}y");
+    }
+
+    /// Past the cap the address is cut and the cut is marked, counted
+    /// in characters, so a multi-byte letter costs one like the rest.
+    #[test]
+    fn an_address_past_the_cap_is_cut_with_a_mark() {
+        let cut = format!("{}...", "a".repeat(PRINTED_LINK_CHARS));
+        assert_eq!(printable(&"a".repeat(PRINTED_LINK_CHARS + 1)), cut);
+        let wide = format!("{}...", "é".repeat(PRINTED_LINK_CHARS));
+        assert_eq!(printable(&"é".repeat(PRINTED_LINK_CHARS + 1)), wide);
+        assert_eq!(
+            printable(&format!("{}é", "a".repeat(PRINTED_LINK_CHARS))),
+            cut
         );
     }
 }

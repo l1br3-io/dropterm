@@ -114,6 +114,85 @@ fn the_section_painters_are_two_methods_and_every_selector_is_built_once() {
         );
     }
 }
+
+/// Every `dropterm:` line that names a link quotes the address through
+/// `dropterm::core::links::printable`, and an opener's error the same
+/// way: the shell's open lines, the drain's refusal, and the lines the
+/// two doors of a launch print. A printed line cannot be read headless,
+/// so the pin reads the source, each statement from its arm or its
+/// literal to its end. A new line that names a link joins this list.
+/// The outside line is pinned by its string instead, built whole
+/// before it is printed (`outside_links`).
+#[test]
+fn every_printed_line_that_names_a_link_quotes_it_as_one_line() {
+    let shell = module_text();
+    let doors = [include_str!("../cli.rs"), include_str!("../main.rs")].map(|text| {
+        text.split("\n#[cfg(test)]\nmod ")
+            .next()
+            .expect("the production half")
+    });
+    let texts = [shell.as_str(), doors[0], doors[1]];
+    // The statement's start (its arm, or the literal itself), the
+    // line's literal, and what the statement quotes through.
+    let sites: [(&str, &str, &[&str]); 7] = [
+        (
+            r#""dropterm: link open '{}' dropped: no tab stands""#,
+            r#""dropterm: link open '{}' dropped: no tab stands""#,
+            &["printable(&hit.url)"],
+        ),
+        (
+            r#""dropterm: link open '{}': the host is gone, the floor acts at once""#,
+            r#""dropterm: link open '{}': the host is gone, the floor acts at once""#,
+            &["printable(&hit.url)"],
+        ),
+        (
+            r#""dropterm: link open '{}': nothing answered inside the bound, the floor acts""#,
+            r#""dropterm: link open '{}': nothing answered inside the bound, the floor acts""#,
+            &["printable(&open.hit.url)"],
+        ),
+        (
+            "DefaultAction::Open(url) =>",
+            r#""dropterm: link open '{url}' refused: {err}""#,
+            &["printable(&url)", "printable(&err)"],
+        ),
+        (
+            "HostEvent::OpenUrl { url, hide } =>",
+            r#""dropterm: plugins: open_url refused '{url}': {err}""#,
+            &["printable(&url)", "printable(&err)"],
+        ),
+        (
+            r#""dropterm: '{}' is not a dropterm:// link: dropped""#,
+            r#""dropterm: '{}' is not a dropterm:// link: dropped""#,
+            &["printable(word)"],
+        ),
+        (
+            r#""dropterm: link dropped with no running instance: {}""#,
+            r#""dropterm: link dropped with no running instance: {}""#,
+            &["printable(uri)"],
+        ),
+    ];
+    for (start, literal, quoted) in sites {
+        let statement = texts
+            .iter()
+            .find_map(|text| {
+                let at = text.find(literal)?;
+                let from = (start == literal)
+                    .then_some(at)
+                    .or_else(|| text[..at].rfind(start))?;
+                let to = at + text[at..].find(");")?;
+                Some(&text[from..to])
+            })
+            .unwrap_or_else(|| {
+                panic!("no line {literal} is printed any more: this pin's list is stale")
+            });
+        for snippet in quoted {
+            assert!(
+                statement.contains(snippet),
+                "the line {literal} does not quote through {snippet}: {statement}"
+            );
+        }
+    }
+}
 #[test]
 fn the_slide_exits_through_the_anchored_edge() {
     // The bounce walk's regression pin: the window-space top sign

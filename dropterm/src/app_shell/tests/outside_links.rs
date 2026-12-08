@@ -223,6 +223,41 @@ fn an_outside_link_with_no_open_tab_is_dropped_logged(cx: &mut gpui::TestAppCont
     );
 }
 
+/// The line is one line whatever the address carries. A printed line
+/// cannot be read headless, so the pin reads the string the shell
+/// prints: a control character in an address another program sent
+/// never reaches it raw, and a long address is cut, on either road.
+#[test]
+fn an_outside_line_names_the_address_as_one_line() {
+    let carried = "https://example.org/x\nY";
+    assert_eq!(
+        outside_link_outcome(carried, &[], Some(TabId(0))).expect_err("refused"),
+        format!(
+            "dropterm: outside link 'https://example.org/x\\nY' refused: {}",
+            dropterm::core::links::outside_link_not_allowed("https://example.org/x\\nY")
+        ),
+        "the refused road, its reason included"
+    );
+    let listed = vec!["agent".to_owned()];
+    let long = format!(
+        "dropterm://agent.open?x={}&y={}",
+        "a".repeat(150),
+        "b".repeat(150)
+    );
+    assert!(
+        dropterm::core::links::outside_link(&long, &listed).is_ok(),
+        "the long address is one the gate accepts"
+    );
+    assert_eq!(
+        outside_link_outcome(&long, &listed, None).expect_err("dropped"),
+        format!(
+            "dropterm: outside link '{}...' dropped: no tab stands",
+            &long[..dropterm::core::links::PRINTED_LINK_CHARS]
+        ),
+        "the dropped road"
+    );
+}
+
 /// Neither path moves the surface: hidden or shown, the machine's
 /// state is the same before and after, and nothing rides the pump:
 /// no show, no hide, no focus, no tab verb, no pane signal. The

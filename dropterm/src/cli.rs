@@ -352,7 +352,10 @@ fn links_among(words: &[String]) -> Vec<String> {
         if word.starts_with(dropterm::core::links::ACTION_PREFIX) {
             links.push(word.clone());
         } else {
-            println!("dropterm: '{word}' is not a dropterm:// link: dropped");
+            println!(
+                "dropterm: '{}' is not a dropterm:// link: dropped",
+                dropterm::core::links::printable(word)
+            );
         }
     }
     links

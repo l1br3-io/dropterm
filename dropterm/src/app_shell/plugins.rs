@@ -10,7 +10,7 @@ use std::time::Instant;
 use super::{Context, DropTermConfig, PluginScope, Shell, TabId, plugin_scope};
 
 use dropterm::core::links::{
-    DefaultAction, LinkAsk, LinkHit, LinkVia, NOTHING_OPENS_THIS_KIND, default_rule,
+    DefaultAction, LinkAsk, LinkHit, LinkVia, NOTHING_OPENS_THIS_KIND, default_rule, printable,
 };
 use dropterm::core::lua_host::{HostCommand, LinkAnswer, SOFT_BOUND, TabScopes};
 use dropterm::core::tabs::TabVerb;
@@ -779,7 +779,10 @@ impl Shell {
     /// waits on the host: the most an open waits is the bound.
     pub(super) fn open_link(&mut self, via: LinkVia, hit: LinkHit, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.active_id() else {
-            println!("dropterm: link open '{}' dropped: no tab stands", hit.url);
+            println!(
+                "dropterm: link open '{}' dropped: no tab stands",
+                printable(&hit.url)
+            );
             return;
         };
         self.link_token += 1;
@@ -797,7 +800,7 @@ impl Shell {
         if !asked {
             println!(
                 "dropterm: link open '{}': the host is gone, the floor acts at once",
-                hit.url
+                printable(&hit.url)
             );
             self.apply_default(default_rule(&hit), tab, cx);
             return;
@@ -844,7 +847,7 @@ impl Shell {
                 if answer.is_none() {
                     println!(
                         "dropterm: link open '{}': nothing answered inside the bound, the floor acts",
-                        open.hit.url
+                        printable(&open.hit.url)
                     );
                 }
                 self.apply_default(default_rule(&open.hit), open.tab, cx);
@@ -868,6 +871,8 @@ impl Shell {
             DefaultAction::Open(url) => match (self.open_url_opener)(&url) {
                 Ok(()) => self.system_open_landed(cx),
                 Err(err) => {
+                    // The opener's text can carry the address back.
+                    let (url, err) = (printable(&url), printable(&err));
                     println!("dropterm: link open '{url}' refused: {err}");
                     self.show_link_verdict(NOTHING_OPENS_THIS_KIND);
                     cx.notify();

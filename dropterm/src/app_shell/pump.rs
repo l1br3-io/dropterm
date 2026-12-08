@@ -847,6 +847,11 @@ impl Shell {
                             }
                         }
                         Err(err) => {
+                            // The opener's text can carry the address back.
+                            let (url, err) = (
+                                dropterm::core::links::printable(&url),
+                                dropterm::core::links::printable(&err),
+                            );
                             println!("dropterm: plugins: open_url refused '{url}': {err}");
                         }
                     }
