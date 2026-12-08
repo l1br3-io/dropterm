@@ -169,3 +169,25 @@ fn links_on_screen_reads_a_row_through_before_the_next_row() {
     );
     terminal.input_no_scroll(&b"exit\r"[..]);
 }
+
+#[test]
+fn links_on_screen_keeps_the_same_address_twice_apart_on_one_row() {
+    let mut terminal = link_screen();
+    feed_term(
+        &mut terminal,
+        b"https://a.example/one and again https://a.example/one\r\n",
+    );
+
+    let urls: Vec<String> = terminal
+        .links_on_screen()
+        .iter()
+        .map(|hit| hit.url.clone())
+        .collect();
+
+    assert_eq!(
+        urls,
+        ["https://a.example/one", "https://a.example/one"],
+        "the same address twice apart on one row is two rows, as it is on two rows"
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}

@@ -367,15 +367,21 @@ impl Terminal {
     /// gathered once: the screen's rows top to bottom, each row left
     /// to right, `0..screen_lines` and never the history above, the
     /// read [`Self::visible_rows`] makes, under the one lock it takes.
-    /// A run of cells answering one hit costs that hit one row; the
-    /// same hit twice apart on the screen stays two rows. A lookup
-    /// like [`Self::link_at`], so no regex runs here and no path is
-    /// checked.
+    /// A run of cells answering one link costs that link one row; the
+    /// same address twice apart on the screen stays two rows. The run
+    /// is the tagged link's id, or the cells' range for a spotted link
+    /// or a confirmed path, so two separate links never merge on an
+    /// equal address. A lookup like [`Self::link_at`], so no regex
+    /// runs here and no path is checked.
     pub fn links_on_screen(&self) -> Vec<LinkHit> {
         let term = self.term.lock();
         let grid = term.grid();
         let (rows, columns) = (grid.screen_lines(), grid.columns());
         let mut links: Vec<LinkHit> = Vec::new();
+        // What the last cell answered; a cell answering nothing
+        // clears both, so the next link is a new row whatever it is.
+        let mut previous_id: Option<String> = None;
+        let mut previous_range: Option<Match> = None;
         for line in 0..rows {
             let line = Line(
                 i32::try_from(line)
@@ -384,11 +390,15 @@ impl Terminal {
             for column in 0..columns {
                 let point = Point::new(line, Column(column));
                 let Some(under) = self.link_under_point_locked(&term, point) else {
+                    previous_id = None;
+                    previous_range = None;
                     continue;
                 };
-                if links.last() != Some(&under.hit) {
+                if under.tagged_id != previous_id || under.range != previous_range {
                     links.push(under.hit);
                 }
+                previous_id = under.tagged_id;
+                previous_range = under.range;
             }
         }
         links
