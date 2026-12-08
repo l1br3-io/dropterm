@@ -38,7 +38,10 @@ fn drain(inlet: &mut mpsc::Receiver<PathCheck>) -> Vec<PathBuf> {
 /// halves installed before the first scan: a `Some` name makes a
 /// report naming it local, and `None` takes a named host at its word.
 fn paths_terminal(hostname: Option<&str>) -> (Terminal, FakeWorker) {
-    let mut terminal = rich_terminal_over(|options| options.hostname = hostname.map(str::to_owned));
+    let (mut terminal, _events) = silent_rich_terminal_over_stat(
+        |options| options.hostname = hostname.map(str::to_owned),
+        Some(Arc::new(Path::exists)),
+    );
     let (checks_tx, checks_rx) = mpsc::channel(64);
     let (answers_tx, answers_rx) = mpsc::unbounded_channel();
     terminal
@@ -373,7 +376,10 @@ fn a_confirmed_path_is_not_queued_again() {
 #[test]
 fn a_full_inlet_costs_a_skip_and_a_retry_at_the_next_scan() {
     // An inlet with room for one check, nobody draining it.
-    let mut terminal = rich_terminal_over(|options| options.hostname = Some("mybox".to_owned()));
+    let (mut terminal, _events) = silent_rich_terminal_over_stat(
+        |options| options.hostname = Some("mybox".to_owned()),
+        Some(Arc::new(Path::exists)),
+    );
     let (checks_tx, mut checks_rx) = mpsc::channel(1);
     let (_answers_tx, answers_rx) = mpsc::unbounded_channel();
     terminal
@@ -437,7 +443,7 @@ fn with_no_worker_standing_the_scan_queues_nothing_and_keeps_the_candidates() {
     // A terminal built with no worker, the state a thread that cannot
     // start leaves too: no inlet, and nothing queued.
     let (mut terminal, _events) =
-        rich_terminal_over_stat(|options| options.hostname = Some("mybox".to_owned()), None);
+        silent_rich_terminal_over_stat(|options| options.hostname = Some("mybox".to_owned()), None);
     show(&mut terminal, b"cat /etc/hosts");
     assert!(terminal.path_links.path_checks.is_none());
     assert!(terminal.path_links.pending.is_empty());

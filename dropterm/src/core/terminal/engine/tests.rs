@@ -525,6 +525,43 @@ fn rich_terminal_over_stat(
     (terminal, rx)
 }
 
+/// [`rich_terminal_over_stat`] over `/bin/cat` instead of `/bin/sh`
+/// (the [`image_terminal`] silent-pty precedent): the path-link pins
+/// clear and write exact grid bytes through `feed_term` and never type
+/// into a shell, so an interactive shell's startup `$ ` prompt could
+/// land right after the fixture's last token (`/etc/hosts$ ` instead
+/// of `/etc/hosts`). `/bin/cat` never writes a byte while keeping a
+/// live child pid and inherited cwd for `working_directory()`.
+fn silent_rich_terminal_over_stat(
+    tune: impl FnOnce(&mut TerminalOptions),
+    stat: Option<PathStat>,
+) -> (Terminal, mpsc::UnboundedReceiver<(TabId, Event)>) {
+    use alacritty_terminal::tty::Shell as PtyShell;
+    let (tx, rx) = mpsc::unbounded_channel();
+    let mut options = TerminalOptions {
+        input_mode: InputMode::Rich,
+        autosuggestions_menu_auto: true,
+        ..isolated_options()
+    };
+    tune(&mut options);
+    let terminal = Terminal::with_path_stat(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &Options {
+            shell: Some(PtyShell::new("/bin/cat".to_owned(), Vec::new())),
+            drain_on_exit: true,
+            ..Options::default()
+        },
+        &options,
+        &Colors::default(),
+        stat,
+    )
+    .expect("spawn a silent rich-mode /bin/cat test terminal");
+    (terminal, rx)
+}
+
 /// The showing menu's row labels.
 fn row_labels(terminal: &Terminal) -> Vec<String> {
     terminal

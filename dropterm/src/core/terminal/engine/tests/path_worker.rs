@@ -21,7 +21,19 @@ struct Scratch {
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!(
+        // The pins show their paths on the grid's 80 columns, so the
+        // root must be short: macOS's default temp root
+        // (/var/folders/…, 60+ characters) soft-wrapped every path
+        // into two candidates and six candidates stood where three
+        // were pinned (the macOS red of 2026-12-09). /tmp is short on
+        // every unix these pins run on (Linux CI, macOS); the default
+        // stays the fallback.
+        let root = if Path::new("/tmp").is_dir() {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        let folder = root.join(format!(
             "dropterm-path-worker-{}-{name}",
             std::process::id()
         ));
@@ -182,7 +194,7 @@ impl StatGate {
 /// are off: the generators' construction pre-warm would nudge the same
 /// channel, and the pins read the worker's nudge alone.
 fn worker_terminal(stat: PathStat) -> (Terminal, mpsc::UnboundedReceiver<(TabId, Event)>) {
-    rich_terminal_over_stat(
+    silent_rich_terminal_over_stat(
         |options| options.autosuggestions_enabled = false,
         Some(stat),
     )
@@ -222,17 +234,6 @@ fn wait_until(holds: impl Fn() -> bool, what: &str) {
 /// Take every event standing in the tagged channel.
 fn drain_events(events: &mut mpsc::UnboundedReceiver<(TabId, Event)>) {
     while events.try_recv().is_ok() {}
-}
-
-/// The screen's top line, where a fresh shell prints its prompt.
-fn top_line(terminal: &Terminal) -> String {
-    terminal.with_buffer(|buffer| {
-        buffer
-            .lines
-            .first()
-            .map(|line| line.text().to_string())
-            .unwrap_or_default()
-    })
 }
 
 /// Wait for the channel's next `Wakeup`, inside the pin's clock, and
@@ -572,13 +573,8 @@ fn a_landed_answer_demands_a_repaint() {
     let missing = scratch.path("missing.rs");
     let gate = StatGate::holding(&[held.clone(), missing.clone()]);
     let (mut terminal, mut events) = worker_terminal(gate.stat());
-    // The shell's prompt is the channel's one other voice here: let
-    // it land before the pin listens.
-    poll_update_until(
-        &mut terminal,
-        |terminal| top_line(terminal).trim_end().ends_with('$'),
-        "the prompt",
-    );
+    // `worker_terminal` runs `/bin/cat`, so no shell prompt shares the
+    // channel with the worker's wakeups.
     show(
         &mut terminal,
         format!("{}\r\n{}\r\n", held.display(), missing.display()).as_bytes(),
