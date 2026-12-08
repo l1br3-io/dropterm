@@ -191,3 +191,81 @@ fn links_on_screen_keeps_the_same_address_twice_apart_on_one_row() {
     );
     terminal.input_no_scroll(&b"exit\r"[..]);
 }
+
+/// The viewport's rows, trailing blanks trimmed, read the way the
+/// grid shows them: from the line the display offset names, over the
+/// screen's row count, through the history where a scrolled-back view
+/// reaches.
+fn viewport_rows(terminal: &Terminal) -> Vec<String> {
+    let term = terminal.term.lock();
+    let grid = term.grid();
+    let columns = grid.columns();
+    grid.display_iter()
+        .map(|cell| cell.c)
+        .collect::<Vec<char>>()
+        .chunks(columns)
+        .map(|row| row.iter().collect::<String>().trim_end().to_string())
+        .collect()
+}
+
+#[test]
+fn links_on_screen_reads_the_viewport_when_the_screen_is_scrolled_back() {
+    let mut terminal = link_screen();
+    let rows = screen_lines(&terminal);
+    // Three addresses more than the screen holds rows, one per row
+    // from the prompt's row on, and no newline after the last: the
+    // first three rows scroll into the history.
+    let mut bytes = Vec::new();
+    for n in 0..rows + 3 {
+        bytes.extend_from_slice(format!("https://h.example/{n}").as_bytes());
+        if n != rows + 2 {
+            bytes.extend_from_slice(b"\r\n");
+        }
+    }
+    feed_term(&mut terminal, &bytes);
+    assert_eq!(
+        terminal.scrolled_back_lines(),
+        0,
+        "the stage's own fact: the screen sits at its bottom before the scroll"
+    );
+
+    terminal.scroll(TerminalScroll::Delta(3));
+    assert_eq!(terminal.scrolled_back_lines(), 3);
+    terminal.update();
+
+    let viewport = viewport_rows(&terminal);
+    assert_eq!(
+        viewport.len(),
+        rows,
+        "the stage's own fact: the viewport holds the screen's rows"
+    );
+    assert_eq!(
+        viewport.first().map(String::as_str),
+        Some("$ https://h.example/0"),
+        "the stage's own fact: scrolled back three, the first address, the row that scrolled into the history, is the viewport's top row"
+    );
+    let bottom = format!("https://h.example/{}", rows - 1);
+    assert_eq!(
+        viewport.last().map(String::as_str),
+        Some(bottom.as_str()),
+        "the stage's own fact: the viewport's bottom row carries address {}",
+        rows - 1
+    );
+
+    let urls: Vec<String> = terminal
+        .links_on_screen()
+        .iter()
+        .map(|hit| hit.url.clone())
+        .collect();
+    let shown: Vec<String> = (0..rows)
+        .map(|n| format!("https://h.example/{n}"))
+        .collect();
+    assert_eq!(
+        urls,
+        shown,
+        "scrolled back three, the list is the viewport's: the three addresses that scrolled into the history lead it, \
+         and the three rows below the viewport's bottom (addresses {rows} to {}) are not in it",
+        rows + 2
+    );
+    terminal.input_no_scroll(&b"exit\r"[..]);
+}

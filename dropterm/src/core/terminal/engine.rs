@@ -1401,21 +1401,23 @@ impl Terminal {
         (cols, rows)
     }
 
-    /// The visible screen's rows, trailing blanks trimmed — the
-    /// toggle-dump trace's read (the prompt-duplication repro's
-    /// missing half): the same cell-walk the repro pin drives,
-    /// shared here so the pin guards the reader the dump uses.
+    /// The screen's rows at the bottom of the scrollback, trailing
+    /// blanks trimmed, for the toggle-dump trace's read (the
+    /// prompt-duplication repro's missing half): the same cell-walk
+    /// the repro pin drives, shared here so the pin guards the reader
+    /// the dump uses. The rows read are `0..screen_lines` whatever
+    /// the display offset is, so under a scrolled-back view this is
+    /// the last screen of output, not the rows the viewport shows
+    /// ([`Terminal::links_on_screen`] reads those).
     pub fn visible_rows(&self) -> Vec<String> {
         use alacritty_terminal::index::Column;
         let term = self.term.lock();
         let grid = term.grid();
         let columns = grid.columns();
-        // Viewport only: this fork's `grid[Line(n)]` accepts n in
-        // [0, screen_lines) — history lives at negative lines, so a
-        // history-offset start indexes out of contract (a debug
-        // assert; a wrapped index in release) as soon as any content
-        // has scrolled. The read this dump wants is the visible
-        // screen, which is exactly 0..screen_lines.
+        // `0..screen_lines`: the rows the grid keeps below the
+        // history. A viewport scrolled back reaches its top rows in
+        // the history, at negative lines, which the grid indexes too
+        // (the two link scans start there); this read leaves them.
         let lines = grid.screen_lines();
         let mut rows = Vec::with_capacity(lines);
         for line in 0..lines {
