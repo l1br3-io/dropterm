@@ -247,6 +247,7 @@ What a rule does:
 |---|---|
 | a rule with an empty `name`, `pattern` or `template`, or a pattern that does not compile | skipped, and one quiet `dropterm:` log line names the rule and the reason; the other rules and the rest of the config load |
 | where a match ends | the pattern decides: the built-in scan trims a trailing comma or period off a web address, a rule keeps whatever its pattern matched |
+| what a capture carries into the address | the text as the output wrote it, nothing escaped: a loose pattern lets a line of output add to the address, so keep the pattern closed ([links](links.md#custom-rules)) |
 | a pattern with no uppercase letter | matches without regard to case; one with an uppercase letter is case-sensitive |
 | a word boundary | written `(?-u:\b)`: a bare `\b` does not compile in a rule, and the rule is skipped with a line |
 | two links on the same cells | the longer match wins; at equal length the built-in scan's link, then the rules in config order. A link the program tagged itself always wins ([links](links.md#hovering-a-link)) |
