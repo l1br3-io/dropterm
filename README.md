@@ -44,7 +44,7 @@ COSMIC has no global-hotkey portal, so the bind is yours: a COSMIC custom shortc
 
 ## Status
 
-DropTerm v0.5.0 is released - see [Installing](#installing); [release notes](docs/docs/releases.md) curate each version.
+DropTerm v0.6.0 is released - see [Installing](#installing); [release notes](docs/docs/releases.md) curate each version.
 
 ## Documentation
 

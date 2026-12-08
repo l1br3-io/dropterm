@@ -5,7 +5,7 @@
 # 2026-11-15). Git history keeps both halves whole.
 [package]
 name = "dropterm"
-version = "0.5.0"
+version = "0.6.0"
 authors = ["l1br3-io"]
 edition = "2024"
 license = "GPL-3.0-only"
