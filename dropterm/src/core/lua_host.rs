@@ -130,8 +130,9 @@ use tables::{Bounds, MAX_STATE_DEPTH, install_clipboard, parse_panel_bounds};
 /// surfaces exist to ask, is discarded at the drain so the asking surface
 /// keeps its prior value and never blocks. A constant, not a config key.
 /// Public for the one caller that times the same wait from its own side:
-/// the shell's link open starts its timer at this bound, so the two cannot
-/// drift apart.
+/// the shell's link open starts its timer at this bound and sends the
+/// ask its end ([`HostCommand::LinkOpen`]'s `deadline`), so the shell's
+/// floor and the host's walk read one clock and cannot both act.
 pub const SOFT_BOUND: Duration = Duration::from_millis(100);
 
 /// The hard cap past which the interpreter is torn down and recreated:
@@ -424,6 +425,11 @@ pub enum HostCommand {
         tab: u32,
         /// What was opened, and how.
         link: LinkAsk,
+        /// When the shell's own wait for this ask ends, the send's
+        /// instant plus [`SOFT_BOUND`]: the host reads the same
+        /// clock, so an ask it reaches late is stale before anyone is
+        /// asked, and a handler's call past this instant is dropped.
+        deadline: Instant,
     },
     /// The hovered link changed, or the pointer left the last link:
     /// delivered to the handlers of the plugins that declare `link-watch`

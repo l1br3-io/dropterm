@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::{Context, DropTermConfig, PluginScope, Shell, TabId, plugin_scope};
 
@@ -768,13 +769,14 @@ impl Shell {
     /// The one door every open walks (link-open Task 4): the view's
     /// click, the menu row, and later the picker and the outside gate
     /// all come through here, and nothing else sends the host a
-    /// [`HostCommand::LinkOpen`]. The ask crosses with the active tab,
-    /// a timer starts at the host's own soft bound, and the open
-    /// stands as pending under a token nothing reuses. The first of
-    /// three events settles it ([`Self::settle_link`]): a live answer,
-    /// the timer, or a host already gone, whose floor runs at once.
-    /// Nothing here waits on the host: the most an open waits is the
-    /// bound.
+    /// [`HostCommand::LinkOpen`]. The ask crosses with the active tab
+    /// and with the instant its wait ends, the send plus the host's
+    /// own soft bound, and the timer here ends at the same instant, so
+    /// the host and the floor read one clock; the open stands as
+    /// pending under a token nothing reuses. The first of three events
+    /// settles it ([`Self::settle_link`]): a live answer, the timer,
+    /// or a host already gone, whose floor runs at once. Nothing here
+    /// waits on the host: the most an open waits is the bound.
     pub(super) fn open_link(&mut self, via: LinkVia, hit: LinkHit, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.active_id() else {
             println!("dropterm: link open '{}' dropped: no tab stands", hit.url);
@@ -782,6 +784,7 @@ impl Shell {
         };
         self.link_token += 1;
         let token = self.link_token;
+        let deadline = Instant::now() + SOFT_BOUND;
         let asked = self.lua_host.try_send(HostCommand::LinkOpen {
             token,
             tab: tab.0,
@@ -789,6 +792,7 @@ impl Shell {
                 hit: hit.clone(),
                 via,
             },
+            deadline,
         });
         if !asked {
             println!(
