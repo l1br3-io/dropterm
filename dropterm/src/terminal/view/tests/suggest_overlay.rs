@@ -768,6 +768,13 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
             |engine| engine.typed_text() == command,
             "the typed command never echoed",
         );
+        // `typed_text()` scrapes the live grid directly, so the last
+        // byte of `command` can land after the previous frame's
+        // `update()`, leaving `suggest.capture` empty or truncated
+        // (e.g. `"sleep 1"`). Force one idle update over the echoed
+        // line before Enter so `suggest.capture` holds `command` whole.
+        terminal.lock().expect("engine lock").needs_update = true;
+        frame_drained(cx, &pane_read, &mut events);
         terminal
             .lock()
             .expect("engine lock")
@@ -777,14 +784,30 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
             &terminal,
             &pane_read,
             &mut events,
-            Terminal::foreground_child_running,
+            |engine| engine.foreground_process_name().as_deref() == Some("sleep"),
             "sleep never took the foreground",
         );
-        // One frame past the poll's first sight of the child: the
-        // history commit rides an update that observes it running, and
-        // the poll can return before any frame has looked (the engine
-        // harness's own lesson).
-        frame_drained(cx, &pane_read, &mut events);
+        // The history commit rides an `update()` that observes the
+        // child running (`command_live().0`). `sleep` prints nothing,
+        // so if bash's `\r\n` wakeup was already spent before the
+        // fork, `frame_drained` sees an empty event channel and leaves
+        // `needs_update` false — paint skips `update()`, and `^C`
+        // kills `sleep` before the ring commits (the 2026-12-09
+        // release dry-run red, where the ghost still read "eep 15"
+        // after `sleep 30`). Arm `needs_update` until the engine's own
+        // cached truth reads running, matching the engine harness's
+        // `run_and_interrupt_back_to_the_prompt` lesson.
+        let commit_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !terminal.lock().expect("engine lock").command_live().0 {
+            terminal.lock().expect("engine lock").needs_update = true;
+            frame_drained(cx, &pane_read, &mut events);
+            assert!(
+                std::time::Instant::now() < commit_deadline,
+                "the engine's update never observed sleep running: {:?}",
+                terminal.lock().expect("engine lock").visible_rows()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         terminal
             .lock()
             .expect("engine lock")
@@ -797,17 +820,30 @@ fn the_overlays_paint_over_the_shells_line(cx: &mut gpui::TestAppContext) {
             |engine| !engine.foreground_child_running(),
             "SIGINT never returned the prompt",
         );
+        // Drive the running->idle edge through `update()` and wait for
+        // the bare prompt before the next command types onto it.
+        let return_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while terminal.lock().expect("engine lock").command_live().0 {
+            terminal.lock().expect("engine lock").needs_update = true;
+            frame_drained(cx, &pane_read, &mut events);
+            assert!(
+                std::time::Instant::now() < return_deadline,
+                "the engine's update never observed sleep exit: {:?}",
+                terminal.lock().expect("engine lock").visible_rows()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        paint_until_drained(
+            cx,
+            &terminal,
+            &pane_read,
+            &mut events,
+            |engine| prompt_painted(engine) && engine.typed_text().is_empty(),
+            "the bare prompt never stood on the shell's row",
+        );
     };
     run_and_interrupt(cx, "sleep 15");
     run_and_interrupt(cx, "sleep 30");
-    paint_until_drained(
-        cx,
-        &terminal,
-        &pane_read,
-        &mut events,
-        |engine| prompt_painted(engine) && engine.typed_text().is_empty(),
-        "the bare prompt never stood on the shell's row",
-    );
     assert!(
         terminal.lock().expect("engine lock").overlays_live(),
         "the pin's own stage: the overlays are live at the shell's prompt"

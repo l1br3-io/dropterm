@@ -11,12 +11,29 @@ use super::*;
 // address inside its quotes, so every pin reads the output's row
 // alone. The thirteen older schemes' pin feeds its rows straight in.
 
-/// Type `command` at the prompt and drive `update()` until `output`
-/// stands on the screen as a row of its own: the echo carries it
-/// inside quotes and is never that row. One more `update()` follows
-/// the poll, so the match list is rebuilt over the landed row even
-/// when the row arrived between the poll's own update and its look.
+/// The screen's last non-empty row: where `/bin/sh` prints its bare `$`
+/// prompt once ready for the next line.
+fn last_nonempty_row(terminal: &Terminal) -> Option<String> {
+    terminal
+        .visible_rows()
+        .into_iter()
+        .rfind(|row| !row.is_empty())
+}
+
+/// Wait for `/bin/sh`'s `$` prompt, then type `command` and drive
+/// `update()` until `output` stands on the screen as a row of its own:
+/// waiting for the prompt first keeps the tty's echo ahead of the
+/// shell's next write, so `$ ` cannot land in front of `output`
+/// (`"$ dropterm://x"` instead of `"dropterm://x"`). One more
+/// `update()` follows the poll, so the match list is rebuilt over the
+/// landed row even when the row arrived between the poll's own update
+/// and its look.
 fn type_printf(terminal: &mut Terminal, command: &str, output: &str) {
+    poll_update_until(
+        terminal,
+        |t| !t.foreground_child_running() && last_nonempty_row(t).as_deref() == Some("$"),
+        "the shell's prompt lands",
+    );
     terminal.input_no_scroll(format!("{command}\r").into_bytes());
     poll_update_until(
         terminal,
