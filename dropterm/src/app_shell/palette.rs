@@ -380,7 +380,8 @@ impl Shell {
             .find(|row| row.id == name);
         let Some(command) = command else {
             println!(
-                "dropterm: link run: no palette row named '{name}' at +{}ms",
+                "dropterm: link run: no palette row named '{}' at +{}ms",
+                dropterm::core::links::printable(name),
                 self.boot.elapsed().as_millis()
             );
             self.show_link_verdict(&dropterm::core::links::no_action_named(name));

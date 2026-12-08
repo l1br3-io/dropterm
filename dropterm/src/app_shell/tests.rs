@@ -115,14 +115,15 @@ fn the_section_painters_are_two_methods_and_every_selector_is_built_once() {
     }
 }
 
-/// Every `dropterm:` line that names a link quotes the address through
-/// `dropterm::core::links::printable`, and an opener's error the same
-/// way: the shell's open lines, the drain's refusal, and the lines the
-/// two doors of a launch print. A printed line cannot be read headless,
-/// so the pin reads the source, each statement from its arm or its
-/// literal to its end. A new line that names a link joins this list.
-/// The outside line is pinned by its string instead, built whole
-/// before it is printed (`outside_links`).
+/// Every `dropterm:` line that names a link, or the row its address
+/// names, quotes it through `dropterm::core::links::printable`, and an
+/// opener's error the same way: the shell's open lines, the row a link
+/// names that is not there, the drain's refusal, and the lines the two
+/// doors of a launch print. A printed line cannot be read headless, so
+/// the pin reads the source, each statement from its arm or its literal
+/// to its end. A new line that names a link joins this list. The
+/// outside line is pinned by its string instead, built whole before it
+/// is printed (`outside_links`).
 #[test]
 fn every_printed_line_that_names_a_link_quotes_it_as_one_line() {
     let shell = module_text();
@@ -134,7 +135,7 @@ fn every_printed_line_that_names_a_link_quotes_it_as_one_line() {
     let texts = [shell.as_str(), doors[0], doors[1]];
     // The statement's start (its arm, or the literal itself), the
     // line's literal, and what the statement quotes through.
-    let sites: [(&str, &str, &[&str]); 7] = [
+    let sites: [(&str, &str, &[&str]); 8] = [
         (
             r#""dropterm: link open '{}' dropped: no tab stands""#,
             r#""dropterm: link open '{}' dropped: no tab stands""#,
@@ -169,6 +170,11 @@ fn every_printed_line_that_names_a_link_quotes_it_as_one_line() {
             r#""dropterm: link dropped with no running instance: {}""#,
             r#""dropterm: link dropped with no running instance: {}""#,
             &["printable(uri)"],
+        ),
+        (
+            r#""dropterm: link run: no palette row named '{}' at +{}ms""#,
+            r#""dropterm: link run: no palette row named '{}' at +{}ms""#,
+            &["printable(name)"],
         ),
     ];
     for (start, literal, quoted) in sites {
