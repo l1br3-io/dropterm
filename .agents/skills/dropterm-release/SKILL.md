@@ -223,8 +223,9 @@ equals the gated HEAD — then take over the watching entirely:
 
 - `gh run watch` the Release run, narrating milestones as they land:
   vendor.tar + offline proof, the two arch builds, the test pass,
-  then assemble + publish. The maintainer should never refresh the
-  Actions page; that is your page now.
+  then assemble + publish, then rebuild the download page. The
+  maintainer should never refresh the Actions page; that is your
+  page now.
 - On green: `gh release view v<X.Y.Z> --json assets` and verify the
   set by name — both per-arch tarballs
   (`dropterm-<ver>-x86_64.tar.gz`,
@@ -299,6 +300,14 @@ Verification is green, not that the steps ran.
 - [ ] the macOS tarball, `dropterm-<ver>-aarch64-macos.tar.gz`, is on
       the page when `gh variable list` shows `MACOS_RELEASE` as `true`,
       and absent when it does not
+- [ ] the download page shows the new version:
+      `https://l1br3-io.github.io/dropterm/download/` names `vX.Y.Z`
+      and links its assets. The Release run's `rebuild the download
+      page` job sends pages.yml a `release-published` dispatch, and a
+      Pages run on that event goes green first; a red job means the
+      dispatch did not go out and the page is still on the previous
+      release - repeat it by hand (`docs/docs/development.md#releasing`
+      step 4)
 - [ ] the working tree is clean
 - [ ] the winget step handed over, or named as not due: the release
       ships no Windows installer

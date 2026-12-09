@@ -10,9 +10,16 @@ on:
   pull_request:
   # A published release rebuilds the page, whose data step fetches
   # that release (DL6): without this trigger the page would lag one
-  # push behind every release.
+  # push behind every release. The trigger reaches only a release a
+  # person publishes: release.yml creates its release with
+  # GITHUB_TOKEN, and an event that token creates starts no workflow
+  # run (v0.6.0's page stayed on v0.3.1), so the publish job also
+  # sends the dispatch below - one of the two events the token's
+  # actions do start a run from.
   release:
     types: [published]
+  repository_dispatch:
+    types: [release-published]
 
 permissions:
   contents: read
@@ -59,11 +66,12 @@ jobs:
           path: target/site/build
 
   deploy:
-    # Main pushes and published releases — PR builds stop after the
-    # artifact upload. A release event's ref is the tag, so checkout
-    # builds the site at the tagged commit: the content that matches
-    # the release.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'release'
+    # Main pushes, published releases and the dispatch release.yml
+    # sends after its own publish — PR builds stop after the artifact
+    # upload. A release event's ref is the tag, so checkout builds the
+    # site at the tagged commit: the content that matches the release;
+    # a dispatch's ref is the default branch.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'release' || github.event_name == 'repository_dispatch'
     needs: build
     runs-on: ubuntu-24.04
     permissions:

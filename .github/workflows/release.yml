@@ -377,3 +377,31 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" out/* \
             --title "DropTerm ${GITHUB_REF_NAME}" \
             --generate-notes
+
+  # The download page renders the latest release (pages.yml, "Fetch
+  # the latest release"). Its `release: published` trigger cannot
+  # reach a release this workflow publishes: `gh release create` runs
+  # with GITHUB_TOKEN, and an event that token creates starts no
+  # workflow run - v0.6.0's page stayed on v0.3.1 until the next push
+  # to main. A repository_dispatch is one of the two events that
+  # token's actions do start a run from, so the publish says so here.
+  # Its own job: a red here means the release itself is already out
+  # and only the page is stale - repeat the dispatch by hand
+  # (development.md, Releasing step 4).
+  rebuild-download-page:
+    name: rebuild the download page
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      # POST /repos/{repo}/dispatches asks for contents: write
+      contents: write
+    steps:
+      - name: Tell the Pages workflow a release is out
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
+            -f event_name=release-published
+          echo "dispatched release-published: pages.yml rebuilds the download page for ${GITHUB_REF_NAME}"
