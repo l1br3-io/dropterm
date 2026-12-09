@@ -11,8 +11,8 @@ file says: version, file names, sizes, and links all come from the
 payload, and the script never invents a field — anything missing is
 null. It refuses, non-zero with a message, a payload that is not
 JSON, one without a tarball, and one where two assets claim the same
-architecture or the macOS build (an ambiguity it will not settle by
-picking one).
+slot — an architecture, the macOS build, or either half of the
+Windows pair — an ambiguity it will not settle by picking one.
 
 Python standard library only.
 """
@@ -29,6 +29,11 @@ from pathlib import Path
 
 ARCHES = ("x86_64", "aarch64")
 MACOS_SUFFIX = "-macos.tar.gz"
+# The Windows pair release.yml's build-windows job publishes: the Inno
+# Setup installer (res/packaging/windows/dropterm.iss's
+# OutputBaseFilename) and the zip packed beside it.
+WINDOWS_INSTALLER_PREFIX = "DropTerm-Setup-"
+WINDOWS_ZIP_SUFFIX = "-windows.zip"
 
 RELEASES_URL = "https://api.github.com/repos/l1br3-io/dropterm/releases/latest"
 DEFAULT_OUT = Path("docs/_data/release.json")
@@ -64,6 +69,15 @@ def _require(payload: dict, field: str):
     return payload[field]
 
 
+def _claim(slot: str, held: dict | None, asset: dict) -> dict:
+    """The entry for an asset claiming `slot`, refusing a second one."""
+    if held is not None:
+        raise ReleaseError(
+            f"two assets claim the {slot}: {held['name']} and {asset['name']}"
+        )
+    return _file_entry(asset)
+
+
 def normalize(payload: dict) -> dict:
     """The API payload in the spec's normalized shape.
 
@@ -72,8 +86,12 @@ def normalize(payload: dict) -> dict:
     ARCHES — both the published `cosmic-ext-dropterm-` prefix and the
     current `dropterm-` prefix match; the macOS build is the asset
     whose name ends `-macos.tar.gz` (Apple silicon, per install.sh's
-    suffix); `checksums`, `signature`, `source_archive`
-    (`<tag>.tar.gz`), and `vendor_tar` match by exact name.
+    suffix); the Windows installer is the asset named
+    `DropTerm-Setup-<version>.exe` and the Windows zip the asset whose
+    name ends `-windows.zip`; `checksums`, `signature`,
+    `source_archive` (`<tag>.tar.gz`), and `vendor_tar` match by
+    exact name. Each is null when the release carries none, so a
+    release predating a build is never offered one.
     """
     tag = _require(payload, "tag_name")
     if not isinstance(tag, str) or not tag:
@@ -90,24 +108,22 @@ def normalize(payload: dict) -> dict:
 
     tarballs: dict[str, dict] = {}
     macos_tarball: dict | None = None
+    windows_installer: dict | None = None
+    windows_zip: dict | None = None
     for asset in assets:
-        if asset["name"].endswith(MACOS_SUFFIX):
-            if macos_tarball is not None:
-                raise ReleaseError(
-                    f"two assets claim the macOS build: "
-                    f"{macos_tarball['name']} and {asset['name']}"
+        name = asset["name"]
+        if name.endswith(MACOS_SUFFIX):
+            macos_tarball = _claim("macOS build", macos_tarball, asset)
+        elif name.startswith(WINDOWS_INSTALLER_PREFIX) and name.endswith(".exe"):
+            windows_installer = _claim("Windows installer", windows_installer, asset)
+        elif name.endswith(WINDOWS_ZIP_SUFFIX):
+            windows_zip = _claim("Windows zip", windows_zip, asset)
+        else:
+            arch = tarball_arch(name)
+            if arch is not None:
+                tarballs[arch] = _claim(
+                    f"{arch} architecture", tarballs.get(arch), asset
                 )
-            macos_tarball = _file_entry(asset)
-            continue
-        arch = tarball_arch(asset["name"])
-        if arch is None:
-            continue
-        if arch in tarballs:
-            raise ReleaseError(
-                f"two assets claim the {arch} architecture: "
-                f"{tarballs[arch]['name']} and {asset['name']}"
-            )
-        tarballs[arch] = _file_entry(asset)
     if not tarballs:
         raise ReleaseError("release has no installable tarball")
 
@@ -132,6 +148,8 @@ def normalize(payload: dict) -> dict:
         "signed": signature is not None,
         "tarballs": {arch: tarballs[arch] for arch in ARCHES},
         "macos_tarball": macos_tarball,
+        "windows_installer": windows_installer,
+        "windows_zip": windows_zip,
         "checksums": checksums,
         "signature": signature,
         "source_archive": source_archive,

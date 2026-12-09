@@ -1,8 +1,10 @@
 """Tests for the release normalizer, scripts/release_data.py.
 
-Over two saved payloads, never the network (SPEC-download.md,
-"Testing strategy"): the real v0.3.1 release, pinned by release id,
-and a synthetic signed release under the current asset naming.
+Over saved payloads, never the network (SPEC-download.md, "Testing
+strategy"): the real v0.3.1 release, pinned by release id; a synthetic
+signed release under the current asset naming; and the same signed
+shape carrying the Windows pair and no macOS build, which a tag push
+publishes while MACOS_RELEASE reads false.
 unittest, standard library only.
 """
 
@@ -22,10 +24,19 @@ import release_data
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 V031 = FIXTURES / "release-v0.3.1.json"
 SIGNED = FIXTURES / "release-signed.json"
+NO_MACOS = FIXTURES / "release-no-macos.json"
 
 
 def payload_of(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def without_asset(payload: dict, name: str) -> dict:
+    """The payload less one asset, nothing else touched."""
+    return {
+        **payload,
+        "assets": [a for a in payload["assets"] if a["name"] != name],
+    }
 
 
 class FakeResponse(io.BytesIO):
@@ -97,6 +108,10 @@ class V031FixtureTests(unittest.TestCase):
     def test_macos_tarball_absent(self):
         self.assertIsNone(self.out["macos_tarball"])
 
+    def test_windows_pair_absent(self):
+        self.assertIsNone(self.out["windows_installer"])
+        self.assertIsNone(self.out["windows_zip"])
+
     def test_source_archive_and_vendor_tar(self):
         self.assertEqual(self.out["source_archive"]["name"], "v0.3.1.tar.gz")
         self.assertEqual(self.out["source_archive"]["size"], 3326941)
@@ -135,6 +150,55 @@ class SignedFixtureTests(unittest.TestCase):
                 "size": asset["size"],
             },
         )
+
+    def test_windows_pair(self):
+        assets = {a["name"]: a for a in payload_of(SIGNED)["assets"]}
+        for key, name in (
+            ("windows_installer", "DropTerm-Setup-9.9.9.exe"),
+            ("windows_zip", "dropterm-9.9.9-x86_64-windows.zip"),
+        ):
+            asset = assets[name]
+            self.assertEqual(
+                self.out[key],
+                {
+                    "name": name,
+                    "url": asset["browser_download_url"],
+                    "size": asset["size"],
+                },
+            )
+
+
+class NoMacosFixtureTests(unittest.TestCase):
+    """A signed release with the Windows pair and no macOS build."""
+
+    def setUp(self):
+        self.payload = payload_of(NO_MACOS)
+        self.out = release_data.normalize(self.payload)
+
+    def test_windows_pair_without_macos(self):
+        self.assertTrue(self.out["signed"])
+        self.assertIsNone(self.out["macos_tarball"])
+        self.assertEqual(
+            self.out["windows_installer"]["name"], "DropTerm-Setup-9.9.8.exe"
+        )
+        self.assertEqual(
+            self.out["windows_zip"]["name"],
+            "dropterm-9.9.8-x86_64-windows.zip",
+        )
+
+    def test_either_half_alone_is_still_normalized(self):
+        """The pair is two assets, and a missing one is null, never
+        invented and never a refusal: the page offers what is there."""
+        installer_only = release_data.normalize(
+            without_asset(self.payload, "dropterm-9.9.8-x86_64-windows.zip")
+        )
+        self.assertEqual(installer_only["windows_installer"]["name"], "DropTerm-Setup-9.9.8.exe")
+        self.assertIsNone(installer_only["windows_zip"])
+        zip_only = release_data.normalize(
+            without_asset(self.payload, "DropTerm-Setup-9.9.8.exe")
+        )
+        self.assertIsNone(zip_only["windows_installer"])
+        self.assertEqual(zip_only["windows_zip"]["name"], "dropterm-9.9.8-x86_64-windows.zip")
 
 
 class RefusalTests(unittest.TestCase):
@@ -210,6 +274,54 @@ class RefusalTests(unittest.TestCase):
             self.normalize_raw(raw)
         self.assertIn("macOS", str(ctx.exception))
 
+    def test_two_assets_claiming_the_windows_installer_is_refused(self):
+        raw = json.dumps(
+            {
+                "tag_name": "v0.0.1",
+                "published_at": "2026-01-01T00:00:00Z",
+                "html_url": "https://example.com/v0.0.1",
+                "assets": [
+                    {
+                        "name": "DropTerm-Setup-0.0.1.exe",
+                        "browser_download_url": "https://example.com/a.exe",
+                        "size": 1,
+                    },
+                    {
+                        "name": "DropTerm-Setup-0.0.1-other.exe",
+                        "browser_download_url": "https://example.com/b.exe",
+                        "size": 2,
+                    },
+                ],
+            }
+        )
+        with self.assertRaises(release_data.ReleaseError) as ctx:
+            self.normalize_raw(raw)
+        self.assertIn("Windows installer", str(ctx.exception))
+
+    def test_two_assets_claiming_the_windows_zip_is_refused(self):
+        raw = json.dumps(
+            {
+                "tag_name": "v0.0.1",
+                "published_at": "2026-01-01T00:00:00Z",
+                "html_url": "https://example.com/v0.0.1",
+                "assets": [
+                    {
+                        "name": "dropterm-0.0.1-x86_64-windows.zip",
+                        "browser_download_url": "https://example.com/a.zip",
+                        "size": 1,
+                    },
+                    {
+                        "name": "dropterm-0.0.1-aarch64-windows.zip",
+                        "browser_download_url": "https://example.com/b.zip",
+                        "size": 2,
+                    },
+                ],
+            }
+        )
+        with self.assertRaises(release_data.ReleaseError) as ctx:
+            self.normalize_raw(raw)
+        self.assertIn("Windows zip", str(ctx.exception))
+
     def test_malformed_json_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "bad.json"
@@ -256,6 +368,8 @@ class DeterminismTests(unittest.TestCase):
                 "signed",
                 "tarballs",
                 "macos_tarball",
+                "windows_installer",
+                "windows_zip",
                 "checksums",
                 "signature",
                 "source_archive",
@@ -282,8 +396,8 @@ class FetchTests(unittest.TestCase):
         payload = release_data.fetch(opener, token=None)
         return release_data.render(release_data.normalize(payload))
 
-    def test_fetch_matches_from_for_both_fixtures(self):
-        for fixture in (V031, SIGNED):
+    def test_fetch_matches_from_for_every_fixture(self):
+        for fixture in (V031, SIGNED, NO_MACOS):
             via_from = release_data.render(release_data.normalize(payload_of(fixture)))
             self.assertEqual(self.fetch_fixture(fixture), via_from)
 

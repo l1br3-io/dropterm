@@ -342,9 +342,14 @@ def check(name, states=None):
 
 # The expected download values come from the fixtures themselves — the
 # checker recomputes them through the normalizer, never restates them.
+# The states are release shapes: unsigned is the real v0.3.1 (Linux
+# only), signed the full current release (Linux, macOS, Windows, a
+# signature), no-macos a tag push while MACOS_RELEASE reads false (the
+# Windows pair, no macOS build).
 STATE_FIXTURES = {
     "unsigned": "release-v0.3.1.json",
     "signed": "release-signed.json",
+    "no-macos": "release-no-macos.json",
 }
 
 
@@ -2611,7 +2616,7 @@ def download_html(site: Site):
     return react_page_html(site, DOWNLOAD_REL)
 
 
-@check("download-page", states=("unsigned", "signed", "no-data"))
+@check("download-page", states=("unsigned", "signed", "no-macos", "no-data"))
 def check_download_page(site: Site):
     """/download/ exists, is a full marketing document, and is linked
     from the marketing nav on every page that carries one."""
@@ -2654,7 +2659,9 @@ def check_download_page(site: Site):
 def check_download_unsigned_state(site: Site):
     """The page in the unsigned state: the fixture's version and date,
     both tarballs with their sizes, the checksum check, no signature
-    step, and the installer notice instead of an installer."""
+    step, and the installer notice instead of an installer. A release
+    this old predates the macOS and Windows builds, and is offered
+    neither."""
     release = state_release(site)
     html = download_html(site)
     if release is None or html is None:
@@ -2673,6 +2680,10 @@ def check_download_unsigned_state(site: Site):
         problems.append("/download/: the unsigned-state fixture carries a macOS build")
     if "Download for macOS" in html:
         problems.append("/download/: a release without a macOS build is offered one")
+    if release["windows_installer"] is not None:
+        problems.append("/download/: the unsigned-state fixture carries a Windows build")
+    if "Download for Windows" in html:
+        problems.append("/download/: a release without a Windows build is offered one")
     for arch, entry in release["tarballs"].items():
         label = f"Download for Linux {arch} ({size_label(entry['size'])})"
         if label not in html:
@@ -2693,7 +2704,7 @@ def check_download_unsigned_state(site: Site):
     return problems
 
 
-@check("download-urls-from-data", states=("unsigned", "signed", "no-data"))
+@check("download-urls-from-data", states=("unsigned", "signed", "no-macos", "no-data"))
 def check_download_urls_from_data(site: Site):
     """Every release-file URL on the page is one the state's fixture
     carries — and the no-data state allows none at all."""
@@ -2703,6 +2714,8 @@ def check_download_urls_from_data(site: Site):
         for entry in (
             *release["tarballs"].values(),
             release["macos_tarball"],
+            release["windows_installer"],
+            release["windows_zip"],
             release["checksums"],
             release["signature"],
             release["source_archive"],
@@ -2722,7 +2735,9 @@ def check_download_urls_from_data(site: Site):
 @check("download-no-data-state", states=("no-data",))
 def check_download_no_data_state(site: Site):
     """With no data file the page shows the fallback line and the
-    releases-page link; download-urls-from-data holds the no-URL half."""
+    releases-page link and invents nothing: no platform sentence, since
+    there is no release to build one from; download-urls-from-data
+    holds the no-URL half."""
     html = download_html(site)
     if html is None:
         return ["no download page to check"]
@@ -2731,7 +2746,109 @@ def check_download_no_data_state(site: Site):
         problems.append("/download/: the no-data fallback line is missing")
     if "https://github.com/l1br3-io/dropterm/releases" not in html:
         problems.append("/download/: the releases-page link is missing")
+    if "Prebuilt packages are published" in html:
+        problems.append(
+            "/download/: a build with no release information claims what is published"
+        )
     return problems
+
+
+# The Windows button's label before its size — the hero's and the
+# self-test fixture's one name for it.
+WINDOWS_BUTTON = "Download for Windows, 64-bit"
+
+
+def windows_problems(release: dict, html: str) -> list[str]:
+    """The Windows pair on a page whose release carries it. Each half
+    renders only when the release has it: the installer's hero button
+    with its size, the table rows, both URLs, and the install note in
+    README's words — the two ways to install, the unsigned warning and
+    its way through, the Windows versions. A release carrying neither
+    half is nothing to check here; that it is offered none is the
+    business of the states without a Windows build."""
+    installer = release["windows_installer"]
+    archive = release["windows_zip"]
+    if installer is None and archive is None:
+        return []
+    problems = []
+    if installer is not None:
+        label = f"{WINDOWS_BUTTON} ({size_label(installer['size'])})"
+        for name, needle in (
+            ("the Windows button", label),
+            ("the installer's table row", "Download for Windows (64-bit installer)"),
+            ("the installer's way to install", "a per-user install with a Start-menu entry"),
+        ):
+            if needle not in html:
+                problems.append(f"/download/: {name} {needle!r} is missing")
+        if installer["url"] not in html:
+            problems.append(f"/download/: {installer['name']} is not linked")
+    if archive is not None:
+        for name, needle in (
+            ("the zip's table row", "Download for Windows (64-bit zip)"),
+            ("the zip's way to install", "unzip the zip and run"),
+        ):
+            if needle not in html:
+                problems.append(f"/download/: {name} {needle!r} is missing")
+        if archive["url"] not in html:
+            problems.append(f"/download/: {archive['name']} is not linked")
+    both = installer is not None and archive is not None
+    # The note leads with the installer's way to install when the
+    # release has the installer, and with the zip's otherwise.
+    lead = "On Windows, run " if installer is not None else "On Windows, unzip "
+    for name, needle in (
+        ("the install note's lead", lead),
+        ("the unsigned sentence", "Both are unsigned" if both else "It is unsigned"),
+        ("the SmartScreen warning", "Windows protected your PC"),
+        ("the SmartScreen way through", "More info"),
+        ("the SmartScreen way through", "Run anyway"),
+        ("the Windows versions", "Windows 10 from version 1809 and on Windows 11"),
+    ):
+        if needle not in html:
+            problems.append(f"/download/: {name} {needle!r} is missing")
+    return problems
+
+
+def platform_sentence(release: dict) -> str:
+    """The hero's platform sentence for a release, built the way the
+    page builds it: the systems with a prebuilt package — Linux
+    always, the normalizer refusing a release without a tarball — then
+    the rest, sent to the source path below."""
+    macos = release["macos_tarball"] is not None
+    windows = bool(release["windows_installer"] or release["windows_zip"])
+    prebuilt = ["Linux"]
+    if macos:
+        prebuilt.append("Apple-silicon macOS")
+    if windows:
+        prebuilt.append("Windows")
+    source = [
+        name
+        for name, carried in (("macOS", macos), ("Windows", windows))
+        if not carried
+    ]
+    if len(prebuilt) == 1:
+        published = "Linux only"
+    elif len(prebuilt) == 2:
+        published = " and ".join(prebuilt)
+    else:
+        published = f"{prebuilt[0]}, {prebuilt[1]}, and {prebuilt[2]}"
+    sentence = f"Prebuilt packages are published for {published}."
+    if source:
+        sentence += f" On {' or '.join(source)}, build from source below."
+    else:
+        sentence += " On any other system, build from source below."
+    return sentence
+
+
+def platform_sentence_problems(release: dict, html: str) -> list[str]:
+    """The hero's platform sentence says what the release is prebuilt
+    for and sends every other system to the source path. The expected
+    sentence is built from the release (platform_sentence), so each
+    state's shape is held: Linux alone, Linux with the Windows pair,
+    all three."""
+    sentence = platform_sentence(release)
+    if sentence not in html:
+        return [f"/download/: the platform sentence {sentence!r} is missing"]
+    return []
 
 
 @check("download-signed-state", states=("signed",))
@@ -2743,7 +2860,8 @@ def check_download_signed_state(site: Site):
     fixture's macOS build rides everywhere the Linux tarballs do: the
     hero button, the release table, the platform sentence, and the
     one-command section's Apple-Silicon Mac lead with the completions
-    path."""
+    path. The fixture's Windows pair rides the hero and the table with
+    its install note (windows_problems)."""
     release = state_release(site)
     html = download_html(site)
     if release is None or html is None:
@@ -2769,7 +2887,6 @@ def check_download_signed_state(site: Site):
         for needle in (
             ("the macOS button", "Download for macOS, Apple silicon"),
             ("the macOS table row", "Download for macOS (Apple silicon)"),
-            ("the macOS platform sentence", "Linux and Apple-silicon macOS"),
             ("the installer's Mac lead", "on Linux and an Apple-Silicon Mac:"),
             ("the macOS install note", "Apple silicon only, no"),
             ("the completions path", "~/Library/Application Support/"),
@@ -2777,6 +2894,40 @@ def check_download_signed_state(site: Site):
             name, text = needle
             if text not in html:
                 problems.append(f"/download/: {name} {text!r} is missing")
+    if release["windows_installer"] is None:
+        problems.append("/download/: the signed-state fixture carries no Windows build")
+    else:
+        problems += windows_problems(release, html)
+    problems += platform_sentence_problems(release, html)
+    return problems
+
+
+@check("download-no-macos-state", states=("no-macos",))
+def check_download_no_macos_state(site: Site):
+    """The page for a release with the Windows pair and no macOS build
+    (a tag push while MACOS_RELEASE reads false): the Windows pair
+    everywhere the signed state carries it, the platform sentence
+    naming Linux and Windows with macOS on the source path, and no
+    macOS button, row, or note."""
+    release = state_release(site)
+    html = download_html(site)
+    if release is None or html is None:
+        return ["no download page or fixture release to check"]
+    problems = []
+    if release["macos_tarball"] is not None:
+        problems.append("/download/: the no-macos-state fixture carries a macOS build")
+    for name, needle in (
+        ("a macOS button", "Download for macOS"),
+        ("the installer's Mac lead", "Apple-Silicon Mac"),
+        ("the macOS install note", "~/Library/Application Support/"),
+    ):
+        if needle in html:
+            problems.append(f"/download/: a release without a macOS build carries {name}")
+    if release["windows_installer"] is None:
+        problems.append("/download/: the no-macos-state fixture carries no Windows build")
+    else:
+        problems += windows_problems(release, html)
+    problems += platform_sentence_problems(release, html)
     return problems
 
 
@@ -2812,7 +2963,7 @@ TAG_DISPLAY_NONE = re.compile(
 SPRITE_SVG = re.compile(r"<svg[^>]*style\s*=\s*[\"\']display:\s*none", re.I)
 
 
-@check("download-hides-nothing", states=("unsigned", "signed", "no-data"))
+@check("download-hides-nothing", states=("unsigned", "signed", "no-macos", "no-data"))
 def check_download_hides_nothing(site: Site):
     """With scripts off, both buttons stand as links and every row
     shows: neither the page's markup nor the emphasis sources hide
@@ -2842,16 +2993,26 @@ def check_download_hides_nothing(site: Site):
     return problems
 
 
-@check("download-never-claims", states=("unsigned", "signed", "no-data"))
+@check("download-never-claims", states=("unsigned", "signed", "no-macos", "no-data"))
 def check_download_never_claims(site: Site):
-    """Never, in any state: a package format no release artifact backs,
-    and the installer line without the inspect variant beside it."""
+    """Never, in any state: a package format the state's release has no
+    artifact for, and the installer line without the inspect variant
+    beside it. The .exe is the Windows pair's, and a release backs it
+    only by carrying the installer or the zip (v0.6.0 was the first);
+    a .deb, .dmg, .msi, .rpm, or AppImage names a package no release
+    has ever carried."""
     html = download_html(site)
     if html is None:
         return ["no download page to check"]
+    release = state_release(site)
+    backed = (
+        {"exe"}
+        if release and (release["windows_installer"] or release["windows_zip"])
+        else set()
+    )
     problems = [
         f"/download/: names a .{hit} package, which has no artifact"
-        for hit in sorted(set(PACKAGE_FORMAT.findall(html)))
+        for hit in sorted(set(PACKAGE_FORMAT.findall(html)) - backed)
     ]
     if INSTALLER_LINE in html and INSPECT_VARIANT not in html:
         problems.append(
@@ -3183,29 +3344,80 @@ def fixture_download_page(state="unsigned"):
     """The built /download/ in a fixture state: the values the download
     checks assert, computed from the fixture itself. The signed state
     carries the installer line with its inspect variant, the signature
-    step, and the knobs; the unsigned one, the notice instead."""
+    step, and the knobs; the unsigned one, the notice instead. The
+    macOS build and the Windows pair render as the page renders them:
+    wherever the fixture carries them — hero button, table row, and
+    note — and nowhere it does not."""
     r = fixture_release(state)
+    macos = r["macos_tarball"]
+    installer = r["windows_installer"]
+    archive = r["windows_zip"]
     buttons = "".join(
         f'<a class="cta" href="{e["url"]}" data-arch="{a}">Download for Linux {a}'
         f" ({size_label(e['size'])})</a>"
         for a, e in r["tarballs"].items()
     )
+    if macos:
+        buttons += (
+            f'<a class="cta" href="{macos["url"]}" data-arch="macos">'
+            f"Download for macOS, Apple silicon ({size_label(macos['size'])})</a>"
+        )
+    if installer:
+        buttons += (
+            f'<a class="cta" href="{installer["url"]}" data-arch="windows">'
+            f"{WINDOWS_BUTTON} ({size_label(installer['size'])})</a>"
+        )
+    rows = [(e, f"Linux {a}") for a, e in r["tarballs"].items()]
+    if macos:
+        rows.append((macos, "Download for macOS (Apple silicon)"))
+    if installer:
+        rows.append((installer, "Download for Windows (64-bit installer)"))
+    if archive:
+        rows.append((archive, "Download for Windows (64-bit zip)"))
+    rows.append((r["checksums"], "SHA-256 checksums"))
+    if r["signature"]:
+        rows.append((r["signature"], "Signature"))
+    rows.append((r["source_archive"], "Source archive"))
+    rows.append((r["vendor_tar"], "Offline-rebuild snapshot"))
     files = "".join(
         f"<tr><td>{e['name']}</td><td>{size_label(e['size'])}</td>"
         f'<td><a href="{e["url"]}">{label}</a></td></tr>'
-        for e, label in (
-            *((e, f"Linux {a}") for a, e in r["tarballs"].items()),
-            (r["checksums"], "SHA-256 checksums"),
-            *((r["signature"], "Signature") for _ in [0] if r["signature"]),
-            (r["source_archive"], "Source archive"),
-            (r["vendor_tar"], "Offline-rebuild snapshot"),
-        )
+        for e, label in rows
     )
+    windows_note = ""
+    if installer or archive:
+        both = installer is not None and archive is not None
+        if installer is not None:
+            lead = (
+                "<p>On Windows, run the installer for a per-user install with a "
+                "Start-menu entry and no password, or unzip the zip and run "
+                "<code>dropterm.exe</code> from anywhere. "
+                if both
+                else "<p>On Windows, run the installer for a per-user install with "
+                "a Start-menu entry and no password. "
+            )
+        else:
+            lead = (
+                "<p>On Windows, unzip the zip and run <code>dropterm.exe</code> "
+                "from anywhere; nothing is installed. "
+            )
+        windows_note = (
+            lead
+            + ("Both are unsigned: " if both else "It is unsigned: ")
+            + "the first run meets Windows' \"Windows protected your PC\" warning, "
+            "which wants <strong>More info</strong>, then <strong>Run anyway</strong>."
+            " Runs on Windows 10 from version 1809 and on Windows 11, 64-bit.</p>"
+        )
     if r["signed"]:
         onecommand = (
             '<section class="dl-onecommand"><h2>One command</h2>'
-            '<div class="dl-panel"><p>One command:</p>'
-            "<pre><code>curl -fsSL https://raw.githubusercontent.com/"
+            '<div class="dl-panel">'
+            + (
+                "<p>One command, on Linux and an Apple-Silicon Mac:</p>"
+                if macos
+                else "<p>One command:</p>"
+            )
+            + "<pre><code>curl -fsSL https://raw.githubusercontent.com/"
             "l1br3-io/dropterm/main/scripts/install.sh | sh</code></pre>"
             "<p>Inspect before running:</p>"
             "<pre><code>curl -fsSL https://raw.githubusercontent.com/"
@@ -3216,7 +3428,17 @@ def fixture_download_page(state="unsigned"):
             "checksums, and installs the usr/ tree into ~/.local — no "
             "sudo. Knobs (DROPTERM_VERSION, DROPTERM_PREFIX, "
             "DROPTERM_NO_MODIFY_PATH) and the exact file list are in "
-            "the script header.</p></div></section>"
+            "the script header.</p>"
+            + (
+                "<p>On a Mac the same command installs the macOS build — "
+                "Apple silicon only, no <code>.app</code> bundle — and seats "
+                "the optional completions file under <code>"
+                "~/Library/Application Support/io.github.l1br3_io.dropterm/"
+                "</code>.</p>"
+                if macos
+                else ""
+            )
+            + "</div></section>"
         )
         signature_lines = (
             f"curl -LO {r['signature']['url']}\n"
@@ -3250,8 +3472,8 @@ def fixture_download_page(state="unsigned"):
         f"<p>DropTerm {r['version']} · published {r['published_at'][:10]}"
         ' · <a href="/dropterm/docs/page/">release notes</a></p>'
         f"{buttons}"
-        "<p>Prebuilt packages are published for Linux only; "
-        "on macOS and Windows, build from source.</p>"
+        f'<p class="dl-note">{platform_sentence(r)}</p>'
+        f"{windows_note}"
         "</section>"
         f"{onecommand}"
         '<section class="dl-release"><h2>From a release</h2>'
@@ -4179,7 +4401,9 @@ MUTATIONS = {
     # The download checks (DL3). A plain lambda mutates only the bad
     # twin; a dict may also reshape the clean twin — the no-data
     # state's real page is the fallback shape, which the shared
-    # fixture cannot carry.
+    # fixture cannot carry — and name the state both twins are read
+    # in (`state`; unsigned when unnamed): a state-tagged check
+    # proves itself against its own state's release.
     "download-page": {
         "bad": lambda source, build: (build / "index.html").write_text(
             (build / "index.html")
@@ -4194,13 +4418,23 @@ MUTATIONS = {
             .read_text(encoding="utf-8")
             .replace("DropTerm 0.3.1", "DropTerm 9.9.9")
             .replace("sha256sum -c --ignore-missing sha256sums\n", "")
-            + "<p>ssh-keygen -Y verify</p>",
+            # A signature step, and a Windows button for a release
+            # that carries no Windows build.
+            + "<p>ssh-keygen -Y verify</p>"
+            '<a href="#">Download for Windows, 64-bit (12 MiB)</a>',
             encoding="utf-8",
         ),
     },
     "download-urls-from-data": {
+        # The signed state: its page carries the Windows pair's URLs,
+        # which the release data must allow.
+        "state": "signed",
+        "clean": lambda source, build: (build / "download" / "index.html").write_text(
+            fixture_download_page("signed"), encoding="utf-8"
+        ),
         "bad": lambda source, build: (build / "download" / "index.html").write_text(
-            (build / "download" / "index.html").read_text(encoding="utf-8")
+            fixture_download_page("signed")
+            # A file the release does not carry.
             + '<a href="https://github.com/l1br3-io/dropterm/releases/download/'
             'v9.9.9/other.tar.gz">x</a>',
             encoding="utf-8",
@@ -4223,22 +4457,48 @@ MUTATIONS = {
         ),
     },
     "download-signed-state": {
+        "state": "signed",
         "clean": lambda source, build: (build / "download" / "index.html").write_text(
             fixture_download_page("signed"), encoding="utf-8"
         ),
         "bad": lambda source, build: (build / "download" / "index.html").write_text(
             fixture_download_page("signed")
             # The acceptance's named fixture: a signed page whose
-            # installer line has no inspect variant beside it.
+            # installer line has no inspect variant beside it; and its
+            # Windows button reading as another system's.
             .replace("Inspect before running:", "Run it directly:")
             .replace(
                 "-o install.sh &amp;&amp; less install.sh &amp;&amp; sh install.sh",
                 "",
+            )
+            .replace(WINDOWS_BUTTON, "Download for Linux"),
+            encoding="utf-8",
+        ),
+    },
+    "download-no-macos-state": {
+        "state": "no-macos",
+        "clean": lambda source, build: (build / "download" / "index.html").write_text(
+            fixture_download_page("no-macos"), encoding="utf-8"
+        ),
+        "bad": lambda source, build: (build / "download" / "index.html").write_text(
+            fixture_download_page("no-macos")
+            # The Windows button reading as another system's, and a
+            # macOS build the release does not carry.
+            .replace(WINDOWS_BUTTON, "Download for Linux")
+            .replace(
+                "</section>",
+                '<a href="#" data-arch="macos">Download for macOS</a>'
+                "<p>on Linux and an Apple-Silicon Mac: "
+                "~/Library/Application Support/</p></section>",
+                1,
             ),
             encoding="utf-8",
         ),
     },
     "download-never-claims": {
+        # The signed state: its page names the installer's .exe, which
+        # the release backs — the clean twin passes only for that.
+        "state": "signed",
         "bad": lambda source, build: (build / "download" / "index.html").write_text(
             (build / "download" / "index.html").read_text(encoding="utf-8")
             + "<p>dropterm_1.0.deb for your desktop, or the .dmg.</p>"
@@ -4334,9 +4594,17 @@ def run_self_test() -> int:
             clean_root.mkdir(parents=True)
             bad_root.mkdir(parents=True)
             clean_source, clean_build = write_fixture(clean_root)
-            clean = Site(clean_build, clean_source, state="unsigned")
-            source, build = write_fixture(bad_root)
             mutation = MUTATIONS[name]
+            # A state-tagged check proves itself in its own state's
+            # build: a dict entry names it, and both twins are read in
+            # it, each against that state's fixture release.
+            state = (
+                mutation.get("state", "unsigned")
+                if isinstance(mutation, dict)
+                else "unsigned"
+            )
+            clean = Site(clean_build, clean_source, state=state)
+            source, build = write_fixture(bad_root)
             if isinstance(mutation, dict):
                 # A per-check clean adjustment: the state's real page
                 # may differ from the shared fixture's (no-data).
@@ -4345,7 +4613,7 @@ def run_self_test() -> int:
                 mutation["bad"](source, build)
             else:
                 mutation(source, build)
-            bad = Site(build, source, state="unsigned")
+            bad = Site(build, source, state=state)
             clean_problems = CHECKS[name](clean)
             bad_problems = CHECKS[name](bad)
             if clean_problems or not bad_problems:
@@ -4407,8 +4675,8 @@ def main(argv=None) -> int:
     p_check.add_argument("--only", help="run one named check")
     p_check.add_argument(
         "--state",
-        help="the download build state (unsigned, signed, no-data): runs "
-        "the generic checks plus those tagged for this state",
+        help="the download build state (unsigned, signed, no-macos, "
+        "no-data): runs the generic checks plus those tagged for this state",
     )
     p_check.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
 

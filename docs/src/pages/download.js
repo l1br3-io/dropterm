@@ -4,18 +4,22 @@
 // customFields, the one Node context the build always has, so an
 // absent file is a fallback line, not a build failure. This file
 // carries no version, no file name, no size, and no download URL.
-// The one-command installer renders against any release. Against one
-// predating signed checksums it says so, naming the verification the
-// release cannot carry; the script prints the same downgrade when it
-// runs. The platform emphasis (DL5) runs in an effect: it
-// reorders and labels only — it hides nothing, creates nothing, and
-// changes no text, so with scripts off both buttons stand as links
-// and every row shows.
+// A build the release carries renders wherever the Linux tarballs do:
+// the macOS tarball, and the Windows pair — the installer and the zip
+// — each absent for a release without it; the hero's platform sentence
+// is built from the same facts, and says nothing when there is no
+// release to build it from. The one-command installer renders against
+// any release. Against one predating signed checksums it says so,
+// naming the verification the release cannot carry; the script prints
+// the same downgrade when it runs. The platform emphasis (DL5) runs in
+// an effect: it reorders and labels only — it hides nothing, creates
+// nothing, and changes no text, so with scripts off every button
+// stands as a link and every row shows.
 import React, { useEffect } from "react";
 import Head from "@docusaurus/Head";
 import Link from "@docusaurus/Link";
 import useDocusaurusContext from "@docusaurus/useDocusaurusContext";
-import { detectPlatform } from "../lib/detectPlatform";
+import { detectPlatform, emphasizedButton } from "../lib/detectPlatform";
 import { MarketingNav, MarketingFooter } from "../components/Marketing";
 import "../css/landing.css";
 
@@ -26,21 +30,83 @@ function fileSize(size) {
   return mib > 0 ? `${mib} MiB` : `${Math.ceil((size * 1.0) / 1024)} KiB`;
 }
 
+// The hero's platform sentence, built from what the release carries:
+// the systems with a prebuilt package, then the rest, sent to the
+// source path below. A Linux tarball is always one of them — the
+// normalizer refuses a release without one — so Linux always leads.
+function platformSentence(macos, windows) {
+  const prebuilt = ["Linux"];
+  if (macos) {
+    prebuilt.push("Apple-silicon macOS");
+  }
+  if (windows) {
+    prebuilt.push("Windows");
+  }
+  const elsewhere = [];
+  if (!macos) {
+    elsewhere.push("macOS");
+  }
+  if (!windows) {
+    elsewhere.push("Windows");
+  }
+  const list =
+    prebuilt.length === 1
+      ? "Linux only"
+      : prebuilt.length === 2
+        ? `${prebuilt[0]} and ${prebuilt[1]}`
+        : `${prebuilt[0]}, ${prebuilt[1]}, and ${prebuilt[2]}`;
+  const rest = elsewhere.length
+    ? `On ${elsewhere.join(" or ")}, build from source below.`
+    : "On any other system, build from source below.";
+  return `Prebuilt packages are published for ${list}. ${rest}`;
+}
+
+// The Windows install note, in README's words: the ways to install the
+// halves the release carries, the unsigned warning and its way
+// through, and the Windows versions the build runs on.
+function WindowsNote({ installer, archive }) {
+  if (!installer && !archive) {
+    return null;
+  }
+  const both = Boolean(installer && archive);
+  return (
+    <p className="dl-note">
+      {installer ? (
+        both ? (
+          <React.Fragment>
+            {"On Windows, run the installer for a per-user install with a Start-menu entry and no password, or unzip the zip and run "}
+            <code>dropterm.exe</code>
+            {" from anywhere. "}
+          </React.Fragment>
+        ) : (
+          "On Windows, run the installer for a per-user install with a Start-menu entry and no password. "
+        )
+      ) : (
+        <React.Fragment>
+          {"On Windows, unzip the zip and run "}
+          <code>dropterm.exe</code>
+          {" from anywhere; nothing is installed. "}
+        </React.Fragment>
+      )}
+      {both ? "Both are unsigned: " : "It is unsigned: "}
+      {"the first run meets Windows' \"Windows protected your PC\" warning, which wants "}
+      <strong>More info</strong>
+      {", then "}
+      <strong>Run anyway</strong>
+      {". Runs on Windows 10 from version 1809 and on Windows 11, 64-bit."}
+    </p>
+  );
+}
+
 function PlatformEmphasis() {
   useEffect(() => {
     const platform = detectPlatform(
       navigator.userAgent || "",
       navigator.userAgentData || null,
     );
-    // Linux matches on the architecture; macOS matches on the
-    // operating system — the release's macOS build is Apple-silicon
-    // only, so the one button serves every Mac.
-    const want =
-      platform.os === "Linux" && platform.arch
-        ? platform.arch
-        : platform.os === "macOS"
-          ? "macos"
-          : null;
+    // The reading names the one button it matches, or none and the
+    // page stays as it renders.
+    const want = emphasizedButton(platform);
     if (!want) {
       return;
     }
@@ -78,6 +144,10 @@ export default function Download() {
   const r = siteConfig.customFields.release ?? null;
   const tarballs = r ? Object.entries(r.tarballs) : [];
   const macos = r ? (r.macos_tarball ?? null) : null;
+  const windows = r ? (r.windows_installer ?? null) : null;
+  const windowsZip = r ? (r.windows_zip ?? null) : null;
+  // Either half of the Windows pair makes Windows a prebuilt system.
+  const onWindows = Boolean(windows || windowsZip);
   const example = r
     ? r.tarballs.x86_64 ?? Object.values(r.tarballs)[0]
     : null;
@@ -85,9 +155,9 @@ export default function Download() {
     <div className="landing">
       <Head>
         <title>Download DropTerm</title>
-        <meta name="description" content="Prebuilt Linux and Apple-silicon macOS tarballs, the checksums to verify them, and the source path for every other system — the latest release, resolved at build time." />
+        <meta name="description" content="Prebuilt packages for Linux, Apple-silicon macOS, and Windows, the checksums to verify them, and the source path for every other system — the latest release, resolved at build time." />
         <meta property="og:title" content="Download DropTerm" />
-        <meta property="og:description" content="Prebuilt Linux and Apple-silicon macOS tarballs, the checksums to verify them, and the source path for every other system." />
+        <meta property="og:description" content="Prebuilt packages for Linux, Apple-silicon macOS, and Windows, the checksums to verify them, and the source path for every other system." />
         <meta property="og:type" content="website" />
       </Head>
       <MarketingNav />
@@ -136,13 +206,24 @@ export default function Download() {
                     {`Download for macOS, Apple silicon (${fileSize(macos.size)})`}
                   </a>
                 )}
+                {windows && (
+                  <a
+                    className="cta"
+                    href={windows.url}
+                    data-arch="windows"
+                    key="windows"
+                  >
+                    {`Download for Windows, 64-bit (${fileSize(windows.size)})`}
+                  </a>
+                )}
               </div>
             )}
-            <p className="dl-note">
-              {macos
-                ? "Prebuilt packages are published for Linux and Apple-silicon macOS. On Windows, build from source below."
-                : "Prebuilt packages are published for Linux only. On macOS or Windows, build from source below."}
-            </p>
+            {r && (
+              <p className="dl-note">
+                {platformSentence(Boolean(macos), onWindows)}
+              </p>
+            )}
+            <WindowsNote installer={windows} archive={windowsZip} />
           </div>
         </section>
 
@@ -224,6 +305,20 @@ export default function Download() {
                             Download for macOS (Apple silicon)
                           </a>
                         </td>
+                      </tr>
+                    )}
+                    {windows && (
+                      <tr key={windows.name}>
+                        <td>{windows.name}</td>
+                        <td>{fileSize(windows.size)}</td>
+                        <td><a href={windows.url}>Download for Windows (64-bit installer)</a></td>
+                      </tr>
+                    )}
+                    {windowsZip && (
+                      <tr key={windowsZip.name}>
+                        <td>{windowsZip.name}</td>
+                        <td>{fileSize(windowsZip.size)}</td>
+                        <td><a href={windowsZip.url}>Download for Windows (64-bit zip)</a></td>
                       </tr>
                     )}
                     {r.checksums && (

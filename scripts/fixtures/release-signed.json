@@ -19,6 +19,16 @@
       "size": 22544384
     },
     {
+      "name": "DropTerm-Setup-9.9.9.exe",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/DropTerm-Setup-9.9.9.exe",
+      "size": 12919928
+    },
+    {
+      "name": "dropterm-9.9.9-x86_64-windows.zip",
+      "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/dropterm-9.9.9-x86_64-windows.zip",
+      "size": 16054319
+    },
+    {
       "name": "sha256sums",
       "browser_download_url": "https://github.com/l1br3-io/dropterm/releases/download/v9.9.9/sha256sums",
       "size": 420

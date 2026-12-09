@@ -860,9 +860,13 @@ docs-build:
 # with the state's release data written from its fixture (`--from`) or
 # left absent, and run the generic checks plus the state's tagged ones
 # over that build — the fixtures are saved payloads, nothing here
-# touches the network. Its own recipe, not part of `just check`: that
-# gate runs on machines without node, and the Pages workflow already
-# builds the site on every pull request.
+# touches the network; the states are release shapes: unsigned is the
+# real v0.3.1 (Linux only), signed the full current release (Linux,
+# macOS, the Windows pair, a signature), no-macos a tag push while
+# MACOS_RELEASE reads false (the Windows pair, no macOS build), and
+# no-data a build that found no release. Its own recipe, not part of
+# `just check`: that gate runs on machines without node, and the Pages
+# workflow already builds the site on every pull request.
 site-check: docs-build
     #!/usr/bin/env bash
     set -euo pipefail
@@ -873,7 +877,7 @@ site-check: docs-build
     "$j" quietly "node --test scripts/download-script.test.cjs"
     "$j" quietly "node --test scripts/icon-names.test.cjs"
     "$j" quietly "python3 -m unittest scripts/release_data_test.py"
-    for state in unsigned signed no-data; do
+    for state in unsigned signed no-macos no-data; do
         root="$site/states/$state"
         rm -rf "$root"
         mkdir -p "$root/source"
@@ -893,6 +897,9 @@ site-check: docs-build
                 ;;
             signed)
                 python3 scripts/release_data.py --from scripts/fixtures/release-signed.json --out "$root/source/_data/release.json"
+                ;;
+            no-macos)
+                python3 scripts/release_data.py --from scripts/fixtures/release-no-macos.json --out "$root/source/_data/release.json"
                 ;;
             no-data)
                 rm -f "$root/source/_data/release.json"

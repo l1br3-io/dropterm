@@ -10,7 +10,7 @@ const assert = require("node:assert");
 const path = require("node:path");
 const test = require("node:test");
 
-const { detectPlatform } = require(
+const { detectPlatform, emphasizedButton } = require(
   path.join(__dirname, "..", "docs", "src", "lib", "detectPlatform.js"),
 );
 
@@ -66,4 +66,35 @@ test("Windows agents get Windows with a null architecture", () => {
 
 test("an empty agent string gets nulls", () => {
   assert.deepStrictEqual(detectPlatform("", null), { os: null, arch: null });
+});
+
+// The button the emphasis puts first is named by the button's own
+// data-arch value, and a reading that matches no button gets null: the
+// page then stands as it renders.
+test("a Linux reading wants the tarball of its architecture", () => {
+  assert.strictEqual(emphasizedButton({ os: "Linux", arch: "x86_64" }), "x86_64");
+  assert.strictEqual(emphasizedButton({ os: "Linux", arch: "aarch64" }), "aarch64");
+});
+
+test("a Mac wants the macOS button and a PC the Windows one", () => {
+  // Both builds come in one flavour, so the reading's null
+  // architecture is no obstacle.
+  assert.strictEqual(emphasizedButton({ os: "macOS", arch: null }), "macos");
+  assert.strictEqual(emphasizedButton({ os: "Windows", arch: null }), "windows");
+});
+
+test("a Windows agent string is detected and wants the Windows button", () => {
+  const ua =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+  assert.strictEqual(
+    emphasizedButton(detectPlatform(ua, { platform: "Windows" })),
+    "windows",
+  );
+});
+
+test("a reading that matches no button wants none", () => {
+  assert.strictEqual(emphasizedButton({ os: null, arch: null }), null);
+  // Linux on an architecture the tokens did not recognise: no
+  // tarball of its own, so no button is put first in its name.
+  assert.strictEqual(emphasizedButton({ os: "Linux", arch: null }), null);
 });

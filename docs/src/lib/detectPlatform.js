@@ -1,9 +1,11 @@
-// The download page's platform detection (DD-9, from SPEC-download
-// DL5): recognise the visitor's operating system and architecture
-// from the user agent. Pure and synchronous, so the page's effect can
-// call it and Node's test runner can require it directly. Only a
-// Linux reading can match a tarball this page offers; anything else
-// gets nulls and the page stays as it renders.
+// The download page's platform logic (DD-9, from SPEC-download DL5):
+// recognise the visitor's operating system and architecture from the
+// user agent, and say which of the page's buttons that reading puts
+// first. Pure and synchronous, so the page's effect can call it and
+// Node's test runner can require it directly. The architecture is
+// read for Linux only, the one system with a tarball per
+// architecture; a reading that matches no button gets nulls and the
+// page stays as it renders.
 "use strict";
 
 function detectPlatform(userAgent, userAgentData) {
@@ -20,7 +22,8 @@ function detectPlatform(userAgent, userAgentData) {
     os = "Linux";
   }
   // The architecture tokens ride the user-agent string, and only a
-  // Linux reading can match a tarball this page offers.
+  // Linux reading can match a tarball this page offers; macOS and
+  // Windows each come in one build, matched on the operating system.
   var arch = null;
   if (os === "Linux") {
     if (/(x86_64|amd64|x86-64)/i.test(ua)) {
@@ -32,4 +35,22 @@ function detectPlatform(userAgent, userAgentData) {
   return { os: os, arch: arch };
 }
 
-module.exports = { detectPlatform };
+// The button a reading puts first, named by the data-arch value the
+// page's buttons carry: the Linux tarball of the visitor's
+// architecture, the one macOS build on a Mac, the one Windows build
+// on a PC. Null when the reading matches no button.
+function emphasizedButton(platform) {
+  var reading = platform || {};
+  if (reading.os === "Linux" && reading.arch) {
+    return reading.arch;
+  }
+  if (reading.os === "macOS") {
+    return "macos";
+  }
+  if (reading.os === "Windows") {
+    return "windows";
+  }
+  return null;
+}
+
+module.exports = { detectPlatform, emphasizedButton };
