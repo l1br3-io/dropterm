@@ -38,7 +38,10 @@ release reference is [Releasing](../docs/docs/development.md) in
 
 A tag push without the secret fails the signing step rather than
 publishing an unsigned release; a dry-run (`workflow_dispatch`) without
-it assembles the set unsigned, with a notice.
+it assembles the set unsigned, with a notice. The step then verifies the
+signature against `allowed_signers` at the checked-out commit, the file
+the installer fetches from the release tag: a secret that is not that
+key's mate fails the same step, before anything is published.
 
 ## Verify a release (users)
 

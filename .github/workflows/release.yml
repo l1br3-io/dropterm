@@ -358,8 +358,16 @@ jobs:
           trap 'rm -rf "$keydir"' EXIT
           printf '%s\n' "$RELEASE_SIGN_KEY" > "$keydir/key"
           cd out
-          ssh-keygen -Y sign -f "$keydir/key" -n file sha256sums
-          ls -l sha256sums.sig
+            ssh-keygen -Y sign -f "$keydir/key" -n file sha256sums
+            ls -l sha256sums.sig
+            # The signature must verify against the public half committed
+            # at this ref: install.sh fetches keys/allowed_signers from the
+            # release tag and refuses to install when this check fails
+            # there. A secret that is not the mate of that file would
+            # publish a release the one-command installer rejects, so the
+            # step fails here, before anything is public.
+            ssh-keygen -Y verify -f "$GITHUB_WORKSPACE/keys/allowed_signers" \
+              -I dropterm-release -s sha256sums.sig -n file < sha256sums
 
       - name: Publish GitHub Release
         if: github.event_name == 'push'
