@@ -403,5 +403,5 @@ jobs:
         run: |
           set -eu
           gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
-            -f event_name=release-published
+            -f event_type=release-published
           echo "dispatched release-published: pages.yml rebuilds the download page for ${GITHUB_REF_NAME}"
