@@ -10,7 +10,7 @@ authors = ["l1br3-io"]
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.93"
-description = "A native, Yakuake/Guake-style drop-down terminal for the COSMIC desktop"
+description = "A native, Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows"
 repository = "https://github.com/l1br3-io/dropterm"
 
 [[bin]]

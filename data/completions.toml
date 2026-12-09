@@ -35307,7 +35307,7 @@ name = "command"
 optional = true
 [[commands]]
 name = "dropterm"
-description = "A native, Yakuake/Guake-style drop-down terminal for the COSMIC desktop"
+description = "A native, Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows"
 
 [[commands.subcommands]]
 name = "toggle"
