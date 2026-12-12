@@ -575,6 +575,30 @@ fn the_editor_s_panel_section_follows_the_script_commands_under_its_guard() {
     );
 }
 
+/// The capture chip's hover and press carry a ground under its ink
+/// (the Kit's Custom variant leaves both transparent unless told, and
+/// the chip's ink is picked for contrast against the accent ground,
+/// not the row behind it, so a transparent hover hides the chip): the
+/// accent at full strength on hover, a held state in the ink's own
+/// family.
+#[test]
+fn the_capture_chip_s_hover_and_press_carry_the_accent_ground() {
+    let source = include_str!("../settings/keybindings_page.rs");
+    let chip = source
+        .split("fn capture_chip(")
+        .nth(1)
+        .expect("the shared capture chip stands")
+        .split("\n}\n")
+        .next()
+        .expect("the helper's own body");
+    assert!(
+        chip.contains(".hover(cx.theme().accent)")
+            && chip.contains(".active(")
+            && chip.contains(".mix_oklab(cx.theme().accent_foreground, 0.85)"),
+        "the chip's hover and press keep the accent ground under its ink: {chip}"
+    );
+}
+
 /// Every row builder offers the Clear on the shell's verb, behind the
 /// has-a-chord gate (keybind-clear KC1, KD1, KD2): the builtin rows,
 /// the script-command rows, and the Panel rows each add the one

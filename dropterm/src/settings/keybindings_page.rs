@@ -11,6 +11,7 @@ use super::controls::small_button;
 use super::controls::standalone_button;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
+use gpui_component::Colorize as _;
 use gpui_component::button::ButtonCustomVariant;
 
 /// The conflict line's holder label: the binding row's label, else
@@ -45,7 +46,18 @@ fn capture_chip(
     let target = target.clone();
     let variant = ButtonCustomVariant::new(cx)
         .color(cx.theme().accent)
-        .foreground(cx.theme().accent_foreground);
+        .foreground(cx.theme().accent_foreground)
+        // The Kit's Custom variant leaves hover and active transparent
+        // unless the caller sets them, and the chip's ink is picked for
+        // contrast against the accent ground, not the row behind it, so
+        // both states must carry a ground: the accent at full strength
+        // on hover, pulled toward the ink when held.
+        .hover(cx.theme().accent)
+        .active(
+            cx.theme()
+                .accent
+                .mix_oklab(cx.theme().accent_foreground, 0.85),
+        );
     Button::new(id)
         .label(chord)
         .xsmall()

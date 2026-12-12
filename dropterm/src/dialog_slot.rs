@@ -22,6 +22,7 @@ use gpui::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, div,
 };
 use gpui_component::ActiveTheme as _;
+use gpui_component::Colorize as _;
 use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -797,6 +798,16 @@ impl DialogSlot {
                         paint.background.map_or(fg, crate::tab_bar::readable_on)
                     });
                     variant = variant.foreground(foreground);
+                    // The Kit's Custom variant leaves hover and active
+                    // transparent unless the caller sets them, and the
+                    // ink is picked against the painted ground, so a
+                    // painted button's states carry that ground: full
+                    // strength on hover, pulled toward the ink when held.
+                    if let Some(background) = paint.background {
+                        variant = variant
+                            .hover(background)
+                            .active(background.mix_oklab(foreground, 0.85));
+                    }
                     verb.custom(variant)
                 } else {
                     verb.secondary()
@@ -930,6 +941,28 @@ mod tests {
                 "accent".to_owned()
             ))],
             "the accent ground only — no ink declaration"
+        );
+    }
+
+    /// A painted dialog button's hover and press carry its ground (the
+    /// Kit's Custom variant leaves both transparent unless told, and
+    /// the button's ink is picked against the painted ground, so a
+    /// transparent hover hides the button): full strength on hover, a
+    /// held state in the ink's own family.
+    #[test]
+    fn a_painted_dialog_button_s_hover_and_press_carry_its_ground() {
+        let source = include_str!("dialog_slot.rs");
+        let branch = source
+            .split("let verb = if paint.background.is_some() || paint.color.is_some() {")
+            .nth(1)
+            .expect("the painted-button branch stands")
+            .split("verb.custom(variant)")
+            .next()
+            .expect("the branch's own body");
+        assert!(
+            branch.contains(".hover(background)")
+                && branch.contains(".active(background.mix_oklab("),
+            "a painted button's hover and press keep its ground: {branch}"
         );
     }
 
