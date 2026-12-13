@@ -218,6 +218,29 @@ fn toggle_state_reads_the_login_entry_both_ways() {
     );
 }
 
+/// The background path's field is the one text input whose value's
+/// shape the label cannot show, so it ghosts an example path (the
+/// `~` in it shows a home-rooted entry is legal). Every other text
+/// field ghosts nothing, and the arm is pinned so a hint never
+/// lands on a field whose label already says what it takes.
+#[test]
+fn the_background_path_field_hints_an_example_path() {
+    assert_eq!(
+        text_placeholder(TextField::BackgroundImage),
+        Some("~/Pictures/wallpaper.png")
+    );
+    for field in [
+        TextField::Shell,
+        TextField::Args,
+        TextField::ScrollbackLines,
+        TextField::CommandFinishNotificationAfterSecs,
+        TextField::AutosuggestionsDelayMs,
+        TextField::DefaultCwd,
+    ] {
+        assert_eq!(text_placeholder(field), None, "{field:?} ghosts");
+    }
+}
+
 /// The Side panel page's class word (rail-settings spec), the
 /// `page_slug` rule's spelling: the addressable tree's
 /// `settings-page.side-panel`, the word `docs/docs/styling.md` names.

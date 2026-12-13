@@ -77,6 +77,18 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
     Some(field)
 }
 
+/// A text field's hint text, what an empty field ghosts. Only the
+/// background path carries one: its label cannot show that the value
+/// is a file path or that a leading `~` expands, so the empty box
+/// carries an example; the other fields' labels already say what
+/// they take. `None` ghosts nothing.
+pub(super) fn text_placeholder(field: TextField) -> Option<&'static str> {
+    match field {
+        TextField::BackgroundImage => Some("~/Pictures/wallpaper.png"),
+        _ => None,
+    }
+}
+
 /// A dropdown's selected row from its picked label — the option
 /// tables' order is the row space.
 fn dropdown_row_of(key: ConfigKey, label: &SharedString) -> usize {
@@ -280,7 +292,13 @@ impl SettingsWindow {
             // until a draft is buffered: a view built for a shown
             // window opens with its drafts as they were left.
             let seeded = shell.read(cx).settings.buffer.text(field, config);
-            let state = cx.new(|cx| InputState::new(window, cx).default_value(seeded));
+            let state = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).default_value(seeded);
+                if let Some(placeholder) = text_placeholder(field) {
+                    state = state.placeholder(placeholder);
+                }
+                state
+            });
             let target = shell.clone();
             cx.subscribe(
                 &state,

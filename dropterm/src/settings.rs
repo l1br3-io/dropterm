@@ -61,6 +61,8 @@ use controls::{reseed, shell_picker_seed};
 use profiles_page::form_font_seed;
 
 #[cfg(test)]
+use controls::text_placeholder;
+#[cfg(test)]
 use controls::toggle_state;
 
 /// Which Kit control a key renders — the dispatch the libcosmic view
