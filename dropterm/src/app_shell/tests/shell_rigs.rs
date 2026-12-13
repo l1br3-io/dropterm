@@ -37,7 +37,7 @@ pub(super) fn shell_with_standing_panel(
                 Arc::new(Mutex::new(SurfacePhase::Hidden)),
                 Arc::new(Mutex::new(0u32)),
                 verbs_rx,
-                cli::Action::default(),
+                Some(cli::Action::default()),
                 tabs,
                 HashMap::new(),
                 config.clone(),
@@ -172,6 +172,25 @@ pub(super) fn shell_with_verb_wire_in_mode(
     config: DropTermConfig,
     mode: Verdict,
 ) -> (VerbWire, &mut gpui::VisualTestContext) {
+    shell_with_startup_in_mode(cx, config, mode, Some(cli::Action::default()))
+}
+
+/// The same scaffold booted the way a `--hidden` launch boots
+/// (mac-login): no startup action pending from construction, so the
+/// first pumps are the hidden boot's own.
+pub(super) fn shell_booted_hidden_with_verb_wire(
+    cx: &mut gpui::TestAppContext,
+    config: DropTermConfig,
+) -> (VerbWire, &mut gpui::VisualTestContext) {
+    shell_with_startup_in_mode(cx, config, Verdict::LayerShell, None)
+}
+
+fn shell_with_startup_in_mode(
+    cx: &mut gpui::TestAppContext,
+    config: DropTermConfig,
+    mode: Verdict,
+    startup: Option<cli::Action>,
+) -> (VerbWire, &mut gpui::VisualTestContext) {
     cx.update(gpui_component::init);
     let cx = cx.add_empty_window();
     let (verbs_tx, verbs_rx) = std::sync::mpsc::channel();
@@ -193,7 +212,7 @@ pub(super) fn shell_with_verb_wire_in_mode(
                 shell_phase,
                 Arc::new(Mutex::new(0u32)),
                 verbs_rx,
-                cli::Action::default(),
+                startup,
                 tabs,
                 HashMap::new(),
                 config,
@@ -271,7 +290,7 @@ pub(super) fn shell_with_signal_wire(
                 // while the first pump still arms the toggle
                 // debounce exactly as any accepted verb does,
                 // which is the pane-signal tests' precondition.
-                cli::Action::Hide,
+                Some(cli::Action::Hide),
                 tabs,
                 HashMap::new(),
                 DropTermConfig::default(),
@@ -964,7 +983,7 @@ pub(super) fn shell_over_host(
                 Arc::new(Mutex::new(SurfacePhase::Hidden)),
                 Arc::new(Mutex::new(0u32)),
                 verbs_rx,
-                cli::Action::default(),
+                Some(cli::Action::default()),
                 tab_bar::TabList::default(),
                 HashMap::new(),
                 config.clone(),

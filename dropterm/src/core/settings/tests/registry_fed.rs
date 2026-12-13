@@ -115,27 +115,29 @@ fn the_dropdown_card_hosts_the_dropdown_mechanics() {
     // row (macos-hotkey mh-4). The drawer's click-close row retired
     // with the drawer (settings-window SW6), and the Settings
     // window's coexist sever with the window (settings-popup R5).
-    #[cfg(target_os = "macos")]
-    assert_eq!(
-        Section::Dropdown.keys(),
-        &[
-            ConfigKey::HideOnFocusLoss,
-            ConfigKey::SlideAnimationEnabled,
-            ConfigKey::Hotkey
-        ]
-    );
-    // The Windows card carries the login entry's switch after the
-    // summon hotkey's row (windows-hotkey P58, W10).
-    #[cfg(target_os = "windows")]
-    assert_eq!(
-        Section::Dropdown.keys(),
-        &[
-            ConfigKey::HideOnFocusLoss,
-            ConfigKey::SlideAnimationEnabled,
-            ConfigKey::Hotkey,
-            ConfigKey::StartAtLogin
-        ]
-    );
+    // The card carries the login entry's switch after the summon
+    // hotkey's row wherever the entry can exist: the Windows Run key
+    // (windows-hotkey P58, W10) and the macOS LaunchAgents plist
+    // (mac-login). The switch's label names its OS's entry.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        // The switch's label names its OS's entry: macOS signs in to
+        // no "Windows" (mac-login).
+        #[cfg(target_os = "macos")]
+        const START_AT_LOGIN_LABEL: &str = "Start at login";
+        #[cfg(not(target_os = "macos"))]
+        const START_AT_LOGIN_LABEL: &str = "Start with Windows";
+        assert_eq!(
+            Section::Dropdown.keys(),
+            &[
+                ConfigKey::HideOnFocusLoss,
+                ConfigKey::SlideAnimationEnabled,
+                ConfigKey::Hotkey,
+                ConfigKey::StartAtLogin
+            ]
+        );
+        assert_eq!(ConfigKey::StartAtLogin.label(), START_AT_LOGIN_LABEL);
+    }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(
         Section::Dropdown.keys(),
@@ -273,8 +275,9 @@ fn the_left_rail_gate_s_switch_plans_its_write_under_its_own_spelling() {
 
 /// The at-once step for the left rail's gate (left-rail spec, RT2's
 /// shape): the planned value lands on the running config, and the
-/// write answers `true`. `apply_live` answers `false` for every other
-/// key, as the pin above it holds.
+/// write answers `true`. `apply_live` answers `false` for a key that
+/// is neither a rail key nor the login entry's switch, as the pin
+/// below it holds.
 #[test]
 fn apply_live_lands_the_left_rail_gate_on_a_running_config() {
     let mut config = DropTermConfig::default();

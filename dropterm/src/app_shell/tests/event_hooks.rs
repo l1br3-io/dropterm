@@ -55,7 +55,7 @@ fn shell_over_lua_plugins(
                 Arc::new(Mutex::new(SurfacePhase::Hidden)),
                 Arc::new(Mutex::new(0u32)),
                 verbs_rx,
-                cli::Action::default(),
+                Some(cli::Action::default()),
                 tabs,
                 HashMap::new(),
                 config.clone(),

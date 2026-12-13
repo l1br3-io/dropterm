@@ -945,8 +945,9 @@ impl Shell {
     /// through the store, and let the watcher's echo drive every
     /// apply. The drawer never applies anything itself, and
     /// drawer writes and hand edits remain one event stream. The
-    /// rail's keys and the keybind gestures are the exceptions: a
-    /// write to one of them lands on the running config at once,
+    /// rail's keys and the keybind gestures, and the login entry's switch
+    /// are the exceptions: a write to one of them lands on the running
+    /// config at once, the switch on the entry itself too,
     /// because the echo drops the signal of a write that lands
     /// inside its quiet window.
     pub(crate) fn write_settings(&mut self, write: &dropterm::core::settings::PlannedWrite) {
@@ -982,6 +983,14 @@ impl Shell {
             return;
         }
         write.apply_live(&mut self.config);
+        // The login entry's switch lands on the entry itself at once
+        // too: its echo can fall inside the quiet window and be
+        // dropped, and a dropped "off" would leave the entry standing
+        // while the file says off.
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let dropterm::core::settings::PlannedWrite::StartAtLogin(on) = write {
+            self.follow_login_entry(on);
+        }
         // The rails' width writes land on the containers at once
         // too, each deferring to an armed drag on its rail: the
         // settle's own write finds an empty slot and applies

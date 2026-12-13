@@ -26,11 +26,25 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) is_visible: bool,
 
+    /// Boot the listener with no surface action: the summon key
+    /// registers and the terminal stays hidden until it summons — the
+    /// login entry's word (`start_at_login` writes it), and a boot
+    /// beside the entry must summon nothing. Takes no second word:
+    /// the query and the verbs each decide visibility their own way,
+    /// refused at parse.
+    #[arg(long, conflicts_with = "is_visible")]
+    pub(crate) hidden: bool,
+
     /// `dropterm://` links another program sent, as a bare launch's
     /// words (the desktop's `dropterm %U`): they forward to the running
     /// instance as one action. A word that is no such link is dropped
-    /// with a line, and no verb and no `--is-visible` rides beside them.
-    #[arg(value_name = "URI", conflicts_with = "is_visible")]
+    /// with a line, and neither flag rides beside them. These conflicts
+    /// are also what refuses a flag beside any bare word, a verb's name
+    /// included: once a flag appears, clap routes every bare word here
+    /// and never to a subcommand (the `--is-visible show` error names
+    /// this positional, not a verb). The login entries are unaffected:
+    /// their `argv` is the executable, then `--hidden`, and no bare word.
+    #[arg(value_name = "URI", conflicts_with_all = ["is_visible", "hidden"])]
     pub(crate) uris: Vec<String>,
 
     #[command(subcommand)]
@@ -333,6 +347,16 @@ pub(crate) fn startup_action(action: &Action) -> Action {
     }
 }
 
+/// The startup application a first launch owes, `None` when the
+/// launch is `--hidden`: the login entry's boot registers the summon
+/// key and applies nothing — the surface rests Hidden, the machine's
+/// own resting state, until the key summons it. The flag cannot ride
+/// beside a verb (the parse refuses), so the hidden word reaches a
+/// boot only bare.
+pub(crate) fn startup_application(hidden: bool, action: &Action) -> Option<Action> {
+    (!hidden).then(|| startup_action(action))
+}
+
 /// Whether a first launch holding `action`, with no running instance
 /// to forward into, exits instead of booting: a quit is already
 /// satisfied — there is nothing to quit — so the launch exits 0 with
@@ -590,6 +614,86 @@ mod tests {
             !first_launch_exits_zero(&links),
             "the launch boots; the links are what drop"
         );
+    }
+
+    // ── the hidden boot (mac-login): the login entry's word ──
+
+    /// `--hidden` parses alone, and a bare launch without it is not
+    /// hidden.
+    #[test]
+    fn the_hidden_flag_parses_alone() {
+        let hidden = Args::try_parse_from(["dropterm", "--hidden"]).expect("the flag parses bare");
+        assert!(hidden.hidden);
+        assert_eq!(hidden.action, None);
+        assert!(
+            !Args::parse_from(["dropterm"]).hidden,
+            "a bare launch is not hidden"
+        );
+    }
+
+    /// The hidden boot takes no second word, and the parse says so:
+    /// the query, a verb, a bare word, and a link are all refused
+    /// beside `--hidden`, in either order. Once a flag appears clap
+    /// routes bare words to the URI positional instead of resolving a
+    /// subcommand (probed against the built binary: `--is-visible show`
+    /// refuses on the URI conflict, not a verb's), so that positional's
+    /// conflict with the flag is what refuses a word — and the login
+    /// entry's own `argv` carries none to refuse.
+    #[test]
+    fn the_hidden_flag_refuses_every_pairing_at_parse() {
+        for argv in [
+            ["dropterm", "--hidden", "--is-visible"],
+            ["dropterm", "--is-visible", "--hidden"],
+            ["dropterm", "--hidden", "show"],
+            ["dropterm", "show", "--hidden"],
+            ["dropterm", "--hidden", "foo"],
+            ["dropterm", "foo", "--hidden"],
+            ["dropterm", "--hidden", "dropterm://dropterm.show"],
+            ["dropterm", "dropterm://dropterm.show", "--hidden"],
+        ] {
+            assert!(
+                Args::try_parse_from(argv).is_err(),
+                "{argv:?} must not parse: the hidden boot takes no second word"
+            );
+        }
+    }
+
+    /// A hidden boot applies no startup action: the listener rests
+    /// Hidden — the machine's own resting state — registers the summon
+    /// key, and summons nothing. A launch without the flag keeps
+    /// `startup_action`'s answer whole.
+    #[test]
+    fn the_hidden_boot_suppresses_the_startup_toggle() {
+        assert_eq!(startup_application(true, &Action::Toggle), None);
+        assert_eq!(startup_application(true, &Action::Show), None);
+        assert_eq!(
+            startup_application(false, &Action::Toggle),
+            Some(Action::Toggle)
+        );
+        assert_eq!(
+            startup_application(false, &Action::Show),
+            Some(Action::Show)
+        );
+    }
+
+    /// The login entry's `argv` parses: the executable is `argv[0]`
+    /// and `--hidden` is the one word after it — the shape both
+    /// launchers hand over (the Run key's value, word-split by Windows;
+    /// launchd's `ProgramArguments` array, never split). Before the
+    /// flag existed clap refused it, and the Windows entry had been
+    /// dead since it shipped (windows-hotkey P57); the pin is that
+    /// bug's regression, with no word left over.
+    #[test]
+    fn the_login_entry_argv_parses_hidden_with_no_other_word() {
+        let line = crate::start_at_login::command_line(std::path::Path::new(
+            r"C:\Program Files\DropTerm\dropterm.exe",
+        ));
+        let (program, switch) = line.rsplit_once(' ').expect("the value is two words");
+        let args = Args::try_parse_from([program.trim_matches('"'), switch])
+            .expect("the entry's argv parses");
+        assert!(args.hidden);
+        assert_eq!(args.action, None);
+        assert!(args.uris.is_empty(), "no word is left over");
     }
 
     // ── the plugin verbs (plugin-verbs chunk): parse/dispatch pins ──

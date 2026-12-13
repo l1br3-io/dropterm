@@ -163,11 +163,10 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 fn the_exactly_once_count_is_46() {
     // One planned-write variant per exposed key, each in exactly one
     // section: forty-six rows across the eleven pages (the
-    // scrollbar's row, terminal-scrollbar spec); macOS's summon
-    // hotkey row (macos-hotkey mh-4) adds the one more.
-    #[cfg(target_os = "macos")]
-    assert_eq!(section_keys().len(), 47);
-    #[cfg(target_os = "windows")]
+    // scrollbar's row, terminal-scrollbar spec); macOS and Windows add
+    // the summon hotkey's row (macos-hotkey mh-4) and the login
+    // entry's switch (windows-hotkey P58, mac-login).
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     assert_eq!(section_keys().len(), 48);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(section_keys().len(), 46);
@@ -250,9 +249,10 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         // twin is windows-hotkey task 4's).
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         PlannedWrite::Hotkey(String::new()),
-        // The login entry's write (windows-hotkey P58): the seat is
-        // Windows-only, so the twin gates the same way.
-        #[cfg(target_os = "windows")]
+        // The login entry's write (windows-hotkey P58; macOS's seat is
+        // mac-login's): the seat exists wherever the entry can, so the
+        // twin gates the same way.
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         PlannedWrite::StartAtLogin(false),
     ];
     let keys = section_keys();

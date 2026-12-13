@@ -89,7 +89,7 @@ At the top, above the in-app groups, the **Global** group holds the summon key's
 - a "Set up the summon key…" button that opens the setup wizard on its summon page, over Settings (below);
 - while DropTerm set a key itself, the row also carries **Remove the key DropTerm set**: it deletes exactly the entry DropTerm wrote and touches nothing you bound by hand.
 
-The global key differs from every row below it: it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more. It never captures. (On macOS and Windows the summon is DropTerm's own key - the **Summon hotkey** field and, on Windows, the **Start with Windows** switch live in the Drop-down card - see [keybindings](keybindings.md#the-summon-key).)
+The global key differs from every row below it: it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more. It never captures. (On macOS and Windows the summon is DropTerm's own key - the **Summon hotkey** field and the start-at-login switch (**Start at login** on macOS, **Start with Windows** on Windows) live in the Drop-down card - see [keybindings](keybindings.md#the-summon-key).)
 
 On first run, with a setup question still owed, the **setup wizard** opens over the terminal: a popup that covers it whole, with its own header (the title "Set up" and a close button). It asks each question once, a page at a time, with a step indicator above and Back and a forward button below.
 
@@ -254,7 +254,7 @@ Each control states next to it when its edit applies. With Settings covering the
 | `layer`, `keyboard_mode` | next show - a shown surface is never recreated for these |
 | `custom_key_binds` | instant - the very next key press uses the new chord |
 | `hotkey` | live - the edit re-registers the chord at once, no restart, and the field's verdict beneath the input follows the same save. On Linux the key parses and is inert (the compositor's external binding stays the summon path) |
-| `start_at_login` | live - the login entry follows at once: on writes it, off removes it, and removing an absent entry succeeds. Windows only; elsewhere the key loads and does nothing |
+| `start_at_login` | live - the login entry follows at once: on writes it, off removes it, and removing an absent entry succeeds (Windows's Run key, macOS's LaunchAgents plist); on Linux the key loads and does nothing |
 | `shell`, `args`, `scrollback_lines`, `new_tab_cwd`, `default_cwd` | new tabs only |
 | `shell_integration` | next spawn - the key reads once per spawn, a flip governing the shells spawned after it (a running shell keeps the integration it was spawned with) |
 | `profiles` (color_scheme, font_size) | live - an edit recolors or re-sizes the profile's running tabs without a respawn |

@@ -50,6 +50,10 @@ pub(super) fn toggle_state(key: ConfigKey, config: &DropTermConfig) -> bool {
         ConfigKey::HideButtonEnabled => config.hide_button_enabled,
         ConfigKey::CloseConfirmationEnabled => config.close_confirmation_enabled,
         ConfigKey::RespectPanel => config.respect_panel,
+        // The login entry's switch (windows-hotkey P58 seated the row
+        // without this arm; mac-login found and pinned it): the switch
+        // shows the setting, so a press can turn the entry off.
+        ConfigKey::StartAtLogin => config.start_at_login,
         _ => false,
     }
 }

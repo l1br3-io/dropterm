@@ -117,7 +117,7 @@ impl Shell {
             let spec = config.hotkey.clone();
             self.reregister_hotkey(&spec);
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         self.apply_login_entry_change(&config);
         // The strip's placement, border, and title mode read the
         // live config at render/sync time, so the echo lands the
@@ -223,33 +223,26 @@ impl Shell {
         self.execute_into(intents, actions);
     }
 
-    /// The login entry follows the setting on the same echo: a
-    /// change applies at once over the binary's own path and logs
-    /// the outcome; the seed makes a boot write nothing.
-    #[cfg(target_os = "windows")]
+    /// The login entry follows the setting on the echo: a change
+    /// applies at once over the binary's own path and logs the
+    /// outcome; the seed makes a boot write nothing.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub(super) fn apply_login_entry_change(&mut self, config: &DropTermConfig) {
-        if self.start_at_login_applied != config.start_at_login {
-            let outcome = std::env::current_exe()
-                .map_err(|err| {
-                    format!("the login entry skipped, the binary's path unreadable: {err}")
-                })
-                .and_then(|exe| {
-                    crate::start_at_login::set_start_at_login(config.start_at_login, &exe)
-                });
-            match outcome {
-                Ok(()) => {
-                    println!(
-                        "dropterm: login entry {}",
-                        if config.start_at_login { "on" } else { "off" }
-                    );
-                    // The seed moves only on success: a failed
-                    // write leaves the echo's answer standing, so the
-                    // next change's echo retries.
-                    self.start_at_login_applied = config.start_at_login;
-                }
-                Err(reason) => eprintln!("dropterm: {reason}"),
-            }
-        }
+        sync_login_entry(
+            &mut self.start_at_login_applied,
+            config.start_at_login,
+            write_login_entry,
+        );
+    }
+
+    /// A press on the login entry's switch lands on the entry at once,
+    /// the rails' rule for the same dropped echo: the press's own
+    /// signal can fall inside the quiet window, and a dropped "off"
+    /// would leave the entry standing while the file says off — which
+    /// no boot corrects, a boot writing nothing.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    pub(super) fn follow_login_entry(&mut self, on: bool) {
+        sync_login_entry(&mut self.start_at_login_applied, on, write_login_entry);
     }
 
     /// The tick's session save point: the fleet's structural shape
@@ -346,5 +339,97 @@ impl Shell {
         ) {
             println!("dropterm: failed to write session file: {err}");
         }
+    }
+}
+
+/// The entry's one write, over this binary's own path: the login
+/// entry runs the program that is running now.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn write_login_entry(on: bool) -> Result<(), String> {
+    std::env::current_exe()
+        .map_err(|err| format!("the login entry skipped, the binary's path unreadable: {err}"))
+        .and_then(|exe| crate::start_at_login::set_start_at_login(on, &exe))
+}
+
+/// The login entry's whole rule (windows-hotkey P57, mac-login) apart
+/// from the store it drives: `applied` is the entry's standing answer
+/// and `desired` the setting's. Equal, nothing happens — the seed
+/// makes a boot, and a reload that changed nothing, write nothing.
+/// Apart, `apply` runs with the desired word, and `applied` moves only
+/// on success: a failed write leaves the answer standing, so the next
+/// echo finds the two apart again and retries.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn sync_login_entry(
+    applied: &mut bool,
+    desired: bool,
+    apply: impl FnOnce(bool) -> Result<(), String>,
+) {
+    if *applied == desired {
+        return;
+    }
+    match apply(desired) {
+        Ok(()) => {
+            println!(
+                "dropterm: login entry {}",
+                if desired { "on" } else { "off" }
+            );
+            *applied = desired;
+        }
+        Err(reason) => eprintln!("dropterm: {reason}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sync_login_entry;
+    use std::cell::Cell;
+
+    /// The seed rule: with the entry's answer equal to the setting — a
+    /// boot, or a reload that changed nothing — the store is never
+    /// reached.
+    #[test]
+    fn an_equal_answer_writes_nothing() {
+        for standing in [false, true] {
+            let mut applied = standing;
+            sync_login_entry(&mut applied, standing, |_| panic!("an equal answer writes"));
+            assert_eq!(applied, standing);
+        }
+    }
+
+    /// A flip reaches the store with the setting's own word, and a
+    /// success moves the answer with it, both ways.
+    #[test]
+    fn a_flip_writes_the_desired_word_and_the_answer_follows() {
+        for (standing, desired) in [(false, true), (true, false)] {
+            let mut applied = standing;
+            let word = Cell::new(standing);
+            sync_login_entry(&mut applied, desired, |on| {
+                word.set(on);
+                Ok(())
+            });
+            assert_eq!(word.get(), desired, "the store takes the setting's word");
+            assert_eq!(applied, desired, "the answer follows a success");
+        }
+    }
+
+    /// A failed write leaves the answer where it was, so the next echo
+    /// finds the two apart and tries again: a "remove" that failed once
+    /// is not forgotten while the entry still stands.
+    #[test]
+    fn a_failed_write_keeps_the_answer_apart_so_the_next_echo_retries() {
+        let mut applied = true;
+        let attempts = Cell::new(0);
+        sync_login_entry(&mut applied, false, |_| {
+            attempts.set(attempts.get() + 1);
+            Err("the login entry would not remove: read-only".to_string())
+        });
+        assert!(applied, "the answer stands after a failure");
+
+        sync_login_entry(&mut applied, false, |_| {
+            attempts.set(attempts.get() + 1);
+            Ok(())
+        });
+        assert_eq!(attempts.get(), 2, "the next echo wrote again");
+        assert!(!applied, "and the answer followed the success");
     }
 }

@@ -387,7 +387,7 @@ fn a_paste_closes_a_standing_panel_and_records_its_row(cx: &mut gpui::TestAppCon
                 Arc::new(Mutex::new(SurfacePhase::Hidden)),
                 Arc::new(Mutex::new(0u32)),
                 verbs_rx,
-                cli::Action::default(),
+                Some(cli::Action::default()),
                 tabs,
                 HashMap::new(),
                 config.clone(),
@@ -624,7 +624,7 @@ fn a_profile_respawn_seeds_the_departed_pane_repair(cx: &mut gpui::TestAppContex
                 Arc::new(Mutex::new(SurfacePhase::Hidden)),
                 Arc::new(Mutex::new(0u32)),
                 verbs_rx,
-                cli::Action::default(),
+                Some(cli::Action::default()),
                 tabs,
                 HashMap::new(),
                 config.clone(),
@@ -1249,6 +1249,48 @@ fn a_tray_about_shows_a_hidden_terminal_and_opens_the_card(cx: &mut gpui::TestAp
             Action::OpenMeasuring { .. } | Action::OpenShaped { .. }
         )),
         "a hidden terminal is shown first — the show's intents ride the same pump"
+    );
+}
+
+/// A `--hidden` boot's whole contract on the shell (mac-login): built
+/// with no startup action, its first pumps show nothing — the surface
+/// rests Hidden and the published phase says so — and the first
+/// summon still opens it, because the skipped startup armed no toggle
+/// debounce. Every login entry boots this way.
+#[gpui::test]
+fn a_hidden_boot_stays_hidden_across_its_first_pumps_and_the_first_summon_opens_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    let ((shell, verbs, _tray, phase), cx) =
+        shell_booted_hidden_with_verb_wire(cx, DropTermConfig::default());
+    for pump in 1..=2 {
+        let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
+        assert!(
+            pumped.actions.is_empty(),
+            "the hidden boot's idle pump {pump} queues nothing"
+        );
+        assert!(!pumped.quit, "nothing quits");
+    }
+    shell.update(cx, |shell, _| {
+        assert!(shell.pending_startup.is_none());
+        assert!(matches!(shell.machine.state, SurfaceState::Hidden));
+    });
+    assert!(
+        matches!(
+            *phase.lock().expect("the phase unlocks"),
+            SurfacePhase::Hidden
+        ),
+        "the published phase says hidden"
+    );
+
+    verbs.send(cli::Action::Toggle).expect("the summon queues");
+    let pumped = cx.update(|_window, cx| shell.update(cx, Shell::pump));
+    assert!(
+        pumped.actions.iter().any(|action| matches!(
+            action,
+            Action::OpenMeasuring { .. } | Action::OpenShaped { .. }
+        )),
+        "the first summon opens the surface"
     );
 }
 

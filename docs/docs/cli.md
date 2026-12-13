@@ -20,6 +20,7 @@ dropterm rename-tab TITLE [--tab-index N]
 dropterm duplicate-tab [--tab-index N]
 dropterm switch-profile-tab --profile NAME [--tab-index N]
 dropterm select-tab N          # strict: no wrap, no 9 = last
+dropterm --hidden              # boot invisible (the login entry's flag)
 dropterm --is-visible          # query only, never shows the overlay
 dropterm plugin validate [DIR] # offline plugin check (see below)
 dropterm plugin docs           # the plugin vocabulary reference
@@ -85,9 +86,9 @@ dropterm --is-visible && echo "the terminal is up"
 if dropterm --is-visible; then ...; fi   # exit code branch
 ```
 
-On Windows, a release `dropterm.exe` is a GUI program and cmd.exe does not wait for it - a script writes `start /wait dropterm.exe --is-visible`; PowerShell waits when it captures the output.
+On Windows, a release `dropterm.exe` is a GUI program and cmd.exe does not wait for it - write `start /wait dropterm.exe --is-visible`; PowerShell waits when it captures the output.
 
-The running instance serves the query over D-Bus (a read-only `Visible` property on its bus name), so it is cheap and works from any process.
+The running instance serves the query over D-Bus (a read-only `Visible` property), so it is cheap and works from any process.
 
 ## Plugin verbs
 

@@ -35510,6 +35510,10 @@ name = "--is-visible"
 description = "Print whether the overlay is visible (true/false) and exit; never summons"
 
 [[commands.flags]]
+name = "--hidden"
+description = "Boot hidden: the summon key registers, no terminal shows until summoned (the login entry's flag)"
+
+[[commands.flags]]
 name = "--help"
 description = "Print help"
 aliases = ["-h"]

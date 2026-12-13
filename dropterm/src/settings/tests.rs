@@ -197,6 +197,27 @@ fn toggle_state_reads_the_scrollbar_both_ways() {
     assert!(!toggle_state(ConfigKey::ScrollbarVisible, &off));
 }
 
+/// The gate the login entry's switch reads (mac-login), the same
+/// table's arm. windows-hotkey P58 seated the switch without it, so on
+/// Windows the switch read off forever whatever the file said, and a
+/// press could only ever submit on — the one consent the card offers,
+/// and it could not be withdrawn there.
+#[test]
+fn toggle_state_reads_the_login_entry_both_ways() {
+    let on = DropTermConfig {
+        start_at_login: true,
+        ..DropTermConfig::default()
+    };
+    assert!(
+        toggle_state(ConfigKey::StartAtLogin, &on),
+        "the switch reads on while the entry stands"
+    );
+    assert!(
+        !toggle_state(ConfigKey::StartAtLogin, &DropTermConfig::default()),
+        "and off at the default"
+    );
+}
+
 /// The Side panel page's class word (rail-settings spec), the
 /// `page_slug` rule's spelling: the addressable tree's
 /// `settings-page.side-panel`, the word `docs/docs/styling.md` names.
@@ -638,4 +659,62 @@ fn every_row_builder_offers_the_clear_on_the_shell_verb() {
         button.contains("shell.keybind_clear(") && button.contains("settings-keybind-clear-"),
         "the button calls the verb and carries its selector:\n{button}"
     );
+}
+
+/// A per-test scratch directory under the system temp dir, removed
+/// (best-effort) on drop — std only.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "dropterm-settings-toggles-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&dir).expect("the scratch dir creates");
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Every toggle's switch reads its own key. `toggle_state` ends in a
+/// fallback, and a key it does not name reads off forever whatever the
+/// file says — the defect that shipped the Windows login switch
+/// (windows-hotkey P58; found by mac-login's review). So each toggle is
+/// checked structurally, over the real store: the config its two writes
+/// persist must give its switch two different readings. The login key is
+/// checked on every OS, though only macOS and Windows seat its row.
+#[test]
+fn every_toggle_switch_reads_its_own_key() {
+    let mut toggles: Vec<ConfigKey> = Section::ALL
+        .iter()
+        .flat_map(|section| section.keys())
+        .copied()
+        .filter(|key| control_kind(*key) == ControlKind::Toggle)
+        .collect();
+    toggles.push(ConfigKey::StartAtLogin);
+    assert!(toggles.len() > 20, "the walk covers the whole table");
+
+    for key in toggles {
+        let mut readings = Vec::new();
+        for value in [true, false] {
+            let dir = TempDir::new("toggle");
+            toggle_write(key, value)
+                .unwrap_or_else(|| panic!("{key:?} is a toggle and has a switch write"))
+                .persist(&dir.0, &DropTermConfig::default())
+                .unwrap_or_else(|err| panic!("{key:?} persists: {err}"));
+            readings.push(toggle_state(key, &DropTermConfig::load_from(&dir.0)));
+        }
+        assert_ne!(
+            readings[0], readings[1],
+            "{key:?}: the switch does not follow its own key"
+        );
+    }
 }

@@ -304,11 +304,12 @@ pub struct DropTermConfig {
     /// unparsable value keeps the last registered chord and the
     /// drawer's field refuses the edit.
     pub hotkey: String,
-    /// Run at login (windows-hotkey P58): with the switch on, the
-    /// login entry runs the binary `--hidden` at sign-in, so the
-    /// summon key works after a reboot. The setup wizard asks once
-    /// on Windows; the Drop-down card's switch live-edits it. On
-    /// macOS and Linux the key loads, serializes, and does nothing.
+    /// Run at login (windows-hotkey P58, mac-login): with the switch
+    /// on, the login entry runs the binary `--hidden` at sign-in, so
+    /// the summon key works after a reboot. On Windows (the Run key)
+    /// and macOS (the `LaunchAgents` plist) the Drop-down card's
+    /// switch drives the entry, and on Windows the setup wizard asks
+    /// once too. On Linux the key loads, serializes, and does nothing.
     /// Defaults to `false`.
     pub start_at_login: bool,
     /// Save the session on change and restore it on launch.

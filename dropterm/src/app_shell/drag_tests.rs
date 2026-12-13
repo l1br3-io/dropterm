@@ -76,7 +76,7 @@ fn shown_shell(cx: &mut gpui::TestAppContext) -> (Entity<Shell>, ScratchDir) {
                 Arc::new(Mutex::new(SurfacePhase::Hidden)),
                 Arc::new(Mutex::new(0u32)),
                 verbs_rx,
-                cli::Action::default(),
+                Some(cli::Action::default()),
                 tab_bar::TabList::default(),
                 HashMap::new(),
                 config,

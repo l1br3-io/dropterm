@@ -1995,6 +1995,7 @@ sub	show	Show the drop-down overlay
 sub	switch-profile-tab	Switch a live tab's profile in place
 sub	toggle	Summon or dismiss the drop-down overlay
 flag	--help	Print help
+flag	--hidden	Boot hidden: the summon key registers, no terminal shows until summoned (the login entry's flag)
 flag	--is-visible	Print whether the overlay is visible (true/false) and exit; never summons
 flag	--version	Print version
 command	du

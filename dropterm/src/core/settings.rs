@@ -158,9 +158,10 @@ impl Section {
                 // behavior card, the summon being its front door.
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 ConfigKey::Hotkey,
-                // The login entry's switch: Start with Windows asks once in
-                // the wizard and live-edits here; Windows only.
-                #[cfg(target_os = "windows")]
+                // The login entry's switch: it live-edits the setting
+                // wherever the entry can exist — Windows's Run key,
+                // macOS's LaunchAgents plist — and nowhere else.
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 ConfigKey::StartAtLogin,
             ],
             Section::Terminal => &[
@@ -224,8 +225,8 @@ pub enum ConfigKey {
     /// the UI surface, absent on linux where the row never shows.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Hotkey,
-    /// Run at login: the Drop-down card's switch on Windows writes it; on
-    /// macOS and Linux the key loads and no row shows.
+    /// Run at login: the Drop-down card's switch writes it on Windows
+    /// and macOS (mac-login); on Linux the key loads and no row shows.
     StartAtLogin,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
@@ -563,6 +564,11 @@ impl ConfigKey {
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",
             ConfigKey::OnboardingAutocompleteSettled => "Suggestions page answered",
             ConfigKey::OnboardingStartAtLoginSettled => "Start with Windows page answered",
+            // The switch's label names its OS's entry: macOS signs in
+            // to no "Windows" (mac-login).
+            #[cfg(target_os = "macos")]
+            ConfigKey::StartAtLogin => "Start at login",
+            #[cfg(not(target_os = "macos"))]
             ConfigKey::StartAtLogin => "Start with Windows",
             ConfigKey::OnboardingPluginsSettled => "Plugins page answered",
             ConfigKey::WidthPercent => "Width",

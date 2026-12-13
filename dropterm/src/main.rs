@@ -74,11 +74,12 @@ mod kit_check;
 // hand-run registration probe here; the shell itself lands mh-3.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hotkey;
-// The login entry (windows-hotkey P57): the Windows half is the
-// only registry code; a Linux test build compiles the module for
-// the pins' fake, a Linux release build compiles none of it.
+// The login entry (windows-hotkey P57, mac-login): the Windows half
+// is the only registry code and the mac half the only plist code; a
+// Linux test build compiles the module for the pins' fake and the mac
+// backend's injected root, a Linux release build compiles none of it.
 mod notify;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 mod start_at_login;
 // The summon-key onboarding walks the Linux desktops' shortcut
 // pages; its snapshot rides the linux-gated core::global_shortcut
@@ -315,6 +316,20 @@ fn main() {
     }
 }
 
+/// A launch beside a live owner (mac-login): a hidden one is already
+/// satisfied — forwarding would show the terminal, the one thing a
+/// hidden boot must not do — so it prints one line and answers the
+/// exit code, and forwards nothing. Any other launch answers `None`
+/// and takes the forward. The exit itself stays with the boot, which
+/// owns the process; the line says nothing about the summon key,
+/// which the desktop owns on Linux.
+fn hidden_beside_a_live_owner(hidden: bool) -> Option<i32> {
+    hidden.then(|| {
+        println!("dropterm: an instance already runs; nothing to start");
+        0
+    })
+}
+
 /// The lines a first launch prints for the action it could not
 /// forward: the tab verbs' starting-plain line, and, for a link
 /// another program sent, one line a link (scheme-registration,
@@ -450,6 +465,12 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
         match transport::bus_name_status() {
             BusName::Unowned | BusName::NoBus => {}
             BusName::OwnedByAnother => {
+                // A hidden launch beside a live owner is already
+                // satisfied: exit 0 without forwarding (the delivered
+                // forward's own contract).
+                if let Some(code) = hidden_beside_a_live_owner(args.hidden) {
+                    std::process::exit(code);
+                }
                 // The payload words are owned here (a `--cwd` path, a
                 // `--cmd` line, a profile name): borrowed for the one
                 // forward, then dropped with the launch.
@@ -508,9 +529,14 @@ fn boot_frontend(args: cli::Args, surface_mode: Verdict) {
     // First launch has no running state to act on remotely: the tab
     // verbs degrade to a plain start through `startup_action` (the
     // degradation logged the libcosmic way); the surface verbs and a
-    // `new-tab` keep startup application — the boot applies them.
-    let startup = cli::startup_action(&action);
-    print_startup_degradation(&action, &startup);
+    // `new-tab` keep startup application — the boot applies them. A
+    // `--hidden` launch applies nothing: the surface rests Hidden and
+    // only the summon key shows it, and it has no degradation line to
+    // print — it takes no second word.
+    let startup = cli::startup_application(args.hidden, &action);
+    if let Some(startup) = startup.as_ref() {
+        print_startup_degradation(&action, startup);
+    }
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
     let placement = Arc::clone(&served.placement);
@@ -594,6 +620,12 @@ fn popup_boot_frontend(args: cli::Args) {
         match transport::probe_socket(&path) {
             Ok(SocketProbe::Owner(listener)) => Some((path, listener)),
             Ok(SocketProbe::Live) => {
+                // A hidden launch beside a live owner is already
+                // satisfied: exit 0 without forwarding (the delivered
+                // forward's own contract).
+                if let Some(code) = hidden_beside_a_live_owner(args.hidden) {
+                    std::process::exit(code);
+                }
                 // The second launch's half, the Linux boot's own
                 // wording with the socket in the bus name's place:
                 // the payload words are owned here, borrowed for the
@@ -642,8 +674,10 @@ fn popup_boot_frontend(args: cli::Args) {
         }
         return;
     }
-    let startup = cli::startup_action(&action);
-    print_startup_degradation(&action, &startup);
+    let startup = cli::startup_application(args.hidden, &action);
+    if let Some(startup) = startup.as_ref() {
+        print_startup_degradation(&action, startup);
+    }
     let surface_mode = startup::surface_mode_or_exit();
     let served = match owned {
         Some((_path, listener)) => dbus::spawn_socket_service(listener),
@@ -687,8 +721,10 @@ fn popup_boot_frontend(args: cli::Args) {
 #[cfg(target_os = "windows")]
 fn windows_boot_frontend(args: cli::Args) {
     let action = args.action.unwrap_or_default();
-    let startup = cli::startup_action(&action);
-    print_startup_degradation(&action, &startup);
+    let startup = cli::startup_application(args.hidden, &action);
+    if let Some(startup) = startup.as_ref() {
+        print_startup_degradation(&action, startup);
+    }
     let surface_mode = startup::surface_mode_or_exit();
     // The arcs the shell shares with the served mirror, standing in
     // for `dbus::plain_served`'s (dbus_state's types, core's): no
@@ -748,7 +784,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     use super::check_mode_from_env;
     use super::cli;
+    use super::hidden_beside_a_live_owner;
     use super::setup_pane_env;
+
+    /// A hidden launch beside a live owner is already satisfied: it
+    /// answers exit 0 and forwards nothing (mac-login). Any other
+    /// launch answers `None` and takes the forward.
+    #[test]
+    fn a_hidden_launch_beside_a_live_owner_answers_exit_zero_alone() {
+        assert_eq!(hidden_beside_a_live_owner(true), Some(0));
+        assert_eq!(hidden_beside_a_live_owner(false), None);
+    }
     #[cfg(target_os = "linux")]
     use std::process::Command;
 
@@ -1726,16 +1772,19 @@ mod tests {
         // parent's console.
         let bare = cli::Args {
             is_visible: false,
+            hidden: false,
             uris: Vec::new(),
             action: None,
         };
         let query = cli::Args {
             is_visible: true,
+            hidden: false,
             uris: Vec::new(),
             action: None,
         };
         let verb = cli::Args {
             is_visible: false,
+            hidden: false,
             uris: Vec::new(),
             action: Some(cli::Action::Toggle),
         };
@@ -1744,9 +1793,22 @@ mod tests {
         // links claims no console.
         let links = cli::Args {
             is_visible: false,
+            hidden: false,
             uris: vec!["dropterm://dropterm.toggle_status_bar".to_owned()],
             action: None,
         };
+        // A login entry's launch (mac-login): the listener boots and
+        // prints nothing to anyone, so it claims no console either.
+        let hidden_launch = cli::Args {
+            is_visible: false,
+            hidden: true,
+            uris: Vec::new(),
+            action: None,
+        };
+        assert!(
+            !cli::wants_parent_console(&hidden_launch),
+            "a `--hidden` launch stays console-free"
+        );
         assert!(
             !cli::wants_parent_console(&bare),
             "the bare launch stays console-free"

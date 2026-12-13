@@ -83,10 +83,31 @@ fn apply_live_lands_the_rail_gate_on_a_running_config() {
     assert!(config.panel_rail_enabled, "the planned value landed");
 }
 
-/// Every key that is not a rail key keeps the echo's rule
-/// (rail-settings RT2): `apply_live` answers `false` and leaves the
-/// running config exactly as it was, so a drawer write and a hand edit
-/// stay one event stream for every other key.
+/// The at-once step for the login entry's switch (mac-login), the
+/// rails' rule: the press's echo can land inside the quiet window and
+/// be dropped, so the flip lands on the running config here too — and
+/// on the entry itself, from the write path. The write answers `true`
+/// both ways.
+#[test]
+fn apply_live_lands_the_login_switch_on_a_running_config() {
+    let mut config = DropTermConfig::default();
+    assert!(!config.start_at_login, "the switch starts off");
+    assert!(
+        PlannedWrite::StartAtLogin(true).apply_live(&mut config),
+        "the login entry's switch lands at once"
+    );
+    assert!(config.start_at_login, "the planned value landed");
+    assert!(
+        PlannedWrite::StartAtLogin(false).apply_live(&mut config),
+        "and so does the way back"
+    );
+    assert!(!config.start_at_login, "a press turned off lands off");
+}
+
+/// Every key that is neither a rail key nor the login entry's switch
+/// keeps the echo's rule (rail-settings RT2): `apply_live` answers
+/// `false` and leaves the running config exactly as it was, so a drawer
+/// write and a hand edit stay one event stream for every other key.
 #[test]
 fn apply_live_leaves_every_other_key_to_the_echo() {
     let before = DropTermConfig::default();

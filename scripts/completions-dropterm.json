@@ -8,6 +8,11 @@
       "args": []
     },
     {
+      "name": "--hidden",
+      "description": "Boot hidden: the summon key registers, no terminal shows until summoned (the login entry's flag)",
+      "args": []
+    },
+    {
       "name": ["--help", "-h"],
       "description": "Print help",
       "args": []

@@ -11,7 +11,7 @@ The task-shaped entry point for DropTerm, the cross-platform drop-down terminal:
 ## First run
 
 - **Install it and bring it down once** - [Getting started](getting-started.md) installs it and binds the key, including why the bind must be a COSMIC shortcut (`F12` is a safe pick). No shortcut configured yet? Launch the binary from a terminal - one instance runs, and every further launch toggles the overlay ([development](https://github.com/l1br3-io/dropterm/blob/main/docs/docs/development.md#running-locally-without-a-shortcut)).
-- **On Windows, let it start at sign-in** - the setup wizard's **Start with Windows** page asks once with the switch on. The switch lives beside Settings' **Summon hotkey** field and follows it live ([keybindings: the summon key](keybindings.md#the-summon-key)).
+- **On Windows and macOS, let it start at sign-in** - on Windows the setup wizard's **Start with Windows** page asks once with the switch on; on macOS turn on **Start at login** yourself. The switch lives beside Settings' **Summon hotkey** field and follows it live ([keybindings: the summon key](keybindings.md#the-summon-key)).
 
 ## Shape and placement
 

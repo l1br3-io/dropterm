@@ -410,8 +410,10 @@ pub(crate) struct Shell {
     hotkey_applied: Option<String>,
     /// The login entry's standing answer at the last echo: seeded
     /// from the config at construction (a boot writes nothing), and a
-    /// change applies on the echo, logging the outcome.
-    #[cfg(target_os = "windows")]
+    /// change applies on the echo, logging the outcome. The field
+    /// exists wherever the entry can (the Windows Run key, the macOS
+    /// `LaunchAgents` plist), because the echo's arm reads it there.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     start_at_login_applied: bool,
     /// The panes by tab id: one live terminal per record; the active
     /// pane is the shaped window's content, mounted beside the strip
@@ -786,7 +788,9 @@ impl Shell {
         phase: Arc<Mutex<SurfacePhase>>,
         tab_count: Arc<Mutex<u32>>,
         verbs: Receiver<cli::Action>,
-        startup: cli::Action,
+        // The startup application the boot owes (`None`: a `--hidden`
+        // launch applies nothing).
+        startup: Option<cli::Action>,
         tabs: tab_bar::TabList,
         panes: HashMap<TabId, Entity<TerminalPane>>,
         config: DropTermConfig,
@@ -901,7 +905,7 @@ impl Shell {
             hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_applied: None,
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             start_at_login_applied: config.start_at_login,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             executor,
@@ -969,7 +973,7 @@ impl Shell {
             images_thumbs: HashMap::new(),
             tab_count,
             verbs,
-            pending_startup: Some(startup),
+            pending_startup: startup,
             startup_marked: false,
             plugin_manifests,
             runtime_script_commands: Vec::new(),
@@ -1456,7 +1460,10 @@ pub(crate) fn boot(
     tab_count: &Arc<Mutex<u32>>,
     placement: &Arc<Mutex<Placement>>,
     verbs: Receiver<cli::Action>,
-    startup: cli::Action,
+    // The startup application the boot owes: `None` for a `--hidden`
+    // launch — the login entry's boot registers the summon key and
+    // applies nothing (mac-login) — else the degraded startup action.
+    startup: Option<cli::Action>,
     surface_mode: Verdict,
     tray_actions: Receiver<crate::tray::TrayAction>,
 ) {

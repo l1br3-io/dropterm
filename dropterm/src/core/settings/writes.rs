@@ -313,13 +313,14 @@ impl PlannedWrite {
         }
     }
 
-    /// Land a rail key's planned value on a running config. The write path
-    /// calls this after the file took the write, because the config echo
-    /// drops the signal of a write that lands inside its quiet window:
-    /// without this step the running config would stay behind the file
-    /// until a later echo landed. A rail variant answers `true`; every
-    /// other key answers `false` and keeps the echo's rule, so a drawer
-    /// write and a hand edit stay one event stream for every other key.
+    /// Land a rail key's — or the login entry's switch's — planned value
+    /// on a running config. The write path calls this after the file took
+    /// the write, because the config echo drops the signal of a write that
+    /// lands inside its quiet window: without this step the running config
+    /// would stay behind the file until a later echo landed. A rail
+    /// variant and the login switch answer `true`; every other key answers
+    /// `false` and keeps the echo's rule, so a drawer write and a hand edit
+    /// stay one event stream for every other key.
     pub fn apply_live(&self, config: &mut DropTermConfig) -> bool {
         match self {
             PlannedWrite::PanelRailEnabled(value) => {
@@ -344,6 +345,13 @@ impl PlannedWrite {
             }
             PlannedWrite::LeftRailWidthPx(value) => {
                 config.left_rail_width_px = *value;
+                true
+            }
+            // The login entry's switch (mac-login): its echo can be
+            // dropped the same way, and a dropped "off" would leave the
+            // switch showing the state before the press.
+            PlannedWrite::StartAtLogin(value) => {
+                config.start_at_login = *value;
                 true
             }
             _ => false,
