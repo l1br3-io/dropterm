@@ -16,6 +16,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// The distributions `wsl.exe --list --quiet` names: UTF-16LE text
@@ -350,6 +351,17 @@ fn read_facts(distro: &str) -> Option<WslFacts> {
     })
 }
 
+fn wsl_command(argv: &[String]) -> Command {
+    let mut command = Command::new("wsl.exe");
+    command
+        .args(argv)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::core::suppress_console_window(&mut command);
+    command
+}
+
 /// One `wsl.exe` read to its deadline: a poll on `try_wait`, then
 /// `kill()` — no libc, no taskkill. The answers stay bytes — the
 /// reads' Linux-side texts are UTF-8, but `--list` speaks UTF-16 —
@@ -357,13 +369,7 @@ fn read_facts(distro: &str) -> Option<WslFacts> {
 /// `None` is a spawn that would not start, a non-zero exit, or a
 /// deadline missed.
 fn run_read(argv: &[String], deadline: Instant) -> Option<Vec<u8>> {
-    let mut child = Command::new("wsl.exe")
-        .args(argv)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut child = wsl_command(argv).spawn().ok()?;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -398,6 +404,22 @@ fn run_read_text(argv: &[String], deadline: Instant) -> Option<String> {
 /// off Windows, where no `wsl.exe` exists to ask.
 static LIST: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Increments whenever [`LIST`] changes so open views can re-read without
+/// polling the mutex.
+static LIST_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Ensures at most one background [`refresh_list_async`] worker runs at a time.
+static LIST_REFRESHING: AtomicBool = AtomicBool::new(false);
+
+fn apply_list(slot: &mut Vec<String>, revision: &AtomicU64, next: Vec<String>) -> bool {
+    if *slot == next {
+        return false;
+    }
+    *slot = next;
+    revision.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
 /// Reads the distribution list again (P64: once per dropdown open,
 /// once at boot): `wsl.exe --list --quiet` under the deadline,
 /// decoded by [`parse_list`]. A read that fails or misses the
@@ -415,7 +437,42 @@ pub fn refresh_list() {
     let Ok(mut list) = LIST.lock() else {
         return;
     };
-    *list = parse_list(&bytes);
+    apply_list(&mut list, &LIST_REVISION, parse_list(&bytes));
+}
+
+struct RefreshGuard;
+
+impl Drop for RefreshGuard {
+    fn drop(&mut self) {
+        LIST_REFRESHING.store(false, Ordering::Release);
+    }
+}
+
+/// Refreshes the distribution list on a background thread on Windows so
+/// callers on the UI thread never block on `wsl.exe`. At most one refresh
+/// runs at a time. No-op off Windows.
+pub fn refresh_list_async() {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    if LIST_REFRESHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("dropterm-wsl-list".to_owned())
+        .spawn(|| {
+            let _guard = RefreshGuard;
+            refresh_list();
+        })
+        .is_err()
+    {
+        LIST_REFRESHING.store(false, Ordering::Release);
+    }
+}
+
+/// Monotonic revision that increments whenever [`listed`] changes.
+pub fn list_revision() -> u64 {
+    LIST_REVISION.load(Ordering::Relaxed)
 }
 
 /// The last list [`refresh_list`] read, in list order.
@@ -953,5 +1010,69 @@ mod tests {
             }),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn background_commands_suppress_console_windows_on_windows() {
+        assert_eq!(
+            crate::core::CREATE_NO_WINDOW,
+            0x0800_0000,
+            "CREATE_NO_WINDOW matches Win32 WinBase.h"
+        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let core = std::fs::read_to_string(root.join("core.rs")).expect("read core.rs");
+        assert!(
+            core.contains("0x0800_0000") && core.contains("creation_flags(CREATE_NO_WINDOW)"),
+            "core.rs must configure CREATE_NO_WINDOW (0x0800_0000) on Windows commands"
+        );
+        for rel in [
+            "core/wsl.rs",
+            "core/lua_host.rs",
+            "core/terminal/engine/generators.rs",
+            "core/plugins_install.rs",
+        ] {
+            let source = std::fs::read_to_string(root.join(rel)).expect("read core source");
+            assert!(
+                source.contains("suppress_console_window"),
+                "{rel} spawns background subprocesses and must suppress Windows console windows"
+            );
+        }
+    }
+
+    #[test]
+    fn apply_list_bumps_revision_only_when_distributions_change() {
+        let mut slot = Vec::new();
+        let revision = AtomicU64::new(0);
+
+        assert!(!apply_list(&mut slot, &revision, Vec::new()));
+        assert_eq!(revision.load(Ordering::Relaxed), 0);
+
+        assert!(apply_list(
+            &mut slot,
+            &revision,
+            vec!["Ubuntu".to_owned(), "Debian".to_owned()]
+        ));
+        assert_eq!(slot, ["Ubuntu", "Debian"]);
+        assert_eq!(revision.load(Ordering::Relaxed), 1);
+
+        assert!(!apply_list(
+            &mut slot,
+            &revision,
+            vec!["Ubuntu".to_owned(), "Debian".to_owned()]
+        ));
+        assert_eq!(revision.load(Ordering::Relaxed), 1);
+
+        assert!(apply_list(&mut slot, &revision, vec!["Ubuntu".to_owned()]));
+        assert_eq!(slot, ["Ubuntu"]);
+        assert_eq!(revision.load(Ordering::Relaxed), 2);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn refresh_list_async_is_a_noop_off_windows() {
+        let before = list_revision();
+        refresh_list_async();
+        assert_eq!(list_revision(), before);
+        assert!(listed().is_empty());
     }
 }

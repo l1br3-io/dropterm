@@ -31,6 +31,30 @@ pub const APP_ID: &str = "io.github.l1br3_io.dropterm";
 #[cfg(feature = "dev-identity")]
 pub const APP_ID: &str = "io.github.l1br3_io.dropterm.Dev";
 
+/// Win32 `CREATE_NO_WINDOW` process creation flag.
+///
+/// Release builds on Windows use `windows_subsystem = "windows"` and have no
+/// attached console. Spawning a console-subsystem child (such as `wsl.exe`,
+/// `cmd.exe`, `git.exe`, or `taskkill.exe`) without this flag allocates a new
+/// foreground console window that steals OS window activation and triggers
+/// `hide_on_focus_loss`.
+#[cfg(any(windows, test))]
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Configures a background child [`std::process::Command`] so it does not open
+/// a console window on Windows. No-op on other targets.
+pub(crate) fn suppress_console_window(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
+}
+
 pub mod clipboard;
 pub mod config;
 pub mod context_menu;

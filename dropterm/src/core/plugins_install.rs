@@ -581,6 +581,7 @@ fn git(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String, Insta
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "")
         .stdin(std::process::Stdio::null());
+    crate::core::suppress_console_window(&mut command);
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }

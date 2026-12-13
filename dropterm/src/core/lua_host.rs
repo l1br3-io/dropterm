@@ -780,6 +780,7 @@ fn spawn_job(program: &str, args: &[&str], command: &str) -> std::io::Result<Spa
         .stderr(Stdio::piped());
     #[cfg(unix)]
     shell.process_group(0);
+    crate::core::suppress_console_window(&mut shell);
     let mut child = shell.spawn()?;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());

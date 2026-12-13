@@ -1188,6 +1188,56 @@ fn a_tray_click_hides_once_not_hide_then_reshow(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn a_transient_focus_loss_followed_by_regain_before_pump_does_not_hide(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, _verbs, _tray, cx) = shell_with_verb_wire(
+        cx,
+        DropTermConfig {
+            slide_animation_enabled: true,
+            hide_on_focus_loss: true,
+            ..DropTermConfig::default()
+        },
+    );
+    // Consume the startup toggle on its own pump.
+    cx.update(|_window, cx| {
+        shell.update(cx, Shell::pump);
+    });
+    cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            shell.machine.state =
+                SurfaceState::Shown(dropterm::core::intent::SurfaceHandle::next());
+            shell.note_activation(true);
+            shell.note_activation(false);
+            shell.note_activation(true);
+        });
+    });
+    cx.update(|_window, cx| shell.update(cx, Shell::pump));
+    assert!(
+        matches!(
+            cx.update(|_window, cx| shell.read(cx).machine.state),
+            SurfaceState::Shown(_)
+        ),
+        "regaining activation before the pump clears a stale pending focus loss"
+    );
+
+    // An unrecovered focus loss still hides on the next pump.
+    cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            shell.note_activation(false);
+        });
+    });
+    cx.update(|_window, cx| shell.update(cx, Shell::pump));
+    assert!(
+        matches!(
+            cx.update(|_window, cx| shell.read(cx).machine.state),
+            SurfaceState::Hidden | SurfaceState::Hiding(_)
+        ),
+        "a genuine focus loss still hides when hide_on_focus_loss is enabled"
+    );
+}
+
 #[test]
 fn the_tray_actions_map_onto_the_verb_queue() {
     // The tray drain's one mapping (tray Task T3): Toggle rides

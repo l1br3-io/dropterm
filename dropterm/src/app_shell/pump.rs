@@ -151,6 +151,7 @@ impl Shell {
         let slide_before = self.machine.slide.map(|playing| playing.epoch);
         self.tick_mem_watch(cx);
         self.tick_system_mode();
+        self.tick_wsl_list(cx);
         // The mouse dispatch's queued window actions (the drag edge)
         // apply here first — the tick's App-level point, outside any
         // input dispatch.
@@ -458,6 +459,7 @@ impl Shell {
         // frame without ever having gained.
         if active {
             self.machine.focused = true;
+            self.focus_lost = false;
         } else if activation_loss_queues(prev, active) {
             self.focus_lost = true;
         }
@@ -518,6 +520,16 @@ impl Shell {
         if revision != self.system_mode_revision {
             self.system_mode_revision = revision;
             self.pending_theme = true;
+        }
+    }
+
+    pub(super) fn tick_wsl_list(&mut self, cx: &mut Context<Self>) {
+        let revision = dropterm::core::wsl::list_revision();
+        if revision != self.wsl_list_revision {
+            self.wsl_list_revision = revision;
+            if let Some(view) = self.settings_view.clone() {
+                view.update(cx, |_, cx| cx.notify());
+            }
         }
     }
 

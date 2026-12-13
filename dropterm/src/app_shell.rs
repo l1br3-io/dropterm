@@ -478,6 +478,9 @@ pub(crate) struct Shell {
     /// bump is an OS dark/light flip, and the tick's compare is what
     /// turns it into a staged re-theme.
     system_mode_revision: u64,
+    /// Last observed WSL distribution list revision so the tick can notify an
+    /// open Settings view when a background refresh changes the list.
+    wsl_list_revision: u64,
     /// The measuring probe's granted-bounds slot: the probe writes
     /// the configured output size (never from inside a render does it
     /// touch this shell, because queued entity updates flush inside
@@ -884,10 +887,9 @@ impl Shell {
         // The left rail's birth width, read before the struct literal
         // moves the config.
         let left_rail_width = config.left_rail_width_px;
-        // The WSL list's boot read, its own thread beside the hostname
-        // read: a distribution slower than the deadline never holds
-        // the boot, and off Windows the read answers at once.
-        std::thread::spawn(dropterm::core::wsl::refresh_list);
+        // Refresh the WSL list on a background thread at boot so a slow
+        // distribution never stalls startup. No-op off Windows.
+        dropterm::core::wsl::refresh_list_async();
         Self {
             boot,
             show_open: boot,
@@ -928,6 +930,7 @@ impl Shell {
             pending_font_family: None,
             pending_binds: false,
             system_mode_revision: dropterm::core::system_mode::revision(),
+            wsl_list_revision: dropterm::core::wsl::list_revision(),
             drag_walk: drag_walk.unwrap_or_default().into(),
             drag_release_at: None,
             config_changes,

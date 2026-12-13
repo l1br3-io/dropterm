@@ -147,6 +147,7 @@ pub(super) fn generator_command(
     if let Some(home) = home {
         command.env("HOME", home);
     }
+    crate::core::suppress_console_window(&mut command);
     command
 }
 
@@ -449,12 +450,13 @@ pub(super) fn run_under_deadline(
             // ignored, as the kill's is — silence.
             #[cfg(not(unix))]
             {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/T", "/PID", &pid.to_string()])
+                let mut kill = std::process::Command::new("taskkill");
+                kill.args(["/F", "/T", "/PID", &pid.to_string()])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
+                    .stderr(std::process::Stdio::null());
+                crate::core::suppress_console_window(&mut kill);
+                let _ = kill.status();
             }
             let _ = waiter.join();
             None
