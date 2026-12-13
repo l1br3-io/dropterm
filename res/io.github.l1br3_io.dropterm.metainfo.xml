@@ -26,6 +26,13 @@
     <mediatype>x-scheme-handler/dropterm</mediatype>
   </provides>
   <releases>
+    <release version="0.9.0" date="2026-12-14">
+      <description>
+        <p>The chrome-follows-the-tab release: a profile's color scheme now dresses the whole window - the tab bar, the bands, the side rails, the dialogs, and Settings - not just its own pane, and switches with every tab switch: on every active-tab change, on a config edit or an OS flip, and at boot for a restored session. A profile's scheme is mode-independent (a dark scheme is a dark chrome under a light OS), and a global scheme pick writes the slot of the OS mode rather than the applied theme's.</p>
+        <p>A profile whose command is a runnable interactive shell (bash, zsh, fish, pwsh.exe, cmd.exe, wsl.exe, or a shell with an interactive flag like --login) spawns directly instead of wrapped, so shell integration lands, rich input and the command timer run, and the directory and branch chips refresh; script, non-interactive, and program profiles keep the wrap. Settings' Background image field ghosts an example path (~/Pictures/wallpaper.png) in its empty box - the one input whose label cannot show the value's shape.</p>
+        <p>Also fixed on Windows: opening Settings spawned wsl.exe on the UI thread with no console suppression, so a foreground console window deactivated DropTerm and hide_on_focus_loss closed the drop-down in a loop on every toggle - background subprocesses spawn console-suppressed now, and the boot WSL list refresh runs off the UI thread.</p>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-12-13">
       <description>
         <p>The macOS app and every-desktop release. DropTerm installs as a real app bundle on macOS: install.sh lands DropTerm.app in ~/Applications with a ~/.local/bin/dropterm CLI beside it, launch works from Spotlight or Finder with no Terminal window, reopening the app while hidden shows the terminal, and the bundle carries the window-hiding in (no Dock icon, no Alt-Tab entry) and its completions table as a fallback - unsigned, so approve it once via right-click → Open. The setup wizard opens on macOS and Windows: its login page (Start at login on macOS, Start with Windows on Windows) ships its switch on at a first run, Confirm writes the login entry, Skip leaves the setting, and an entry already on satisfies the page; Run setup again replays every page on every desktop.</p>
