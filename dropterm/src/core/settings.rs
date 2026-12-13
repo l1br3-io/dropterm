@@ -643,35 +643,114 @@ impl Section {
     }
 }
 
-/// The item description a key renders: its apply-timing label, with
-/// the three plain-spawn rows carrying the `default_profile` note
-/// (ruling 4) — a set, existing default still owns command, cwd, env,
-/// and colors outright; the picker and `default_cwd` govern only the
-/// no-default path. (Moved from the libcosmic view by the
-/// gpui-chrome spec: pure control-map data, both frontends' drawers
-/// render it.)
+/// The item description a key renders: one short line on what the
+/// field does, the wording table of SPEC-settings-captions.md. A
+/// wording change edits that table and this match in the same
+/// commit; the pin is `tests/captions.rs`. Timing appears only where
+/// it would surprise (the new-tabs family, the next-show pair, the
+/// session save); a live key's line names none. (Pure control-map
+/// data, both frontends' drawers render it.)
 pub fn drawer_description(key: ConfigKey) -> String {
     match key {
-        ConfigKey::Shell | ConfigKey::NewTabCwd | ConfigKey::DefaultCwd => format!(
-            "{} — a default profile still owns plain spawns",
-            apply_timing(key).label()
-        ),
+        ConfigKey::FontName => "Typeface the terminal renders in".into(),
+        ConfigKey::FontSize => "Point size of the terminal text".into(),
+        ConfigKey::Opacity => "How opaque the terminal background is".into(),
+        ConfigKey::ColorSchemeDark => "Scheme while the system is in dark mode".into(),
+        ConfigKey::ColorSchemeLight => "Scheme while the system is in light mode".into(),
+        ConfigKey::ThemePreference => "Follow the OS theme, or pin dark or light".into(),
+        ConfigKey::BackgroundImage => "Image painted under the terminal grid".into(),
+        ConfigKey::BackgroundImageMode => "How the image fills the pane".into(),
+        ConfigKey::BackgroundImageOpacity => "How much of the image shows through".into(),
+        ConfigKey::HeightPercent => "Surface height as a share of the screen".into(),
+        ConfigKey::WidthPercent => "Surface width as a share of the screen".into(),
+        ConfigKey::HAlign => "Horizontal placement when narrower than full width".into(),
+        ConfigKey::Edge => "The screen edge the terminal drops from".into(),
+        ConfigKey::HideButtonEnabled => "The hide arrow at the strip's left end".into(),
+        ConfigKey::NewTabAfterCurrent => {
+            "New tabs land beside the active tab instead of the list's end".into()
+        }
+        // A set, existing default still owns command, cwd, env, and
+        // colors outright (ruling 4); the picker and `default_cwd`
+        // govern only the no-default path.
+        ConfigKey::NewTabCwd => {
+            "Where plain new tabs open — a default profile still owns plain spawns".into()
+        }
+        ConfigKey::CloseConfirmationEnabled => "Ask first while a foreground process runs".into(),
+        ConfigKey::SessionPersistenceEnabled => {
+            "Save on change, restore on launch — a flip lands at the next save".into()
+        }
+        ConfigKey::HideOnFocusLoss => "Hide the terminal when another window takes focus".into(),
+        ConfigKey::SlideAnimationEnabled => "Animate show and hide with a 150 ms slide".into(),
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        ConfigKey::Hotkey => "The global key that shows and hides the terminal".into(),
+        // The variant loads on every OS; only macOS and Windows host
+        // the row, so Linux never renders this line.
+        ConfigKey::StartAtLogin => "Run at sign-in, hidden, ready to summon".into(),
+        ConfigKey::Shell => {
+            "The shell new tabs run — a default profile still owns plain spawns".into()
+        }
+        ConfigKey::Args => "Extra arguments for the shell — new tabs only".into(),
+        ConfigKey::DefaultCwd => {
+            "Where the Default mode opens new tabs — a default profile still owns plain spawns"
+                .into()
+        }
+        ConfigKey::ScrollbackLines => "Lines of history each tab keeps — new tabs only".into(),
+        ConfigKey::ScrollbarVisible => "The scrollbar at the pane's right edge".into(),
+        ConfigKey::BellNotificationEnabled => "Notify when a bell rings while hidden".into(),
+        ConfigKey::CommandFinishNotificationEnabled => {
+            "Notify when a command finishes while hidden".into()
+        }
+        ConfigKey::CommandFinishNotificationAfterSecs => {
+            "Minimum run time a command needs to notify".into()
+        }
+        ConfigKey::ImagesEnabled => "Decode and render inline images in the grid".into(),
+        ConfigKey::ShellIntegration => {
+            "Prompt marks, exit codes, and cwd for spawned shells — new tabs only".into()
+        }
+        ConfigKey::InputMode => "Rich suggestions over the prompt, or the bare shell".into(),
+        ConfigKey::InputGhost => "The grey inline suggestion ahead of the cursor".into(),
+        ConfigKey::InputMenu => "The suggestion menu above the prompt line".into(),
+        ConfigKey::InputAutoPopup => "Pop the menu as you type; off leaves it to Tab".into(),
+        ConfigKey::InputDescriptions => "One-line command descriptions on menu rows".into(),
+        ConfigKey::InputBadges => "Type marks — cmd, flag, folder — on menu rows".into(),
+        ConfigKey::InputIcons => "An icon on each menu row".into(),
+        ConfigKey::InputArgumentHint => "The argument hint above the menu".into(),
+        ConfigKey::InputCompactRows => "Denser menu rows".into(),
+        ConfigKey::AutosuggestionsPathsEnabled => {
+            "Suggest file and folder paths as you type".into()
+        }
+        ConfigKey::AutosuggestionsCommandsEnabled => "Suggest command names as you type".into(),
         // The extended tier's honest state line (suggest-embed spec,
         // OQ-1's recommended wording): the count and the path — the
         // one thing a user needs when it reads "not installed".
         ConfigKey::AutosuggestionsCompletionsExtended => {
-            let timing = apply_timing(key).label();
             match crate::core::terminal::suggest::extended_tier_status() {
                 Some((count, path)) => {
-                    format!(
-                        "{timing} — {count} more commands — found at {}",
-                        path.display()
-                    )
+                    format!("{count} more commands — found at {}", path.display())
                 }
-                None => format!("{timing} — not installed"),
+                None => "not installed".into(),
             }
         }
-        _ => apply_timing(key).label().to_string(),
+        ConfigKey::AutosuggestionsDelayMs => {
+            "Typing pause before a suggestion appears; 0 is immediate".into()
+        }
+        ConfigKey::RespectPanel => "Keep the drop-down below panels and docks".into(),
+        ConfigKey::Layer => "The Wayland layer the surface sits on — next show".into(),
+        ConfigKey::KeyboardMode => "How the surface takes keyboard focus — next show".into(),
+        ConfigKey::PanelRailEnabled => "The rail of sections beside the pane".into(),
+        ConfigKey::LeftRailEnabled => "The same rail on the pane's left".into(),
+        // These keys host no caption row: the five wizard flags are
+        // written programmatically, and the rail section lists and
+        // width rows draw their own copy.
+        ConfigKey::OnboardingDismissed
+        | ConfigKey::GnomeExtensionAsked
+        | ConfigKey::OnboardingAutocompleteSettled
+        | ConfigKey::OnboardingPluginsSettled
+        | ConfigKey::OnboardingStartAtLoginSettled
+        | ConfigKey::PanelRailSections
+        | ConfigKey::LeftRailSections
+        | ConfigKey::PanelRailWidthPx
+        | ConfigKey::LeftRailWidthPx => String::new(),
     }
 }
 

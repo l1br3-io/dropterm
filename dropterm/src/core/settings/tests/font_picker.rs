@@ -70,42 +70,9 @@ fn font_picker_picks_commit_their_row_and_reject_stale_indices() {
 }
 
 #[test]
-fn the_default_profile_note_rides_the_three_plain_spawn_rows() {
-    // Ruling 4: the picker, the mode dropdown, and the default
-    // directory each say on their row that a set `default_profile`
-    // still owns plain spawns outright.
-    for key in [
-        ConfigKey::Shell,
-        ConfigKey::NewTabCwd,
-        ConfigKey::DefaultCwd,
-    ] {
-        assert_eq!(
-            drawer_description(key),
-            "new tabs only — a default profile still owns plain spawns",
-            "{key:?}"
-        );
-    }
-    // Every other row keeps the plain timing label.
-    assert_eq!(drawer_description(ConfigKey::Args), "new tabs only");
-    // The extended tier's row carries the honest state line
-    // (suggest-embed spec): the timing plus one of the two states —
-    // the count and path when the data file is installed, "not
-    // installed" when it is not. The real XDG walk decides which;
-    // the pin holds on either machine.
-    let caption = drawer_description(ConfigKey::AutosuggestionsCompletionsExtended);
-    assert!(
-        caption.starts_with("applies live — "),
-        "the caption leads with the timing: {caption}"
-    );
-    assert!(
-        caption.contains("more commands — found at ") || caption.ends_with("not installed"),
-        "the caption is one of the two honest states: {caption}"
-    );
-}
-
-#[test]
 fn the_background_rows_carry_their_labels() {
-    // The three Appearance rows' copy (pane-background G2).
+    // The three Appearance rows' copy (pane-background G2). Their
+    // descriptions are pinned in `captions.rs`.
     assert_eq!(ConfigKey::BackgroundImage.label(), "Background image");
     assert_eq!(
         ConfigKey::BackgroundImageMode.label(),
@@ -114,19 +81,5 @@ fn the_background_rows_carry_their_labels() {
     assert_eq!(
         ConfigKey::BackgroundImageOpacity.label(),
         "Background image opacity"
-    );
-    // None of the three carries a special drawer note: the plain
-    // timing label is the whole description.
-    assert_eq!(
-        drawer_description(ConfigKey::BackgroundImage),
-        "applies live"
-    );
-    assert_eq!(
-        drawer_description(ConfigKey::BackgroundImageMode),
-        "applies live"
-    );
-    assert_eq!(
-        drawer_description(ConfigKey::BackgroundImageOpacity),
-        "applies live"
     );
 }

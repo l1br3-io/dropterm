@@ -136,13 +136,13 @@ fn row_matches_is_case_insensitive_and_needs_every_word() {
         page: SettingsPage::Appearance,
         key: Some(ConfigKey::FontSize),
         title: "Font size".to_string(),
-        description: "applies live".to_string(),
+        description: "Point size of the terminal text".to_string(),
         keywords: vec!["font_size".to_string()],
     };
     assert!(row_matches(&row, "font"));
     assert!(row_matches(&row, "FONT"));
     assert!(row_matches(&row, "font size"));
-    assert!(row_matches(&row, "live font"), "a word per field matches");
+    assert!(row_matches(&row, "point font"), "a word per field matches");
     assert!(row_matches(&row, "font_size"));
     assert!(
         !row_matches(&row, "font theme"),

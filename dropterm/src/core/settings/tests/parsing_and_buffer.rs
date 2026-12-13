@@ -232,24 +232,6 @@ fn apply_timing_states_each_field_s_documented_semantics() {
 }
 
 #[test]
-fn apply_timing_copy_names_every_timing() {
-    // The UI copy itself: each timing has its human-readable
-    // label, and they are all distinct.
-    let labels = [
-        ApplyTiming::Live.label(),
-        ApplyTiming::NewTab.label(),
-        ApplyTiming::NextShow.label(),
-        ApplyTiming::NextTrigger.label(),
-    ];
-    for pair in labels.windows(2) {
-        assert_ne!(pair[0], pair[1]);
-    }
-    assert_eq!(ApplyTiming::NewTab.label(), "new tabs only");
-    assert_eq!(ApplyTiming::NextShow.label(), "next show");
-    assert_eq!(ApplyTiming::NextTrigger.label(), "next trigger");
-}
-
-#[test]
 fn dropdown_selections_round_trip_through_their_options() {
     let config = DropTermConfig::default();
     for key in [

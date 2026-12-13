@@ -662,8 +662,10 @@ pub fn blur_decision(field: TextField, raw: &str, stored: &str) -> BlurDecision 
     }
 }
 
-/// When a field's edit takes effect — the copy the view states next
-/// to every control so instant-apply never misleads.
+/// When a field's edit takes effect — the documented timing each
+/// key's caption and the docs table mirror. The copy itself lives in
+/// `drawer_description`'s wording table; this enum stays the
+/// per-key contract the semantics test pins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyTiming {
     /// Reshapes or re-renders a shown surface immediately.
@@ -674,18 +676,6 @@ pub enum ApplyTiming {
     NextShow,
     /// Honored at the feature's next trigger (save/restore, show/hide).
     NextTrigger,
-}
-
-impl ApplyTiming {
-    /// The human-readable copy the view shows beside the control.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Live => "applies live",
-            Self::NewTab => "new tabs only",
-            Self::NextShow => "next show",
-            Self::NextTrigger => "next trigger",
-        }
-    }
 }
 
 /// The documented apply timing of an exposed key.

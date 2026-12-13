@@ -163,6 +163,7 @@ impl TempDir {
 }
 
 mod appearance_theme_dropdown;
+mod captions;
 mod config_store;
 mod default_spawn;
 mod font_picker;
