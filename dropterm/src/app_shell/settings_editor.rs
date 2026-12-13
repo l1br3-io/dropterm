@@ -768,11 +768,8 @@ impl Shell {
         if let Some(focus) = self.about_focus.as_ref() {
             return Some(focus.clone());
         }
-        #[cfg(target_os = "linux")]
-        {
-            if let Some(wizard) = self.wizard.as_ref() {
-                return Some(wizard.focus.clone());
-            }
+        if let Some(wizard) = self.wizard.as_ref() {
+            return Some(wizard.focus.clone());
         }
         self.settings
             .open
@@ -827,7 +824,6 @@ impl Shell {
         let Self {
             palette_focus_repair,
             settings_focus_repair,
-            #[cfg(target_os = "linux")]
             wizard_focus_repair,
             about_focus_repair,
             dialog_focus_repair,
@@ -835,7 +831,6 @@ impl Shell {
         } = self;
         Self::repair_modal_focus(palette_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(settings_focus_repair, repair_target.as_ref(), window, cx);
-        #[cfg(target_os = "linux")]
         Self::repair_modal_focus(wizard_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus(about_focus_repair, repair_target.as_ref(), window, cx);
         Self::repair_modal_focus_many(dialog_focus_repair, repair_target.as_ref(), window, cx);

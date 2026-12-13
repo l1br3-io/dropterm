@@ -97,7 +97,6 @@ pub(crate) use pages::LookPurpose;
 pub(crate) use pages::start_shell_extension_look;
 
 use pages::ShellExtensionSeams;
-#[cfg(target_os = "linux")]
 use pages::{StandingWizard, maybe_open_onboarding_at_boot};
 
 use config_reload::{SessionShape, is_config_change_event, session_shape};
@@ -247,7 +246,6 @@ pub(crate) struct Shell {
     extension_askable: bool,
     /// The wizard standing over this shell, if one does: the popup
     /// the render mounts and the door an offer knocks on.
-    #[cfg(target_os = "linux")]
     wizard: Option<StandingWizard>,
     /// The About card showing over this shell, if one does: the
     /// popup the render mounts, the card the tray's About asks for.
@@ -572,7 +570,6 @@ pub(crate) struct Shell {
     /// the keyboard back to the popup beneath, Settings when it is
     /// showing, else the active pane, while the handle, which
     /// outlives the view, still holds it.
-    #[cfg(target_os = "linux")]
     wizard_focus_repair: Option<gpui::FocusHandle>,
     /// The open palette's list handle, captured once at open, the
     /// close path's repair source. Captured there because the close
@@ -942,7 +939,6 @@ impl Shell {
             extension_page_decisions: std::sync::mpsc::channel().1,
             #[cfg(target_os = "linux")]
             extension_askable: false,
-            #[cfg(target_os = "linux")]
             wizard: None,
             about: None,
             about_focus: None,
@@ -1015,7 +1011,6 @@ impl Shell {
             palette: None,
             palette_focus_repair: None,
             settings_focus_repair: None,
-            #[cfg(target_os = "linux")]
             wizard_focus_repair: None,
             dialog: None,
             dialog_focus: Vec::new(),
@@ -1399,10 +1394,7 @@ impl gpui::Render for Shell {
         // Settings, and its wizard as one.
         let column = self.band_column(cx);
         let mut band = self.popup_layer(column);
-        #[cfg(target_os = "linux")]
-        {
-            band = self.wizard_layer(band);
-        }
+        band = self.wizard_layer(band);
         band = self.about_layer(band);
         band = self.slide(band);
         if !self.floating.is_empty() {
@@ -1844,7 +1836,6 @@ pub(crate) fn boot(
     // stay window-free for the test host. The model decides
     // (`core::onboarding::landing`): the first owed page opens,
     // nothing owed opens nothing.
-    #[cfg(target_os = "linux")]
     crate::app_shell::maybe_open_onboarding_at_boot(cx, &shell);
     // The wizard's GNOME Shell extension page: the consultation
     // follows the onboarding one, both read the shell at App level,

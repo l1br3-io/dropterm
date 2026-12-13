@@ -428,22 +428,22 @@ impl SettingsWindow {
 
     /// The Advanced page's General information card: the page opens on the
     /// block — the version, the Open config file button, the Run setup
-    /// again row (Linux, the wizard's own gate), the About button, and the
-    /// project link — above the Advanced section. The opens are the About
-    /// card's precedent (the images panel's Open): the system viewer
-    /// detached, one line on refusal, the render loop never waiting.
+    /// again row, the About button, and the project link — above the
+    /// Advanced section. The opens are the About card's precedent (the
+    /// images panel's Open): the system viewer detached, one line on
+    /// refusal, the render loop never waiting.
     #[expect(
         clippy::too_many_lines,
-        reason = "one card, its five rows — version, config, the wizard's gate, About, the link — one bordered group, one hairline fold"
+        reason = "one card, its five rows — version, config, the wizard's row, About, the link — one bordered group, one hairline fold"
     )]
     fn general_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let config_path = dropterm::core::config::store::store_dir()
             .join(dropterm::core::config::store::SETTINGS_FILE);
         let config_label = config_path.display().to_string();
         let about_shell = self.shell.clone();
-        // The rows in display order; the platform's gate slots its row
-        // in before the fold, so the hairlines recompute over what
-        // actually renders.
+        // The rows in display order; the hairlines below are laid over
+        // the list itself, so they recompute over what actually
+        // renders.
         let mut rows: Vec<gpui::AnyElement> = vec![
             // The version row, the image's first row: the one line,
             // no description.
@@ -471,34 +471,36 @@ impl SettingsWindow {
             )
             .into_any_element(),
         ];
-        #[cfg(target_os = "linux")]
-        {
-            // The wizard row, moved up from the retired Setup card (the
-            // review's ruling keeps the row's shape): one press opens the
-            // wizard from its first askable page, an answer settling the
-            // page like a first-run answer.
-            let setup_shell = self.shell.clone();
-            rows.push(
-                row_card(
-                    "First-run setup",
-                    "Opens each setup question again, one page at a time. An answer applies at once."
-                        .to_string(),
-                    standalone_button(
+        // The wizard row, moved up from the retired Setup card (the
+        // review's ruling keeps the row's shape): one press opens the
+        // wizard from its first askable page, an answer settling the
+        // page like a first-run answer. Every desktop has the row
+        // (desktop-onboarding); the pages it walks are the facts' own.
+        let setup_shell = self.shell.clone();
+        rows.push(
+            row_card(
+                "First-run setup",
+                "Opens each setup question again, one page at a time. An answer applies at once."
+                    .to_string(),
+                standalone_button(
+                    "settings-run-setup-again",
+                    small_button(
                         "settings-run-setup-again",
-                        small_button("settings-run-setup-again", "Run setup again", move |_, cx| {
+                        "Run setup again",
+                        move |_, cx| {
                             crate::onboarding::open_onboarding(
                                 cx,
                                 &setup_shell,
                                 crate::onboarding::Origin::Replay,
                             );
-                        }),
-                    )
-                    .into_any_element(),
-                    cx,
+                        },
+                    ),
                 )
                 .into_any_element(),
-            );
-        }
+                cx,
+            )
+            .into_any_element(),
+        );
         rows.push(
             row_card(
                 "About DropTerm",

@@ -81,10 +81,9 @@ mod hotkey;
 mod notify;
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 mod start_at_login;
-// The summon-key onboarding walks the Linux desktops' shortcut
-// pages; its snapshot rides the linux-gated core::global_shortcut
-// (macos-hotkey's baseline fix).
-#[cfg(target_os = "linux")]
+// The setup wizard walks every desktop's pages (desktop-onboarding):
+// the summon key's page is Linux's road alone inside the module, so
+// macOS and Windows walk Suggestions, Plugins, and their login page.
 mod onboarding;
 mod palette;
 mod panel_float;
