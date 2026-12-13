@@ -642,11 +642,7 @@ impl Render for SettingsWindow {
         let search_rows_all = if search.is_empty() {
             Vec::new()
         } else {
-            let config = self.shell.read(cx).config.clone();
-            let commands = self.shell.read(cx).script_commands.clone();
-            let mut rows = search_rows(&config);
-            rows.extend(command_search_rows(&commands));
-            rows
+            self.build_search_rows(cx)
         };
         let filter = (!search.is_empty()).then(|| search_filter(&search_rows_all, &search, page));
         let shown_page = filter.as_ref().map_or(page, |filter| filter.show);
@@ -771,6 +767,19 @@ impl Render for SettingsWindow {
             .text_color(root_paint(root.color.as_ref()).unwrap_or(cx.theme().foreground))
             .child(self.header(self.shell.read(cx).settings.nav, cx))
             .child(row)
+    }
+}
+
+impl SettingsWindow {
+    fn build_search_rows(&self, cx: &Context<Self>) -> Vec<SearchRow> {
+        let config = self.shell.read(cx).config.clone();
+        let commands = self.shell.read(cx).script_commands.clone();
+        let mut rows = search_rows(&config);
+        if !section_pages::show_advanced_section() {
+            rows.retain(|row| row.page != SettingsPage::Advanced);
+        }
+        rows.extend(command_search_rows(&commands));
+        rows
     }
 }
 

@@ -384,6 +384,33 @@ fn the_rail_row_buttons_take_their_disabled_state_from_the_disabled_rule() {
     );
 }
 
+#[test]
+fn advanced_section_is_hidden_on_windows_and_macos_only() {
+    assert!(!section_pages::show_advanced_section_for_os("windows"));
+    assert!(!section_pages::show_advanced_section_for_os("macos"));
+    assert!(section_pages::show_advanced_section_for_os("linux"));
+}
+
+#[test]
+fn advanced_section_is_experimental_everywhere_except_cosmic() {
+    assert!(!section_pages::is_advanced_experimental_for_desktop(Some(
+        "COSMIC"
+    )));
+    assert!(!section_pages::is_advanced_experimental_for_desktop(Some(
+        "cosmic"
+    )));
+    assert!(!section_pages::is_advanced_experimental_for_desktop(Some(
+        "COSMIC:GNOME"
+    )));
+    assert!(section_pages::is_advanced_experimental_for_desktop(Some(
+        "GNOME"
+    )));
+    assert!(section_pages::is_advanced_experimental_for_desktop(Some(
+        "sway"
+    )));
+    assert!(section_pages::is_advanced_experimental_for_desktop(None));
+}
+
 /// A profile with a name and a command and nothing else.
 fn bare_profile(name: &str, command: &str) -> Profile {
     Profile {

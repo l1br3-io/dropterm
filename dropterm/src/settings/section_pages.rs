@@ -297,6 +297,28 @@ pub(super) const RAIL_NOT_LOADED_MARK: &str = "not loaded";
 /// therefore hides.
 pub(super) const RAIL_HIDDEN_MARK: &str = "hidden";
 
+/// Whether the Settings -> General -> Advanced section is shown on this
+/// platform. Hidden on Windows and macOS; defaults remain `respect_panel: true`,
+/// `layer: Top`, `keyboard_mode: Exclusive`.
+pub(super) fn show_advanced_section() -> bool {
+    show_advanced_section_for_os(std::env::consts::OS)
+}
+
+pub(super) fn show_advanced_section_for_os(os: &str) -> bool {
+    !matches!(os, "windows" | "macos")
+}
+
+/// Whether the Advanced section carries the Experimental badge: everywhere it
+/// is shown except on COSMIC.
+pub(super) fn is_advanced_experimental() -> bool {
+    is_advanced_experimental_for_desktop(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref())
+}
+
+pub(super) fn is_advanced_experimental_for_desktop(desktop: Option<&str>) -> bool {
+    dropterm::core::global_shortcut::detect_environment(desktop)
+        != dropterm::core::global_shortcut::Environment::Cosmic
+}
+
 impl SettingsWindow {
     /// The open page: the section cards (the Profiles and
     /// Keybindings pages carry their own bodies — their increments).
@@ -392,7 +414,10 @@ impl SettingsWindow {
                 if page == SettingsPage::Advanced && !searching {
                     content = content.child(self.general_card(cx));
                 }
-                if let Some(section) = page_section(page) {
+                if let Some(section) = page_section(page)
+                    && (section != dropterm::core::settings::Section::Advanced
+                        || show_advanced_section())
+                {
                     content = content
                         .child(self.section_group(section, &config, window, cx, query, rows));
                 }
@@ -602,17 +627,32 @@ impl SettingsWindow {
                     .child(self.control_row(**key, config, window, cx)),
             );
         }
+        let mut heading = h_flex().min_w_0().items_center().gap_2().child(
+            gpui::div()
+                .min_w_0()
+                .text_size(gpui::px(15.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(cx.theme().popover_foreground)
+                .child(section.title()),
+        );
+        if section == dropterm::core::settings::Section::Advanced && is_advanced_experimental() {
+            heading = heading.child(
+                gpui::div()
+                    .debug_selector(|| "settings-advanced-experimental".to_string())
+                    .text_size(gpui::px(11.))
+                    .px_2()
+                    .py_0p5()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Experimental"),
+            );
+        }
         v_flex()
             .gap_3()
             .min_w_0()
-            .child(
-                gpui::div()
-                    .min_w_0()
-                    .text_size(gpui::px(15.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().popover_foreground)
-                    .child(section.title()),
-            )
+            .child(heading)
             .child(
                 // The one bordered, rounded group: the grouping
                 // indicator itself, the popover surface — the
