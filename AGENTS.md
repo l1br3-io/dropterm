@@ -10,6 +10,7 @@ This project uses the [addyosmani/agent-skills](https://github.com/addyosmani/ag
 | Shared checklists | `.agents/references/*.md` |
 | Slash commands | `.opencode/commands/*.md`, mirrored to `.zcode/commands/*.md` for ZCode |
 | Personas (subagents) | `.opencode/agents/*.md` |
+| OpenCode config | `.opencode/opencode.jsonc` |
 
 ## Core rules
 
