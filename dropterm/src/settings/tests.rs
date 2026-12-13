@@ -737,3 +737,59 @@ fn every_toggle_switch_reads_its_own_key() {
         );
     }
 }
+
+#[test]
+fn summon_global_model_and_search_match_expected_states() {
+    use super::keybindings_page::{SummonGlobalModel, summon_global_matches_search};
+    use dropterm::core::hotkey::RegistrationState;
+
+    let default_model = SummonGlobalModel::from_state(
+        "Alt+Space",
+        "Alt+Space",
+        false,
+        None,
+        &RegistrationState::Registered("Alt+Space".to_string()),
+    );
+    assert_eq!(default_model.chord, "Alt+Space");
+    assert!(!default_model.customized);
+    assert!(!default_model.armed);
+    assert_eq!(default_model.error, None);
+    assert_eq!(
+        default_model.status_line.as_deref(),
+        Some("registered: Alt+Space")
+    );
+
+    let custom_model = SummonGlobalModel::from_state(
+        "Ctrl+Shift+F12",
+        "Alt+Space",
+        true,
+        Some("needs a modifier"),
+        &RegistrationState::Refused("Ctrl+Shift+F12".to_string(), "taken".to_string()),
+    );
+    assert!(custom_model.customized);
+    assert!(custom_model.armed);
+    assert_eq!(custom_model.error.as_deref(), Some("needs a modifier"));
+    assert_eq!(
+        custom_model.status_line.as_deref(),
+        Some("not registered (Ctrl+Shift+F12): taken")
+    );
+
+    for query in [
+        "",
+        "toggle",
+        "Toggle the overlay",
+        "summon",
+        "hotkey",
+        "Summon hotkey",
+        "Ctrl+Shift+F12",
+    ] {
+        assert!(
+            summon_global_matches_search(query, "Ctrl+Shift+F12"),
+            "expected Global summon row to match {query:?}"
+        );
+    }
+    assert!(!summon_global_matches_search(
+        "scrollback",
+        "Ctrl+Shift+F12"
+    ));
+}

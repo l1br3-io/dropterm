@@ -66,6 +66,68 @@ fn live_section_heading(title: &'static str, cx: &App) -> gpui::Div {
         .child(title)
 }
 
+/// Pure view model for the macOS/Windows Global summon-hotkey row on
+/// Settings -> Keybindings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows", test)),
+    expect(
+        dead_code,
+        reason = "rendered by the macOS/Windows Keybindings Global row and pinned by Linux unit tests"
+    )
+)]
+pub(crate) struct SummonGlobalModel {
+    pub chord: String,
+    pub customized: bool,
+    pub armed: bool,
+    pub error: Option<String>,
+    pub status_line: Option<String>,
+}
+
+impl SummonGlobalModel {
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", test)),
+        expect(
+            dead_code,
+            reason = "called by the macOS/Windows Keybindings Global row and Linux unit tests"
+        )
+    )]
+    pub(crate) fn from_state(
+        chord: &str,
+        default_chord: &str,
+        armed: bool,
+        error: Option<&str>,
+        registration: &dropterm::core::hotkey::RegistrationState,
+    ) -> Self {
+        Self {
+            chord: chord.to_string(),
+            customized: dropterm::core::hotkey::is_customized(chord, default_chord),
+            armed,
+            error: error.map(str::to_string),
+            status_line: dropterm::core::hotkey::registration_status_line(registration),
+        }
+    }
+}
+
+/// Whether the macOS/Windows Global summon-hotkey row matches a search query.
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows", test)),
+    expect(
+        dead_code,
+        reason = "called by the macOS/Windows Keybindings page and Linux unit tests"
+    )
+)]
+pub(crate) fn summon_global_matches_search(query: &str, chord: &str) -> bool {
+    let chord_lower = chord.to_lowercase();
+    query.split_whitespace().all(|word| {
+        let word = word.to_lowercase();
+        "toggle the overlay".contains(&word)
+            || "summon".contains(&word)
+            || "hotkey".contains(&word)
+            || chord_lower.contains(&word)
+    })
+}
+
 /// One Panel's row in the Keybindings editor (panel-float decision
 /// 13): what the row paints, decided off the registry and the custom
 /// map alone.
@@ -154,12 +216,8 @@ impl SettingsWindow {
                     .child(format!("That chord is held by {holder_label} ({id})")),
             );
         }
-        // The Global group above the in-app groups, answering the page's
-        // search like every row. The summon key's road is a Linux-session
-        // shape.
-        #[cfg(target_os = "linux")]
-        if search.is_empty() || "toggle the overlay".contains(&search.to_lowercase()) {
-            page = page.child(self.summon_group(cx));
+        if let Some(group) = self.global_group(&search, cx) {
+            page = page.child(group);
         }
         let mut row_ix = 0;
         for row in dropterm::core::keybinds::binding_rows() {
@@ -607,5 +665,115 @@ impl SettingsWindow {
             );
         }
         element
+    }
+
+    /// The Global summon group above the in-app groups, filtered by `search`.
+    fn global_group(&self, search: &str, cx: &App) -> Option<gpui::AnyElement> {
+        #[cfg(target_os = "linux")]
+        {
+            if search.is_empty() || "toggle the overlay".contains(&search.to_lowercase()) {
+                return Some(self.summon_group(cx));
+            }
+            None
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            let chord = &self.shell.read(cx).config.hotkey;
+            if summon_global_matches_search(search, chord) {
+                return Some(self.summon_hotkey_group(cx));
+            }
+            None
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            let _ = (search, cx);
+            None
+        }
+    }
+
+    /// The Global summon-hotkey group on macOS and Windows: a clickable
+    /// key-capture chip, conditional Revert to the platform default,
+    /// inline refusal feedback, and the live OS registration status line.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn summon_hotkey_group(&self, cx: &App) -> gpui::AnyElement {
+        let shell = self.shell.read(cx);
+        let model = SummonGlobalModel::from_state(
+            &shell.config.hotkey,
+            dropterm::core::config::DEFAULT_HOTKEY,
+            shell.settings.keybind_capture.as_deref() == Some(super::SUMMON_HOTKEY_CAPTURE_ID),
+            shell.settings.summon_hotkey_error.as_deref(),
+            &shell.hotkey_state,
+        );
+        let target = self.shell.clone();
+        let chip = capture_chip(
+            "settings-summon-hotkey-chip",
+            model.chord,
+            &self.shell,
+            super::SUMMON_HOTKEY_CAPTURE_ID.to_string(),
+            cx,
+        );
+        let mut right = h_flex().items_center().gap_2().child(chip);
+        if model.armed {
+            right = right.child(
+                gpui::div()
+                    .text_size(gpui::px(12.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("capturing…"),
+            );
+        }
+        if model.customized {
+            right = right.child(small_button(
+                "settings-summon-hotkey-revert",
+                "Revert",
+                move |_, cx| {
+                    target.update(cx, Shell::summon_hotkey_revert);
+                },
+            ));
+        }
+        let row = h_flex()
+            .debug_selector(|| "settings-keybind-row-global-summon".to_string())
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_2()
+            .py_1p5()
+            .rounded_md()
+            .child(
+                gpui::div()
+                    .text_size(gpui::px(13.))
+                    .child("Toggle the overlay"),
+            )
+            .child(right);
+        let mut group = v_flex()
+            .gap_2()
+            .child(live_section_heading("Global", cx))
+            .child(row);
+        if let Some(error) = model.error {
+            group = group.child(
+                gpui::div()
+                    .px_2()
+                    .text_size(gpui::px(12.))
+                    .text_color(cx.theme().danger)
+                    .child(error),
+            );
+        }
+        if let Some(status) = model.status_line {
+            let color = if matches!(
+                shell.hotkey_state,
+                dropterm::core::hotkey::RegistrationState::Refused(_, _)
+            ) {
+                cx.theme().danger
+            } else {
+                cx.theme().muted_foreground
+            };
+            group = group.child(
+                gpui::div()
+                    .px_2()
+                    .text_size(gpui::px(12.))
+                    .text_color(color)
+                    .child(status),
+            );
+        }
+        group.into_any_element()
     }
 }

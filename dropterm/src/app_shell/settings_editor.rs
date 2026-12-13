@@ -503,6 +503,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.settings.keybind_conflict = None;
+        self.settings.summon_hotkey_error = None;
         println!("dropterm: keybind capture armed for {id}");
         self.settings.keybind_capture = Some(id);
         // The drawer holds the keyboard while armed: its focus handle
@@ -529,6 +530,7 @@ impl Shell {
     pub(crate) fn keybind_capture_disarm(&mut self, cx: &mut Context<Self>) {
         println!("dropterm: keybind capture canceled");
         self.settings.keybind_capture = None;
+        self.settings.summon_hotkey_error = None;
         cx.notify();
     }
 
@@ -547,6 +549,41 @@ impl Shell {
         };
         if keystroke.key == "escape" {
             self.keybind_capture_end(window, cx);
+            return;
+        }
+        if id == crate::settings::SUMMON_HOTKEY_CAPTURE_ID {
+            let modifiers = dropterm::core::hotkey::Modifiers {
+                ctrl: keystroke.modifiers.control,
+                alt: keystroke.modifiers.alt,
+                shift: keystroke.modifiers.shift,
+                logo: keystroke.modifiers.platform,
+            };
+            match dropterm::core::hotkey::capture_hotkey(
+                modifiers,
+                &keystroke.key,
+                &self.config.hotkey,
+            ) {
+                dropterm::core::hotkey::CaptureVerdict::Commit(spec) => {
+                    self.settings.summon_hotkey_error = None;
+                    self.write_settings(&dropterm::core::settings::PlannedWrite::Hotkey(spec));
+                    self.keybind_capture_end(window, cx);
+                }
+                dropterm::core::hotkey::CaptureVerdict::Own => {
+                    self.settings.summon_hotkey_error = None;
+                    self.keybind_capture_end(window, cx);
+                }
+                dropterm::core::hotkey::CaptureVerdict::BareModifier => {}
+                dropterm::core::hotkey::CaptureVerdict::NoModifier => {
+                    self.settings.summon_hotkey_error =
+                        Some("A summon hotkey needs at least one modifier.".to_string());
+                    cx.notify();
+                }
+                dropterm::core::hotkey::CaptureVerdict::Unsupported(key) => {
+                    self.settings.summon_hotkey_error =
+                        Some(format!("'{key}' cannot be used in a summon hotkey."));
+                    cx.notify();
+                }
+            }
             return;
         }
         let Some(key) = dropterm::core::keybinds::capture_key_name(&keystroke.key) else {
@@ -599,6 +636,22 @@ impl Shell {
                 self.keybind_capture_end(window, cx);
             }
         }
+    }
+
+    /// Reverts the Global summon hotkey to the platform default.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", test)),
+        expect(
+            dead_code,
+            reason = "called by the macOS/Windows Keybindings Global row and Linux headless tests"
+        )
+    )]
+    pub(crate) fn summon_hotkey_revert(&mut self, cx: &mut Context<Self>) {
+        self.settings.summon_hotkey_error = None;
+        self.write_settings(&dropterm::core::settings::PlannedWrite::Hotkey(
+            dropterm::core::config::DEFAULT_HOTKEY.to_string(),
+        ));
+        cx.notify();
     }
 
     pub(crate) fn keybind_revert(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -743,6 +796,7 @@ impl Shell {
         self.settings.keybind_search.clear();
         self.settings.keybind_capture = None;
         self.settings.keybind_conflict = None;
+        self.settings.summon_hotkey_error = None;
         // The search rides the same reopen-fresh rule: query,
         // origin, and pick drop with the popup.
         self.settings.search.clear();

@@ -77,6 +77,162 @@ fn the_shell_s_clear_writes_the_cleared_entry_to_the_test_store(cx: &mut gpui::T
     );
 }
 
+fn capture_keystroke(modifiers: gpui::Modifiers, key: &str) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers,
+        key: key.to_string(),
+        key_char: None,
+    }
+}
+
+#[gpui::test]
+fn summon_hotkey_capture_commits_valid_chord_and_updates_live(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_tabs(cx, "summon-capture-commit", 1);
+    let store = ScratchDir::new("summon-capture-commit");
+    let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.settings_dir = Some(store.0.clone());
+            shell.config.hotkey = "Alt+Space".to_string();
+            shell.settings.summon_hotkey_error = Some("stale error".to_string());
+            shell.keybind_capture_start(
+                crate::settings::SUMMON_HOTKEY_CAPTURE_ID.to_string(),
+                window,
+                cx,
+            );
+            let stroke = capture_keystroke(
+                gpui::Modifiers {
+                    control: true,
+                    shift: true,
+                    ..gpui::Modifiers::default()
+                },
+                "f12",
+            );
+            shell.keybind_capture_key(&stroke, window, cx);
+        });
+    });
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.config.hotkey, "Ctrl+Shift+F12");
+        assert_eq!(shell.settings.keybind_capture, None);
+        assert_eq!(shell.settings.summon_hotkey_error, None);
+    });
+    assert_eq!(
+        dropterm::core::config::DropTermConfig::load_from(&store.0).hotkey,
+        "Ctrl+Shift+F12"
+    );
+}
+
+#[gpui::test]
+fn summon_hotkey_capture_own_bare_error_escape_and_revert(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_tabs(cx, "summon-capture-edge", 1);
+    let store = ScratchDir::new("summon-capture-edge");
+    let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+
+    // Own chord disarms silently without writing to disk.
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.settings_dir = Some(store.0.clone());
+            shell.config.hotkey = "Alt+Space".to_string();
+            shell.keybind_capture_start(
+                crate::settings::SUMMON_HOTKEY_CAPTURE_ID.to_string(),
+                window,
+                cx,
+            );
+            let stroke = capture_keystroke(
+                gpui::Modifiers {
+                    alt: true,
+                    ..gpui::Modifiers::default()
+                },
+                "space",
+            );
+            shell.keybind_capture_key(&stroke, window, cx);
+            assert_eq!(shell.settings.keybind_capture, None);
+            assert_eq!(shell.settings.summon_hotkey_error, None);
+        });
+    });
+    assert!(!store.0.join("config.ron").exists());
+
+    // Bare modifier stays armed with no error; bare non-modifier and
+    // unsupported key set error and stay armed; Escape disarms and clears error.
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.keybind_capture_start(
+                crate::settings::SUMMON_HOTKEY_CAPTURE_ID.to_string(),
+                window,
+                cx,
+            );
+            shell.keybind_capture_key(
+                &capture_keystroke(gpui::Modifiers::default(), "alt"),
+                window,
+                cx,
+            );
+            assert_eq!(
+                shell.settings.keybind_capture.as_deref(),
+                Some(crate::settings::SUMMON_HOTKEY_CAPTURE_ID)
+            );
+            assert_eq!(shell.settings.summon_hotkey_error, None);
+
+            shell.keybind_capture_key(
+                &capture_keystroke(gpui::Modifiers::default(), "f12"),
+                window,
+                cx,
+            );
+            assert_eq!(
+                shell.settings.keybind_capture.as_deref(),
+                Some(crate::settings::SUMMON_HOTKEY_CAPTURE_ID)
+            );
+            assert!(shell.settings.summon_hotkey_error.is_some());
+
+            shell.keybind_capture_key(
+                &capture_keystroke(
+                    gpui::Modifiers {
+                        control: true,
+                        ..gpui::Modifiers::default()
+                    },
+                    "semicolon",
+                ),
+                window,
+                cx,
+            );
+            assert_eq!(
+                shell.settings.keybind_capture.as_deref(),
+                Some(crate::settings::SUMMON_HOTKEY_CAPTURE_ID)
+            );
+            assert!(shell.settings.summon_hotkey_error.is_some());
+
+            shell.keybind_capture_key(
+                &capture_keystroke(gpui::Modifiers::default(), "escape"),
+                window,
+                cx,
+            );
+            assert_eq!(shell.settings.keybind_capture, None);
+            assert_eq!(shell.settings.summon_hotkey_error, None);
+        });
+    });
+    assert!(!store.0.join("config.ron").exists());
+
+    // Revert writes DEFAULT_HOTKEY and clears any standing error.
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.config.hotkey = "Ctrl+Shift+F12".to_string();
+            shell.settings.summon_hotkey_error = Some("refused".to_string());
+            shell.summon_hotkey_revert(cx);
+        });
+    });
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.config.hotkey, dropterm::core::config::DEFAULT_HOTKEY);
+        assert_eq!(shell.settings.summon_hotkey_error, None);
+    });
+    assert_eq!(
+        dropterm::core::config::DropTermConfig::load_from(&store.0).hotkey,
+        dropterm::core::config::DEFAULT_HOTKEY
+    );
+}
+
 /// What the Keybindings page shows after a repaint for two neighbouring
 /// rows: the Copy row's Clear, its Revert, and Paste's Clear.
 fn keybind_rows_show(settings: &mut gpui::VisualTestContext) -> (bool, bool, bool) {

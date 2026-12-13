@@ -772,10 +772,10 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // stay-open surface must downgrade to `OnDemand` before the
         // next focus loss, not at it; a hidden surface resolves at
         // its next show — live either way.
-        | ConfigKey::HideOnFocusLoss => ApplyTiming::Live,
+        | ConfigKey::HideOnFocusLoss
         // The summon hotkey's edit re-registers through the shell
         // before the next trigger could matter.
-        ConfigKey::Hotkey => ApplyTiming::Live,
+        | ConfigKey::Hotkey => ApplyTiming::Live,
         ConfigKey::Layer | ConfigKey::KeyboardMode => ApplyTiming::NextShow,
         ConfigKey::Shell
         | ConfigKey::Args

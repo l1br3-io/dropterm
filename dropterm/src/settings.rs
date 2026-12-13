@@ -226,6 +226,11 @@ pub(crate) struct SummonSnapshot {
 /// the open flag, the open page, the display-only drafts buffer
 /// (core's), and the guard that keeps an echo's programmatic input
 /// refresh from counting as typing.
+/// Capture id for the macOS/Windows Global summon-hotkey row in
+/// Settings -> Keybindings. Uses the `"global/"` prefix so it can never
+/// collide with built-in action ids, `"script/..."`, or `"panel/..."`.
+pub(crate) const SUMMON_HOTKEY_CAPTURE_ID: &str = "global/summon_hotkey";
+
 pub(crate) struct SettingsState {
     pub(crate) open: bool,
     pub(crate) page: SettingsPage,
@@ -259,6 +264,8 @@ pub(crate) struct SettingsState {
     pub(crate) keybind_search: String,
     pub(crate) keybind_capture: Option<String>,
     pub(crate) keybind_conflict: Option<(String, String)>,
+    /// Inline refusal message while the Global summon-hotkey chip is armed.
+    pub(crate) summon_hotkey_error: Option<String>,
     /// The sidebar's search query and the two pages its selection rule
     /// needs: the page open when the query started (`search_origin`) and
     /// the page the user chose while searching (`search_picked`). Display
@@ -293,6 +300,7 @@ impl Default for SettingsState {
             keybind_search: String::new(),
             keybind_capture: None,
             keybind_conflict: None,
+            summon_hotkey_error: None,
             search: String::new(),
             search_origin: SettingsPage::Appearance,
             search_picked: None,
