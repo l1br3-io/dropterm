@@ -11,6 +11,12 @@
 //! The view is a popup (onboarding-popup spec): the rig hosts it in a
 //! test window the way the shell's popup layer does (POP6), and "the
 //! wizard is gone" is a `Request::Close` in the log.
+//!
+//! Two roads run through one view. The summon page's pins stand on
+//! the Linux road (`SummonRoadInput::Linux`) and compile on Linux
+//! alone, where the page exists. The desktop walk macOS and Windows
+//! take stands on `SummonRoadInput::None` and compiles and runs on
+//! every target (desktop-onboarding).
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -46,6 +52,7 @@ fn wizard_window(
 
 /// The test's snapshot: the environment decides the walk, the seat,
 /// and Check again's gate; the display is empty.
+#[cfg(target_os = "linux")]
 fn snapshot(environment: gs::Environment) -> SummonSnapshot {
     SummonSnapshot {
         environment,
@@ -91,6 +98,7 @@ fn unpressed_guide() -> Rc<dyn Fn(&str)> {
 /// but the walk offers itself. The plugins page's two injections are
 /// placeholders a walk through that page never presses; the page's own
 /// pins open through [`opened_with_plugins`].
+#[cfg(target_os = "linux")]
 fn opened_sized(
     cx: &mut gpui::TestAppContext,
     origin: Origin,
@@ -108,9 +116,11 @@ fn opened_sized(
         WizardInput {
             origin,
             facts,
-            snapshot: snapshot(environment),
-            store: gs::ReadCustom::Absent,
-            reread,
+            summon: SummonRoadInput::Linux {
+                snapshot: snapshot(environment),
+                store: gs::ReadCustom::Absent,
+                reread,
+            },
             // The tests never read the family back; the
             // terminal's default stands in for the shell's
             // rendered one.
@@ -126,6 +136,7 @@ fn opened_sized(
 /// folder the page prints and the guide's opener, both the caller's,
 /// so a press is observed without a browser. Off COSMIC, over the
 /// no-find re-read.
+#[cfg(target_os = "linux")]
 fn opened_with_plugins(
     cx: &mut gpui::TestAppContext,
     origin: Origin,
@@ -142,9 +153,11 @@ fn opened_with_plugins(
         WizardInput {
             origin,
             facts,
-            snapshot: snapshot(gs::Environment::Other),
-            store: gs::ReadCustom::Absent,
-            reread: Rc::new(SummonSnapshot::default),
+            summon: SummonRoadInput::Linux {
+                snapshot: snapshot(gs::Environment::Other),
+                store: gs::ReadCustom::Absent,
+                reread: Rc::new(SummonSnapshot::default),
+            },
             font: "Noto Sans Mono".to_string(),
             plugins_dir: plugins_dir.to_string(),
             open_guide,
@@ -160,6 +173,7 @@ fn opened_with_plugins(
 /// window's height: Check again keeps the ask standing, and every page
 /// fits as it did there. Tests that need a bound re-read build their
 /// own.
+#[cfg(target_os = "linux")]
 fn opened(
     cx: &mut gpui::TestAppContext,
     origin: Origin,
@@ -176,6 +190,47 @@ fn opened(
         facts,
         environment,
         Rc::new(SummonSnapshot::default),
+        560.,
+    )
+}
+
+/// The facts of a macOS or Windows session (desktop-onboarding): no
+/// summon page, because the platform registers its own global summon
+/// key, no extension page, and the login page askable, with the
+/// entry's state the caller's.
+fn desktop_facts(start_at_login_on: bool) -> Facts {
+    Facts {
+        summon_askable: false,
+        start_at_login_askable: true,
+        start_at_login_on,
+        ..Facts::default()
+    }
+}
+
+/// Opens the wizard the way macOS and Windows do: no summon road, so
+/// the walk never reaches the summon page, over a log of the requests
+/// it reports, in a window the old window's height. The plugins
+/// page's two injections are placeholders a walk through that page
+/// never presses.
+fn opened_without_a_summon_road(
+    cx: &mut gpui::TestAppContext,
+    origin: Origin,
+    facts: Facts,
+) -> (
+    Entity<WizardView>,
+    Arc<Mutex<Vec<Request>>>,
+    gpui::VisualTestContext,
+) {
+    opened_input(
+        cx,
+        WizardInput {
+            origin,
+            facts,
+            summon: SummonRoadInput::None,
+            font: "Noto Sans Mono".to_string(),
+            plugins_dir: "~/.local/share/dropterm/plugins".to_string(),
+            open_guide: unpressed_guide(),
+        },
         560.,
     )
 }
@@ -198,6 +253,7 @@ fn closed(log: &Arc<Mutex<Vec<Request>>>) -> bool {
     requests(log).contains(&Request::Close)
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_keyboard_claim_is_a_first_paint_not_a_per_frame_steal(cx: &mut gpui::TestAppContext) {
     // POP4's claim is a first-paint repair (the tray card's pattern),
@@ -230,6 +286,7 @@ fn the_keyboard_claim_is_a_first_paint_not_a_per_frame_steal(cx: &mut gpui::Test
     });
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_first_run_footer_offers_skip_with_neither_back_nor_close(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -257,6 +314,7 @@ fn the_first_run_footer_offers_skip_with_neither_back_nor_close(cx: &mut gpui::T
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn skip_settles_the_page_and_shows_the_final_page(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -293,6 +351,7 @@ fn skip_settles_the_page_and_shows_the_final_page(cx: &mut gpui::TestAppContext)
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_final_page_offers_back_and_finish(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -319,6 +378,7 @@ fn the_final_page_offers_back_and_finish(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn back_returns_to_the_page_and_reports_nothing(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -344,6 +404,7 @@ fn back_returns_to_the_page_and_reports_nothing(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_replay_footer_offers_next_and_close(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -363,6 +424,7 @@ fn the_replay_footer_offers_next_and_close(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_summon_only_footer_offers_close_alone(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -390,6 +452,7 @@ fn the_summon_only_footer_offers_close_alone(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_headers_close_reports_close_and_nothing_else(cx: &mut gpui::TestAppContext) {
     // The header's close is the leave door the title bar's was
@@ -411,6 +474,7 @@ fn the_headers_close_reports_close_and_nothing_else(cx: &mut gpui::TestAppContex
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn escape_reports_close_and_nothing_else(cx: &mut gpui::TestAppContext) {
     // R3: Escape with no capture armed leaves the wizard and writes
@@ -431,6 +495,7 @@ fn escape_reports_close_and_nothing_else(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn finish_reports_the_walks_writes_then_close(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -460,6 +525,7 @@ fn finish_reports_the_walks_writes_then_close(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn check_again_finding_a_chord_shows_the_inline_line_and_no_second_page(
     cx: &mut gpui::TestAppContext,
@@ -503,6 +569,7 @@ fn check_again_finding_a_chord_shows_the_inline_line_and_no_second_page(
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn check_again_finding_nothing_keeps_the_ask_with_the_not_found_line(
     cx: &mut gpui::TestAppContext,
@@ -536,6 +603,7 @@ fn check_again_finding_nothing_keeps_the_ask_with_the_not_found_line(
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn escape_with_the_capture_armed_reports_nothing_and_the_wizard_stays(
     cx: &mut gpui::TestAppContext,
@@ -582,6 +650,7 @@ fn escape_with_the_capture_armed_reports_nothing_and_the_wizard_stays(
 
 /// The lowest control the page shows, by the selectors every page's
 /// controls carry: the body's content reaches down to it.
+#[cfg(target_os = "linux")]
 fn lowest_control(wizard: &mut gpui::VisualTestContext) -> Option<gpui::Bounds<gpui::Pixels>> {
     [
         "onboarding-open-keyboard",
@@ -600,6 +669,7 @@ fn lowest_control(wizard: &mut gpui::VisualTestContext) -> Option<gpui::Bounds<g
     .max_by(|a, b| a.bottom().as_f32().total_cmp(&b.bottom().as_f32()))
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_body_scrolls_at_a_short_height_and_not_at_a_tall_one(cx: &mut gpui::TestAppContext) {
     // R7 (onboarding-popup spec, owner ruling 2026-11-30): on a
@@ -687,6 +757,7 @@ fn the_view_opens_no_window_and_declares_no_window_options() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_header_reads_set_up_and_offers_a_close_in_every_origin(cx: &mut gpui::TestAppContext) {
     // The header (onboarding-popup spec, R2; assumptions 1 and 2): the
@@ -728,6 +799,7 @@ fn the_header_reads_set_up_and_offers_a_close_in_every_origin(cx: &mut gpui::Tes
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::TestAppContext) {
     // Criterion 11: the indicator reports position and never
@@ -772,6 +844,7 @@ fn the_indicator_renders_and_a_click_on_it_navigates_nowhere(cx: &mut gpui::Test
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_final_page_renders_each_outcome_line(cx: &mut gpui::TestAppContext) {
     // Criterion 10's view half: the lines the model computes actually
@@ -795,6 +868,7 @@ fn the_final_page_renders_each_outcome_line(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn no_indicator_renders_in_the_summon_only_origin(cx: &mut gpui::TestAppContext) {
     // PW4: one item reports nothing, so the summon-only origin
@@ -812,6 +886,7 @@ fn no_indicator_renders_in_the_summon_only_origin(cx: &mut gpui::TestAppContext)
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn ive_set_the_key_renders_on_every_desktop(cx: &mut gpui::TestAppContext) {
     // R7: the summon page is answered on every desktop — the button
@@ -827,6 +902,7 @@ fn ive_set_the_key_renders_on_every_desktop(cx: &mut gpui::TestAppContext) {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
     // The press takes the user's word: it reads nothing (R7) — the
@@ -863,6 +939,7 @@ fn ive_set_the_key_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) 
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_extension_page_renders_turn_on(cx: &mut gpui::TestAppContext) {
     // R2: the page exists only where the Shell said askable — the
@@ -883,6 +960,7 @@ fn the_extension_page_renders_turn_on(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn turn_on_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
     // R4: the press settles the page with the flag's write, reports
@@ -918,6 +996,7 @@ fn turn_on_settles_the_page_and_advances(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppContext) {
     // R4: Skip is the footer's forward button; it settles the page and
@@ -948,6 +1027,7 @@ fn skip_on_the_extension_page_reports_the_flag_alone(cx: &mut gpui::TestAppConte
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_start_at_login_confirm_writes_the_entry_then_the_flag(cx: &mut gpui::TestAppContext) {
     // The press's contract (windows-hotkey task 6): the entry's flag
@@ -979,6 +1059,7 @@ fn the_start_at_login_confirm_writes_the_entry_then_the_flag(cx: &mut gpui::Test
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_suggestions_page_renders_turn_on_suggestions_and_the_example(cx: &mut gpui::TestAppContext) {
     // The page's face (onboarding-autocomplete): the title, the body,
@@ -1002,6 +1083,7 @@ fn the_suggestions_page_renders_turn_on_suggestions_and_the_example(cx: &mut gpu
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn turn_on_suggestions_writes_the_mode_then_the_flag_and_advances(cx: &mut gpui::TestAppContext) {
     // R4: the completing press's contract — the page's own write (the
@@ -1034,6 +1116,7 @@ fn turn_on_suggestions_writes_the_mode_then_the_flag_and_advances(cx: &mut gpui:
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn skip_on_the_suggestions_page_writes_the_flag_and_not_the_mode(cx: &mut gpui::TestAppContext) {
     // R7: Skip is the footer's forward button; it settles the page's
@@ -1056,6 +1139,7 @@ fn skip_on_the_suggestions_page_writes_the_flag_and_not_the_mode(cx: &mut gpui::
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_replay_page_says_suggestions_are_on_and_renders_no_button(cx: &mut gpui::TestAppContext) {
     // R8: "Run setup again" shows the page while the mode is already
@@ -1082,6 +1166,7 @@ fn the_replay_page_says_suggestions_are_on_and_renders_no_button(cx: &mut gpui::
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn next_on_the_replay_page_while_already_on_writes_the_flag(cx: &mut gpui::TestAppContext) {
     // Assumption 9: Next on the replay page while the mode is on
@@ -1109,6 +1194,7 @@ fn next_on_the_replay_page_while_already_on_writes_the_flag(cx: &mut gpui::TestA
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn back_after_turn_on_renders_no_button(cx: &mut gpui::TestAppContext) {
     // The Never list's letter: no Turn on button while the mode is
@@ -1146,6 +1232,7 @@ fn back_after_turn_on_renders_no_button(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext) {
     // R6: the answer that lands on the final page joins the page
@@ -1188,6 +1275,7 @@ fn a_page_joining_a_standing_wizard_shows_the_page(cx: &mut gpui::TestAppContext
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn an_offer_landing_on_an_earlier_page_joins_without_moving_the_cursor(
     cx: &mut gpui::TestAppContext,
@@ -1219,6 +1307,7 @@ fn an_offer_landing_on_an_earlier_page_joins_without_moving_the_cursor(
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn turn_on_over_a_settled_page_calls_the_seam_and_writes_no_flag(cx: &mut gpui::TestAppContext) {
     // PW1: a page settled on an earlier run is never rewritten; the
@@ -1243,6 +1332,7 @@ fn turn_on_over_a_settled_page_calls_the_seam_and_writes_no_flag(cx: &mut gpui::
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_extension_page_offers_turn_on_in_replay_while_the_flag_is_set(
     cx: &mut gpui::TestAppContext,
@@ -1268,6 +1358,7 @@ fn the_extension_page_offers_turn_on_in_replay_while_the_flag_is_set(
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn ive_set_the_key_in_the_summon_only_origin_writes_once_then_reports_close(
     cx: &mut gpui::TestAppContext,
@@ -1304,6 +1395,7 @@ fn plugins_page_alone() -> Facts {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_plugins_page_renders_its_copy_the_folder_and_the_guide_button_with_no_completing_button(
     cx: &mut gpui::TestAppContext,
@@ -1378,6 +1470,7 @@ fn the_plugins_page_renders_its_copy_the_folder_and_the_guide_button_with_no_com
     }
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn skip_on_the_plugins_page_writes_the_flag_and_shows_the_final_page(
     cx: &mut gpui::TestAppContext,
@@ -1411,6 +1504,7 @@ fn skip_on_the_plugins_page_writes_the_flag_and_shows_the_final_page(
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_guide_button_calls_the_opener_once_writes_nothing_and_stays_on_the_page(
     cx: &mut gpui::TestAppContext,
@@ -1450,6 +1544,7 @@ fn the_guide_button_calls_the_opener_once_writes_nothing_and_stays_on_the_page(
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn leaving_from_the_plugins_page_writes_nothing(cx: &mut gpui::TestAppContext) {
     // onboarding-plugins criterion 4 (2026-12-01): only the footer's
@@ -1507,6 +1602,7 @@ fn leaving_from_the_plugins_page_writes_nothing(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_plugins_page_in_replay_offers_next_and_back_returns_without_writing(
     cx: &mut gpui::TestAppContext,
@@ -1580,5 +1676,240 @@ fn the_plugins_page_in_replay_offers_next_and_back_returns_without_writing(
     assert!(
         wizard.debug_bounds("onboarding-final").is_some() && requests(&log).is_empty(),
         "Next over a page settled earlier reaches the final page and writes nothing (PW1)"
+    );
+}
+
+#[gpui::test]
+fn the_desktop_walk_runs_suggestions_plugins_the_login_page_then_done(
+    cx: &mut gpui::TestAppContext,
+) {
+    // desktop-onboarding: macOS and Windows register their own global
+    // summon key, so a first run there walks three pages and never the
+    // summon one. Each page answers, the final page follows, and
+    // Finish leaves.
+    cx.update(gpui_component::init);
+    let (_view, log, mut wizard) =
+        opened_without_a_summon_road(cx, Origin::FirstRun, desktop_facts(false));
+    assert!(
+        wizard
+            .debug_bounds("onboarding-suggestions-turn-on")
+            .is_some(),
+        "the walk opens on the suggestions page"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-set-key").is_none()
+            && wizard.debug_bounds("onboarding-confirmed").is_none(),
+        "no summon page stands on the desktop walk"
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-plugins-guide").is_some(),
+        "Skip settles the suggestions page, and the plugins page follows"
+    );
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert!(
+        wizard
+            .debug_bounds("onboarding-start-at-login-confirm")
+            .is_some(),
+        "the footer's forward press is the plugins page's only answer, and the login page follows"
+    );
+    click(&mut wizard, "onboarding-start-at-login-confirm");
+    cx.run_until_parked();
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some()
+            && wizard.debug_bounds("onboarding-finish").is_some(),
+        "the login page's Confirm advances to the final page"
+    );
+    click(&mut wizard, "onboarding-finish");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![
+            Request::Write(PlannedWrite::OnboardingAutocompleteSettled(true)),
+            Request::Write(PlannedWrite::OnboardingPluginsSettled(true)),
+            Request::Write(PlannedWrite::StartAtLogin(true)),
+            Request::Write(PlannedWrite::OnboardingStartAtLoginSettled(true)),
+            Request::Close,
+        ],
+        "two Skips' writes, the login page's two writes with the switch \
+         untouched and on, then Close: Finish writes nothing of its own"
+    );
+}
+
+#[gpui::test]
+fn confirm_with_the_login_switch_off_writes_the_entry_off(cx: &mut gpui::TestAppContext) {
+    // The switch ships on at a first run, and its own press turns it
+    // off without writing; Confirm then writes the entry off, then
+    // the settled flag.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        suggestions_settled: true,
+        plugins_settled: true,
+        ..desktop_facts(false)
+    };
+    let (view, log, mut wizard) = opened_without_a_summon_road(cx, Origin::FirstRun, facts);
+    cx.update(|cx| {
+        assert!(
+            view.read(cx).start_at_login_on(),
+            "the switch ships on at first run"
+        )
+    });
+    click(&mut wizard, "onboarding-start-at-login-switch");
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            !view.read(cx).start_at_login_on(),
+            "the switch's press turns it off"
+        )
+    });
+    assert!(
+        requests(&log).is_empty(),
+        "the switch's press writes nothing"
+    );
+    click(&mut wizard, "onboarding-start-at-login-confirm");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![
+            Request::Write(PlannedWrite::StartAtLogin(false)),
+            Request::Write(PlannedWrite::OnboardingStartAtLoginSettled(true)),
+        ],
+        "Confirm writes the entry off, then the flag, in that order"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "the press advances to the final page"
+    );
+}
+
+#[gpui::test]
+fn skip_on_the_login_page_settles_the_flag_and_leaves_the_entry_alone(
+    cx: &mut gpui::TestAppContext,
+) {
+    // Skip is the footer's forward button: it settles the question
+    // alone, so nothing touches the entry.
+    cx.update(gpui_component::init);
+    let facts = Facts {
+        suggestions_settled: true,
+        plugins_settled: true,
+        ..desktop_facts(false)
+    };
+    let (_view, log, mut wizard) = opened_without_a_summon_road(cx, Origin::FirstRun, facts);
+    click(&mut wizard, "onboarding-forward");
+    cx.run_until_parked();
+    assert_eq!(
+        requests(&log),
+        vec![Request::Write(PlannedWrite::OnboardingStartAtLoginSettled(
+            true
+        ))],
+        "Skip writes the settled flag and no StartAtLogin write"
+    );
+    assert!(
+        wizard.debug_bounds("onboarding-final").is_some(),
+        "and the walk reaches the final page"
+    );
+}
+
+#[gpui::test]
+fn replay_opens_the_login_switch_at_the_entrys_current_state(cx: &mut gpui::TestAppContext) {
+    // desktop-onboarding: a replay shows the entry as it stands, so
+    // the switch opens where the person left it; a first run ships
+    // the switch on.
+    cx.update(gpui_component::init);
+    for on in [false, true] {
+        let (view, _log, _wizard) =
+            opened_without_a_summon_road(cx, Origin::Replay, desktop_facts(on));
+        cx.update(|cx| {
+            assert_eq!(
+                view.read(cx).start_at_login_on(),
+                on,
+                "replay reads the entry's state at open"
+            )
+        });
+    }
+    let (view, _log, _wizard) =
+        opened_without_a_summon_road(cx, Origin::FirstRun, desktop_facts(false));
+    cx.update(|cx| {
+        assert!(
+            view.read(cx).start_at_login_on(),
+            "a first run ships the switch on"
+        )
+    });
+}
+
+#[gpui::test]
+fn leaving_the_desktop_walk_writes_nothing(cx: &mut gpui::TestAppContext) {
+    // Escape and the header's close leave from any origin, and the
+    // footer's Close stands in the Settings origins: each reports
+    // `Close` alone, so the pages stay owed.
+    cx.update(gpui_component::init);
+    for door in ["escape", "onboarding-header-close", "onboarding-close"] {
+        let origin = if door == "onboarding-close" {
+            Origin::Replay
+        } else {
+            Origin::FirstRun
+        };
+        let (_view, log, mut wizard) =
+            opened_without_a_summon_road(cx, origin, desktop_facts(false));
+        if door == "escape" {
+            wizard.simulate_keystrokes("escape");
+        } else {
+            click(&mut wizard, door);
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            requests(&log),
+            vec![Request::Close],
+            "{door} in {origin:?} reports Close and writes nothing"
+        );
+    }
+}
+
+#[test]
+fn the_login_pages_switch_row_reads_the_platforms_label() {
+    // The test platform reads bounds, not text, so the source is where
+    // the platform's word is pinned: the switch row takes its label
+    // from the model's helper, so macOS reads "Start at login" and
+    // Windows "Start with Windows".
+    let source = include_str!("../onboarding.rs");
+    let login = source
+        .split("fn render_start_with_windows(")
+        .nth(1)
+        .expect("the login page's builder")
+        .split("\n    fn ")
+        .next()
+        .expect("the builder's own body");
+    assert!(
+        login.contains("start_at_login_label(cfg!(target_os = \"macos\"))"),
+        "the switch row's label follows the platform:\n{login}"
+    );
+    assert!(
+        !login.contains("\"Start with Windows\""),
+        "no platform's label is spelled into the page:\n{login}"
+    );
+}
+
+#[test]
+fn the_plugins_folder_shortens_against_the_platforms_home() {
+    // The same: the home folder comes from `dirs`, which reads the
+    // user profile on Windows as `$HOME` does on Unix, so the plugins
+    // page prints `~\...` there too.
+    let source = include_str!("../onboarding.rs");
+    let opener = source
+        .split("pub(crate) fn open_onboarding(")
+        .nth(1)
+        .expect("the opener")
+        .split("\n}\n")
+        .next()
+        .expect("the opener's own body");
+    assert!(
+        opener.contains("dirs::home_dir()"),
+        "the home folder is read through dirs:\n{opener}"
+    );
+    assert!(
+        !opener.contains("\"HOME\""),
+        "the opener reads no HOME variable of its own:\n{opener}"
     );
 }

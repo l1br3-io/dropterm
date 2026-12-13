@@ -24,6 +24,12 @@
 //! A sibling of `tray.rs`, which owns the About window the same way:
 //! the flow is one nameable thing whose contents change together and
 //! need nothing from the drawer but its `SummonSnapshot`.
+//!
+//! The summon page is Linux's road alone (desktop-onboarding): macOS
+//! and Windows register their own global summon key at boot, so their
+//! sessions carry [`SummonRoadInput::None`] and never walk the page.
+//! Everything the page needs sits inside the road's Linux variant,
+//! and the view itself carries no platform-conditioned field.
 
 use std::rc::Rc;
 
@@ -39,12 +45,18 @@ use gpui_component::stepper::{Stepper, StepperItem};
 use gpui_component::switch::Switch;
 use gpui_component::{IconName, Sizable, h_flex, v_flex};
 
-use dropterm::core::global_shortcut as gs;
-use dropterm::core::onboarding::{Answer, Facts, Page, PageState, Session, shorten_home};
+use dropterm::core::onboarding::{
+    Answer, Facts, Page, PageState, Session, shorten_home, start_at_login_label,
+};
 use dropterm::core::settings::PlannedWrite;
 
-use crate::app_shell::{Shell, load_summon_snapshot};
+use crate::app_shell::Shell;
+#[cfg(target_os = "linux")]
+use crate::app_shell::load_summon_snapshot;
+#[cfg(target_os = "linux")]
 use crate::settings::SummonSnapshot;
+#[cfg(target_os = "linux")]
+use dropterm::core::global_shortcut as gs;
 
 pub(crate) use dropterm::core::onboarding::Origin;
 
@@ -57,7 +69,9 @@ pub(crate) enum Request {
     Write(PlannedWrite),
     /// The Global row's snapshot to adopt — a found chord's re-read or
     /// the seat's commit, refreshing the Global row exactly as the
-    /// old shell-held shape did (R8).
+    /// old shell-held shape did (R8). The summon page's road alone
+    /// reports it.
+    #[cfg(target_os = "linux")]
     Summon(SummonSnapshot),
     /// The extension page's **Turn on**: switch the Shell extension on,
     /// by uuid, through the shell's seam (onboarding-extension R4).
@@ -78,6 +92,35 @@ type Report = Box<dyn Fn(Request, &mut App)>;
 /// docs site, which follows `main`.
 pub(crate) const PLUGIN_GUIDE_URL: &str = "https://l1br3-io.github.io/dropterm/docs/plugins/";
 
+/// How the summon page is backed in this session: Linux carries the
+/// desktop walkthrough, the COSMIC store, and the live re-read; macOS
+/// and Windows register their own global summon key and omit the page.
+pub(crate) enum SummonRoadInput {
+    #[cfg(target_os = "linux")]
+    Linux {
+        /// The Global row's snapshot: the environment, the walk, the
+        /// seat.
+        snapshot: SummonSnapshot,
+        /// The session's custom-shortcuts store: the `setup_options`
+        /// input.
+        store: gs::ReadCustom,
+        /// Check again's re-read (the Global row's live read). Injected
+        /// so a test never touches the machine's shortcut store.
+        reread: Rc<dyn Fn() -> SummonSnapshot>,
+    },
+    /// No summon road: the session never shows the page. Every desktop
+    /// off Linux opens its wizards here, and so does a headless test
+    /// that walks the other pages.
+    #[cfg_attr(
+        all(target_os = "linux", not(test)),
+        expect(
+            dead_code,
+            reason = "on Linux the shell opens every wizard on the other road; only the portable tests build this one, so the walk pins with no summon page"
+        )
+    )]
+    None,
+}
+
 /// Everything a session needs, read before the window opens: the
 /// shell gathers it at App level (the boot consult's rule), and a
 /// test builds it by hand.
@@ -86,14 +129,8 @@ pub(crate) struct WizardInput {
     pub(crate) origin: Origin,
     /// The facts the model decides over.
     pub(crate) facts: Facts,
-    /// The Global row's snapshot: the environment, the walk, the seat.
-    pub(crate) snapshot: SummonSnapshot,
-    /// The session's custom-shortcuts store: the `setup_options`
-    /// input.
-    pub(crate) store: gs::ReadCustom,
-    /// Check again's re-read (the Global row's live read). Injected so
-    /// a test never touches the machine's shortcut store.
-    pub(crate) reread: Rc<dyn Fn() -> SummonSnapshot>,
+    /// How the summon page is backed.
+    pub(crate) summon: SummonRoadInput,
     /// The family the terminal renders with (PA2,
     /// onboarding-autocomplete): the example line borrows it, so the
     /// sketch reads as it will at a prompt.
@@ -110,18 +147,101 @@ pub(crate) struct WizardInput {
     pub(crate) open_guide: Rc<dyn Fn(&str)>,
 }
 
-/// The wizard popup's view: the session's state plus the summon
-/// page's kept halves. The flow's logic lives in the session, the
-/// shell's actions live behind the report.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "view state: each bool is its own render concern (the session family, the writer's seat, the not-found line, the login switch)"
-)]
+/// View-side summon state, matching [`SummonRoadInput`]. The
+/// Linux-only fields sit inside one enum variant, so the view carries
+/// no platform-conditioned field and a portable test builds it with
+/// `None` on every OS.
+enum SummonRoadState {
+    #[cfg(target_os = "linux")]
+    Linux(LinuxSummonState),
+    /// No road: the session never shows the summon page.
+    None,
+}
+
+/// The wizard popup's view: the session's state and the pages' own.
+/// The flow's logic lives in the session, the shell's actions live
+/// behind the report.
 pub(crate) struct WizardView {
     session: Session,
     report: Report,
+    /// How the summon page is backed in this session.
+    summon: SummonRoadState,
+    /// The window's keyboard anchor: the capture reads keys through
+    /// the root's `on_key_down`, which needs a focused node.
+    focus: gpui::FocusHandle,
+    /// The family the terminal renders with (PA2): the example line
+    /// borrows it.
+    example_font: String,
+    /// The plugins folder the page prints, as handed in
+    /// (onboarding-plugins R7): already shortened to `~`.
+    plugins_dir: String,
+    /// The guide button's opener (onboarding-plugins R8; POPL7).
+    open_guide: Rc<dyn Fn(&str)>,
+    /// The login page's switch (windows-hotkey P58, W10;
+    /// desktop-onboarding): a first run ships it on, and every other
+    /// origin opens it at the entry's current state, so a replay shows
+    /// the setting as it stands. The confirm press reads it.
+    start_at_login_on: bool,
+}
+
+impl SummonRoadState {
+    /// Every advance and every confirm disarms the capture and clears
+    /// the seat's error: the next page starts clean. Only the Linux
+    /// road carries either.
+    fn disarm(&mut self) {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Linux(road) => road.disarm(),
+            Self::None => {}
+        }
+    }
+
+    /// Whether the summon page's capture waits for its next key press.
+    /// Never on a road that has no page.
+    fn capture_armed(&self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Linux(road) => road.capture_armed,
+            Self::None => false,
+        }
+    }
+}
+
+/// The summon page over the road the session carries: Linux's
+/// walkthrough where the session has one, and nothing where no road
+/// has an ask to show.
+#[cfg(target_os = "linux")]
+impl SummonRoadState {
+    fn render_page(road: &Self, session: &Session, cx: &mut Context<WizardView>) -> AnyElement {
+        match road {
+            Self::Linux(road) => road.render_ask(session, cx),
+            Self::None => gpui::div().into_any_element(),
+        }
+    }
+}
+
+/// No road off Linux has an ask to show, and no session there stands
+/// on the summon page: the macOS and Windows facts never make it
+/// askable.
+#[cfg(not(target_os = "linux"))]
+impl SummonRoadState {
+    fn render_page(_road: &Self, _session: &Session, _cx: &mut Context<WizardView>) -> AnyElement {
+        gpui::div().into_any_element()
+    }
+}
+
+/// The summon page's kept halves, the Linux road's own state.
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the summon page's view state: each bool is its own render concern (the desktop family, the writer's seat, the not-found line, the capture)"
+)]
+struct LinuxSummonState {
+    /// Check again's re-read (the Global row's live read).
     reread: Rc<dyn Fn() -> SummonSnapshot>,
+    /// The desktop's summon walk, as the page lists its steps.
     walk: &'static [&'static str],
+    /// The session runs on COSMIC, where the store is the live seam.
     cosmic: bool,
     /// The session's answer from `setup_options`: the configure-for-me
     /// seat renders only while this is true (the writer's COSMIC arm
@@ -138,20 +258,215 @@ pub(crate) struct WizardView {
     /// unsupported key, or a refused write. Cleared on the next
     /// attempt.
     seat_error: Option<String>,
-    /// The window's keyboard anchor: the capture reads keys through
-    /// the root's `on_key_down`, which needs a focused node.
-    focus: gpui::FocusHandle,
-    /// The family the terminal renders with (PA2): the example line
-    /// borrows it.
-    example_font: String,
-    /// The plugins folder the page prints, as handed in
-    /// (onboarding-plugins R7): already shortened to `~`.
-    plugins_dir: String,
-    /// The guide button's opener (onboarding-plugins R8; POPL7).
-    open_guide: Rc<dyn Fn(&str)>,
-    /// The Start with Windows page's switch (windows-hotkey P58):
-    /// ships on (W10), the confirm press reads it.
-    start_at_login_on: bool,
+}
+
+/// The summon page: what it shows, and the state every advance
+/// resets.
+#[cfg(target_os = "linux")]
+impl LinuxSummonState {
+    /// Every advance and every confirm disarms the capture and clears
+    /// the seat's error: the next page starts clean.
+    fn disarm(&mut self) {
+        self.capture_armed = false;
+        self.seat_error = None;
+    }
+
+    /// The summon page: the intro, the walk, the deep link, the
+    /// check, the not-found line, and the seat — or, once a chord is
+    /// confirmed, the inline line in their place (R8). The page's
+    /// presses land on the view ([`WizardView`]), which owns the
+    /// session and the report.
+    fn render_ask(&self, session: &Session, cx: &mut Context<WizardView>) -> AnyElement {
+        if let Some(PageState::Answered(Answer::SummonConfirmed(chord))) =
+            session.state_of(Page::SummonKey)
+        {
+            return gpui::div()
+                .debug_selector(|| "onboarding-confirmed".to_string())
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("DropTerm is summoned with {chord}."))
+                .into_any_element();
+        }
+        let check = cx.listener(
+            move |view: &mut WizardView,
+                  _: &gpui::ClickEvent,
+                  _: &mut Window,
+                  cx: &mut Context<WizardView>| {
+                // The same re-read the boot decision and the Global
+                // row read: a found chord settles the page inline
+                // (R8) and refreshes the Global row's display in the
+                // same pass; nothing found leaves the ask standing
+                // with the not-found line.
+                let snapshot = (view.summon_road().reread)();
+                let found = (!snapshot.display.is_empty()).then(|| snapshot.display.join(" / "));
+                view.summon_road_mut().not_found = found.is_none();
+                if let Some(chord) = found {
+                    view.disarm();
+                    if let Some(write) = view.session.confirm(Answer::SummonConfirmed(chord)) {
+                        (view.report)(Request::Write(write), cx);
+                    }
+                }
+                // The re-read's adoption is kept behavior: every press
+                // refreshes the Global row's snapshot, found or not.
+                (view.report)(Request::Summon(snapshot), cx);
+                cx.notify();
+            },
+        );
+        let mut ask = v_flex()
+            .gap_2()
+            .child(gpui::div().text_xl().child("Set a summon key"))
+            .child(
+                gpui::div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("DropTerm is summoned with a global key — a chord that works while the terminal is hidden."),
+            );
+        for step in self.walk {
+            ask = ask.child(
+                gpui::div()
+                    .text_size(px(13.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(*step),
+            );
+        }
+        if self.cosmic {
+            // The wrapper opts out of the column's cross-axis stretch
+            // (`self_start`): a bare Kit Button under the page's
+            // v_flex, or one under a Block wrapper, lays the whole
+            // page wide, its label centered. `wrapped` alone would
+            // name the button for the test platform and keep the
+            // stretch.
+            ask = ask.child(
+                h_flex()
+                    .self_start()
+                    .debug_selector(|| "onboarding-open-keyboard".to_string())
+                    .child(small_button(
+                        "onboarding-open-keyboard",
+                        "Open keyboard settings",
+                        |_, _| {
+                            if let Err(err) = std::process::Command::new("cosmic-settings")
+                                .arg("keyboard")
+                                .spawn()
+                            {
+                                eprintln!("dropterm: cosmic-settings spawn failed: {err}");
+                            }
+                        },
+                    )),
+            );
+            // The store is COSMIC's live seam; off-COSMIC the check
+            // could never find anything, so the button stays a real
+            // control. "I've set the key" stands beside it, in one
+            // row (R7).
+            ask = ask.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(wrapped(
+                        "onboarding-check-again",
+                        Button::new("onboarding-check-again")
+                            .label("Check again")
+                            .small()
+                            .secondary()
+                            .on_click(check),
+                    ))
+                    .child(WizardView::render_set_key(cx)),
+            );
+        } else {
+            // Alone under the walk, everywhere else (R7): the page is
+            // answered on every desktop.
+            ask = ask.child(WizardView::render_set_key(cx));
+        }
+        if self.not_found {
+            ask = ask.child(
+                gpui::div()
+                    .debug_selector(|| "onboarding-not-found".to_string())
+                    .text_size(px(13.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No summon key was found yet."),
+            );
+        }
+        if let Some(seat) = self.render_seat(cx) {
+            ask = ask.child(seat);
+        }
+        ask.into_any_element()
+    }
+
+    /// The "Configure for me" seat (the writer's contents): the two
+    /// buttons, the armed capture's hint, and the inline error —
+    /// rendered only while the arm is on, never a dead control.
+    fn render_seat(&self, cx: &mut Context<WizardView>) -> Option<AnyElement> {
+        if !self.configure_for_me {
+            return None;
+        }
+        let use_f12 = cx.listener(
+            move |view: &mut WizardView,
+                  _: &gpui::ClickEvent,
+                  _window: &mut Window,
+                  cx: &mut Context<WizardView>| {
+                // Yakuake's assign-F12 consent model: the default
+                // chord, one press away.
+                match gs::captured_chord(gs::Modifiers::new(), "f12") {
+                    gs::CapturedChord::Binding(binding) => {
+                        view.commit_chord(&binding, cx);
+                    }
+                    _ => {
+                        view.summon_road_mut().seat_error =
+                            Some("F12 could not be read; choose another key.".to_string());
+                    }
+                }
+            },
+        );
+        let arm = cx.listener(
+            move |view: &mut WizardView,
+                  _: &gpui::ClickEvent,
+                  window: &mut Window,
+                  cx: &mut Context<WizardView>| {
+                let road = view.summon_road_mut();
+                road.capture_armed = true;
+                road.seat_error = None;
+                view.focus.focus(window, cx);
+            },
+        );
+        let mut seat = v_flex().gap_2().child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    Button::new("onboarding-use-f12")
+                        .label("Use F12")
+                        .small()
+                        .primary()
+                        .on_click(use_f12),
+                )
+                .child(wrapped(
+                    "onboarding-choose-key",
+                    Button::new("onboarding-choose-key")
+                        .label(if self.capture_armed {
+                            "Press a key… (Esc cancels)"
+                        } else {
+                            "Choose another key…"
+                        })
+                        .small()
+                        .secondary()
+                        .on_click(arm),
+                )),
+        );
+        if self.capture_armed {
+            seat = seat.child(
+                gpui::div()
+                    .text_size(px(13.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Press the chord to summon DropTerm with."),
+            );
+        }
+        if let Some(error) = &self.seat_error {
+            seat = seat.child(
+                gpui::div()
+                    .text_size(px(13.))
+                    .text_color(cx.theme().danger)
+                    .child(error.clone()),
+            );
+        }
+        Some(seat.into_any_element())
+    }
 }
 
 impl WizardView {
@@ -160,22 +475,38 @@ impl WizardView {
         report: impl Fn(Request, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let options = gs::setup_options(input.snapshot.environment, &input.store);
+        let summon = match input.summon {
+            #[cfg(target_os = "linux")]
+            SummonRoadInput::Linux {
+                snapshot,
+                store,
+                reread,
+            } => {
+                let options = gs::setup_options(snapshot.environment, &store);
+                SummonRoadState::Linux(LinuxSummonState {
+                    reread,
+                    walk: gs::summon_walk(snapshot.environment),
+                    cosmic: snapshot.environment == gs::Environment::Cosmic,
+                    configure_for_me: options.configure_for_me,
+                    not_found: false,
+                    capture_armed: false,
+                    seat_error: None,
+                })
+            }
+            SummonRoadInput::None => SummonRoadState::None,
+        };
         Self {
             session: Session::new(input.origin, &input.facts),
             report: Box::new(report),
-            reread: input.reread,
-            walk: gs::summon_walk(input.snapshot.environment),
-            cosmic: input.snapshot.environment == gs::Environment::Cosmic,
-            configure_for_me: options.configure_for_me,
-            not_found: false,
-            capture_armed: false,
-            seat_error: None,
+            summon,
             focus: cx.focus_handle(),
             example_font: input.font,
             plugins_dir: input.plugins_dir,
             open_guide: input.open_guide,
-            start_at_login_on: true,
+            start_at_login_on: match input.origin {
+                Origin::FirstRun => true,
+                Origin::Replay | Origin::SummonKey => input.facts.start_at_login_on,
+            },
         }
     }
 
@@ -187,11 +518,19 @@ impl WizardView {
         &self.plugins_dir
     }
 
+    /// The login page's switch as it stands (desktop-onboarding): a
+    /// Kit switch lays out as bounds alone, so the state it opens at
+    /// is read here.
+    #[cfg(test)]
+    pub(crate) fn start_at_login_on(&self) -> bool {
+        self.start_at_login_on
+    }
+
     /// Every advance and every confirm disarms the capture and clears
-    /// the seat's error: the next page starts clean.
+    /// the seat's error: the next page starts clean. Only the Linux
+    /// road carries either.
     fn disarm(&mut self) {
-        self.capture_armed = false;
-        self.seat_error = None;
+        self.summon.disarm();
     }
 
     /// Leaving the wizard (onboarding-popup spec, R3, owner ruling
@@ -200,44 +539,6 @@ impl WizardView {
     /// and never a window call.
     fn leave(&mut self, cx: &mut Context<Self>) {
         (self.report)(Request::Close, cx);
-        cx.notify();
-    }
-
-    /// "I've set the key" (R7): the user's word that the key is bound.
-    /// Its press settles the page and advances, reading nothing; in
-    /// replay over a settled page it answers no write (PW1). Wrapped
-    /// for the test platform's selector.
-    fn render_set_key(cx: &mut Context<Self>) -> gpui::Div {
-        let set_key = cx.listener(
-            move |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                view.set_key_by_word(cx);
-            },
-        );
-        wrapped(
-            "onboarding-set-key",
-            Button::new("onboarding-set-key")
-                .label("I've set the key")
-                .small()
-                .secondary()
-                .on_click(set_key),
-        )
-    }
-
-    /// "I've set the key" (R7): the user's word settles the page —
-    /// nothing is read or verified — and the session advances. In
-    /// replay over a settled page the same press answers no write
-    /// (PW1): seen once means asked once, whatever origin. In the
-    /// summon-only origin no page follows, so the wizard asks to
-    /// leave (PW5).
-    fn set_key_by_word(&mut self, cx: &mut Context<Self>) {
-        self.disarm();
-        if let Some(write) = self.session.complete(Answer::SummonSetByHand) {
-            (self.report)(Request::Write(write), cx);
-        }
-        if self.session.ended() {
-            self.leave(cx);
-            return;
-        }
         cx.notify();
     }
 
@@ -308,10 +609,11 @@ impl WizardView {
         cx.notify();
     }
 
-    /// The Start with Windows page (windows-hotkey P58): the
-    /// ask-once sentence, the switch defaulting to on, and the
-    /// page's one completing press. Skip is the footer's forward
-    /// button, as on every page.
+    /// The login page (windows-hotkey P58): the ask-once sentence, the
+    /// switch, and the page's one completing press. The switch row
+    /// reads the platform's label (desktop-onboarding: "Start at
+    /// login" on macOS, "Start with Windows" on Windows). Skip is the
+    /// footer's forward button, as on every page.
     fn render_start_with_windows(&self, cx: &mut Context<Self>) -> AnyElement {
         let confirm = cx.listener(
             |view: &mut Self,
@@ -342,11 +644,19 @@ impl WizardView {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(gpui::div().child("Start with Windows"))
+                    .child(gpui::div().child(start_at_login_label(cfg!(target_os = "macos"))))
+                    // The Kit's `Switch` puts no selector of its own on
+                    // the frame, as its `Button` does not: the row's
+                    // wrapper names it for the test platform, the
+                    // `wrapped` rule over a control that is no button.
                     .child(
-                        Switch::new("onboarding-start-at-login-switch")
-                            .checked(self.start_at_login_on)
-                            .on_click(switch),
+                        h_flex()
+                            .debug_selector(|| "onboarding-start-at-login-switch".to_string())
+                            .child(
+                                Switch::new("onboarding-start-at-login-switch")
+                                    .checked(self.start_at_login_on)
+                                    .on_click(switch),
+                            ),
                     ),
             )
             .child(wrapped(
@@ -521,296 +831,6 @@ impl WizardView {
             .into_any_element()
     }
 
-    /// The summon page: the intro, the walk, the deep link, the
-    /// check, the not-found line, and the seat — or, once a chord is
-    /// confirmed, the inline line in their place (R8).
-    fn render_ask(&self, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(PageState::Answered(Answer::SummonConfirmed(chord))) =
-            self.session.state_of(Page::SummonKey)
-        {
-            return gpui::div()
-                .debug_selector(|| "onboarding-confirmed".to_string())
-                .text_color(cx.theme().muted_foreground)
-                .child(format!("DropTerm is summoned with {chord}."))
-                .into_any_element();
-        }
-        let check = cx.listener(
-            move |view: &mut Self,
-                  _: &gpui::ClickEvent,
-                  _window: &mut Window,
-                  cx: &mut Context<Self>| {
-                // The same re-read the boot decision and the Global
-                // row read: a found chord settles the page inline
-                // (R8) and refreshes the Global row's display in the
-                // same pass; nothing found leaves the ask standing
-                // with the not-found line.
-                let snapshot = (view.reread)();
-                let found = (!snapshot.display.is_empty()).then(|| snapshot.display.join(" / "));
-                view.not_found = found.is_none();
-                if let Some(chord) = found {
-                    view.disarm();
-                    if let Some(write) = view.session.confirm(Answer::SummonConfirmed(chord)) {
-                        (view.report)(Request::Write(write), cx);
-                    }
-                }
-                // The re-read's adoption is kept behavior: every press
-                // refreshes the Global row's snapshot, found or not.
-                (view.report)(Request::Summon(snapshot), cx);
-                cx.notify();
-            },
-        );
-        let mut ask = v_flex()
-            .gap_2()
-            .child(gpui::div().text_xl().child("Set a summon key"))
-            .child(
-                gpui::div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("DropTerm is summoned with a global key — a chord that works while the terminal is hidden."),
-            );
-        for step in self.walk {
-            ask = ask.child(
-                gpui::div()
-                    .text_size(px(13.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(*step),
-            );
-        }
-        if self.cosmic {
-            // The wrapper opts out of the column's cross-axis stretch
-            // (`self_start`): a bare Kit Button under the page's
-            // v_flex, or one under a Block wrapper, lays the whole
-            // page wide, its label centered. `wrapped` alone would
-            // name the button for the test platform and keep the
-            // stretch.
-            ask = ask.child(
-                h_flex()
-                    .self_start()
-                    .debug_selector(|| "onboarding-open-keyboard".to_string())
-                    .child(small_button(
-                        "onboarding-open-keyboard",
-                        "Open keyboard settings",
-                        |_, _| {
-                            if let Err(err) = std::process::Command::new("cosmic-settings")
-                                .arg("keyboard")
-                                .spawn()
-                            {
-                                eprintln!("dropterm: cosmic-settings spawn failed: {err}");
-                            }
-                        },
-                    )),
-            );
-            // The store is COSMIC's live seam; off-COSMIC the check
-            // could never find anything, so the button stays a real
-            // control. "I've set the key" stands beside it, in one
-            // row (R7).
-            ask = ask.child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(wrapped(
-                        "onboarding-check-again",
-                        Button::new("onboarding-check-again")
-                            .label("Check again")
-                            .small()
-                            .secondary()
-                            .on_click(check),
-                    ))
-                    .child(Self::render_set_key(cx)),
-            );
-        } else {
-            // Alone under the walk, everywhere else (R7): the page is
-            // answered on every desktop.
-            ask = ask.child(Self::render_set_key(cx));
-        }
-        if self.not_found {
-            ask = ask.child(
-                gpui::div()
-                    .debug_selector(|| "onboarding-not-found".to_string())
-                    .text_size(px(13.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child("No summon key was found yet."),
-            );
-        }
-        if let Some(seat) = self.render_seat(cx) {
-            ask = ask.child(seat);
-        }
-        ask.into_any_element()
-    }
-
-    /// The "Configure for me" seat (the writer's contents): the two
-    /// buttons, the armed capture's hint, and the inline error —
-    /// rendered only while the arm is on, never a dead control.
-    fn render_seat(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.configure_for_me {
-            return None;
-        }
-        let use_f12 = cx.listener(
-            move |view: &mut Self,
-                  _: &gpui::ClickEvent,
-                  window: &mut Window,
-                  cx: &mut Context<Self>| {
-                // Yakuake's assign-F12 consent model: the default
-                // chord, one press away.
-                match gs::captured_chord(gs::Modifiers::new(), "f12") {
-                    gs::CapturedChord::Binding(binding) => {
-                        view.commit_chord(&binding, window, cx);
-                    }
-                    _ => {
-                        view.seat_error =
-                            Some("F12 could not be read; choose another key.".to_string());
-                    }
-                }
-            },
-        );
-        let arm = cx.listener(
-            move |view: &mut Self,
-                  _: &gpui::ClickEvent,
-                  window: &mut Window,
-                  cx: &mut Context<Self>| {
-                view.capture_armed = true;
-                view.seat_error = None;
-                view.focus.focus(window, cx);
-            },
-        );
-        let mut seat = v_flex().gap_2().child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .child(
-                    Button::new("onboarding-use-f12")
-                        .label("Use F12")
-                        .small()
-                        .primary()
-                        .on_click(use_f12),
-                )
-                .child(wrapped(
-                    "onboarding-choose-key",
-                    Button::new("onboarding-choose-key")
-                        .label(if self.capture_armed {
-                            "Press a key… (Esc cancels)"
-                        } else {
-                            "Choose another key…"
-                        })
-                        .small()
-                        .secondary()
-                        .on_click(arm),
-                )),
-        );
-        if self.capture_armed {
-            seat = seat.child(
-                gpui::div()
-                    .text_size(px(13.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Press the chord to summon DropTerm with."),
-            );
-        }
-        if let Some(error) = &self.seat_error {
-            seat = seat.child(
-                gpui::div()
-                    .text_size(px(13.))
-                    .text_color(cx.theme().danger)
-                    .child(error.clone()),
-            );
-        }
-        Some(seat.into_any_element())
-    }
-
-    /// The seat's whole commit path, from a captured chord to the
-    /// confirmation: the verdict over the effective map, the write
-    /// through the seam, the snapshot refresh, the answer. Nothing
-    /// writes except on this path's button presses.
-    fn commit_chord(
-        &mut self,
-        binding: &gs::Binding,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.capture_armed = false;
-        self.seat_error = None;
-        // The session's own stem and binary: recognition keys off the
-        // stem, the marker command off the path.
-        let Some(exe_stem) = gs::own_exe_stem() else {
-            self.seat_error =
-                Some("DropTerm could not locate its own binary. Use Set up manually.".to_string());
-            cx.notify();
-            return;
-        };
-        let Ok(exe) = std::env::current_exe() else {
-            self.seat_error =
-                Some("DropTerm could not locate its own binary. Use Set up manually.".to_string());
-            cx.notify();
-            return;
-        };
-        let command = gs::marker_spawn_command(&exe);
-        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-            self.seat_error = Some("The home directory could not be read.".to_string());
-            cx.notify();
-            return;
-        };
-        let store_path = gs::custom_shortcuts_path(&home);
-
-        // The verdict reads the effective map: the system defaults
-        // overridden by the store as it stands (a broken store here
-        // only degrades the answer's inputs — the seam's own fresh
-        // read gates the write).
-        let store = gs::read_custom(&store_path);
-        let empty = gs::CustomShortcuts::default();
-        let custom = match &store {
-            gs::ReadCustom::Loaded(custom) => custom,
-            _ => &empty,
-        };
-        let effective = gs::effective_shortcuts(&gs::load_defaults(&gs::defaults_paths()), custom);
-        match gs::capture_verdict(binding, &effective, &exe_stem) {
-            gs::CaptureVerdict::Commit => {}
-            gs::CaptureVerdict::Own => {
-                // Already the writer's own marker: straight to the
-                // confirmation, nothing writes.
-                self.finish(binding, cx);
-                return;
-            }
-            gs::CaptureVerdict::Conflict(holder) => {
-                self.seat_error = Some(format!("{holder} already uses this key."));
-                cx.notify();
-                return;
-            }
-            gs::CaptureVerdict::Unsupported => {
-                self.seat_error = Some(
-                    "That key cannot summon DropTerm on its own. Add a modifier, or pick a key like F12."
-                        .to_string(),
-                );
-                cx.notify();
-                return;
-            }
-        }
-        match gs::write_custom(&store_path, |custom| {
-            gs::commit_plan(custom, binding, &exe_stem, &command)
-        }) {
-            gs::WriteOutcome::Written(_) => self.finish(binding, cx),
-            gs::WriteOutcome::Refused(reason) => {
-                eprintln!("dropterm: summon write refused: {reason:?}");
-                self.seat_error = Some(
-                    "The shortcuts store refused the change, so nothing was written.".to_string(),
-                );
-            }
-            gs::WriteOutcome::Io(err) => {
-                self.seat_error = Some(format!("Writing the shortcut failed: {err}"));
-            }
-        }
-        cx.notify();
-    }
-
-    /// The commit's landing: the Global row's snapshot refresh
-    /// reported to the owner and the inline confirmation set (R8).
-    fn finish(&mut self, binding: &gs::Binding, cx: &mut Context<Self>) {
-        let snapshot = (self.reread)();
-        let chord = gs::binding_display(binding);
-        if let Some(write) = self.session.confirm(Answer::SummonConfirmed(chord)) {
-            (self.report)(Request::Write(write), cx);
-        }
-        (self.report)(Request::Summon(snapshot), cx);
-        cx.notify();
-    }
-
     /// The wizard's tail: "You're set" over one line per question page
     /// shown in the session (the spec's "The final page"). It carries
     /// no control of its own (assumption 11); Back and Finish live in
@@ -981,6 +1001,196 @@ impl WizardView {
     }
 }
 
+/// The summon page's presses. Each lands on the view because it owns
+/// the session and the report, and each reaches the page's own state
+/// through the road's Linux half.
+#[cfg(target_os = "linux")]
+impl WizardView {
+    /// The road's Linux half. The summon page's controls render only
+    /// from it, so every listener that reaches this stands on it.
+    fn summon_road(&self) -> &LinuxSummonState {
+        match &self.summon {
+            SummonRoadState::Linux(road) => Some(road),
+            SummonRoadState::None => None,
+        }
+        .expect("the summon page's controls render only on the Linux road")
+    }
+
+    /// [`Self::summon_road`], for the presses that change the page's
+    /// state.
+    fn summon_road_mut(&mut self) -> &mut LinuxSummonState {
+        match &mut self.summon {
+            SummonRoadState::Linux(road) => Some(road),
+            SummonRoadState::None => None,
+        }
+        .expect("the summon page's controls render only on the Linux road")
+    }
+
+    /// "I've set the key" (R7): the user's word that the key is bound.
+    /// Its press settles the page and advances, reading nothing; in
+    /// replay over a settled page it answers no write (PW1). Wrapped
+    /// for the test platform's selector.
+    fn render_set_key(cx: &mut Context<Self>) -> gpui::Div {
+        let set_key = cx.listener(
+            move |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                view.set_key_by_word(cx);
+            },
+        );
+        wrapped(
+            "onboarding-set-key",
+            Button::new("onboarding-set-key")
+                .label("I've set the key")
+                .small()
+                .secondary()
+                .on_click(set_key),
+        )
+    }
+
+    /// "I've set the key" (R7): the user's word settles the page —
+    /// nothing is read or verified — and the session advances. In
+    /// replay over a settled page the same press answers no write
+    /// (PW1): seen once means asked once, whatever origin. In the
+    /// summon-only origin no page follows, so the wizard asks to
+    /// leave (PW5).
+    fn set_key_by_word(&mut self, cx: &mut Context<Self>) {
+        self.disarm();
+        if let Some(write) = self.session.complete(Answer::SummonSetByHand) {
+            (self.report)(Request::Write(write), cx);
+        }
+        if self.session.ended() {
+            self.leave(cx);
+            return;
+        }
+        cx.notify();
+    }
+
+    /// The seat's whole commit path, from a captured chord to the
+    /// confirmation: the verdict over the effective map, the write
+    /// through the seam, the snapshot refresh, the answer. Nothing
+    /// writes except on this path's button presses.
+    fn commit_chord(&mut self, binding: &gs::Binding, cx: &mut Context<Self>) {
+        self.disarm();
+        // The session's own stem and binary: recognition keys off the
+        // stem, the marker command off the path.
+        let Some(exe_stem) = gs::own_exe_stem() else {
+            self.summon_road_mut().seat_error =
+                Some("DropTerm could not locate its own binary. Use Set up manually.".to_string());
+            cx.notify();
+            return;
+        };
+        let Ok(exe) = std::env::current_exe() else {
+            self.summon_road_mut().seat_error =
+                Some("DropTerm could not locate its own binary. Use Set up manually.".to_string());
+            cx.notify();
+            return;
+        };
+        let command = gs::marker_spawn_command(&exe);
+        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+            self.summon_road_mut().seat_error =
+                Some("The home directory could not be read.".to_string());
+            cx.notify();
+            return;
+        };
+        let store_path = gs::custom_shortcuts_path(&home);
+
+        // The verdict reads the effective map: the system defaults
+        // overridden by the store as it stands (a broken store here
+        // only degrades the answer's inputs — the seam's own fresh
+        // read gates the write).
+        let store = gs::read_custom(&store_path);
+        let empty = gs::CustomShortcuts::default();
+        let custom = match &store {
+            gs::ReadCustom::Loaded(custom) => custom,
+            _ => &empty,
+        };
+        let effective = gs::effective_shortcuts(&gs::load_defaults(&gs::defaults_paths()), custom);
+        match gs::capture_verdict(binding, &effective, &exe_stem) {
+            gs::CaptureVerdict::Commit => {}
+            gs::CaptureVerdict::Own => {
+                // Already the writer's own marker: straight to the
+                // confirmation, nothing writes.
+                self.finish(binding, cx);
+                return;
+            }
+            gs::CaptureVerdict::Conflict(holder) => {
+                self.summon_road_mut().seat_error =
+                    Some(format!("{holder} already uses this key."));
+                cx.notify();
+                return;
+            }
+            gs::CaptureVerdict::Unsupported => {
+                self.summon_road_mut().seat_error = Some(
+                    "That key cannot summon DropTerm on its own. Add a modifier, or pick a key like F12."
+                        .to_string(),
+                );
+                cx.notify();
+                return;
+            }
+        }
+        match gs::write_custom(&store_path, |custom| {
+            gs::commit_plan(custom, binding, &exe_stem, &command)
+        }) {
+            gs::WriteOutcome::Written(_) => self.finish(binding, cx),
+            gs::WriteOutcome::Refused(reason) => {
+                eprintln!("dropterm: summon write refused: {reason:?}");
+                self.summon_road_mut().seat_error = Some(
+                    "The shortcuts store refused the change, so nothing was written.".to_string(),
+                );
+            }
+            gs::WriteOutcome::Io(err) => {
+                self.summon_road_mut().seat_error =
+                    Some(format!("Writing the shortcut failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// The commit's landing: the Global row's snapshot refresh
+    /// reported to the owner and the inline confirmation set (R8).
+    fn finish(&mut self, binding: &gs::Binding, cx: &mut Context<Self>) {
+        let snapshot = (self.summon_road().reread)();
+        let chord = gs::binding_display(binding);
+        if let Some(write) = self.session.confirm(Answer::SummonConfirmed(chord)) {
+            (self.report)(Request::Write(write), cx);
+        }
+        (self.report)(Request::Summon(snapshot), cx);
+        cx.notify();
+    }
+
+    /// The armed capture's key press (the keyboard page's own
+    /// listener behavior): Escape cancels, a bare modifier keeps the
+    /// capture armed, a chord that will not resolve errors, and
+    /// anything else takes the verdict path.
+    fn capture_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        if keystroke.key == "escape" {
+            self.summon_road_mut().capture_armed = false;
+            cx.notify();
+            return;
+        }
+        let modifiers = gs::Modifiers {
+            ctrl: keystroke.modifiers.control,
+            alt: keystroke.modifiers.alt,
+            shift: keystroke.modifiers.shift,
+            logo: keystroke.modifiers.platform,
+        };
+        match gs::captured_chord(modifiers, &keystroke.key) {
+            gs::CapturedChord::Binding(binding) => self.commit_chord(&binding, cx),
+            // Still arming: the press was only a modifier.
+            gs::CapturedChord::BareModifier => {}
+            gs::CapturedChord::Unresolvable => {
+                let road = self.summon_road_mut();
+                road.capture_armed = false;
+                road.seat_error = Some(format!(
+                    "'{}' cannot be used as a summon key.",
+                    keystroke.key
+                ));
+                cx.notify();
+            }
+        }
+    }
+}
+
 /// Names a control for the test platform's `debug_bounds`: the Kit's
 /// `Button` puts no selector of its own on the frame.
 fn wrapped(selector: &'static str, button: Button) -> gpui::Div {
@@ -1008,27 +1218,32 @@ pub(crate) fn open_onboarding(
         shell.update(cx, Shell::close_wizard);
     }
     let facts = shell.read(cx).onboarding_facts();
-    let snapshot = shell.read(cx).settings.summon.clone();
     let font = shell.read(cx).rendered_font_family().to_string();
     // The plugins page's folder (onboarding-plugins R7, POPL3): the
     // running host's, with the home folder shortened the way a prompt
     // prints it. Both reads are the shell's and the environment's; the
-    // view only shows the result.
-    let home = std::env::var_os("HOME");
-    let plugins_dir = shorten_home(
-        shell.read(cx).plugins_dir(),
-        home.as_deref().map(std::path::Path::new),
-    );
-    let store = read_session_store();
+    // view only shows the result. The home comes from `dirs`, which
+    // reads the user profile folder on Windows as `$HOME` on Unix, so
+    // the page shortens `~\...` there too (desktop-onboarding).
+    let home = dirs::home_dir();
+    let plugins_dir = shorten_home(shell.read(cx).plugins_dir(), home.as_deref());
+    #[cfg(target_os = "linux")]
+    let summon = SummonRoadInput::Linux {
+        snapshot: shell.read(cx).settings.summon.clone(),
+        store: read_session_store(),
+        reread: Rc::new(load_summon_snapshot),
+    };
+    // macOS and Windows register their own global summon key, so their
+    // wizards walk no summon page and need no road.
+    #[cfg(not(target_os = "linux"))]
+    let summon = SummonRoadInput::None;
     let reporting = shell.clone();
     let view = open_with(
         cx,
         WizardInput {
             origin,
             facts,
-            snapshot,
-            store,
-            reread: Rc::new(load_summon_snapshot),
+            summon,
             font,
             plugins_dir,
             // POPL7: the one production opener, the About card's call
@@ -1042,6 +1257,7 @@ pub(crate) fn open_onboarding(
         },
         move |request, cx| match request {
             Request::Write(write) => reporting.update(cx, |shell, _| shell.write_settings(&write)),
+            #[cfg(target_os = "linux")]
             Request::Summon(snapshot) => {
                 reporting.update(cx, |shell, _| shell.settings.summon = snapshot);
             }
@@ -1054,10 +1270,11 @@ pub(crate) fn open_onboarding(
         },
     );
     shell.update(cx, |shell, cx| shell.record_wizard(view.clone(), cx));
+    // R7: the replay open starts a look of its own, whose offer joins
+    // this wizard under the cursor rule. "Set up the summon key…"
+    // never does. The GNOME Shell is Linux's.
+    #[cfg(target_os = "linux")]
     if origin == Origin::Replay {
-        // R7: the replay open starts a look of its own, whose offer
-        // joins this wizard under the cursor rule. "Set up the summon
-        // key…" never does.
         crate::app_shell::start_shell_extension_look(
             cx,
             shell,
@@ -1080,6 +1297,7 @@ fn open_with(
 /// The session's custom-shortcuts store as it stands right now — the
 /// `setup_options` input. Absent off-COSMIC (the file is COSMIC's);
 /// every degrade answers guidance, never an error surface.
+#[cfg(target_os = "linux")]
 fn read_session_store() -> gs::ReadCustom {
     match std::env::var_os("HOME").map(std::path::PathBuf::from) {
         Some(home) => gs::read_custom(&gs::custom_shortcuts_path(&home)),
@@ -1089,6 +1307,7 @@ fn read_session_store() -> gs::ReadCustom {
 
 /// `drawer.rs`'s secondary small button, local to this module: the
 /// flow's guidance verbs (the deep link).
+#[cfg(target_os = "linux")]
 fn small_button(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -1142,7 +1361,7 @@ impl Render for WizardView {
                 Some(Page::StartWithWindows) => self.render_start_with_windows(cx),
                 // The summon page; also the summon-only origin's ended
                 // instant, whose window is already on its way out.
-                _ => self.render_ask(cx),
+                _ => SummonRoadState::render_page(&self.summon, &self.session, cx),
             }
         };
         // The step indicator (PW4): one item per question page and one
@@ -1220,42 +1439,18 @@ impl Render for WizardView {
 }
 
 impl WizardView {
-    /// The armed capture's key press: Escape cancels, a bare
-    /// modifier keeps the capture armed (the keyboard page's own
-    /// listener behavior), a chord that will not resolve errors, and
-    /// anything else takes the verdict path. With no capture armed an
-    /// Escape asks to leave (R3, R5), and any other key does nothing.
-    fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.capture_armed {
-            if event.keystroke.key == "escape" {
-                self.leave(cx);
-            }
+    /// The wizard's key press: with no capture armed an Escape asks to
+    /// leave (R3, R5), and any other key does nothing. An armed
+    /// capture takes every press instead ([`Self::capture_key`], the
+    /// Linux road alone).
+    fn on_key(&mut self, event: &gpui::KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if self.summon.capture_armed() {
+            self.capture_key(event, cx);
             return;
         }
-        let keystroke = &event.keystroke;
-        if keystroke.key == "escape" {
-            self.capture_armed = false;
-            cx.notify();
-            return;
-        }
-        let modifiers = gs::Modifiers {
-            ctrl: keystroke.modifiers.control,
-            alt: keystroke.modifiers.alt,
-            shift: keystroke.modifiers.shift,
-            logo: keystroke.modifiers.platform,
-        };
-        match gs::captured_chord(modifiers, &keystroke.key) {
-            gs::CapturedChord::Binding(binding) => self.commit_chord(&binding, window, cx),
-            // Still arming: the press was only a modifier.
-            gs::CapturedChord::BareModifier => {}
-            gs::CapturedChord::Unresolvable => {
-                self.capture_armed = false;
-                self.seat_error = Some(format!(
-                    "'{}' cannot be used as a summon key.",
-                    keystroke.key
-                ));
-                cx.notify();
-            }
+        if event.keystroke.key == "escape" {
+            self.leave(cx);
         }
     }
 }
