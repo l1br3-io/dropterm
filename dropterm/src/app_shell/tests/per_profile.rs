@@ -1077,9 +1077,11 @@ fn a_plain_fleet_is_unchanged(cx: &mut gpui::TestAppContext) {
 }
 
 /// The loop no paneless pin can run, read off the source the way
-/// the echo-cadence pin reads the tick: the Kit's tokens still
-/// apply once from the global, and each pane's colors come through
-/// the pass's own per-tab call, never the global's palette.
+/// the echo-cadence pin reads the tick: the Kit's tokens take the
+/// active tab's theme through the one funnel the switch sites call,
+/// and each pane's colors come through the pass's own per-tab call
+/// under the OS mode, never the chrome's worn mode and never the
+/// chrome's palette.
 #[test]
 fn the_theme_pass_hands_each_pane_its_own_tab_s_colors() {
     let source = include_str!("../../app_shell/appearance.rs");
@@ -1091,16 +1093,447 @@ fn the_theme_pass_hands_each_pane_its_own_tab_s_colors() {
         .next()
         .expect("the apply point's body");
     assert!(
-        pass.contains("apply_resolved_theme(cx, &theme);"),
-        "the Kit's tokens apply once from the global:\n{pass}"
+        pass.contains("self.follow_active_theme(cx);"),
+        "the Kit's tokens take the active tab's theme:\n{pass}"
     );
     assert!(
-        pass.contains("self.retheme_for(*id, theme.dark, pane.read(cx).colors())"),
+        pass.contains("self.retheme_for(*id, is_dark, pane.read(cx).colors())"),
         "each pane's colors resolve through its own tab:\n{pass}"
     );
     assert!(
         !pass.contains("pane.retheme(&theme.colors"),
-        "no pane receives the global's palette:\n{pass}"
+        "no pane receives the chrome's palette:\n{pass}"
+    );
+}
+
+// --- the chrome on the active tab's own profile (per-profile
+// settings, profile-live-apply L2) ---
+//
+// The chrome is one surface every tab shares: the Kit's tokens and
+// the shell's own painted strip, bands, rails, and dialogs. It wears
+// the active tab's theme, so a profile's scheme reaches the tab bar
+// and the panels the way it reaches the pane, and leaves with the
+// tab.
+
+use crate::app_shell::appearance::resolve_tab_theme;
+use dropterm::core::config::ThemePreference;
+use dropterm::core::palette::{Command, Section, Verb};
+
+/// The background token the Kit parses a scheme into: the
+/// generator's JSON applied to a scratch theme, the pins' oracle for
+/// what the chrome's tokens read once that scheme is applied.
+fn kit_background_of(name: &str, dark: bool) -> gpui::Hsla {
+    let json = crate::theme_gen::kit_theme_json(&registry_scheme(name), name, dark);
+    let config: gpui_component::ThemeConfig =
+        serde_json::from_value(json).expect("the generated theme parses");
+    let mut theme = gpui_component::Theme::default();
+    theme.apply_config(&std::rc::Rc::new(config));
+    theme.background
+}
+
+/// The chrome's two halves as they stand: the palette the shell's
+/// own painted chrome resolves, and the Kit's applied background
+/// token.
+fn chrome_pair(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext) -> (ThemeColors, gpui::Hsla) {
+    cx.update(|cx| {
+        (
+            theme_colors(&shell.read(cx).chrome_theme().colors),
+            cx.theme().background,
+        )
+    })
+}
+
+/// A `shell_with_a_schemed_profile_tab` fleet with the Kit
+/// initialized and the tab under `sh` (Dracula) active. The
+/// preference is pinned dark so no neighbor's system-mode seam can
+/// move the global pair under the pin.
+fn shell_on_a_schemed_profile_tab(
+    cx: &mut gpui::TestAppContext,
+    tag: &str,
+) -> (Entity<Shell>, [TabId; 3]) {
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_schemed_profile_tab(cx, tag);
+    let ids = profile_tab_ids(&shell, cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.config.theme_preference = ThemePreference::Dark;
+            shell.select_tab(ids[0], cx);
+        });
+    });
+    (shell, ids)
+}
+
+/// The bug this section closes: a profile's scheme reached its own
+/// pane and left the chrome on the global pair, because every chrome
+/// read resolved the config with no profile. Under the profile the
+/// chrome wears the profile's scheme, both halves; a plain tab and a
+/// dangling id return it to the global. The switch lands inside the
+/// select itself: no tick runs between the select and the read.
+#[gpui::test]
+fn the_chrome_wears_the_active_tab_s_own_scheme(cx: &mut gpui::TestAppContext) {
+    let (shell, [_, plain, dangling]) = shell_on_a_schemed_profile_tab(cx, "chrome-active-scheme");
+    assert_eq!(
+        chrome_pair(&shell, cx),
+        (
+            theme_colors(&registry_scheme("Dracula")),
+            kit_background_of("Dracula", true),
+        ),
+        "under the profile the chrome wears its scheme"
+    );
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).theme.0.clone()),
+        "Dracula",
+        "the applied identity is the profile's scheme"
+    );
+    for (tab, kind) in [(plain, "a plain tab"), (dangling, "a dangling id")] {
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(tab, cx)));
+        assert_eq!(
+            chrome_pair(&shell, cx),
+            (
+                theme_colors(&registry_scheme("GitHub Dark")),
+                kit_background_of("GitHub Dark", true),
+            ),
+            "{kind} returns the chrome to the global"
+        );
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).theme.0.clone()),
+            "GitHub Dark",
+            "{kind}: the applied identity follows"
+        );
+    }
+}
+
+/// No pane boots in this pin (docs/docs/research/pty-test-gate.md).
+/// The close tail hands the chrome to the successor: closing down to
+/// the profile's tab leaves that tab's scheme on the chrome, with no
+/// tick between the close and the read.
+#[gpui::test]
+fn closing_down_to_a_profile_s_tab_passes_the_chrome_to_it(cx: &mut gpui::TestAppContext) {
+    let (shell, [_, plain, dangling]) =
+        shell_on_a_schemed_profile_tab(cx, "chrome-close-successor");
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(plain, cx);
+            shell.close_now(plain, cx);
+            shell.close_now(dangling, cx);
+        });
+    });
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).tabs.records().len()),
+        1,
+        "the profile's tab is the one left showing"
+    );
+    assert_eq!(
+        chrome_pair(&shell, cx),
+        (
+            theme_colors(&registry_scheme("Dracula")),
+            kit_background_of("Dracula", true),
+        ),
+        "the successor's scheme is on the chrome"
+    );
+}
+
+/// No pane boots in this pin (docs/docs/research/pty-test-gate.md).
+/// The echo's cadence carries a profile's scheme edit to the chrome
+/// through the tick's own apply point: the pass takes the active
+/// tab's new theme, and a plain tab is still the global.
+#[gpui::test]
+fn a_profile_scheme_edit_lands_on_the_chrome_while_its_tab_is_active(
+    cx: &mut gpui::TestAppContext,
+) {
+    // The echo's source: the store's `sh` profile picks Dracula,
+    // against the default global pair.
+    cx.update(gpui_component::init);
+    let shell = shell_with_a_profile_tab(cx, "chrome-scheme-echo");
+    let [under, plain, _] = profile_tab_ids(&shell, cx);
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.config.theme_preference = ThemePreference::Dark;
+            shell.select_tab(under, cx);
+        });
+    });
+    let global = (
+        theme_colors(&registry_scheme("GitHub Dark")),
+        kit_background_of("GitHub Dark", true),
+    );
+    assert_eq!(
+        chrome_pair(&shell, cx),
+        global,
+        "before the echo the chrome stands on the global scheme"
+    );
+    let store = store_with_profiles(
+        "chrome-scheme-echo-store",
+        vec![Profile {
+            color_scheme: Some("Dracula".to_owned()),
+            ..sh_profile()
+        }],
+    );
+
+    echo_the_store(&shell, &store, cx);
+    assert!(
+        cx.update(|cx| shell.read(cx).pending_theme),
+        "the profile edit arms the theme pass"
+    );
+    cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
+
+    assert_eq!(
+        chrome_pair(&shell, cx),
+        (
+            theme_colors(&registry_scheme("Dracula")),
+            kit_background_of("Dracula", true),
+        ),
+        "the active tab's own new scheme lands on the chrome"
+    );
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(plain, cx)));
+    assert_eq!(
+        chrome_pair(&shell, cx),
+        global,
+        "a plain tab's chrome is still the global"
+    );
+}
+
+/// A profile's scheme is mode-independent, so its chrome's mode is
+/// the palette's own: a dark scheme is a dark chrome under a light
+/// OS and a light scheme a light chrome under a dark one. A tab that
+/// follows the global pair, or names a scheme nothing knows, keeps
+/// the preference's mode.
+#[test]
+fn a_profile_s_own_scheme_decides_the_chrome_s_mode() {
+    let dark = DropTermConfig {
+        theme_preference: ThemePreference::Dark,
+        ..DropTermConfig::default()
+    };
+    let light = DropTermConfig {
+        theme_preference: ThemePreference::Light,
+        ..DropTermConfig::default()
+    };
+    let schemed = |name: &str| Profile {
+        color_scheme: Some(name.to_owned()),
+        ..sh_profile()
+    };
+
+    let theme = resolve_tab_theme(&light, Some(&schemed("Dracula")), &[]);
+    assert!(theme.dark, "Dracula is a dark chrome under a light OS");
+    assert_eq!(theme.name, "Dracula");
+    assert_eq!(
+        theme_colors(&theme.colors),
+        theme_colors(&registry_scheme("Dracula"))
+    );
+
+    let theme = resolve_tab_theme(&dark, Some(&schemed("Solarized Light")), &[]);
+    assert!(
+        !theme.dark,
+        "Solarized Light is a light chrome under a dark OS"
+    );
+    assert_eq!(theme.name, "Solarized Light");
+
+    assert!(
+        !resolve_tab_theme(&light, Some(&sh_profile()), &[]).dark,
+        "a tab following the global pair keeps the light mode"
+    );
+    assert!(
+        resolve_tab_theme(&dark, Some(&sh_profile()), &[]).dark,
+        "a tab following the global pair keeps the dark mode"
+    );
+    assert!(
+        !resolve_tab_theme(&light, Some(&schemed("No Such Scheme")), &[]).dark,
+        "an unknown name is no scheme of the profile's own"
+    );
+}
+
+/// No pane boots in this pin (docs/docs/research/pty-test-gate.md).
+/// An OS flip owes every pane a re-resolve, whatever the active tab
+/// wears: under a profile's tab the chrome keeps its
+/// mode-independent scheme, and a plain pane is still handed the
+/// other mode's global. The flip's own arm is set by hand, because
+/// the pins never bump the mode revision their neighbors read.
+#[gpui::test]
+fn an_os_flip_keeps_a_profile_s_chrome_and_still_moves_the_plain_panes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, [under, plain, _]) = shell_on_a_schemed_profile_tab(cx, "chrome-os-flip");
+    let (dracula, dark, light) = (
+        registry_scheme("Dracula"),
+        registry_scheme("GitHub Dark"),
+        registry_scheme("GitHub Light"),
+    );
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.config.theme_preference = ThemePreference::System;
+            shell.pending_theme = true;
+        });
+    });
+
+    dropterm::core::system_mode::with_system_mode(false, || {
+        cx.update(|cx| shell.update(cx, Shell::apply_pending_theme));
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert!(!shell.pending_theme, "the pass consumes its staging");
+            assert_eq!(
+                (shell.theme.0.as_str(), shell.theme.1),
+                ("Dracula", true),
+                "the profile's chrome keeps its scheme and its mode across the flip"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, under, false, &dracula),
+                None,
+                "the profile's pane is skipped: its scheme is mode-independent"
+            );
+            assert_eq!(
+                theme_pass_hands(shell, plain, false, &dark),
+                Some(theme_colors(&light)),
+                "a plain pane is handed the light global"
+            );
+        });
+    });
+    assert_eq!(
+        kit_background_of("Dracula", true),
+        cx.update(|cx| cx.theme().background),
+        "the Kit's tokens still wear the profile's scheme"
+    );
+}
+
+/// The flip's arm, read off the tick the way the echo-cadence pin
+/// reads it: a revision bump arms the fleet pass unconditionally. The
+/// identity gate would swallow the flip under a profile's active
+/// tab, whose chrome does not move, and leave every plain pane in
+/// the old mode.
+#[test]
+fn an_os_flip_arms_the_fleet_pass_whatever_the_active_tab_wears() {
+    let tick = include_str!("../../app_shell/pump.rs")
+        .split("    pub(super) fn tick_system_mode(&mut self) {")
+        .nth(1)
+        .expect("the system-mode tick stands")
+        .split("\n    }\n")
+        .next()
+        .expect("the tick's body");
+    assert!(
+        tick.contains("self.pending_theme = true;"),
+        "a flip arms the fleet pass:\n{tick}"
+    );
+    assert!(
+        !tick.contains("stage_theme_if_changed"),
+        "no identity gate stands between a flip and the fleet's re-resolve:\n{tick}"
+    );
+}
+
+/// A palette scheme row is a global pick, so it writes the slot of
+/// the mode the global pair resolves in. A profile's dark chrome
+/// over a light OS must not send the pick to the dark slot.
+#[gpui::test]
+fn a_palette_scheme_pick_writes_the_slot_of_the_global_mode(cx: &mut gpui::TestAppContext) {
+    let (shell, [under, ..]) = shell_on_a_schemed_profile_tab(cx, "chrome-palette-pick");
+    let store = ScratchDir::new("chrome-palette-pick-store");
+    let pick = Command {
+        id: "scheme:Nord".to_owned(),
+        label: "Scheme: Nord".to_owned(),
+        subtitle: None,
+        section: Section::ColorSchemes,
+        chord: None,
+        verb: Verb::ApplyScheme("Nord".to_owned()),
+    };
+    let visual = cx.add_empty_window();
+    visual.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.config.theme_preference = ThemePreference::Light;
+            shell.settings_dir = Some(store.0.clone());
+            shell.run_pick_on_tab(pick, Some(under), window, cx);
+        });
+    });
+    // A scheme write persists alone and leaves the apply to the
+    // watcher's echo, so the store is what the pick wrote.
+    let stored = DropTermConfig::reload_from(&store.0, &DropTermConfig::default());
+    assert_eq!(
+        stored.color_scheme_light, "Nord",
+        "the pick lands in the light slot, the global pair's mode"
+    );
+    assert_eq!(
+        stored.color_scheme_dark, "GitHub Dark",
+        "the dark slot is untouched"
+    );
+}
+
+/// The painted chrome's every read resolves the active tab's theme,
+/// read off the source: no painter resolves the config alone, so the
+/// strip, the bands, the rails, the dialogs, the close card, and the
+/// Settings palette can never part from the Kit's tokens.
+#[test]
+fn the_painted_chrome_resolves_the_active_tab_s_theme() {
+    for (name, source, reads) in [
+        ("the bands", include_str!("../../app_shell/bands.rs"), 3),
+        ("the rails", include_str!("../../app_shell/rail.rs"), 1),
+        ("the dialog", include_str!("../../app_shell/dialog.rs"), 1),
+        (
+            "the close card",
+            include_str!("../../app_shell/close.rs"),
+            1,
+        ),
+    ] {
+        assert!(
+            !source.contains("resolve_theme(&self.config"),
+            "{name}: no read resolves the config alone"
+        );
+        assert_eq!(
+            source.matches("self.chrome_theme()").count(),
+            reads,
+            "{name}: every read resolves the active tab's theme"
+        );
+    }
+    let settings = include_str!("../../settings.rs");
+    assert!(
+        settings.contains("shell.chrome_theme().colors"),
+        "the Settings palette resolves the active tab's theme"
+    );
+    assert!(
+        !settings.contains("resolve_theme("),
+        "the Settings palette never resolves the config alone"
+    );
+}
+
+/// The applies no paneless pin can run, read off the source: every
+/// leaf that changes the active tab, or the active tab's profile,
+/// makes the chrome follow inside the same update, so the chrome and
+/// the pane land in one frame; the boot hands the restored session's
+/// active tab over the same funnel before any window opens.
+#[test]
+fn every_active_tab_change_makes_the_chrome_follow() {
+    let follow = "self.follow_active_theme(cx);";
+    let tabs = include_str!("../../app_shell/tabs.rs");
+    for site in [
+        "    pub(super) fn select_tab(&mut self, id: TabId, cx: &mut Context<Self>) {",
+        "    pub(super) fn spawn_command_tab(",
+        "    pub(super) fn duplicate_tab(",
+        "    pub(super) fn apply_tab_verb(",
+        "    pub(super) fn switch_tab_profile(",
+    ] {
+        let body = tabs
+            .split(site)
+            .nth(1)
+            .unwrap_or_else(|| panic!("the leaf stands: {site}"))
+            .split("\n    }\n")
+            .next()
+            .expect("the leaf's body");
+        assert!(
+            body.contains(follow),
+            "{site} makes the chrome follow:\n{body}"
+        );
+    }
+    let close = include_str!("../../app_shell/close.rs");
+    let body = close
+        .split("    pub(super) fn close_now(&mut self, id: TabId, cx: &mut Context<Self>) {")
+        .nth(1)
+        .expect("the close tail stands")
+        .split("\n    }\n")
+        .next()
+        .expect("the close tail's body");
+    assert!(
+        body.contains(follow),
+        "the close tail makes the chrome follow:\n{body}"
+    );
+    assert!(
+        include_str!("../../app_shell.rs")
+            .contains("shell.update(cx, Shell::follow_active_theme);"),
+        "the boot hands the active tab's theme over the same funnel"
     );
 }
 

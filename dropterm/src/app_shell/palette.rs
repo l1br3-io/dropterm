@@ -6,6 +6,7 @@
 
 use std::time::Instant;
 
+use super::appearance::global_is_dark;
 use super::{Context, STATUS_REFUSAL_FLASH, Shell, TabId, Window};
 
 use gpui::div;
@@ -314,10 +315,13 @@ impl Shell {
                 });
             }
             Route::ApplyScheme(name) => {
-                // The picker slot matching the resolved theme mode —
-                // the applied theme's own bool, the pickers' per-mode
-                // pairing (theming's rule).
-                let write = if self.theme.1 {
+                // The picker slot matching the mode the global pair
+                // resolves in, the pickers' per-mode pairing
+                // (theming's rule). A scheme row is a global pick, so
+                // it is written wherever the OS mode points even while
+                // the active tab's chrome wears a profile's scheme of
+                // the other mode.
+                let write = if global_is_dark(&self.config) {
                     dropterm::core::settings::PlannedWrite::ColorSchemeDark(name)
                 } else {
                     dropterm::core::settings::PlannedWrite::ColorSchemeLight(name)

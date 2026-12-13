@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use super::{
     App, CloseConfirmNextVerb, CloseConfirmPressVerb, CloseConfirmPrevVerb, Context,
-    DismissCloseConfirm, Shell, TabId, Window, resolve_theme,
+    DismissCloseConfirm, Shell, TabId, Window,
 };
 use dropterm::core::spawn;
 
@@ -301,6 +301,7 @@ impl Shell {
             let cwd = self.default_cwd_for(&command, None);
             self.spawn_command_tab(cx, &command, cwd);
         }
+        self.follow_active_theme(cx);
         cx.notify();
     }
 
@@ -377,8 +378,8 @@ impl Shell {
                 shell.update(cx, |shell, cx| shell.close_now(pending, cx));
             }
         });
-        let pane_background = resolve_theme(&self.config, &self.user_schemes).colors
-            [alacritty_terminal::vte::ansi::NamedColor::Background];
+        let pane_background =
+            self.chrome_theme().colors[alacritty_terminal::vte::ansi::NamedColor::Background];
         let colors = tab_bar::strip_pair(pane_background);
         // The modal's keyboard: the verbs' keys ride the `close-confirm`
         // context's own bindings (beside the boot's other binds), so they

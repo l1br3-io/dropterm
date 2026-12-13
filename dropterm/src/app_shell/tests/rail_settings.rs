@@ -679,11 +679,12 @@ fn resolve_theme_follows_the_system_mode_cell() {
 
 #[test]
 fn a_system_mode_flip_changes_the_identity_a_geometry_edit_does_not() {
-    // The revision-bump funnel's decision (the pump stages a
-    // re-theme through the identity gate): the *same* config
-    // resolves a different identity under each OS mode, while a
+    // The fleet pass's decision under a tab that follows the global
+    // pair (the pass re-applies the chrome through the identity
+    // gate): the *same* config resolves a different identity under
+    // each OS mode, so the chrome moves with the flip, while a
     // geometry-only edit under one mode still resolves the same
-    // identity — the echo-absorbing gate the flip rides.
+    // identity — the echo-absorbing gate the edit rides.
     let config = DropTermConfig::default();
     let dark_id = dropterm::core::system_mode::with_system_mode(true, || {
         theme_identity(&resolve_theme(&config, &[]))

@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::{App, Context, Entity, Shell, Window, resolve_theme};
+use super::{App, Context, Entity, Shell, Window};
 
 use dropterm::core::config::Edge;
 use dropterm::core::status::{self, StatusInputs};
@@ -243,7 +243,7 @@ impl Shell {
         pane_background: Option<alacritty_terminal::vte::ansi::Rgb>,
         cx: &mut Context<Self>,
     ) -> Vec<(String, gpui::AnyElement)> {
-        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let colors = self.chrome_theme().colors;
         let (strip, fg) = tab_bar::strip_pair(pane_background);
         let bg = pane_background.map_or(tab_bar::hsla(0, 0, 0), |rgb| {
             tab_bar::hsla(rgb.r, rgb.g, rgb.b)
@@ -1012,9 +1012,8 @@ impl Shell {
         let shell = cx.entity();
         // The strip's palette beside the band's: same scheme,
         // the strip's own fg and background — one color source.
-        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
-        let bg = resolve_theme(&self.config, &self.user_schemes).colors
-            [alacritty_terminal::vte::ansi::NamedColor::Background]
+        let colors = self.chrome_theme().colors;
+        let bg = colors[alacritty_terminal::vte::ansi::NamedColor::Background]
             .map_or(strip, |rgb| tab_bar::hsla(rgb.r, rgb.g, rgb.b));
         let palette = crate::band::ScriptPalette::resolve(&colors, fg, bg);
         let scroll = std::rc::Rc::clone(&self.strip_scroll);
@@ -1337,8 +1336,8 @@ impl Shell {
         // strip band beside it, and the other bands beyond (panel-
         // bands decision 4) — and the same slide translation carries
         // the whole column.
-        let pane_background = resolve_theme(&self.config, &self.user_schemes).colors
-            [alacritty_terminal::vte::ansi::NamedColor::Background];
+        let pane_background =
+            self.chrome_theme().colors[alacritty_terminal::vte::ansi::NamedColor::Background];
         let (strip, _) = tab_bar::strip_pair(pane_background);
         let Some(pane) = self.active_pane() else {
             return div().size_full().into_any_element();

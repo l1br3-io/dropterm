@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use super::resize::{DRAG_EDGE_PX, RAIL_DRAG_CURSOR, queue_shell_actions};
-use super::{Context, Entity, Shell, resolve_theme};
+use super::{Context, Entity, Shell};
 
 use dropterm::core::lua_host::PanelSeat;
 
@@ -201,7 +201,7 @@ impl Shell {
                 inline: &[],
             }
         }
-        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let colors = self.chrome_theme().colors;
         SectionPaint {
             engine,
             palette: crate::band::ScriptPalette::from_scheme(&colors),

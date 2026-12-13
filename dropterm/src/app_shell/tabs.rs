@@ -246,7 +246,8 @@ impl Shell {
     /// A tab row's press: activate through the list (which clears the
     /// tab's attention marker through core's transition) — the
     /// newly active pane mounts on the next frame and takes the
-    /// keyboard by construction.
+    /// keyboard by construction, and the chrome takes that tab's
+    /// theme in the same update.
     pub(super) fn select_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         // A press away from an open rename commits it (the reference
         // bar's rule), then lands on the pressed row.
@@ -264,6 +265,7 @@ impl Shell {
                 title.as_deref().unwrap_or("?"),
                 self.boot.elapsed().as_millis()
             );
+            self.follow_active_theme(cx);
             cx.notify();
         }
         // Both missed-activity latches clear at the switch
@@ -387,6 +389,7 @@ impl Shell {
         self.arm_pane_lua_bus(&pane, cx);
         self.panes.insert(id, pane);
         self.tabs.note_spawn_facts(id, profile_id, ephemeral);
+        self.follow_active_theme(cx);
         cx.notify();
         Some(id)
     }
@@ -1030,6 +1033,7 @@ impl Shell {
             "dropterm: tab {source:?} duplicated -> {id:?} at +{}ms",
             self.boot.elapsed().as_millis()
         );
+        self.follow_active_theme(cx);
         cx.notify();
     }
 
@@ -1039,6 +1043,8 @@ impl Shell {
     /// quiet state edits (nothing re-shows), while new-tab, select,
     /// duplicate, and switch-profile show the surface through the
     /// same show path a `new-tab` takes (mid-slide-out included).
+    /// The chrome follows whichever tab the verb left active, so the
+    /// showing surface and its chrome are one scheme when it shows.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn apply_tab_verb(
         &mut self,
@@ -1064,6 +1070,7 @@ impl Shell {
             // The surface verbs never queue here.
             _ => {}
         }
+        self.follow_active_theme(cx);
     }
 
     /// The remote `new-tab`'s spawn (the libcosmic `spawn_remote_tab`
@@ -1397,6 +1404,7 @@ impl Shell {
             "dropterm: tab {id:?} respawned under profile {name:?} at +{}ms",
             self.boot.elapsed().as_millis()
         );
+        self.follow_active_theme(cx);
         cx.notify();
     }
 

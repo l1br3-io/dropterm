@@ -2,7 +2,7 @@
 
 //! the dialog slot: the mounts, the modal-focus repairs, the closes
 
-use super::{App, Context, Shell, Window, resolve_theme};
+use super::{App, Context, Shell, Window};
 
 use gpui::div;
 use gpui::prelude::*;
@@ -61,7 +61,7 @@ impl Shell {
         }
         // The palette beside the band's: one color source for the
         // body's spans.
-        let colors = resolve_theme(&self.config, &self.user_schemes).colors;
+        let colors = self.chrome_theme().colors;
         let palette = crate::band::ScriptPalette::from_scheme(&colors);
         let shell = cx.entity();
         // The kind's dismissal, built before the spec rides into

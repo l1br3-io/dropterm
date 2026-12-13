@@ -585,7 +585,7 @@ impl SettingsWindow {
     /// resolves.
     fn style_palette(&self, cx: &App) -> crate::band::ScriptPalette {
         let shell = self.shell.read(cx);
-        let colors = crate::app_shell::resolve_theme(&shell.config, &shell.user_schemes).colors;
+        let colors = shell.chrome_theme().colors;
         crate::band::ScriptPalette::from_scheme(&colors)
     }
 }

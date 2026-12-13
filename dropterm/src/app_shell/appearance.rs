@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use alacritty_terminal::vte::ansi::NamedColor;
 use dropterm::core::profile::{
     Profile, effective_bell_notification, effective_close_confirmation, effective_font_name,
     effective_opacity, find,
@@ -11,14 +12,18 @@ use dropterm::core::profile::{
 
 use gpui_component::ActiveTheme as _;
 
-use super::{App, Context, DropTermConfig, Entity, Shell, SpecsTable, TabId, TerminalPane};
+use super::{
+    App, Context, DropTermConfig, Entity, Shell, SpecsTable, TabId, TerminalPane, tab_bar,
+};
 
-/// One resolved scheme apply: everything the generator and the pane
-/// read from a config (the glue chain's name, mode, and colors in
-/// one value), resolved at the echo so the tick's apply is pure
-/// application.
+/// One resolved scheme: everything [`crate::theme_gen`] reads for one
+/// apply (the scheme's name, the mode the Kit takes, and the palette),
+/// resolved before the apply so the apply is pure application.
 pub struct ResolvedTheme {
     pub(super) name: String,
+    /// The mode handed to the Kit. A tab following the global pair
+    /// takes the OS mode; a profile's own scheme is mode-independent
+    /// and takes its palette's.
     pub(super) dark: bool,
     pub(crate) colors: alacritty_terminal::term::color::Colors,
 }
@@ -39,32 +44,74 @@ pub(super) fn theme_colors(colors: &alacritty_terminal::term::color::Colors) -> 
     slots
 }
 
-/// Resolve a config's theme: the same glue chain the pane's
-/// [`view::boot_colors`] runs (`System` follows the real OS mode the
-/// system-mode cell holds), plus the scheme name and mode
-/// [`crate::theme_gen`] wants. The user schemes ride in from the
-/// shell's holder: a stored user-scheme name resolves through them
-/// here exactly as at every pane spawn.
+/// The mode the global pair resolves in right now: the config's
+/// preference over the system-mode cell. Every pane and every global
+/// pick reads it. A profile's own scheme does not follow it, so the
+/// chrome's mode and this one can differ.
+pub(super) fn global_is_dark(config: &DropTermConfig) -> bool {
+    dropterm::core::theme_glue::effective_is_dark(
+        config.theme_preference,
+        dropterm::core::system_mode::is_dark(),
+    )
+}
+
+/// Whether a palette is dark, by its background's luminance on the
+/// strip's own 0.5 split ([`tab_bar::strip_pair`]), so the Kit's mode
+/// and the strip's ink never disagree. A palette with no background
+/// reads dark, the drawer's default for no scheme.
+fn palette_is_dark(colors: &alacritty_terminal::term::color::Colors) -> bool {
+    colors[NamedColor::Background].is_some_and(|rgb| {
+        tab_bar::relative_luminance(
+            f32::from(rgb.r) / 255.,
+            f32::from(rgb.g) / 255.,
+            f32::from(rgb.b) / 255.,
+        ) <= 0.5
+    })
+}
+
+/// Resolve the theme the chrome wears while the tab under `profile`
+/// is active: the same glue chain the pane boots through
+/// ([`view::PaneRequest::for_command`], `System` following the real
+/// OS mode the system-mode cell holds). The scheme is the profile's
+/// own pick, else the global pair for the OS mode; the mode is the OS
+/// mode, unless the pick is the profile's own, and then it is the
+/// palette's. The user schemes ride in from the shell's holder: a
+/// stored user-scheme name resolves through them here exactly as at
+/// every pane spawn.
+pub(super) fn resolve_tab_theme(
+    config: &DropTermConfig,
+    profile: Option<&Profile>,
+    user_schemes: &[dropterm::core::theme_files::UserScheme],
+) -> ResolvedTheme {
+    let is_dark = global_is_dark(config);
+    let colors =
+        dropterm::core::theme_glue::effective_colors(config, profile, is_dark, user_schemes);
+    ResolvedTheme {
+        name: dropterm::core::profile::effective_scheme_name(
+            profile,
+            &config.color_scheme_dark,
+            &config.color_scheme_light,
+            is_dark,
+            user_schemes,
+        )
+        .to_string(),
+        dark: if dropterm::core::profile::pinned_scheme_name(profile, user_schemes).is_some() {
+            palette_is_dark(&colors)
+        } else {
+            is_dark
+        },
+        colors,
+    }
+}
+
+/// Resolve a config's global theme: [`resolve_tab_theme`] for a tab
+/// that follows the global pair, what the chrome wears when no
+/// profile's tab is active.
 pub fn resolve_theme(
     config: &DropTermConfig,
     user_schemes: &[dropterm::core::theme_files::UserScheme],
 ) -> ResolvedTheme {
-    let dark = dropterm::core::theme_glue::effective_is_dark(
-        config.theme_preference,
-        dropterm::core::system_mode::is_dark(),
-    );
-    ResolvedTheme {
-        name: dropterm::core::profile::effective_scheme_name(
-            None,
-            &config.color_scheme_dark,
-            &config.color_scheme_light,
-            dark,
-            user_schemes,
-        )
-        .to_string(),
-        dark,
-        colors: dropterm::core::theme_glue::effective_colors(config, None, dark, user_schemes),
-    }
+    resolve_tab_theme(config, None, user_schemes)
 }
 
 /// The applied-theme identity a config resolves to (the change
@@ -125,20 +172,19 @@ pub fn apply_kit_theme(
 
 impl Shell {
     /// The appearance stages of the config echo: a scheme edit's
-    /// re-theme (the `stage_theme_if_changed` funnel shared with the
-    /// system-mode flip), then the live opacity, font, and profile
-    /// passes. Each compares the fresh snapshot against what the
-    /// panes render and stages the fleet retune on the tick's apply
-    /// point (the theme's own stage/apply split: the alpha, family,
-    /// and scheme are baked into each pane's skin at spawn). The raw
-    /// stored values compare; resolution against the held fonts
-    /// happens once at the apply.
+    /// re-theme (`stage_theme_if_changed`), then the live opacity,
+    /// font, and profile passes. Each compares the fresh snapshot
+    /// against what the panes render and stages the fleet retune on
+    /// the tick's apply point (the theme's own stage/apply split: the
+    /// alpha, family, and scheme are baked into each pane's skin at
+    /// spawn). The raw stored values compare; resolution against the
+    /// held fonts happens once at the apply.
     pub(super) fn stage_appearance_edits(
         &mut self,
         config: &DropTermConfig,
         profiles_changed: bool,
     ) {
-        self.stage_theme_if_changed(config);
+        self.stage_theme_if_changed();
         if config.opacity != self.rendered_opacity {
             println!(
                 "dropterm: opacity {} -> {} (the panes retune on the tick)",
@@ -164,23 +210,56 @@ impl Shell {
         }
     }
 
-    /// Stage a re-theme when the config's theme identity changed,
-    /// the one funnel a config echo and a system-mode flip share
-    /// (the tick's apply point consumes the staged theme). The
-    /// identity compare absorbs echoes (an unchanged scheme is not a
-    /// re-theme) and keeps geometry-only edits off the theme path.
-    pub(super) fn stage_theme_if_changed(&mut self, config: &DropTermConfig) {
-        let resolved = resolve_theme(config, &self.user_schemes);
-        let identity = theme_identity(&resolved);
-        if identity != self.theme {
-            println!(
-                "dropterm: theme change -> {} ({})",
-                resolved.name,
-                if resolved.dark { "dark" } else { "light" }
-            );
-            self.theme = identity;
+    /// Stage a re-theme when the theme the chrome would wear differs
+    /// from the applied one: the config echo's funnel, whose staged
+    /// theme the tick's apply point consumes. The identity compare
+    /// absorbs echoes (an unchanged scheme is not a re-theme) and
+    /// keeps geometry-only edits off the theme path. Nothing is
+    /// recorded here: the applied identity moves where the theme is
+    /// applied, in [`Self::follow_active_theme`].
+    pub(super) fn stage_theme_if_changed(&mut self) {
+        if theme_identity(&self.chrome_theme()) != self.theme {
             self.pending_theme = true;
         }
+    }
+
+    /// The one place the chrome takes a theme at runtime: the active
+    /// tab's own, applied to the Kit's tokens and recorded as the
+    /// applied identity. A theme that already is the applied one
+    /// applies nothing, so every active-tab change can call this
+    /// without cost to a fleet that stayed on one scheme. The call
+    /// sites that change the active tab call it inside their own
+    /// update, so the chrome and the newly showing pane land in one
+    /// frame; the tick's apply point calls it for the config echo and
+    /// the OS flip. Requires `gpui_component::init`.
+    pub(super) fn follow_active_theme(&mut self, cx: &mut Context<Self>) {
+        let theme = self.chrome_theme();
+        let identity = theme_identity(&theme);
+        if identity == self.theme {
+            return;
+        }
+        println!(
+            "dropterm: theme change -> {} ({})",
+            theme.name,
+            if theme.dark { "dark" } else { "light" }
+        );
+        self.theme = identity;
+        apply_resolved_theme(cx, &theme);
+    }
+
+    /// The theme the chrome wears: the active tab's own, resolved
+    /// from the live config at the call. The chrome is one surface
+    /// every tab shares (the Kit's tokens, the strip, the bands, the
+    /// rails, the dialogs), so it takes the scheme of the tab showing,
+    /// through that tab's own profile exactly as its pane resolved it
+    /// at spawn. An empty list, a plain tab, and a dangling id resolve
+    /// the global.
+    pub(crate) fn chrome_theme(&self) -> ResolvedTheme {
+        resolve_tab_theme(
+            &self.config,
+            self.tabs.active_id().and_then(|id| self.profile_of_tab(id)),
+            &self.user_schemes,
+        )
     }
 
     /// The colors the theme pass hands the tab `id`'s pane: the spawn
@@ -214,21 +293,25 @@ impl Shell {
         (theme_colors(holding) != theme_colors(&colors)).then_some(colors)
     }
 
-    /// The tick's theme apply point: the Kit's tokens resolve once
-    /// from the global, and every pane's colors through its own
-    /// tab's profile, applied here where the App context lives,
-    /// before the frame the tick's own notify asks for, so a scheme
-    /// or profile edit lands without a restart.
+    /// The tick's theme apply point: the chrome takes the active
+    /// tab's theme through [`Self::follow_active_theme`], and every
+    /// pane's colors re-resolve through its own tab's profile under
+    /// the OS mode, applied here where the App context lives, before
+    /// the frame the tick's own notify asks for, so a scheme edit, a
+    /// profile edit, or an OS flip lands without a restart. An armed
+    /// pass whose chrome did not move (another tab's profile edit, a
+    /// flip under a profile's mode-independent scheme) still runs the
+    /// panes, because every plain pane follows the OS mode whatever
+    /// the active tab wears.
     pub(super) fn apply_pending_theme(&mut self, cx: &mut Context<Self>) {
         if !self.pending_theme {
             return;
         }
         self.pending_theme = false;
-        let theme = resolve_theme(&self.config, &self.user_schemes);
-        apply_resolved_theme(cx, &theme);
-        // Every pane re-themes on its own tab's resolution.
+        self.follow_active_theme(cx);
+        let is_dark = global_is_dark(&self.config);
         for (id, pane) in &self.panes {
-            let Some(colors) = self.retheme_for(*id, theme.dark, pane.read(cx).colors()) else {
+            let Some(colors) = self.retheme_for(*id, is_dark, pane.read(cx).colors()) else {
                 continue;
             };
             pane.update(cx, |pane, cx| pane.retheme(&colors, cx));

@@ -505,16 +505,19 @@ impl Shell {
 
     /// The tick's system-mode check, beside
     /// [`Self::tick_mem_watch`]: a portal-read revision bump is an OS
-    /// dark/light flip — staged through the same identity-gated
-    /// funnel a config echo uses, so geometry-only echoes still never
-    /// re-theme and the applied theme follows the OS without a
-    /// restart.
+    /// dark/light flip. The bump arms the fleet pass itself, never an
+    /// identity gate: every plain pane follows the OS mode, while
+    /// under a profile's tab the chrome does not move (its scheme is
+    /// mode-independent), so a gate on the chrome would swallow the
+    /// flip for every plain pane. The pass's own gate still keeps the
+    /// chrome as applied when the active tab's theme did not move.
+    /// The revision bumps only on a real flip, so an idle tick arms
+    /// nothing.
     pub(super) fn tick_system_mode(&mut self) {
         let revision = dropterm::core::system_mode::revision();
         if revision != self.system_mode_revision {
             self.system_mode_revision = revision;
-            let config = self.config.clone();
-            self.stage_theme_if_changed(&config);
+            self.pending_theme = true;
         }
     }
 

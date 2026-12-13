@@ -432,10 +432,12 @@ pub(crate) struct Shell {
     /// through the machine's hide funnel on the tick, because window
     /// work never runs inside a pane's event handler.
     pane_signals: Receiver<view::PaneSignal>,
-    /// The applied theme identity: the config echo's change detector,
-    /// because an edit whose identity matches the applied one re-themes
-    /// nothing. The colors ride along: a user scheme file's content can
-    /// change under a constant name and mode.
+    /// The applied chrome theme's identity, that of the active tab:
+    /// the change detector the echo's stage and every switch site
+    /// compare against, because a theme whose identity matches the
+    /// applied one re-themes nothing. It moves only where the theme is
+    /// applied (`follow_active_theme`). The colors ride along: a user
+    /// scheme file's content can change under a constant name and mode.
     theme: (String, bool, ThemeColors),
     /// The user schemes loaded from the config dir's `themes/`:
     /// scanned at boot, rescanned on every config echo (the themes
@@ -445,8 +447,9 @@ pub(crate) struct Shell {
     /// A scheme, profile, or OS-mode edit awaiting the tick's apply
     /// point: the config-level fact that the appearance changed, not
     /// one resolved value, because each pane resolves through its own
-    /// tab's profile inside the pass. The Kit's tokens and every
-    /// pane's colors re-apply before the next frame.
+    /// tab's profile inside the pass. The chrome takes the active
+    /// tab's theme when it moved, and every pane's colors re-apply,
+    /// before the next frame.
     pending_theme: bool,
     /// The opacity the panes last rendered: the config echo's change
     /// detector, because the alpha is baked into each pane's skin at
@@ -1696,6 +1699,10 @@ pub(crate) fn boot(
             executor,
         )
     });
+    // The chrome takes the restored session's active tab before any
+    // window opens: the boot apply above is the global theme, and a
+    // session restored onto a profile's tab wears that tab's scheme.
+    shell.update(cx, Shell::follow_active_theme);
     // The served placement's cell is handed over here and not through
     // `Shell::new`: the constructor's list is at clippy's ceiling, and
     // no test scaffold needs the cell. The hand-over publishes the
