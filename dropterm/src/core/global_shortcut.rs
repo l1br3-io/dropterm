@@ -415,31 +415,11 @@ pub fn own_exe_stem() -> Option<String> {
 
 // --- environment, walk, onboarding ---
 
-/// The desktop family the summon guidance speaks to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Environment {
-    /// A COSMIC session — the walk is COSMIC's custom-shortcut page,
-    /// and the deep link exists.
-    Cosmic,
-    /// Anything else — the generic DE-shortcut walk.
-    #[default]
-    Other,
-}
-
-/// Read the session family from `XDG_CURRENT_DESKTOP`'s value
-/// (colon-separated per the spec; `None` is no session variable).
-pub fn detect_environment(desktop: Option<&str>) -> Environment {
-    match desktop {
-        Some(desktop)
-            if desktop
-                .split(':')
-                .any(|part| part.eq_ignore_ascii_case("cosmic")) =>
-        {
-            Environment::Cosmic
-        }
-        _ => Environment::Other,
-    }
-}
+// The session's family is every target's to ask (Settings badges the
+// Advanced section off COSMIC on whichever OS), so it lives in
+// `core::desktop` and is re-exported here: this module is Linux's,
+// and its guidance is written around the family.
+pub use crate::core::desktop::{Environment, detect_environment};
 
 /// The summon-setup walk for the environment — the Global row's body
 /// and the wizard's summon page's walk. Every walk names the toggle

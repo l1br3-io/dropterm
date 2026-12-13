@@ -315,8 +315,8 @@ pub(super) fn is_advanced_experimental() -> bool {
 }
 
 pub(super) fn is_advanced_experimental_for_desktop(desktop: Option<&str>) -> bool {
-    dropterm::core::global_shortcut::detect_environment(desktop)
-        != dropterm::core::global_shortcut::Environment::Cosmic
+    dropterm::core::desktop::detect_environment(desktop)
+        != dropterm::core::desktop::Environment::Cosmic
 }
 
 impl SettingsWindow {

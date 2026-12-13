@@ -772,15 +772,6 @@ fn the_marker_command_is_the_absolute_path_and_the_toggle_verb() {
     );
 }
 
-#[test]
-fn environment_detection_reads_the_session_variable() {
-    assert_eq!(detect_environment(Some("COSMIC")), Environment::Cosmic);
-    assert_eq!(detect_environment(Some("cosmic")), Environment::Cosmic);
-    assert_eq!(detect_environment(Some("COSMIC:foo")), Environment::Cosmic);
-    assert_eq!(detect_environment(Some("GNOME")), Environment::Other);
-    assert_eq!(detect_environment(None), Environment::Other);
-}
-
 // --- the write seam (W2) ---
 
 /// A scratch path the test cleans up — the house temp pattern.

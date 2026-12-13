@@ -35,6 +35,7 @@ pub mod clipboard;
 pub mod config;
 pub mod context_menu;
 pub mod dbus_state;
+pub mod desktop;
 pub mod font_list;
 pub mod geometry;
 // The COSMIC custom-shortcuts file and its cosmic-comp keysym names
