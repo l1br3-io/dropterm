@@ -59,7 +59,9 @@ impl Shell {
         );
         if let Err(err) = write.persist(&dropterm::core::config::store::store_dir(), &self.config) {
             eprintln!("dropterm: failed to persist profile write: {err}");
+            return;
         }
+        self.config_quiet_until = None;
     }
 
     /// The Profiles page's gestures, each one landing in core's
@@ -481,6 +483,7 @@ impl Shell {
             eprintln!("dropterm: failed to persist keybinds write: {err}");
             return false;
         }
+        self.config_quiet_until = None;
         self.config.custom_key_binds.clone_from(&write.0);
         self.hand_the_fleet_its_binds(cx);
         true
@@ -940,16 +943,12 @@ impl Shell {
         cx.notify();
     }
 
-    /// The one write path every drawer commit rides (the
-    /// libcosmic `write_config`'s discipline): clamp, persist
-    /// through the store, and let the watcher's echo drive every
-    /// apply. The drawer never applies anything itself, and
-    /// drawer writes and hand edits remain one event stream. The
-    /// rail's keys and the keybind gestures, and the login entry's switch
-    /// are the exceptions: a write to one of them lands on the running
-    /// config at once, the switch on the entry itself too,
-    /// because the echo drops the signal of a write that lands
-    /// inside its quiet window.
+    /// The one write path every drawer commit rides: clamp, persist
+    /// through the store, and let the watcher's echo drive reloads while
+    /// clearing any stale cooldown left by an earlier save. The rail
+    /// keys, custom keybinds, login entry, and summon hotkey also apply
+    /// right after persisting so rapid UI edits and OS-level
+    /// registrations take effect without waiting on the watcher.
     pub(crate) fn write_settings(&mut self, write: &dropterm::core::settings::PlannedWrite) {
         let dir = self
             .settings_dir
@@ -960,9 +959,9 @@ impl Shell {
 
     /// [`Self::write_settings`] over a chosen store dir, so a
     /// pin can write to a scratch store, never the real one. The
-    /// persist comes first: a rail key's value lands on the
-    /// running config only after the file took it, and a failed
-    /// persist applies nothing.
+    /// persist comes first: a live-applied key lands on the running
+    /// config and OS registrations only after the file took it, and a
+    /// failed persist applies nothing.
     pub(super) fn write_settings_in(
         &mut self,
         write: &dropterm::core::settings::PlannedWrite,
@@ -982,14 +981,19 @@ impl Shell {
             );
             return;
         }
+        // Clear any cooldown from an earlier reload so this save's own
+        // watcher echo applies on the next tick.
+        self.config_quiet_until = None;
         write.apply_live(&mut self.config);
-        // The login entry's switch lands on the entry itself at once
-        // too: its echo can fall inside the quiet window and be
-        // dropped, and a dropped "off" would leave the entry standing
-        // while the file says off.
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        if let dropterm::core::settings::PlannedWrite::StartAtLogin(on) = write {
-            self.follow_login_entry(on);
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        match &write {
+            dropterm::core::settings::PlannedWrite::StartAtLogin(on) => {
+                self.follow_login_entry(*on);
+            }
+            dropterm::core::settings::PlannedWrite::Hotkey(spec) => {
+                self.follow_hotkey(spec);
+            }
+            _ => {}
         }
         // The rails' width writes land on the containers at once
         // too, each deferring to an armed drag on its rail: the

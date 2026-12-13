@@ -842,24 +842,19 @@ impl Shell {
     /// The summon key's registration attempt:
     /// the registrar applies the spec, the pure mapping lands the
     /// outcome in the drawer's state, and both sides of the verdict
-    /// log loudly. Boot's first registration and every echo-driven
-    /// re-registration ride this one path.
+    /// log loudly. Boot's first registration, Settings commits, and
+    /// echo-driven re-registrations ride this one path.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn reregister_hotkey(&mut self, spec: &str) {
         let Some(registrar) = self.hotkey_registrar.as_mut() else {
             return;
         };
-        let outcome = registrar.apply(spec);
-        self.hotkey_state = dropterm::core::hotkey::registration_state(spec, &outcome);
-        match outcome {
-            Ok(()) => {
-                self.hotkey_applied = Some(spec.to_string());
-                println!("dropterm: summon hotkey registered: {spec}");
-            }
-            Err(reason) => {
-                println!("dropterm: summon hotkey refused ({spec}): {reason}");
-            }
-        }
+        super::config_reload::sync_hotkey(
+            &mut self.hotkey_applied,
+            &mut self.hotkey_state,
+            spec,
+            |spec| registrar.apply(spec),
+        );
     }
 
     /// The toggle-dump trace (`DROPTERM_TOGGLE_DEBUG`): the active

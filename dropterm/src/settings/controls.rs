@@ -267,13 +267,14 @@ impl SettingsWindow {
                         }
                         gpui_component::input::InputEvent::PressEnter { .. } => {
                             let raw = emitter.read(cx).value().to_string();
-                            target.update(cx, |shell, _| {
+                            target.update(cx, |shell, cx| {
                                 if let Some(write) =
                                     settings::submit_write(field, &raw).map(|w| w.clamped())
                                 {
                                     shell.write_settings(&write);
                                 }
                                 shell.settings.buffer.clear_text(field);
+                                cx.notify();
                             });
                         }
                         // The blur commit: focus leaving the field commits
@@ -282,7 +283,7 @@ impl SettingsWindow {
                         // a value the app doesn't hold.
                         gpui_component::input::InputEvent::Blur => {
                             let raw = emitter.read(cx).value().to_string();
-                            let revert = target.update(cx, |shell, _| {
+                            let revert = target.update(cx, |shell, cx| {
                                 if shell.settings.refreshing {
                                     return None;
                                 }
@@ -295,6 +296,7 @@ impl SettingsWindow {
                                     BlurDecision::Commit(write) => {
                                         shell.write_settings(&write);
                                         shell.settings.buffer.clear_text(field);
+                                        cx.notify();
                                         None
                                     }
                                     BlurDecision::Revert => {
@@ -546,7 +548,10 @@ impl SettingsWindow {
                             return;
                         }
                         if let Some(write) = toggle_write(key, *next) {
-                            shell.update(cx, |shell, _| shell.write_settings(&write));
+                            shell.update(cx, |shell, cx| {
+                                shell.write_settings(&write);
+                                cx.notify();
+                            });
                         }
                     });
                 h_flex()

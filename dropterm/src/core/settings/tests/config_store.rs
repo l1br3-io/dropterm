@@ -104,10 +104,21 @@ fn apply_live_lands_the_login_switch_on_a_running_config() {
     assert!(!config.start_at_login, "a press turned off lands off");
 }
 
-/// Every key that is neither a rail key nor the login entry's switch
-/// keeps the echo's rule (rail-settings RT2): `apply_live` answers
-/// `false` and leaves the running config exactly as it was, so a drawer
-/// write and a hand edit stay one event stream for every other key.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[test]
+fn apply_live_lands_the_summon_hotkey_on_a_running_config() {
+    let mut config = DropTermConfig::default();
+    assert!(
+        PlannedWrite::Hotkey("Ctrl+Shift+F12".to_string()).apply_live(&mut config),
+        "the summon hotkey lands at once"
+    );
+    assert_eq!(config.hotkey, "Ctrl+Shift+F12");
+}
+
+/// Every key outside the immediate-apply set (rail keys, login entry
+/// switch, and summon hotkey) keeps the echo's rule (rail-settings RT2):
+/// `apply_live` answers `false` and leaves the running config exactly as
+/// it was, so a drawer write and a hand edit stay one event stream.
 #[test]
 fn apply_live_leaves_every_other_key_to_the_echo() {
     let before = DropTermConfig::default();

@@ -167,6 +167,189 @@ fn a_rail_write_persists_before_it_lands_on_the_running_config() {
     );
 }
 
+/// A watcher event arriving inside `config_quiet_until` is deferred until
+/// the cooldown expires instead of being discarded: changing a non-geometry
+/// setting and then saving a second edit (such as a new summon hotkey or
+/// font size) within 300 ms must reload once the quiet window passes, even
+/// when no further watcher event arrives.
+#[gpui::test]
+fn a_config_signal_inside_the_quiet_window_reloads_when_the_window_expires(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+    let store = ScratchDir::new("config-quiet-window-deferred");
+    let (config_tx, config_rx) = std::sync::mpsc::channel::<()>();
+
+    // First non-geometry reload arms the 300 ms quiet window.
+    let first = DropTermConfig {
+        bell_notification_enabled: false,
+        ..DropTermConfig::default()
+    };
+    dropterm::core::config::store::save_atomic(
+        &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+        &first,
+    )
+    .expect("persist first non-geometry edit");
+
+    let (quiet_until, epoch_after_first) = cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            shell.config_changes = config_rx;
+            shell.apply_config_reload(&store.0, &mut Vec::new());
+            (
+                shell
+                    .config_quiet_until
+                    .expect("non-geometry reload arms the quiet window"),
+                shell.settings.config_epoch,
+            )
+        })
+    });
+
+    // Second edit lands on disk and signals the watcher while the quiet
+    // window is still active.
+    let second = DropTermConfig {
+        font_size: 19,
+        hotkey: "Ctrl+Shift+F12".to_string(),
+        ..first
+    };
+    dropterm::core::config::store::save_atomic(
+        &store.0.join(dropterm::core::config::store::SETTINGS_FILE),
+        &second,
+    )
+    .expect("persist second edit during quiet window");
+    config_tx.send(()).expect("signal watcher (first event)");
+    config_tx.send(()).expect("signal watcher (burst event)");
+
+    cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            // Tick inside the quiet window: holds off without dropping the signal.
+            let inside_window = quiet_until
+                .checked_sub(Duration::from_millis(1))
+                .expect("quiet_until is 300 ms in the future");
+            shell.drain_config_changes_at(&store.0, inside_window, &mut Vec::new());
+            assert_eq!(
+                shell.settings.config_epoch, epoch_after_first,
+                "inside the quiet window, no reload runs yet"
+            );
+
+            // Tick once the quiet window expires, with no new signal pushed:
+            // the deferred reload runs and lands the second edit.
+            shell.drain_config_changes_at(&store.0, quiet_until, &mut Vec::new());
+            assert_eq!(
+                shell.settings.config_epoch,
+                epoch_after_first + 1,
+                "once the quiet window expires, the deferred signal triggers one reload"
+            );
+            assert_eq!(
+                shell.config.font_size, 19,
+                "the second edit's watcher-driven setting landed"
+            );
+            assert_eq!(
+                shell.config.hotkey, "Ctrl+Shift+F12",
+                "the second edit's summon hotkey landed"
+            );
+
+            // A later tick with no new signal does not reload again.
+            shell.drain_config_changes_at(
+                &store.0,
+                quiet_until + Duration::from_secs(1),
+                &mut Vec::new(),
+            );
+            assert_eq!(
+                shell.settings.config_epoch,
+                epoch_after_first + 1,
+                "no spurious reload after the deferred reload ran"
+            );
+        });
+    });
+}
+
+/// Persisting a new setting clears any stale quiet window left by an
+/// earlier non-geometry reload so the save's watcher echo reloads on the
+/// very next tick; a failed persist leaves the standing quiet window alone.
+#[gpui::test]
+fn a_settings_write_clears_a_stale_quiet_window_on_persist(cx: &mut gpui::TestAppContext) {
+    let (shell, _verbs, _tray, cx) = shell_with_verb_wire(cx, DropTermConfig::default());
+    let store = ScratchDir::new("settings-write-clears-quiet-window");
+    let blocked = store.0.join("blocked");
+    std::fs::write(&blocked, b"").expect("create blocker file");
+    let (config_tx, config_rx) = std::sync::mpsc::channel::<()>();
+    let now = Instant::now();
+    let far_future = now + Duration::from_hours(1);
+
+    cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            shell.config_changes = config_rx;
+            shell.config_quiet_until = Some(far_future);
+
+            // A failed persist must not clear the standing quiet window.
+            shell.write_settings_in(
+                &dropterm::core::settings::PlannedWrite::FontSize(21),
+                &blocked,
+            );
+            assert_eq!(
+                shell.config_quiet_until,
+                Some(far_future),
+                "a failed persist leaves config_quiet_until intact"
+            );
+
+            // A successful persist clears the stale quiet window so the
+            // write's own echo lands on the very next tick.
+            shell.write_settings_in(
+                &dropterm::core::settings::PlannedWrite::FontSize(21),
+                &store.0,
+            );
+            config_tx.send(()).expect("signal watcher");
+            shell.drain_config_changes_at(&store.0, now, &mut Vec::new());
+            assert_eq!(
+                shell.config.font_size, 21,
+                "the save's echo reloads on the next tick without waiting out an old cooldown"
+            );
+        });
+    });
+}
+
+/// Source pins for the two halves that sit outside the Linux runtime
+/// tests: `write_settings_in` persists before re-registering the summon
+/// hotkey (just like the login entry), and the config directory watcher
+/// filters events through `is_config_change_event` so `apply_config_reload`'s
+/// own reads never feed back into `config_changes`.
+#[test]
+fn hotkey_write_persists_before_re_registering_and_watcher_filters_reads() {
+    let editor = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app_shell/settings_editor.rs"
+    ))
+    .expect("read settings_editor.rs");
+    let start = editor
+        .find("fn write_settings_in(")
+        .expect("write_settings_in exists");
+    let end = start
+        + editor[start..]
+            .find("\n    }\n")
+            .expect("write_settings_in closing brace");
+    let body = &editor[start..end];
+    let persisted = body.find(".persist(").expect("write_settings_in persists");
+    let hotkey = body
+        .find("self.follow_hotkey(")
+        .expect("write_settings_in follows hotkey right after saving");
+    assert!(
+        persisted < hotkey,
+        "hotkey write must persist before re-registering:\n{body}"
+    );
+
+    let shell_src =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_shell.rs"))
+            .expect("read app_shell.rs");
+    let watch_start = shell_src
+        .find("let (config_tx, config_changes)")
+        .expect("config watcher setup exists");
+    let watch_block = &shell_src[watch_start..watch_start + 400];
+    assert!(
+        watch_block.contains("is_config_change_event(&event)"),
+        "config watcher must filter non-content events:\n{watch_block}"
+    );
+}
+
 /// The two press methods, against the source the way the accept
 /// gesture's pin is (rail-settings RT4): each plans against the
 /// live rows before anything else, and writes through

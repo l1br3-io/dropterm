@@ -275,9 +275,8 @@ fn the_left_rail_gate_s_switch_plans_its_write_under_its_own_spelling() {
 
 /// The at-once step for the left rail's gate (left-rail spec, RT2's
 /// shape): the planned value lands on the running config, and the
-/// write answers `true`. `apply_live` answers `false` for a key that
-/// is neither a rail key nor the login entry's switch, as the pin
-/// below it holds.
+/// write answers `true`. `apply_live` answers `false` for keys outside
+/// the immediate-apply set, as the pin in `config_store.rs` holds.
 #[test]
 fn apply_live_lands_the_left_rail_gate_on_a_running_config() {
     let mut config = DropTermConfig::default();

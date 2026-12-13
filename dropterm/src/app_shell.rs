@@ -100,7 +100,7 @@ use pages::ShellExtensionSeams;
 #[cfg(target_os = "linux")]
 use pages::{StandingWizard, maybe_open_onboarding_at_boot};
 
-use config_reload::{SessionShape, session_shape};
+use config_reload::{SessionShape, is_config_change_event, session_shape};
 
 // The close-confirm modal's keyboard: every verb key is a binding in
 // the modal's own `close-confirm` context, deeper than the Kit Root's
@@ -208,11 +208,14 @@ pub(crate) struct Shell {
     /// External config edits, signaled by the watcher thread; drained
     /// and coalesced per tick into one reload-and-reshape.
     config_changes: Receiver<()>,
-    /// A no-change reload's quiet window: one write lands as a burst
-    /// of inotify events across several ticks, and re-logging an
-    /// absorbed echo per tick is log spam, not evidence — signals
-    /// inside the window are dropped without a reload.
+    /// Coalescing cooldown after a non-geometry reload: watcher bursts
+    /// from one save defer until this instant instead of reloading on
+    /// every tick. Signals arriving during the window set
+    /// [`Self::config_reload_pending`] so no edit is ever discarded.
     config_quiet_until: Option<Instant>,
+    /// Whether at least one watcher signal arrived and has not yet been
+    /// served by `apply_config_reload`.
+    config_reload_pending: bool,
     /// The last logged activation state (the keyboard re-grab's
     /// evidence rows ride on its transitions).
     last_active: Option<bool>,
@@ -928,6 +931,7 @@ impl Shell {
             drag_release_at: None,
             config_changes,
             config_quiet_until: None,
+            config_reload_pending: false,
             last_active: None,
             focus_lost: false,
             phase,
@@ -1585,8 +1589,9 @@ pub(crate) fn boot(
     let themes_dir = config_dir.join("themes");
     std::thread::spawn(move || {
         let mut watcher = match notify::recommended_watcher(move |event| {
-            let _ = event; // any event in the config dir: reload and compare
-            let _ = config_tx.send(());
+            if is_config_change_event(&event) {
+                let _ = config_tx.send(());
+            }
         }) {
             Ok(watcher) => watcher,
             Err(err) => return eprintln!("dropterm: config watcher failed: {err:?}"),

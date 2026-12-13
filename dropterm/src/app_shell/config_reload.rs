@@ -62,6 +62,27 @@ pub(super) fn session_shape(tabs: &tab_bar::TabList) -> SessionShape {
     )
 }
 
+/// Whether a `notify` event from the config or themes directory can
+/// represent a real on-disk change. `notify`'s Linux inotify backend
+/// reports opens and read-closes as `EventKind::Access`, so forwarding
+/// every event feeds `apply_config_reload`'s own reads back into the
+/// channel.
+pub(super) fn is_config_change_event(event: &notify::Result<notify::Event>) -> bool {
+    match event {
+        Ok(event) => {
+            event.need_rescan()
+                || matches!(
+                    event.kind,
+                    notify::EventKind::Create(_)
+                        | notify::EventKind::Modify(_)
+                        | notify::EventKind::Remove(_)
+                        | notify::EventKind::Any
+                )
+        }
+        Err(_) => false,
+    }
+}
+
 impl Shell {
     /// The followers of a swapped-in config (the served placement's
     /// `Edge`/`HAlign` on the bus, the context menu's rows, and the
@@ -78,21 +99,36 @@ impl Shell {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub(super) fn drain_config_changes(&mut self, actions: &mut Vec<Action>) {
-        let mut signaled = false;
+        self.drain_config_changes_at(
+            &dropterm::core::config::store::store_dir(),
+            Instant::now(),
+            actions,
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    pub(super) fn drain_config_changes_at(
+        &mut self,
+        dir: &std::path::Path,
+        now: Instant,
+        actions: &mut Vec<Action>,
+    ) {
         while self.config_changes.try_recv().is_ok() {
-            signaled = true;
+            self.config_reload_pending = true;
         }
-        if !signaled {
+        if !self.config_reload_pending {
             return;
         }
         if let Some(quiet_until) = self.config_quiet_until
-            && Instant::now() < quiet_until
+            && now < quiet_until
         {
-            // An echo of an already-absorbed write, inside the quiet
-            // window: nothing to reload, nothing to log.
+            // Defer instead of discarding so edits arriving during the
+            // cooldown reload once it expires.
             return;
         }
-        self.apply_config_reload(&dropterm::core::config::store::store_dir(), actions);
+        self.config_reload_pending = false;
+        self.config_quiet_until = None;
+        self.apply_config_reload(dir, actions);
     }
 
     /// The reload half of the config echo: re-read the store at
@@ -113,9 +149,9 @@ impl Shell {
         // taken, a parse miss) surfaces in the drawer's field; the
         // CLI verbs keep working regardless.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        if self.hotkey_applied.as_deref() != Some(config.hotkey.as_str()) {
+        {
             let spec = config.hotkey.clone();
-            self.reregister_hotkey(&spec);
+            self.follow_hotkey(&spec);
         }
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         self.apply_login_entry_change(&config);
@@ -235,14 +271,20 @@ impl Shell {
         );
     }
 
-    /// A press on the login entry's switch lands on the entry at once,
-    /// the rails' rule for the same dropped echo: the press's own
-    /// signal can fall inside the quiet window, and a dropped "off"
-    /// would leave the entry standing while the file says off — which
-    /// no boot corrects, a boot writing nothing.
+    /// A press on the login entry's switch lands on the entry at once
+    /// so it does not wait for the file watcher or depend on watcher
+    /// availability.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub(super) fn follow_login_entry(&mut self, on: bool) {
         sync_login_entry(&mut self.start_at_login_applied, on, write_login_entry);
+    }
+
+    /// Re-register the summon hotkey when `spec` differs from the
+    /// standing registration, shared by Settings commits and config
+    /// echoes.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(super) fn follow_hotkey(&mut self, spec: &str) {
+        self.reregister_hotkey(spec);
     }
 
     /// The tick's session save point: the fleet's structural shape
@@ -379,10 +421,44 @@ fn sync_login_entry(
     }
 }
 
+/// The summon hotkey's registration state machine apart from the OS
+/// registrar: equal to the standing chord does nothing; otherwise
+/// `apply` runs, `state` records the verdict, and `applied` tracks
+/// only a live registration (`None` on refusal because the registrar
+/// releases any previous chord before attempting the new one, so
+/// reverting to the earlier chord re-registers it).
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+pub(super) fn sync_hotkey(
+    applied: &mut Option<String>,
+    state: &mut dropterm::core::hotkey::RegistrationState,
+    desired: &str,
+    apply: impl FnOnce(&str) -> Result<(), String>,
+) {
+    if applied.as_deref() == Some(desired) {
+        return;
+    }
+    let outcome = apply(desired);
+    *state = dropterm::core::hotkey::registration_state(desired, &outcome);
+    match outcome {
+        Ok(()) => {
+            *applied = Some(desired.to_string());
+            println!("dropterm: summon hotkey registered: {desired}");
+        }
+        Err(reason) => {
+            *applied = None;
+            println!("dropterm: summon hotkey refused ({desired}): {reason}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::sync_login_entry;
-    use std::cell::Cell;
+    use super::{is_config_change_event, sync_hotkey, sync_login_entry};
+    use dropterm::core::hotkey::RegistrationState;
+    use notify::event::{
+        AccessKind, AccessMode, CreateKind, DataChange, Flag, ModifyKind, RemoveKind,
+    };
+    use std::cell::{Cell, RefCell};
 
     /// The seed rule: with the entry's answer equal to the setting — a
     /// boot, or a reload that changed nothing — the store is never
@@ -431,5 +507,93 @@ mod tests {
         });
         assert_eq!(attempts.get(), 2, "the next echo wrote again");
         assert!(!applied, "and the answer followed the success");
+    }
+
+    #[test]
+    fn config_watcher_filter_accepts_content_changes_and_drops_reads() {
+        for kind in [
+            notify::EventKind::Create(CreateKind::File),
+            notify::EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+            notify::EventKind::Remove(RemoveKind::File),
+            notify::EventKind::Any,
+        ] {
+            let event = Ok(notify::Event::new(kind));
+            assert!(
+                is_config_change_event(&event),
+                "expected {kind:?} to trigger a reload"
+            );
+        }
+        let rescan = Ok(notify::Event::new(notify::EventKind::Other).set_flag(Flag::Rescan));
+        assert!(
+            is_config_change_event(&rescan),
+            "queue-overflow rescan must trigger a reload"
+        );
+        for kind in [
+            notify::EventKind::Access(AccessKind::Open(AccessMode::Any)),
+            notify::EventKind::Access(AccessKind::Close(AccessMode::Read)),
+            notify::EventKind::Access(AccessKind::Close(AccessMode::Write)),
+            notify::EventKind::Other,
+        ] {
+            let event = Ok(notify::Event::new(kind));
+            assert!(
+                !is_config_change_event(&event),
+                "expected {kind:?} not to trigger a reload"
+            );
+        }
+        let err: notify::Result<notify::Event> = Err(notify::Error::generic("watcher error"));
+        assert!(!is_config_change_event(&err));
+    }
+
+    #[test]
+    fn sync_hotkey_skips_matching_spec_and_applies_rapid_changes() {
+        let mut applied = Some("Alt+Space".to_string());
+        let mut state = RegistrationState::Registered("Alt+Space".to_string());
+        let seen = RefCell::new(Vec::<String>::new());
+
+        // Echo matching the standing chord is a no-op.
+        sync_hotkey(&mut applied, &mut state, "Alt+Space", |_| {
+            panic!("matching hotkey should not re-register")
+        });
+        assert_eq!(applied.as_deref(), Some("Alt+Space"));
+
+        // Two consecutive edits both apply in order.
+        for next in ["Ctrl+Shift+F12", "Ctrl+Shift+F11"] {
+            sync_hotkey(&mut applied, &mut state, next, |spec| {
+                seen.borrow_mut().push(spec.to_string());
+                Ok(())
+            });
+            assert_eq!(applied.as_deref(), Some(next));
+            assert_eq!(state, RegistrationState::Registered(next.to_string()));
+        }
+        assert_eq!(*seen.borrow(), vec!["Ctrl+Shift+F12", "Ctrl+Shift+F11"]);
+    }
+
+    #[test]
+    fn sync_hotkey_clears_applied_on_refusal_so_revert_and_retry_both_register() {
+        let mut applied = Some("Alt+Space".to_string());
+        let mut state = RegistrationState::Registered("Alt+Space".to_string());
+
+        sync_hotkey(&mut applied, &mut state, "Ctrl+Shift+F12", |_| {
+            Err("already taken".to_string())
+        });
+        assert_eq!(applied, None, "refusal clears the standing registration");
+        assert_eq!(
+            state,
+            RegistrationState::Refused("Ctrl+Shift+F12".to_string(), "already taken".to_string())
+        );
+
+        // Reverting back to the earlier chord must re-register it, because
+        // the refused attempt already unregistered it from the OS.
+        let calls = Cell::new(0);
+        sync_hotkey(&mut applied, &mut state, "Alt+Space", |_| {
+            calls.set(calls.get() + 1);
+            Ok(())
+        });
+        assert_eq!(calls.get(), 1, "reverted chord re-registered");
+        assert_eq!(applied.as_deref(), Some("Alt+Space"));
+        assert_eq!(
+            state,
+            RegistrationState::Registered("Alt+Space".to_string())
+        );
     }
 }
