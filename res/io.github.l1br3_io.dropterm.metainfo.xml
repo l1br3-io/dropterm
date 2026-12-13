@@ -26,6 +26,13 @@
     <mediatype>x-scheme-handler/dropterm</mediatype>
   </provides>
   <releases>
+    <release version="0.7.0" date="2026-12-13">
+      <description>
+        <p>The start-at-login and link-opener release. start_at_login now seats its macOS entry: a LaunchAgent plist that launchd fires at the next sign-in (Login Items shows it), running the binary --hidden so the summon key works after a reboot and the terminal stays hidden until it summons. A second --hidden launch beside a running instance exits 0 without showing anything, and the flag refuses pairing with a verb, --is-visible, or a bare word. The Drop-down card's Start at login switch live-edits the entry; Windows keeps its Run-key entry, which had been dead - its stored argv carried a flag the parser refused.</p>
+        <p>The plugin kit ships the link-opener example, the opening half of the link story: it answers one family of addresses (localhost and 127.0.0.1) through a handled claim and opens them itself through dropterm.open_url with no options, so the terminal stays in view - the core's own open tucks it away once the open lands. The site's download page offers the Windows pair, the installer and the zip, whenever the release carries them.</p>
+        <p>Also fixed: on Linux a monitor change, a resolution change, or an integer-scale step re-measures the next show instead of opening sized for the old monitor (a fractional step that keeps the same integer scale still needs a restart); the fractional-scale boot crash is fixed by a carried patch; a save landing inside the config echo's 300 ms quiet window now reloads when the window expires instead of never; and the Keybindings page's binding chip keeps its accent ground on hover and press.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-08">
       <description>
         <p>The clickable-terminal-text release: every link kind lands beside the plugin system's background jobs. The release carries everything from the prepared-but-never-published 0.5.0 state its section documents - the identity rename and the RON config store, the Windows and macOS builds, the Lua plugin system, the plugin manager's verbs, and the 0.4.0 payload with them.</p>
