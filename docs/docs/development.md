@@ -62,6 +62,7 @@ Which recipe targets what, in one table:
 | `just ci` | The GitHub CI replayed locally, Linux only (the macos and windows jobs gate on their own runners and refuse here) - ci.yml's check and validate jobs in step order: the desktop-file and AppStream validators, then `just check`'s gates (the extension gate included) plus the release build. The suite runs under `RUST_TEST_THREADS=4` (the runner's four vCPUs) with CI's one-retry flake wrapper, and a rustc drift against ci.yml's pin warns |
 | `just ext-check` | The GNOME Shell extension's gate: Biome's lint and format check and the extension's `node --test` tests over `gnome-extension/`. Runs inside `just check`; it alone needs Node 22 or later on `PATH` |
 | `just check-windows` | Windows cross-check from Linux: compiles the whole workspace and every test target for `x86_64-pc-windows-gnu`. Not part of `just check`, so the Linux gate never needs the cross tools |
+| `just bench` | The engine bench suite - criterion over the carried engine ([Benchmarks](#benchmarks)): corpus throughput, resize over a full scrollback, the completions tiers. An argument filters one bench; not a gate |
 | `just vendor` / `build-vendored` | Release machinery - the offline dependency snapshot and the offline build proof |
 
 ## Making a feature
@@ -125,6 +126,10 @@ Without a COSMIC shortcut configured, open and dismiss the overlay from a local 
 ## Testing
 
 Runtime behavior is only testable on real COSMIC hardware; the manual test checklist every change answers to lives in [testing.md](testing.md). Headless concerns stay in `#[cfg(test)]` module tests - `just test` runs them, and `just check` (format, clippy, test, the docs link check, and the GNOME Shell extension's gate) is the change Definition of Done. While building, `just test <path>` narrows the run to what a file touches: a source path becomes its module's libtest filter (`just test dropterm/src/core/terminal/suggest.rs` runs `terminal::suggest`) and a `dropterm/tests/*.rs` path becomes its `--test` target. A plain word is still a libtest substring filter, and paths and filters cannot be mixed in one call. `just fmt <path>` narrows formatting the same way - the named file, or every `.rs` file under a directory - and leaves the whole workspace to bare `just fmt`; a path outside `dropterm/` is refused, because `cargo fmt --all` never formats the carried sources.
+
+## Benchmarks
+
+`just bench` runs the criterion suite in `dropterm/benches/engine.rs` over the engine seam: the carried `Term`'s corpus throughput (ASCII, SGR, CJK, scroll), resize across a scrollback at its cap, and the completions tiers' parse, merge, and token carve. The benches assert the release profile, build their corpora from fixed seeds in-file, and run serially, so two revisions compare by running the suite twice on the same machine - never two machines, and never two runs at once. Criterion scores each run against its saved baseline (`target/criterion`); wall time drifts around a tenth across invocations on a loaded desktop, so a before/after pair is one invocation apart or `BENCH_MEASUREMENT=foreground-instructions just bench`, which scores retired instructions instead (the counters need `perf_event_paranoid` 2 or `CAP_PERFMON`). The numbers are this machine's, under its compositor and kernel; the peers' own records show the same tool ranking two terminals in opposite directions across environments, so a benchmark answers "how fast, measured how", never "faster than which other terminal".
 
 ## Building on macOS
 
