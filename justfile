@@ -1308,6 +1308,14 @@ stop-stale-release:
         fi
     done
 
+# Stages DropTerm.app into out_dir (default: stage) using the release binary
+# and dropterm/Cargo.toml's version. Used by release CI and local macOS builds.
+stage-macos-bundle out_dir='stage':
+    #!/usr/bin/env sh
+    set -eu
+    ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+    scripts/stage-macos-bundle.sh "{{bin-src}}" "$ver" "{{out_dir}}"
+
 # Installs files (build both artifacts first: just build-all). Checks
 # the build prerequisites first (see deps) — a no-op once they exist.
 # Ends by stopping any instance still on the replaced binary, so what
@@ -1323,9 +1331,16 @@ install: deps
         # each is a Linux desktop's. Never -D, either: macOS's install
         # is not verified to take it, so the directories come first
         # (the dev-install arm's form).
+        ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
+        app_dir="${DROPTERM_APP_DIR:-$HOME/Applications}"
+        if [ -n '{{rootdir}}' ]; then
+            app_dir='{{rootdir}}'"$app_dir"
+        fi
+        scripts/stage-macos-bundle.sh {{bin-src}} "$ver" "$app_dir"
         install -d {{base-dir / 'bin'}}
+        rm -f {{bin-dst}}
+        ln -s "$app_dir/DropTerm.app/Contents/MacOS/dropterm" {{bin-dst}}
         install -d {{completions-extended-dir}}
-        install -m0755 {{bin-src}} {{bin-dst}}
         install -m0644 {{completions-extended-src}} {{completions-extended-dst}}
     else
         install -Dm0755 {{bin-src}} {{bin-dst}}
@@ -1347,10 +1362,19 @@ install: deps
 # the removed binary): the binary's own files, then the GNOME Shell
 # extension's directory, and nothing else under the Shell's.
 uninstall:
+    #!/usr/bin/env sh
+    set -eu
     rm -f {{bin-dst}} {{desktop-dst}} {{metainfo-dst}} {{icon-dst}}
     rm -rf {{completions-extended-dir}}
     rm -rf {{ext-dst}}
-    @{{just_executable()}} stop-stale-release
+    if [ "$(uname -s)" = "Darwin" ]; then
+        app_dir="${DROPTERM_APP_DIR:-$HOME/Applications}"
+        if [ -n '{{rootdir}}' ]; then
+            app_dir='{{rootdir}}'"$app_dir"
+        fi
+        rm -rf "$app_dir/DropTerm.app"
+    fi
+    {{just_executable()}} stop-stale-release
 
 # ── COSMIC validation VM ──
 #

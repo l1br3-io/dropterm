@@ -10,12 +10,14 @@
 # libxkbcommon-x11-0 and libxcb1 are the usual case), and without sudo
 # the installer stops there, naming what to install.
 #
-# On macOS the install is the binary and, when the tarball carries it,
-# the optional completions file, seated under Application Support (or
-# an absolute $XDG_DATA_HOME) where the binary reads it. No desktop
-# file, icon, metainfo, or Shell extension is staged there and no ldd
-# step runs, so nothing needs sudo. The macOS build is Apple-Silicon
-# only; an Intel Mac is refused by name.
+# On macOS the install places DropTerm.app in ~/Applications (or
+# $DROPTERM_APP_DIR), symlinks $PREFIX/bin/dropterm into the bundle for
+# CLI verbs, and copies the optional extended completions file under
+# Application Support (or an absolute $XDG_DATA_HOME). Pre-bundle
+# releases (v0.7.0 and earlier) fall back to installing the bare binary
+# at $PREFIX/bin/dropterm. No desktop file, metainfo, or Shell extension
+# is staged there and no ldd step runs, so nothing needs sudo. The macOS
+# build is Apple-Silicon only; an Intel Mac is refused by name.
 #
 # Inspect before running: fetch this file, read it, then run it:
 #   curl -fsSL .../install.sh -o install.sh && less install.sh && sh install.sh
@@ -40,6 +42,7 @@
 #   DROPTERM_VERSION=X.Y.Z     release to install (default: latest)
 #   DROPTERM_PREFIX=DIR        install root (default: ~/.local; the
 #                              tree lands in DIR/bin and DIR/share)
+#   DROPTERM_APP_DIR=DIR       macOS .app install dir (default: ~/Applications)
 #   DROPTERM_NO_MODIFY_PATH=1  print the PATH line instead of appending
 #                              it to shell startup files
 #
@@ -57,8 +60,9 @@
 # (and ~/.zshrc when the shell is zsh). An existing /usr install from
 # the release tarball is untouched but shadowed: ~/.local wins on PATH
 # and in the app grid; remove it with the README's uninstall steps.
-# On macOS the same command installs two paths instead:
-#   $PREFIX/bin/dropterm
+# On macOS the same command installs these paths instead:
+#   $APP_DIR/DropTerm.app  (default: ~/Applications/DropTerm.app)
+#   $PREFIX/bin/dropterm   (symlink into DropTerm.app/Contents/MacOS/dropterm)
 #   ~/Library/Application Support/io.github.l1br3_io.dropterm/completions-extended.toml
 #   (under $XDG_DATA_HOME instead, when it is absolute)
 # plus the PATH lines.
@@ -273,7 +277,8 @@ fi
 archive="dropterm-$version-$arch$suffix.tar.gz"
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+app_stage=""
+trap 'rm -rf "$tmp" "${app_stage:-}"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -320,7 +325,16 @@ actual="$(sha256_of "$tmp/$archive")"
 note "checksum: good"
 
 tar -xzf "$tmp/$archive" -C "$tmp"
-[ -f "$tmp/usr/bin/dropterm" ] || die "the archive does not contain usr/bin/dropterm"
+bundle_mode=0
+if [ "$os" = "Darwin" ] && [ -f "$tmp/DropTerm.app/Contents/MacOS/dropterm" ]; then
+    bundle_mode=1
+elif [ -f "$tmp/usr/bin/dropterm" ]; then
+    :
+elif [ "$os" = "Darwin" ]; then
+    die "the archive does not contain DropTerm.app/Contents/MacOS/dropterm or usr/bin/dropterm"
+else
+    die "the archive does not contain usr/bin/dropterm"
+fi
 
 if [ "$os" = "Linux" ]; then
     ensure_runtime_libraries "$tmp/usr/bin/dropterm"
@@ -332,14 +346,36 @@ mkdir -p "$prefix/bin" "$prefix/share" 2>/dev/null || die "cannot create $prefix
 [ -w "$prefix" ] ||
     die "$prefix is not writable; DropTerm never uses sudo, so set DROPTERM_PREFIX to a writable directory"
 completions_seat=""
+app_dst=""
 if [ "$os" = "Darwin" ]; then
-    cp -a "$tmp/usr/bin/." "$prefix/bin/"
+    if [ "$bundle_mode" -eq 1 ]; then
+        app_dir="${DROPTERM_APP_DIR:-$HOME/Applications}"
+        app_dir="${app_dir%/}"
+        mkdir -p "$app_dir" 2>/dev/null || die "cannot create $app_dir"
+        app_dir="$(CDPATH='' cd -- "$app_dir" && pwd)"
+        [ -w "$app_dir" ] ||
+            die "$app_dir is not writable; DropTerm never uses sudo, so set DROPTERM_APP_DIR to a writable directory"
+        app_dst="$app_dir/DropTerm.app"
+        app_stage="$app_dir/.DropTerm.app.staging.$$"
+        rm -rf "$app_stage"
+        cp -a "$tmp/DropTerm.app" "$app_stage"
+        rm -rf "$app_dst"
+        mv "$app_stage" "$app_dst"
+        app_stage=""
+        rm -f "$prefix/bin/dropterm"
+        ln -s "$app_dst/Contents/MacOS/dropterm" "$prefix/bin/dropterm"
+        completions_src="$tmp/DropTerm.app/Contents/Resources/completions-extended.toml"
+    else
+        rm -f "$prefix/bin/dropterm"
+        cp -a "$tmp/usr/bin/." "$prefix/bin/"
+        completions_src="$tmp/usr/share/io.github.l1br3_io.dropterm/completions-extended.toml"
+    fi
     # The binary reads this file under the app id in its data-local
     # root, which on macOS is an absolute $XDG_DATA_HOME when one is
     # set and Application Support otherwise (the mac data-local root
     # in core/terminal/suggest.rs). It never reads the share/ copy the
     # Linux install seats under the prefix, so the file goes here.
-    if [ -f "$tmp/usr/share/io.github.l1br3_io.dropterm/completions-extended.toml" ]; then
+    if [ -f "$completions_src" ]; then
         data="${XDG_DATA_HOME:-$HOME/Library/Application Support}"
         case "$data" in
             /*) ;;
@@ -347,7 +383,7 @@ if [ "$os" = "Darwin" ]; then
         esac
         mkdir -p "$data/io.github.l1br3_io.dropterm" 2>/dev/null ||
             die "cannot create $data/io.github.l1br3_io.dropterm"
-        cp -a "$tmp/usr/share/io.github.l1br3_io.dropterm/completions-extended.toml" "$data/io.github.l1br3_io.dropterm/"
+        cp -a "$completions_src" "$data/io.github.l1br3_io.dropterm/completions-extended.toml"
         completions_seat="$data/io.github.l1br3_io.dropterm/completions-extended.toml"
     fi
 else
@@ -355,7 +391,12 @@ else
 fi
 note "installed dropterm v$version:"
 if [ "$os" = "Darwin" ]; then
-    note "  $prefix/bin/dropterm"
+    if [ "$bundle_mode" -eq 1 ]; then
+        note "  $app_dst"
+        note "  $prefix/bin/dropterm -> $app_dst/Contents/MacOS/dropterm"
+    else
+        note "  $prefix/bin/dropterm"
+    fi
     [ -z "$completions_seat" ] || note "  $completions_seat"
 else
     note "  $prefix/bin/dropterm"
@@ -377,8 +418,14 @@ if ! on_path "$prefix/bin"; then
 fi
 
 if [ "$os" = "Darwin" ]; then
-    note "next: run 'dropterm' once - the summon key registers at launch,"
-    note "  and the verbs (dropterm toggle, show, hide, new-tab) drive the running instance"
+    if [ "$bundle_mode" -eq 1 ]; then
+        note "next: open DropTerm from Spotlight, Finder ($app_dst), or 'open -a DropTerm'"
+        note "  the summon key registers at launch, and the CLI symlink drives the running instance"
+        note "  (dropterm toggle, show, hide, new-tab)"
+    else
+        note "next: run 'dropterm' once - the summon key registers at launch,"
+        note "  and the verbs (dropterm toggle, show, hide, new-tab) drive the running instance"
+    fi
     note "undo: remove the paths above (see the script header for the exact list)"
 else
     note "next: bind the toggle - COSMIC Settings → Keyboard → Custom Shortcuts,"

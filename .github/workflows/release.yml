@@ -232,13 +232,13 @@ jobs:
             dropterm-*-x86_64-windows.zip
           if-no-files-found: error
 
-  # The macOS tarball, the Linux build job's steps on the mac runner:
-  # the same usr/ tree, which `just rootdir=stage install` stages on
-  # Darwin as the binary and the completions file. It always runs, dry
-  # runs included, so the lane is proven before anything publishes; the
-  # release job keeps the tarball out of a published release while
-  # MACOS_RELEASE is off. The arch token is the literal aarch64:
-  # `uname -m` says arm64 on the runner.
+  # The macOS tarball, the Linux build job's counterpart on the mac runner:
+  # stages DropTerm.app via scripts/stage-macos-bundle.sh and packs it at
+  # archive root while keeping dropterm-<ver>-aarch64-macos.tar.gz as the
+  # asset name. It always runs, dry runs included, so the lane is proven
+  # before anything publishes; the release job keeps the tarball out of a
+  # published release while MACOS_RELEASE is off. The arch token is the
+  # literal aarch64: `uname -m` says arm64 on the runner.
   build-macos:
     runs-on: macos-latest
     steps:
@@ -269,11 +269,11 @@ jobs:
       - name: Build the release binary (locked)
         run: just build-release --locked
 
-      - name: Stage install tree and tarball
+      - name: Stage DropTerm.app bundle and tarball
         run: |
-          just rootdir=stage install
+          just stage-macos-bundle stage
           ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' dropterm/Cargo.toml | head -n1)"
-          tar -C stage -czf "dropterm-${ver}-aarch64-macos.tar.gz" usr
+          tar -C stage -czf "dropterm-${ver}-aarch64-macos.tar.gz" DropTerm.app
 
       - uses: actions/upload-artifact@v4
         with:

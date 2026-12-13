@@ -527,7 +527,8 @@ fn macos_release_workflow_builds_and_gates_the_tarball() {
         "xcodebuild -downloadComponent MetalToolchain",
         "aarch64-apple-darwin.tar.gz",
         "just build-release --locked",
-        "just rootdir=stage install",
+        "just stage-macos-bundle stage",
+        "DropTerm.app",
         "-aarch64-macos.tar.gz",
         "name: macos",
     ] {

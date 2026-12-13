@@ -5,6 +5,7 @@ and PNG chunk integrity, and scripts/stage-macos-bundle.sh output and input
 validation. unittest, temporary directories, standard library only.
 """
 
+import hashlib
 import os
 import plistlib
 import stat
@@ -18,6 +19,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 INFO_PLIST = REPO_ROOT / "res" / "packaging" / "macos" / "Info.plist"
 ICNS_PATH = REPO_ROOT / "res" / "icons" / "DropTerm.icns"
 STAGE_SCRIPT = REPO_ROOT / "scripts" / "stage-macos-bundle.sh"
+INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install.sh"
+JUSTFILE = REPO_ROOT / "justfile"
+RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 EXTENDED_COMPLETIONS = REPO_ROOT / "data" / "completions-extended.toml"
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -167,6 +171,234 @@ class StageMacosBundleTest(unittest.TestCase):
         )
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("binary not found", res.stderr)
+
+
+SERVING_CURL = """#!/bin/sh
+release="$(dirname "$0")/../release"
+dest=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) dest="$2"; shift ;;
+        --proto) shift ;;
+        -*) ;;
+        *) url="$1" ;;
+    esac
+    shift
+done
+cp "$release/$(basename "$url")" "$dest"
+"""
+
+
+def write_stub(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+    os.chmod(path, 0o755)
+
+
+class InstallShMacosBundleTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.stubs = self.root / "stubs"
+        self.release = self.root / "release"
+        self.prefix = self.root / "prefix"
+        self.app_dir = self.root / "Applications"
+        self.home = self.root / "home"
+        self.scratch_tmp = self.root / "tmp"
+        for d in (self.stubs, self.release, self.home, self.scratch_tmp):
+            d.mkdir(parents=True, exist_ok=True)
+        write_stub(
+            self.stubs / "uname",
+            '#!/bin/sh\ncase "${1:-}" in\n-s) echo Darwin ;;\n-m) echo arm64 ;;\nesac\n',
+        )
+        write_stub(self.stubs / "curl", SERVING_CURL)
+        write_stub(self.stubs / "ssh-keygen", "#!/bin/sh\nexit 0\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _pack_release(self, version: str, stage_dir: Path, root_member: str) -> None:
+        archive_name = f"dropterm-{version}-aarch64-macos.tar.gz"
+        archive_path = self.release / archive_name
+        subprocess.run(
+            ["tar", "-C", str(stage_dir), "-czf", str(archive_path), root_member],
+            check=True,
+        )
+        digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+        (self.release / "sha256sums").write_text(
+            f"{digest}  {archive_name}\n", encoding="utf-8"
+        )
+        (self.release / "sha256sums.sig").write_text("stub\n", encoding="utf-8")
+        (self.release / "allowed_signers").write_text("stub\n", encoding="utf-8")
+
+    def _run_install(self, version: str, extra_env: dict[str, str] | None = None):
+        env = os.environ.copy()
+        env["PATH"] = f"{self.stubs}:{env.get('PATH', '')}"
+        env["DROPTERM_VERSION"] = version
+        env["DROPTERM_PREFIX"] = str(self.prefix)
+        env["DROPTERM_APP_DIR"] = str(self.app_dir)
+        env["DROPTERM_NO_MODIFY_PATH"] = "1"
+        env["HOME"] = str(self.home)
+        env["TMPDIR"] = str(self.scratch_tmp)
+        env.pop("XDG_DATA_HOME", None)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            ["sh", str(INSTALL_SCRIPT)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_install_sh_syntax(self):
+        res = subprocess.run(
+            ["sh", "-n", str(INSTALL_SCRIPT)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_installs_app_bundle_replaces_regular_bin_with_symlink_and_seats_completions(
+        self,
+    ):
+        fake_bin = self.root / "dropterm-bin"
+        fake_bin.write_text("#!/bin/sh\necho bundled-dropterm\n", encoding="utf-8")
+        os.chmod(fake_bin, 0o755)
+
+        stage_dir = self.root / "bundle-stage"
+        subprocess.run(
+            ["sh", str(STAGE_SCRIPT), str(fake_bin), "0.8.0", str(stage_dir)],
+            check=True,
+        )
+        self._pack_release("0.8.0", stage_dir, "DropTerm.app")
+
+        # Seed a legacy regular binary and a stale bundle file to verify clean upgrade.
+        (self.prefix / "bin").mkdir(parents=True)
+        (self.prefix / "bin" / "dropterm").write_text("old-binary\n", encoding="utf-8")
+        stale = self.app_dir / "DropTerm.app" / "Contents" / "stale.txt"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("stale\n", encoding="utf-8")
+
+        res = self._run_install("0.8.0")
+        self.assertEqual(
+            res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+
+        installed_app = self.app_dir / "DropTerm.app"
+        installed_exe = installed_app / "Contents" / "MacOS" / "dropterm"
+        self.assertTrue((installed_app / "Contents" / "Info.plist").is_file())
+        self.assertTrue(installed_exe.is_file())
+        self.assertTrue(
+            (installed_app / "Contents" / "Resources" / "DropTerm.icns").is_file()
+        )
+        self.assertTrue(
+            (
+                installed_app / "Contents" / "Resources" / "completions-extended.toml"
+            ).is_file()
+        )
+        self.assertFalse(stale.exists(), "stale file survived bundle replacement")
+
+        cli_link = self.prefix / "bin" / "dropterm"
+        self.assertTrue(
+            cli_link.is_symlink(), "prefix/bin/dropterm should be a symlink"
+        )
+        self.assertEqual(os.readlink(cli_link), str(installed_exe))
+
+        run_cli = subprocess.run([str(cli_link)], capture_output=True, text=True)
+        self.assertEqual(run_cli.returncode, 0)
+        self.assertEqual(run_cli.stdout.strip(), "bundled-dropterm")
+
+        support_comp = (
+            self.home
+            / "Library"
+            / "Application Support"
+            / "io.github.l1br3_io.dropterm"
+            / "completions-extended.toml"
+        )
+        self.assertTrue(support_comp.is_file())
+        self.assertEqual(support_comp.read_bytes(), EXTENDED_COMPLETIONS.read_bytes())
+        self.assertIn("DropTerm.app", res.stdout)
+        self.assertIn("open -a DropTerm", res.stdout)
+
+    def test_bundle_install_respects_absolute_xdg_data_home(self):
+        fake_bin = self.root / "dropterm-bin"
+        fake_bin.write_text("#!/bin/sh\necho xdg-dropterm\n", encoding="utf-8")
+        os.chmod(fake_bin, 0o755)
+
+        stage_dir = self.root / "bundle-stage-xdg"
+        subprocess.run(
+            ["sh", str(STAGE_SCRIPT), str(fake_bin), "0.8.0", str(stage_dir)],
+            check=True,
+        )
+        self._pack_release("0.8.0", stage_dir, "DropTerm.app")
+
+        xdg_dir = self.root / "xdg-data"
+        res = self._run_install("0.8.0", {"XDG_DATA_HOME": str(xdg_dir)})
+        self.assertEqual(
+            res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+        self.assertTrue(
+            (
+                xdg_dir / "io.github.l1br3_io.dropterm" / "completions-extended.toml"
+            ).is_file()
+        )
+
+    def test_legacy_usr_tarball_fallback_still_installs_bare_binary(self):
+        legacy_tree = self.root / "legacy-tree"
+        (legacy_tree / "usr" / "bin").mkdir(parents=True)
+        (legacy_tree / "usr" / "share" / "io.github.l1br3_io.dropterm").mkdir(
+            parents=True
+        )
+        legacy_bin = legacy_tree / "usr" / "bin" / "dropterm"
+        legacy_bin.write_text("#!/bin/sh\necho legacy-dropterm\n", encoding="utf-8")
+        os.chmod(legacy_bin, 0o755)
+        (
+            legacy_tree
+            / "usr"
+            / "share"
+            / "io.github.l1br3_io.dropterm"
+            / "completions-extended.toml"
+        ).write_text("# legacy completions\n", encoding="utf-8")
+        self._pack_release("0.7.0", legacy_tree, "usr")
+
+        res = self._run_install("0.7.0")
+        self.assertEqual(
+            res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+
+        installed_bin = self.prefix / "bin" / "dropterm"
+        self.assertTrue(installed_bin.is_file())
+        self.assertFalse(installed_bin.is_symlink())
+        self.assertFalse((self.app_dir / "DropTerm.app").exists())
+        support_comp = (
+            self.home
+            / "Library"
+            / "Application Support"
+            / "io.github.l1br3_io.dropterm"
+            / "completions-extended.toml"
+        )
+        self.assertEqual(
+            support_comp.read_text(encoding="utf-8"), "# legacy completions\n"
+        )
+
+
+class PackagingWiringTest(unittest.TestCase):
+    def test_justfile_exposes_stage_macos_bundle_and_updates_darwin_install_uninstall(
+        self,
+    ):
+        text = JUSTFILE.read_text(encoding="utf-8")
+        self.assertIn("stage-macos-bundle", text)
+        self.assertIn("scripts/stage-macos-bundle.sh", text)
+        self.assertIn("DropTerm.app", text)
+
+    def test_release_workflow_stages_and_tars_dropterm_app(self):
+        text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        start = text.index("\n  build-macos:\n")
+        end = text.index("\n  release:\n")
+        job = text[start:end]
+        self.assertIn("stage-macos-bundle", job)
+        self.assertIn(
+            'tar -C stage -czf "dropterm-${ver}-aarch64-macos.tar.gz" DropTerm.app', job
+        )
 
 
 if __name__ == "__main__":
