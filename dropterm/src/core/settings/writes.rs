@@ -523,9 +523,6 @@ pub enum TextField {
     /// The background path's draft (pane-background): the
     /// `default_cwd` commit shape — empty clears to `None`.
     BackgroundImage,
-    /// The summon hotkey's draft (macos-hotkey mh-4, mac only).
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    Hotkey,
 }
 
 /// Split an `args` draft into config tokens: whitespace-separated, no
@@ -613,17 +610,6 @@ pub fn submit_write(field: TextField, raw: &str) -> Option<PlannedWrite> {
         // to `None`, any other path lands verbatim (no expansion,
         // no existence check; the resolve owns both).
         TextField::BackgroundImage => Some(PlannedWrite::BackgroundImage(parse_cwd(raw))),
-        // The hotkey's parse gate (macos-hotkey mh-4): the parser's
-        // own verdict — an invalid spec returns None, no write is
-        // planned, and the blur-revert machinery snaps the display
-        // back to the stored value (the field's visible refusal).
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        TextField::Hotkey => {
-            let trimmed = raw.trim();
-            crate::core::hotkey::parse_hotkey(trimmed)
-                .ok()
-                .map(|_| PlannedWrite::Hotkey(trimmed.to_string()))
-        }
     }
 }
 
@@ -990,9 +976,6 @@ impl SettingsBuffer {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
-            // The summon hotkey's stored spec (macos-hotkey mh-4).
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            TextField::Hotkey => config.hotkey.clone(),
         }
     }
 

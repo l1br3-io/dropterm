@@ -72,9 +72,6 @@ fn text_field_of(key: ConfigKey) -> Option<TextField> {
         ConfigKey::DefaultCwd => TextField::DefaultCwd,
         // The background path's field.
         ConfigKey::BackgroundImage => TextField::BackgroundImage,
-        // The summon hotkey's field.
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        ConfigKey::Hotkey => TextField::Hotkey,
         _ => return None,
     };
     Some(field)
@@ -239,11 +236,6 @@ impl SettingsWindow {
             // The background path's draft: the default_cwd shape — empty
             // clears the image.
             TextField::BackgroundImage,
-            // The summon hotkey's draft: the generic submit/blur machinery
-            // handles it — submit_write runs the parser's gate, the blur
-            // revert is the refusal.
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            TextField::Hotkey,
         ] {
             // From the shell's ledger, which holds the config's value
             // until a draft is buffered: a view built for a shown
@@ -590,33 +582,6 @@ impl SettingsWindow {
                 let Some((_, state)) = self.inputs.iter().find(|(f, _)| *f == field) else {
                     return placeholder_row(key).into_any_element();
                 };
-                // The summon hotkey's honest state (decision 4): the
-                // registration verdict rides under the input — the chord's
-                // own display when registered, the refusal's reason when
-                // not. Invalid drafts need no line: the blur revert is
-                // their refusal.
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                if key == ConfigKey::Hotkey {
-                    let state_text = match &self.shell.read(cx).hotkey_state {
-                        dropterm::core::hotkey::RegistrationState::Registered(spec) => {
-                            Some(format!("registered: {spec}"))
-                        }
-                        dropterm::core::hotkey::RegistrationState::Refused(spec, reason) => {
-                            Some(format!("not registered ({spec}): {reason}"))
-                        }
-                        dropterm::core::hotkey::RegistrationState::Inert => None,
-                    };
-                    let mut column = v_flex().w_full().gap_1().child(Input::new(state).w_full());
-                    if let Some(text) = state_text {
-                        column = column.child(
-                            gpui::div()
-                                .text_size(gpui::px(12.))
-                                .text_color(cx.theme().muted_foreground)
-                                .child(text),
-                        );
-                    }
-                    return column.into_any_element();
-                }
                 Input::new(state).w_full().into_any_element()
             }
             ControlKind::FontPicker => Select::new(&self.font_picker.state)

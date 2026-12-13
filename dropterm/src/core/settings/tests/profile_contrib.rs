@@ -269,23 +269,3 @@ fn an_offers_write_lands_on_the_profile_file_and_replans_as_added() {
         ProfileSavePlan::Unchanged
     );
 }
-
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-#[test]
-fn the_hotkey_draft_refuses_through_the_parsers_own_verdict() {
-    // The field's refusal (macos-hotkey mh-4): submit_write runs the
-    // parser's gate — an invalid spec returns None (no write is
-    // planned, the blur revert snaps the display back) while a valid
-    // one lands verbatim as the trimmed string, and the stored default
-    // itself always commits.
-    assert_eq!(
-        submit_write(TextField::Hotkey, "Alt+Space"),
-        Some(PlannedWrite::Hotkey("Alt+Space".to_string()))
-    );
-    assert_eq!(
-        submit_write(TextField::Hotkey, "  Ctrl+Shift+T  "),
-        Some(PlannedWrite::Hotkey("Ctrl+Shift+T".to_string()))
-    );
-    assert_eq!(submit_write(TextField::Hotkey, "Hyper+Space"), None);
-    assert_eq!(submit_write(TextField::Hotkey, ""), None);
-}

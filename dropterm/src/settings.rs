@@ -128,10 +128,6 @@ pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
         | ConfigKey::AutosuggestionsDelayMs
         // The background path's row: the `default_cwd` text shape.
         | ConfigKey::BackgroundImage => ControlKind::Text,
-        // The summon hotkey's field: the parser-validated text row in the
-        // Dropdown section.
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        ConfigKey::Hotkey => ControlKind::Text,
         // Every remaining exposed key is a toggle — the section map's
         // own exactly-once pin (core's tests) guarantees this arm is
         // exactly the toggle set.
