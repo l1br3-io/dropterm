@@ -91,14 +91,15 @@ At the top, above the in-app groups, the **Global** group holds the summon key's
 
 The global key differs from every row below it: it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more. It never captures. (On macOS and Windows the summon is DropTerm's own key - the **Summon hotkey** field and the start-at-login switch (**Start at login** on macOS, **Start with Windows** on Windows) live in the Drop-down card - see [keybindings](keybindings.md#the-summon-key).)
 
-On first run, with a setup question still owed, the **setup wizard** opens over the terminal: a popup that covers it whole, with its own header (the title "Set up" and a close button). It asks each question once, a page at a time, with a step indicator above and Back and a forward button below.
+On first run, with a setup question still owed, the **setup wizard** opens over the terminal on Linux, macOS, and Windows: a popup that covers it whole, with its own header (the title "Set up" and a close button). It asks each question once, a page at a time, with a step indicator above and Back and a forward button below.
 
 - It is drawn inside the terminal's own window, so it can never land behind the terminal; on a terminal shorter than a page needs, the page scrolls between the indicator and the footer.
 - A page's own button or the footer's **Skip** settles it for good (persisted as [`onboarding_dismissed`](configuration.md) for the summon page, [`gnome_extension_asked`](configuration.md) for the extension page). A settled page never returns by itself.
 - GNOME: a second page, the GNOME Shell extension (experimental) - it appears only when the desktop reports the extension installed and switched off, and **Turn on** or **Skip** settles it.
-- Third page: turns on suggestions as you type ([rich input](rich-input.md)); it is not offered while that mode is already on.
-- Fourth page, the plugins page: introduces plugins ([plugins](plugins.md)) - prints the plugins folder, notes that a plugin runs with full user access, and offers **Read the plugin guide**, which opens the online guide and changes nothing. It has no completing button of its own. The footer's **Skip** (or **Next**) settles it as [`onboarding_plugins_settled`](configuration.md).
-- The summon page is the wizard's Linux surface: on Windows the first run never offers it - the **Summon hotkey** field is the summon setup there ([keybindings](keybindings.md#the-summon-key)).
+- **Suggestions**: turns on suggestions as you type ([rich input](rich-input.md)); it is not offered while that mode is already on.
+- **Plugins**: introduces plugins ([plugins](plugins.md)) - prints the plugins folder, notes that a plugin runs with full user access, and offers **Read the plugin guide**, which opens the online guide and changes nothing. It has no completing button of its own. The footer's **Skip** (or **Next**) settles it as [`onboarding_plugins_settled`](configuration.md).
+- **Start at login** on macOS, **Start with Windows** on Windows: a switch that ships on. **Confirm** writes [`start_at_login`](configuration.md) at once - the login entry follows - and settles the page as [`onboarding_start_at_login_settled`](configuration.md); **Skip** leaves the setting as it is and settles the page. With `start_at_login` already on the page is satisfied, so a first run skips it.
+- The summon page is Linux's alone: macOS and Windows register their own summon key, so a first run there walks **Suggestions**, **Plugins**, and the login page, never the summon page - the **Summon hotkey** field is the summon setup there ([keybindings](keybindings.md#the-summon-key)).
 - Leaving it, by the header's close button or by Escape, answers nothing; the next cold start offers the same page again.
 
 The summon page's paths:
@@ -114,7 +115,7 @@ The summon page's paths:
 The footer follows the origin:
 
 - On first run it offers **Skip** and no Close.
-- From Settings (**Run setup again**, below) the pages come with **Back**, **Next**, and **Close**, every askable page, asked or not.
+- From Settings (**Run setup again**, below) the pages come with **Back**, **Next**, and **Close**, every askable page, asked or not, the login page's switch starting at the setting's current state.
 - **Set up the summon key…** (the Global group, above) opens the summon page alone with **Close** only.
 - Both Settings openers show the wizard over Settings; leaving it there, by **Close** or the header's close button, leaves the page unanswered and returns you to Settings as you left it.
 - A warm launch (a D-Bus forward, a toggle summon) never opens the wizard.
@@ -123,7 +124,7 @@ The General page opens on the **General information** block, above the Advanced 
 
 - the version line,
 - **Open config file** - opens `config.ron`, this build's own store ([configuration](configuration.md)), in the system's default viewer,
-- **First-run setup**, whose **Run setup again** button opens the wizard from its first page with every question it can ask, settled or not (Linux only, where the wizard lives); an answer there settles the page like a first-run answer,
+- **First-run setup**, whose **Run setup again** button opens the wizard from its first page with every question it can ask, settled or not (on Linux, macOS, and Windows); an answer there settles the page like a first-run answer,
 - **About DropTerm**, whose **Open** button brings up the About card - the version, the description, the support link, the config path, and the license - over Settings,
 - **Project**, a link to the repository at `github.com/l1br3-io/dropterm`.
 
