@@ -132,7 +132,6 @@ fn the_dropdown_card_hosts_the_dropdown_mechanics() {
             &[
                 ConfigKey::HideOnFocusLoss,
                 ConfigKey::SlideAnimationEnabled,
-                ConfigKey::Hotkey,
                 ConfigKey::StartAtLogin
             ]
         );

@@ -24,7 +24,6 @@ impl ConfigKey {
             ConfigKey::FontSize => "font_size",
             ConfigKey::Opacity => "opacity",
             ConfigKey::HideOnFocusLoss => "hide_on_focus_loss",
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             ConfigKey::Hotkey => "hotkey",
             ConfigKey::StartAtLogin => "start_at_login",
             ConfigKey::SessionPersistenceEnabled => "session_persistence_enabled",
@@ -98,10 +97,8 @@ pub enum PlannedWrite {
     FontSize(u16),
     Opacity(u8),
     HideOnFocusLoss(bool),
-    /// The summon hotkey's string write (macos-hotkey mh-4, mac
-    /// only): the parser-validated spec, live-re-registering through
-    /// the shell's echo path.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    /// The summon hotkey's canonical chord write, live-re-registering
+    /// through the shell on macOS and Windows.
     Hotkey(String),
     /// The login entry's switch write: the wizard's answer or the Drop-down
     /// card's switch sets it.
@@ -213,7 +210,6 @@ impl PlannedWrite {
             PlannedWrite::FontSize(_) => ConfigKey::FontSize,
             PlannedWrite::Opacity(_) => ConfigKey::Opacity,
             PlannedWrite::HideOnFocusLoss(_) => ConfigKey::HideOnFocusLoss,
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(_) => ConfigKey::Hotkey,
             PlannedWrite::StartAtLogin(_) => ConfigKey::StartAtLogin,
             PlannedWrite::SessionPersistenceEnabled(_) => ConfigKey::SessionPersistenceEnabled,
@@ -348,7 +344,6 @@ impl PlannedWrite {
                 config.start_at_login = *value;
                 true
             }
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(value) => {
                 config.hotkey.clone_from(value);
                 true
@@ -436,7 +431,6 @@ impl PlannedWrite {
             // reader rejected: the drawer's shell commit never
             // applied. `Some` is what always round-tripped.)
             PlannedWrite::Shell(value) => section.shell = Some(value.clone()),
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             PlannedWrite::Hotkey(value) => section.hotkey.clone_from(value),
             PlannedWrite::StartAtLogin(value) => section.start_at_login = *value,
             PlannedWrite::Args(value) => section.args.clone_from(value),
@@ -779,10 +773,8 @@ pub const fn apply_timing(key: ConfigKey) -> ApplyTiming {
         // next focus loss, not at it; a hidden surface resolves at
         // its next show — live either way.
         | ConfigKey::HideOnFocusLoss => ApplyTiming::Live,
-        // The summon hotkey's edit re-registers through the echo
-        // path before the next trigger could matter (macos-hotkey
-        // mh-4).
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        // The summon hotkey's edit re-registers through the shell
+        // before the next trigger could matter.
         ConfigKey::Hotkey => ApplyTiming::Live,
         ConfigKey::Layer | ConfigKey::KeyboardMode => ApplyTiming::NextShow,
         ConfigKey::Shell

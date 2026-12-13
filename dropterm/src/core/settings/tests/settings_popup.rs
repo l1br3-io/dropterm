@@ -167,7 +167,7 @@ fn the_exactly_once_count_is_46() {
     // the summon hotkey's row (macos-hotkey mh-4) and the login
     // entry's switch (windows-hotkey P58, mac-login).
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    assert_eq!(section_keys().len(), 48);
+    assert_eq!(section_keys().len(), 47);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(section_keys().len(), 46);
 }
@@ -245,10 +245,6 @@ fn the_control_map_covers_every_exposed_key_exactly_once_and_never_output() {
         PlannedWrite::BackgroundImage(None),
         PlannedWrite::BackgroundImageMode(BackgroundImageMode::Cover),
         PlannedWrite::BackgroundImageOpacity(100),
-        // The summon hotkey's write (macos-hotkey mh-4; Windows's
-        // twin is windows-hotkey task 4's).
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        PlannedWrite::Hotkey(String::new()),
         // The login entry's write (windows-hotkey P58; macOS's seat is
         // mac-login's): the seat exists wherever the entry can, so the
         // twin gates the same way.
@@ -284,6 +280,7 @@ fn key_names_match_the_config_file_fields() {
         (ConfigKey::FontSize, "font_size"),
         (ConfigKey::Opacity, "opacity"),
         (ConfigKey::HideOnFocusLoss, "hide_on_focus_loss"),
+        (ConfigKey::Hotkey, "hotkey"),
         (
             ConfigKey::SessionPersistenceEnabled,
             "session_persistence_enabled",

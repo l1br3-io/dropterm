@@ -153,11 +153,6 @@ impl Section {
             Section::Dropdown => &[
                 ConfigKey::HideOnFocusLoss,
                 ConfigKey::SlideAnimationEnabled,
-                // The summon hotkey's row (macos-hotkey mh-4): the
-                // Dropdown section hosts it — the drop-down's own
-                // behavior card, the summon being its front door.
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                ConfigKey::Hotkey,
                 // The login entry's switch: it live-edits the setting
                 // wherever the entry can exist — Windows's Run key,
                 // macOS's LaunchAgents plist — and nowhere else.
@@ -218,12 +213,8 @@ pub enum ConfigKey {
     FontSize,
     Opacity,
     HideOnFocusLoss,
-    /// The summon hotkey's field (macos-hotkey mh-4) — the mac-only
-    /// row: the parser-validated `Modifier+…+Key` string, committed
-    /// on submit, live-re-registering through the shell's echo path.
-    /// The key itself serializes on both OSes (mh-1); this variant is
-    /// the UI surface, absent on linux where the row never shows.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    /// The summon hotkey's chord: captured in Settings -> Keybindings on
+    /// macOS and Windows, live-re-registering through the shell.
     Hotkey,
     /// Run at login: the Drop-down card's switch writes it on Windows
     /// and macOS (mac-login); on Linux the key loads and no row shows.
@@ -558,7 +549,6 @@ impl ConfigKey {
     pub const fn label(self) -> &'static str {
         match self {
             ConfigKey::HeightPercent => "Height",
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             ConfigKey::Hotkey => "Summon hotkey",
             ConfigKey::OnboardingDismissed => "Summon key page answered",
             ConfigKey::GnomeExtensionAsked => "GNOME extension page answered",

@@ -54,6 +54,29 @@ impl SearchRow {
     }
 }
 
+/// Builds the Keybindings Global search row. When `has_in_app_hotkey` is
+/// true (macOS and Windows), the row indexes the active chord and
+/// `"summon"` / `"hotkey"` keywords alongside `"Toggle the overlay"`.
+fn global_search_row(config: &DropTermConfig, has_in_app_hotkey: bool) -> SearchRow {
+    if has_in_app_hotkey {
+        SearchRow {
+            page: SettingsPage::Keybindings,
+            key: None,
+            title: GLOBAL_ROW_TITLE.to_string(),
+            description: config.hotkey.clone(),
+            keywords: vec!["summon".to_string(), "hotkey".to_string()],
+        }
+    } else {
+        SearchRow {
+            page: SettingsPage::Keybindings,
+            key: None,
+            title: GLOBAL_ROW_TITLE.to_string(),
+            description: String::new(),
+            keywords: Vec::new(),
+        }
+    }
+}
+
 /// Every searchable row, in page order — built from the live config,
 /// because a description can carry live state: every section-hosted
 /// key, the Profiles page as one row, the Global group's summon row,
@@ -79,13 +102,10 @@ pub fn search_rows(config: &DropTermConfig) -> Vec<SearchRow> {
             .map(|kw| (*kw).to_string())
             .collect(),
     });
-    rows.push(SearchRow {
-        page: SettingsPage::Keybindings,
-        key: None,
-        title: GLOBAL_ROW_TITLE.to_string(),
-        description: String::new(),
-        keywords: Vec::new(),
-    });
+    rows.push(global_search_row(
+        config,
+        cfg!(any(target_os = "macos", target_os = "windows")),
+    ));
     for row in keybinds::binding_rows() {
         rows.push(SearchRow::for_binding(row, config));
     }
@@ -158,5 +178,44 @@ pub const fn page_after_clear(picked: Option<SettingsPage>, origin: SettingsPage
     match picked {
         Some(picked) => picked,
         None => origin,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn global_search_row_matches_summon_hotkey_and_chord_when_in_app_hotkey_is_active() {
+        let config = DropTermConfig {
+            hotkey: "Ctrl+Shift+F12".to_string(),
+            ..DropTermConfig::default()
+        };
+        let row = global_search_row(&config, true);
+        assert_eq!(row.page, SettingsPage::Keybindings);
+        assert_eq!(row.description, "Ctrl+Shift+F12");
+        for query in [
+            "Toggle the overlay",
+            "Summon hotkey",
+            "summon",
+            "hotkey",
+            "Ctrl+Shift+F12",
+        ] {
+            assert!(
+                row_matches(&row, query),
+                "expected Global search row to match {query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn global_search_row_stays_plain_when_in_app_hotkey_is_absent() {
+        let config = DropTermConfig::default();
+        let row = global_search_row(&config, false);
+        assert_eq!(row.page, SettingsPage::Keybindings);
+        assert!(row.description.is_empty());
+        assert!(row.keywords.is_empty());
+        assert!(row_matches(&row, "Toggle the overlay"));
+        assert!(!row_matches(&row, "hotkey"));
     }
 }
