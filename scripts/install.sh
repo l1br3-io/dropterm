@@ -428,7 +428,7 @@ if [ "$os" = "Darwin" ]; then
     fi
     note "undo: remove the paths above (see the script header for the exact list)"
 else
-    note "next: bind the toggle - COSMIC Settings → Keyboard → Custom Shortcuts,"
+    note "next: bind the toggle - Settings → Keyboard → Custom Shortcuts,"
     note "  Command: dropterm; or run 'dropterm' once and take Configure for me"
     note "  in the Keybindings tab (other desktops: README, Setting up the shortcut)"
     note "undo: remove the five paths above (see the script header for the exact list)"
