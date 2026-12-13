@@ -1455,9 +1455,9 @@ vm-restore name vm=vm-name:
 # docs/docs/development.md#releasing.
 #
 # `just release X.Y.Z` cuts the release: it verifies the curated
-# release edits (the releases.md section, both metainfo entries, the
+# release edits (the releases.md section, the metainfo entry, the
 # re-pointed install URLs — all written first, committed or left in
-# the tree), bumps both crates' versions, refreshes Cargo.lock (the
+# the tree), bumps the one package's version, refreshes Cargo.lock (the
 # --locked recipes would otherwise fail), runs the full gate (`just
 # check` plus the appstream validation CI enforces), commits
 # everything as one release-hygiene commit (the v0.2.0 shape), and
