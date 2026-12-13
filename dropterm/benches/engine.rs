@@ -16,11 +16,14 @@ use std::hint::black_box;
 
 use criterion::{Criterion, Throughput};
 use gpui::{BenchMeasurement, bench_group, bench_main};
+use serde::Deserialize;
 
 use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+use dropterm::core::terminal::suggest::{SpecCommand, merge_tiers, trailing_token};
 
 bench_group!(
     engine_benches,
@@ -28,7 +31,10 @@ bench_group!(
     parse_sgr,
     parse_cjk,
     feed_scroll,
-    resize_scrollback
+    resize_scrollback,
+    suggest_parse,
+    suggest_merge,
+    suggest_trailing_token
 );
 bench_main!(engine_benches);
 
@@ -295,6 +301,291 @@ fn feed_bench(c: &mut Criterion<BenchMeasurement>, group_name: &str, corpus: &[u
             black_box(term.damage());
             term.reset_damage();
             black_box(term.grid().cursor.point);
+        });
+    });
+    group.finish();
+}
+
+// --- the suggest data tier ---
+
+/// The completions file's root: the `[[commands]]` array-of-tables
+/// wrapper, the shape `data/completions.toml` ships and the app's own
+/// `parse_completions` reads. A bench-local mirror, because the app's
+/// wrapper is private and the tier's fields are public for exactly this
+/// deserialization.
+#[derive(Deserialize)]
+struct CompletionsFile {
+    commands: Vec<SpecCommand>,
+}
+
+/// The extended-tier fixture: twenty commands with subcommands and
+/// flags, the merge's heavy side. In-file TOML, the tier's own grammar.
+const EXTENDED_TIER_TOML: &str = r#"
+[[commands]]
+name = "docker"
+description = "The container runtime's front end"
+
+[[commands.subcommands]]
+name = "run"
+description = "Run a command in a new container"
+
+[[commands.subcommands.flags]]
+name = "--rm"
+description = "Remove the container on exit"
+
+[[commands.subcommands.flags]]
+name = "-it"
+description = "Interactive with a tty"
+
+[[commands.subcommands]]
+name = "build"
+description = "Build an image from a Dockerfile"
+
+[[commands.subcommands.flags]]
+name = "--tag"
+description = "Name and optionally a tag"
+
+[[commands.subcommands]]
+name = "compose"
+description = "Multi-container orchestration"
+
+[[commands]]
+name = "kubectl"
+description = "The Kubernetes cluster's front end"
+
+[[commands.subcommands]]
+name = "get"
+description = "Show one or many resources"
+
+[[commands.subcommands.flags]]
+name = "-n"
+description = "Namespace for this request"
+
+[[commands.subcommands]]
+name = "apply"
+description = "Apply a configuration by file or stdin"
+
+[[commands]]
+name = "cargo"
+description = "The Rust package manager"
+
+[[commands.subcommands]]
+name = "build"
+description = "Compile the current package"
+
+[[commands.subcommands.flags]]
+name = "--release"
+description = "Build in release mode"
+
+[[commands]]
+name = "git"
+description = "The stupid content tracker"
+
+[[commands.subcommands]]
+name = "commit"
+description = "Record changes to the repository"
+
+[[commands.subcommands.flags]]
+name = "--amend"
+description = "Replace the tip with a new commit"
+
+[[commands.subcommands.flags]]
+name = "-m"
+description = "Use the given message"
+
+[[commands.subcommands]]
+name = "rebase"
+description = "Reapply commits on top of another base"
+
+[[commands]]
+name = "ssh"
+description = "The OpenSSH remote login client"
+aliases = ["slogin"]
+
+[[commands]]
+name = "rg"
+description = "The line-oriented search tool"
+aliases = ["ripgrep"]
+
+[[commands]]
+name = "fd"
+description = "A simple, fast alternative to find"
+
+[[commands]]
+name = "jq"
+description = "The JSON processor"
+
+[[commands]]
+name = "bat"
+description = "A cat clone with syntax highlighting"
+
+[[commands]]
+name = "exa"
+description = "A modern replacement for ls"
+
+[[commands]]
+name = "zoxide"
+description = "A smarter cd command"
+
+[[commands]]
+name = "hyperfine"
+description = "A command-line benchmarking tool"
+
+[[commands]]
+name = "just"
+description = "A command runner, the make stand-in"
+
+[[commands]]
+name = "nushell"
+description = "A shell where data flows as tables"
+
+[[commands]]
+name = "fish"
+description = "The friendly interactive shell"
+
+[[commands]]
+name = "zellij"
+description = "A terminal workspace with sessions"
+
+[[commands]]
+name = "neovim"
+description = "The Vim-based editor, forked"
+
+[[commands]]
+name = "lazygit"
+description = "A terminal UI for git"
+
+[[commands]]
+name = "bottom"
+description = "A cross-platform graphical process monitor"
+aliases = ["btm"]
+"#;
+
+/// The user-tier fixture: six commands, the first re-declaring an
+/// extended entry whole (the merge's override path), the rest new.
+const USER_TIER_TOML: &str = r#"
+[[commands]]
+name = "docker"
+description = "The container runtime, user-described"
+
+[[commands]]
+name = "mydeploy"
+description = "The project's deploy script"
+
+[[commands]]
+name = "mybuild"
+description = "The project's build script"
+
+[[commands]]
+name = "watch"
+description = "Rebuild on change"
+
+[[commands]]
+name = "lint"
+description = "Lint the tree"
+
+[[commands]]
+name = "fmt"
+description = "Format the tree"
+"#;
+
+/// The typed lines the token sweep walks: prefixes mid-word, flags
+/// mid-flag, and one bare prompt, the shapes the token carve answers.
+const TYPED_LINES: [&str; 10] = [
+    "git chec",
+    "git commit --am",
+    "docker run -it --rm ubuntu b",
+    "cargo build --release --f",
+    "ssh workst",
+    "kubectl get pods -n kube-system -",
+    "apt upgrade -",
+    "rg --files | xargs ",
+    "ls -",
+    "",
+];
+
+fn tier_fixture(toml: &str) -> Vec<SpecCommand> {
+    toml::from_str::<CompletionsFile>(toml)
+        .expect("the bench tier fixtures are the tier's own grammar")
+        .commands
+}
+
+/// The tier's parse: the user file's read cost, the loader's first hop
+/// after the read itself. Bytes throughput over the fixture source.
+//
+// The const-block form clippy suggests would fail the debug `just
+// clippy` build; the assert targets the bench run, which builds release.
+#[expect(
+    clippy::assertions_on_constants,
+    reason = "the profile is compile-constant; the guard fails a debug bench run at runtime"
+)]
+fn suggest_parse(c: &mut Criterion<BenchMeasurement>) {
+    assert!(
+        !cfg!(debug_assertions),
+        "benches measure the release profile - run them through just bench"
+    );
+    let mut group = c.benchmark_group("suggest_parse");
+    group.throughput(Throughput::Bytes(EXTENDED_TIER_TOML.len() as u64));
+    group.bench_function("extended", |b| {
+        b.iter(|| {
+            black_box(toml::from_str::<CompletionsFile>(EXTENDED_TIER_TOML).expect("fixture"))
+        });
+    });
+    group.finish();
+}
+
+/// The three-layer merge over the parsed fixtures: the floor plus the
+/// extended tier plus the user file, the loader's per-load cost. The
+/// elements unit is the merged table's size, measured once at setup.
+//
+// The const-block form clippy suggests would fail the debug `just
+// clippy` build; the assert targets the bench run, which builds release.
+#[expect(
+    clippy::assertions_on_constants,
+    reason = "the profile is compile-constant; the guard fails a debug bench run at runtime"
+)]
+fn suggest_merge(c: &mut Criterion<BenchMeasurement>) {
+    assert!(
+        !cfg!(debug_assertions),
+        "benches measure the release profile - run them through just bench"
+    );
+    let extended = tier_fixture(EXTENDED_TIER_TOML);
+    let user = tier_fixture(USER_TIER_TOML);
+    let merged_len = merge_tiers(&extended, user.clone()).len();
+    let mut group = c.benchmark_group("suggest_merge");
+    group.throughput(Throughput::Elements(merged_len as u64));
+    group.bench_function("tiers", |b| {
+        b.iter(|| {
+            // merge_tiers consumes its user side, so each iteration
+            // clones it; the fixture's clone is the smallest honest cost
+            // that keeps the parse out of the merge's attribution.
+            black_box(merge_tiers(&extended, user.clone()));
+        });
+    });
+    group.finish();
+}
+
+/// The token carve over realistic typed lines, the per-keystroke cost
+/// the eligibility chain pays. The elements unit is the line count.
+//
+// The const-block form clippy suggests would fail the debug `just
+// clippy` build; the assert targets the bench run, which builds release.
+#[expect(
+    clippy::assertions_on_constants,
+    reason = "the profile is compile-constant; the guard fails a debug bench run at runtime"
+)]
+fn suggest_trailing_token(c: &mut Criterion<BenchMeasurement>) {
+    assert!(
+        !cfg!(debug_assertions),
+        "benches measure the release profile - run them through just bench"
+    );
+    let mut group = c.benchmark_group("suggest_trailing_token");
+    group.throughput(Throughput::Elements(TYPED_LINES.len() as u64));
+    group.bench_function("lines", |b| {
+        b.iter(|| {
+            for line in TYPED_LINES {
+                black_box(trailing_token(line).len());
+            }
         });
     });
     group.finish();
