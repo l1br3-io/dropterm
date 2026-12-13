@@ -899,7 +899,7 @@ fn resize_to_bounds(
 /// The room the pane keeps above its first row, in px. The rows
 /// start this far under the pane's top edge; the pane's background
 /// covers it.
-const GRID_PAD_TOP: f32 = 4.0;
+const GRID_PAD_TOP: f32 = 2.0;
 
 /// The viewport's bounds inside the pane's granted bounds: the pane
 /// less [`GRID_PAD_TOP`] at its top. The frame's resize request and
