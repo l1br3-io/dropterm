@@ -41,10 +41,10 @@ pub enum Page {
     /// answer. Nothing satisfies it early, so it is owed until the flag
     /// settles it.
     Plugins,
-    /// The Start with Windows page (windows-hotkey P58): run the
-    /// binary at sign-in, or skip it. Offered only on Windows
-    /// (the spec's Amendments, 4 — the shell sets the askable fact
-    /// from the platform); the switch ships on (W10).
+    /// The login page (windows-hotkey P58): run the binary at
+    /// sign-in, or skip it. The shell answers whether the platform
+    /// seats an entry at all (`start_at_login_askable`, the spec's
+    /// Amendments, 4); the switch ships on (W10).
     StartWithWindows,
 }
 
@@ -85,7 +85,7 @@ pub enum Origin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the facts are the world's ten independent answers, gathered shell-side; a state machine would misstate them"
+    reason = "the facts are the world's eleven independent answers, gathered shell-side; a state machine would misstate them"
 )]
 pub struct Facts {
     /// Whether the summon page can be posed at all (windows-boot,
@@ -131,13 +131,20 @@ pub struct Facts {
     /// answers `true` on Windows and `false` elsewhere, straight
     /// from the platform.
     pub start_at_login_askable: bool,
+    /// Whether the login entry is already on: the `start_at_login`
+    /// config value, read shell-side. An entry already on satisfies
+    /// the login page without writing, so a first run skips the
+    /// page, and the final page's line reads the setting itself, on
+    /// or off, where the page was skipped or settled on an earlier
+    /// run.
+    pub start_at_login_on: bool,
 }
 
 impl Default for Facts {
     /// A Linux first run: the summon page owed and askable
     /// (`summon_askable: true`, windows-boot P47 — the shell hands
-    /// `false` on Windows), every settled flag and the extension
-    /// look's word off.
+    /// `false` on Windows), every settled flag, the extension
+    /// look's word, and the login entry's state off.
     fn default() -> Self {
         Self {
             summon_askable: true,
@@ -152,6 +159,7 @@ impl Default for Facts {
             // A Linux first run: the page is never owed where the
             // entry cannot exist (the spec's Amendments, 4).
             start_at_login_askable: false,
+            start_at_login_on: false,
         }
     }
 }
@@ -208,26 +216,23 @@ impl Page {
     }
 
     /// Whether its outcome already holds without the wizard: a bound
-    /// COSMIC key satisfies the summon page without writing (R9); the
-    /// global mode being `Rich` satisfies the suggestions page without
-    /// writing (onboarding-autocomplete R5 — it is never offered while
-    /// the mode is already on).
+    /// COSMIC key satisfies the summon page without writing (R9), the
+    /// global mode being `Rich` satisfies the suggestions page
+    /// without writing (onboarding-autocomplete R5, so it is never
+    /// offered while the mode is already on), and a login entry
+    /// already on satisfies the login page (so a first run skips
+    /// it).
     pub fn satisfied(self, facts: &Facts) -> bool {
         match self {
             Self::SummonKey => facts.summon_bound,
-            // Never by itself: an extension already on is settled by
-            // the boot's Retire arm (onboarding-extension R5), and the
-            // plugins page is a heads-up that turns nothing on
-            // (onboarding-plugins R4, 2026-12-01), so nothing holds it
-            // early either — it is owed until the flag settles it.
-            // Never by themselves: the extension already on is
-            // settled by the boot's Retire arm (onboarding-extension
-            // R5), the plugins page turns nothing on
-            // (onboarding-plugins R4), and Start with Windows holds
-            // no early truth — the entry stands or not by the flag
-            // alone (windows-hotkey P58).
-            Self::GnomeExtension | Self::Plugins | Self::StartWithWindows => false,
             Self::Suggestions => facts.suggestions_on,
+            Self::StartWithWindows => facts.start_at_login_on,
+            // Never by themselves: an extension already on is settled
+            // by the boot's Retire arm (onboarding-extension R5), and
+            // the plugins page is a heads-up that turns nothing on
+            // (onboarding-plugins R4), so it is owed until the flag
+            // settles it.
+            Self::GnomeExtension | Self::Plugins => false,
         }
     }
 
@@ -273,8 +278,9 @@ impl Page {
             Self::Suggestions => "Suggestions",
             // onboarding-plugins assumption 8 (2026-12-01).
             Self::Plugins => "Plugins",
-            // windows-hotkey P58.
-            Self::StartWithWindows => "Start with Windows",
+            // windows-hotkey P58: the variant keeps its Windows name,
+            // and the label follows the platform.
+            Self::StartWithWindows => start_at_login_label(cfg!(target_os = "macos")),
         }
     }
 }
@@ -356,6 +362,11 @@ pub struct Session {
     /// was answered, never which way the mode itself went — and the
     /// view's R8 arm reads it too.
     suggestions_on: bool,
+    /// The login entry's state at open: where the login page was
+    /// skipped or settled on an earlier run, neither answer says
+    /// which way the setting went, so the final page's line reads
+    /// this.
+    start_at_login_on: bool,
 }
 
 impl Session {
@@ -378,7 +389,13 @@ impl Session {
                 .collect(),
             cursor: 0,
             suggestions_on: facts.suggestions_on,
+            start_at_login_on: facts.start_at_login_on,
         }
+    }
+
+    /// The login entry's state at open, as the final page's word.
+    fn login_word(&self) -> &'static str {
+        if self.start_at_login_on { "on" } else { "off" }
     }
 
     /// Where the session was opened from.
@@ -635,19 +652,24 @@ impl Session {
                     // the skipped line; it is unreachable. The suggestions
                     // page's line reads off (PA3): the mode stayed off.
                     PageState::Answered(Answer::Skipped) | PageState::Open => {
-                        let word = if slot.page == Page::Suggestions {
-                            "off"
-                        } else {
-                            "skipped"
+                        let word = match slot.page {
+                            Page::Suggestions => "off",
+                            // Skip leaves the entry untouched, so the
+                            // line reads the setting as it stood at
+                            // open.
+                            Page::StartWithWindows => self.login_word(),
+                            _ => "skipped",
                         };
                         format!("{}: {word}", slot.page.label())
                     }
                     PageState::SettledEarlier => {
                         // PA3: the suggestions line follows the mode at
-                        // open; every other page reads "left as it was".
+                        // open, the login line the entry at open, and
+                        // every other page reads "left as it was".
                         let word = match slot.page {
                             Page::Suggestions if self.suggestions_on => "on",
                             Page::Suggestions => "off",
+                            Page::StartWithWindows => self.login_word(),
                             _ => "left as it was",
                         };
                         format!("{}: {word}", slot.page.label())
@@ -677,6 +699,20 @@ pub fn shorten_home(path: &Path, home: Option<&Path>) -> String {
         Ok(relative) if relative.components().next().is_none() => "~".to_string(),
         Ok(relative) => format!("~/{}", relative.display()),
         Err(_) => path.display().to_string(),
+    }
+}
+
+/// The login page's label for the platform it renders on: macOS
+/// seats a LaunchAgent and reads "Start at login"; Windows seats the
+/// Run key and keeps the page's own name. The page's enum variant
+/// keeps its Windows name; only what the person reads follows the
+/// platform. The platform arrives as an argument, so both labels
+/// pin on any build host.
+pub fn start_at_login_label(is_macos: bool) -> &'static str {
+    if is_macos {
+        "Start at login"
+    } else {
+        "Start with Windows"
     }
 }
 
@@ -900,6 +936,7 @@ mod tests {
             plugins_settled: false,
             start_at_login_settled: false,
             start_at_login_askable: false,
+            start_at_login_on: false,
         }
     }
 
@@ -1815,6 +1852,169 @@ mod tests {
             session.indicator_index(),
             3,
             "the final page selected after the walk"
+        );
+    }
+
+    #[test]
+    fn the_start_at_login_page_is_owed_iff_askable_off_and_unsettled() {
+        for askable in [false, true] {
+            for on in [false, true] {
+                for settled in [false, true] {
+                    let facts = Facts {
+                        start_at_login_askable: askable,
+                        start_at_login_on: on,
+                        start_at_login_settled: settled,
+                        ..Facts::default()
+                    };
+                    assert_eq!(
+                        Page::StartWithWindows.satisfied(&facts),
+                        on,
+                        "satisfied: askable={askable} on={on} settled={settled}"
+                    );
+                    assert_eq!(
+                        Page::StartWithWindows.owed(&facts),
+                        askable && !on && !settled,
+                        "owed: askable={askable} on={on} settled={settled}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn macos_and_windows_walk_omits_summon_and_skips_login_when_already_on() {
+        let fresh = Facts {
+            summon_askable: false,
+            extension_askable: false,
+            start_at_login_askable: true,
+            ..Facts::default()
+        };
+        assert_eq!(
+            pages(Origin::FirstRun, &fresh),
+            vec![Page::Suggestions, Page::Plugins, Page::StartWithWindows]
+        );
+
+        let already_on = Facts {
+            start_at_login_on: true,
+            ..fresh
+        };
+        assert_eq!(
+            pages(Origin::FirstRun, &already_on),
+            vec![Page::Suggestions, Page::Plugins]
+        );
+
+        for on in [false, true] {
+            for settled in [false, true] {
+                let facts = Facts {
+                    start_at_login_on: on,
+                    start_at_login_settled: settled,
+                    ..fresh
+                };
+                assert_eq!(
+                    pages(Origin::Replay, &facts),
+                    vec![Page::Suggestions, Page::Plugins, Page::StartWithWindows],
+                    "replay always includes every askable page: on={on} settled={settled}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_final_page_names_the_start_at_login_outcome() {
+        let label = Page::StartWithWindows.label();
+        let on_line = format!("{label}: on");
+        let off_line = format!("{label}: off");
+        let base = Facts {
+            summon_askable: false,
+            suggestions_settled: true,
+            plugins_settled: true,
+            start_at_login_askable: true,
+            ..Facts::default()
+        };
+
+        let mut confirm_on = Session::new(Origin::FirstRun, &base);
+        confirm_on.complete(Answer::StartAtLogin(true));
+        assert_eq!(confirm_on.outcome_lines(), vec![on_line.clone()]);
+
+        let mut confirm_off = Session::new(Origin::FirstRun, &base);
+        confirm_off.complete(Answer::StartAtLogin(false));
+        assert_eq!(confirm_off.outcome_lines(), vec![off_line.clone()]);
+
+        let mut skip_off = Session::new(Origin::FirstRun, &base);
+        skip_off.forward();
+        assert_eq!(skip_off.outcome_lines(), vec![off_line.clone()]);
+
+        let replay_unsettled_on = Facts {
+            start_at_login_on: true,
+            ..base
+        };
+        let mut skip_on = Session::new(Origin::Replay, &replay_unsettled_on);
+        skip_on.forward();
+        skip_on.forward();
+        skip_on.forward();
+        assert_eq!(
+            skip_on.outcome_lines(),
+            vec![
+                "Suggestions: off".to_string(),
+                "Plugins: nothing to set up".to_string(),
+                on_line.clone(),
+            ]
+        );
+
+        let settled_on = Facts {
+            start_at_login_on: true,
+            start_at_login_settled: true,
+            ..base
+        };
+        let earlier_on = Session::new(Origin::Replay, &settled_on);
+        assert_eq!(
+            earlier_on.outcome_lines(),
+            vec![
+                "Suggestions: off".to_string(),
+                "Plugins: nothing to set up".to_string(),
+                on_line,
+            ]
+        );
+
+        let settled_off = Facts {
+            start_at_login_on: false,
+            start_at_login_settled: true,
+            ..base
+        };
+        let earlier_off = Session::new(Origin::Replay, &settled_off);
+        assert_eq!(
+            earlier_off.outcome_lines(),
+            vec![
+                "Suggestions: off".to_string(),
+                "Plugins: nothing to set up".to_string(),
+                off_line,
+            ]
+        );
+    }
+
+    #[test]
+    fn start_at_login_label_names_macos_and_windows() {
+        assert_eq!(start_at_login_label(true), "Start at login");
+        assert_eq!(start_at_login_label(false), "Start with Windows");
+        assert_eq!(
+            Page::StartWithWindows.label(),
+            start_at_login_label(cfg!(target_os = "macos"))
+        );
+        // The delegation itself is a build-host's word away from
+        // being observable: a Linux run reads the Windows label
+        // with or without it, and macOS only lints. The source is
+        // where the delegation is pinned.
+        let source = include_str!("onboarding.rs");
+        let label = source
+            .split("pub fn label(self)")
+            .nth(1)
+            .expect("the pages' label")
+            .split("\n    }")
+            .next()
+            .expect("the label's own body");
+        assert!(
+            label.contains("start_at_login_label(cfg!(target_os = \"macos\"))"),
+            "the login page's label delegates to the platform helper:\n{label}"
         );
     }
 

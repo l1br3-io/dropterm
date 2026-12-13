@@ -167,6 +167,9 @@ impl Shell {
             start_at_login_askable: true,
             #[cfg(not(target_os = "windows"))]
             start_at_login_askable: false,
+            // The entry's own state, read shell-side: the model
+            // decides what an entry already on means for the page.
+            start_at_login_on: self.config.start_at_login,
         }
     }
 
