@@ -1400,6 +1400,13 @@ fn mac_data_local_root(
         .or(native)
 }
 
+/// Derives the macOS `.app` bundle's `Contents/Resources/completions-extended.toml`
+/// candidate from an executable path (`<bundle>/Contents/MacOS/dropterm`).
+fn bundle_extended_candidate(exe: &Path) -> Option<PathBuf> {
+    let contents = exe.parent()?.parent()?;
+    Some(contents.join("Resources").join(EXTENDED_FILE))
+}
+
 /// Where the extended tier lives: the XDG data walk — `$XDG_DATA_HOME`
 /// (`~/.local/share`) first, then every `$XDG_DATA_DIRS` entry — each
 /// joined with the app id and the file name, first existing path wins. A
@@ -1408,22 +1415,41 @@ fn mac_data_local_root(
 /// is "not installed": the core floor answers, the settings caption says
 /// so. On mac the walk is the same shape over the native Application
 /// Support base (the `XDG_DATA_HOME` hatch layered by
-/// [`mac_data_local_root`]) with no FHS default behind it.
+/// [`mac_data_local_root`]) with no FHS default behind it, falling back to
+/// `<exe>/../Resources/completions-extended.toml` inside a standalone
+/// `DropTerm.app` bundle.
 fn extended_completions_path() -> Option<PathBuf> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        resolve_extended_in(dirs::data_local_dir().as_deref(), &xdg_data_dirs())
+        resolve_extended_in(dirs::data_local_dir().as_deref(), &xdg_data_dirs(), None)
     }
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(target_os = "windows")]
     {
         let data_local =
             mac_data_local_root(std::env::var_os("XDG_DATA_HOME"), dirs::data_local_dir());
-        resolve_extended_in(data_local.as_deref(), &xdg_data_dirs())
+        resolve_extended_in(data_local.as_deref(), &xdg_data_dirs(), None)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let data_local =
+            mac_data_local_root(std::env::var_os("XDG_DATA_HOME"), dirs::data_local_dir());
+        // Canonicalize so a CLI symlink into DropTerm.app/Contents/MacOS/dropterm
+        // still resolves the bundle's sibling Resources directory.
+        let exe = std::env::current_exe()
+            .ok()
+            .map(|path| path.canonicalize().unwrap_or(path));
+        resolve_extended_in(data_local.as_deref(), &xdg_data_dirs(), exe.as_deref())
     }
 }
 
 /// The walk itself, over caller-supplied roots (the tests' seat).
-fn resolve_extended_in(data_local: Option<&Path>, data_dirs: &[PathBuf]) -> Option<PathBuf> {
+/// When `bundle_exe` is supplied, `<exe>/../Resources/completions-extended.toml`
+/// is tried last after all data roots.
+fn resolve_extended_in(
+    data_local: Option<&Path>,
+    data_dirs: &[PathBuf],
+    bundle_exe: Option<&Path>,
+) -> Option<PathBuf> {
     // The lib's own const is the canonical seat (app.rs re-exports
     // it for its tree); the `.Dev` suffix marks the dev identity,
     // whose walk also tries the release install's un-suffixed seat.
@@ -1443,6 +1469,9 @@ fn resolve_extended_in(data_local: Option<&Path>, data_dirs: &[PathBuf]) -> Opti
         for id in &ids {
             candidates.push(dir.join(id).join(EXTENDED_FILE));
         }
+    }
+    if let Some(bundle_path) = bundle_exe.and_then(bundle_extended_candidate) {
+        candidates.push(bundle_path);
     }
     candidates.into_iter().find(|path| path.is_file())
 }

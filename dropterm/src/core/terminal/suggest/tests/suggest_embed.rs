@@ -42,29 +42,92 @@ fn the_xdg_walk_finds_the_first_seated_file() {
 
     // The data-local root's seat wins over every data-dirs entry.
     assert_eq!(
-        resolve_extended_in(Some(&primary_root), std::slice::from_ref(&later_root)),
+        resolve_extended_in(Some(&primary_root), std::slice::from_ref(&later_root), None),
         Some(primary_seat),
         "the data-local root leads the walk"
     );
     // Its un-suffixed fallback seat is found ahead of a later root's
     // primary seat — the dev build finds a release install.
     assert_eq!(
-        resolve_extended_in(Some(&fallback_root), std::slice::from_ref(&later_root)),
+        resolve_extended_in(
+            Some(&fallback_root),
+            std::slice::from_ref(&later_root),
+            None
+        ),
         Some(fallback_seat),
         "the running root's fallback seat precedes later roots"
     );
     // With no data-local file, the first data-dirs entry answers.
     assert_eq!(
-        resolve_extended_in(None, std::slice::from_ref(&later_root)),
+        resolve_extended_in(None, std::slice::from_ref(&later_root), None),
         Some(later_seat),
         "the first data-dirs root with a file wins"
     );
     // Nothing seated anywhere: "not installed".
     let empty_root = completions_fixture("walk-empty");
     assert_eq!(
-        resolve_extended_in(Some(&empty_root), std::slice::from_ref(&empty_root)),
+        resolve_extended_in(Some(&empty_root), std::slice::from_ref(&empty_root), None),
         None,
         "no seated file is not installed"
+    );
+}
+
+#[test]
+fn the_bundle_resources_fallback_resolves_after_data_roots() {
+    let empty_root = completions_fixture("bundle-empty");
+    let bundle_root = completions_fixture("bundle-app").join("DropTerm.app");
+    let bundle_exe = bundle_root.join("Contents").join("MacOS").join("dropterm");
+    let bundle_seat = bundle_root
+        .join("Contents")
+        .join("Resources")
+        .join("completions-extended.toml");
+    std::fs::create_dir_all(bundle_exe.parent().expect("MacOS dir")).expect("MacOS dir");
+    std::fs::create_dir_all(bundle_seat.parent().expect("Resources dir")).expect("Resources dir");
+    std::fs::write(&bundle_seat, "").expect("bundled completions file");
+
+    // Absent from Application Support / XDG roots: the bundle's Resources seat resolves.
+    assert_eq!(
+        resolve_extended_in(Some(&empty_root), &[], Some(&bundle_exe)),
+        Some(bundle_seat),
+        "bundle Resources fallback resolves when no data root carries the file"
+    );
+
+    // Application Support / XDG data-local root wins when present.
+    let local_root = completions_fixture("bundle-local");
+    let local_seat = local_root
+        .join(crate::core::APP_ID)
+        .join("completions-extended.toml");
+    std::fs::create_dir_all(local_seat.parent().expect("local seat dir")).expect("local seat dir");
+    std::fs::write(&local_seat, "").expect("local seat file");
+    assert_eq!(
+        resolve_extended_in(Some(&local_root), &[], Some(&bundle_exe)),
+        Some(local_seat),
+        "Application Support / XDG data-local seat beats the bundle fallback"
+    );
+
+    // XDG data-dirs root also wins ahead of the bundle fallback.
+    let dir_root = completions_fixture("bundle-dir");
+    let dir_seat = dir_root
+        .join(crate::core::APP_ID)
+        .join("completions-extended.toml");
+    std::fs::create_dir_all(dir_seat.parent().expect("dir seat dir")).expect("dir seat dir");
+    std::fs::write(&dir_seat, "").expect("dir seat file");
+    assert_eq!(
+        resolve_extended_in(
+            Some(&empty_root),
+            std::slice::from_ref(&dir_root),
+            Some(&bundle_exe)
+        ),
+        Some(dir_seat),
+        "data-dirs seat beats the bundle fallback"
+    );
+
+    // An executable with no sibling Resources file answers None.
+    let bare_exe = empty_root.join("bin").join("dropterm");
+    assert_eq!(
+        resolve_extended_in(Some(&empty_root), &[], Some(&bare_exe)),
+        None,
+        "missing bundle Resources file stays None"
     );
 }
 

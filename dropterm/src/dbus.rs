@@ -81,6 +81,9 @@ pub(crate) struct Served {
     /// `Edge` and `HAlign`.
     pub(crate) placement: Arc<Mutex<dbus_state::Placement>>,
     pub(crate) verbs: Receiver<Action>,
+    /// Sender half of `verbs` for in-process macOS `on_reopen` callbacks.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) verbs_tx: Sender<Action>,
 }
 
 impl Served {
@@ -100,6 +103,8 @@ impl Served {
                 tabs,
                 placement,
                 verbs,
+                #[cfg(any(target_os = "macos", test))]
+                verbs_tx: verbs_tx.clone(),
             },
             state,
             verbs_tx,
@@ -884,6 +889,16 @@ mod tests {
         assert!(diff.visible);
         assert!(!diff.edge);
         assert!(!diff.h_align);
+    }
+
+    #[test]
+    fn served_verbs_tx_delivers_show_to_verbs_receiver() {
+        let (served, _state, _service_tx) = Served::new();
+        served
+            .verbs_tx
+            .send(Action::Show)
+            .expect("verbs_tx sends into served.verbs");
+        assert_eq!(served.verbs.try_recv(), Ok(Action::Show));
     }
 }
 

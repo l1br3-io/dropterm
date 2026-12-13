@@ -685,27 +685,36 @@ fn popup_boot_frontend(args: cli::Args) {
     let phase = Arc::clone(&served.phase);
     let tabs = Arc::clone(&served.tabs);
     let placement = Arc::clone(&served.placement);
+    let reopen_verbs = served.verbs_tx.clone();
     let verbs = served.verbs;
     let (_tray_tx, tray_actions) = std::sync::mpsc::channel::<tray::TrayAction>();
     let exit_after =
         app_shell::exit_after_from_env(std::env::var("DROPTERM_EXIT_AFTER_MS").ok().as_deref());
-    gpui_platform::application()
+    let app = gpui_platform::application()
         // The Kit's icon bundle, the Linux boot's own reason.
         .with_assets(gpui_kit_assets::Assets)
         .with_quit_mode(gpui::QuitMode::Explicit)
-        .run(move |cx: &mut gpui::App| {
-            app_shell::boot(
-                cx,
-                exit_after,
-                &phase,
-                &tabs,
-                &placement,
-                verbs,
-                startup,
-                surface_mode,
-                tray_actions,
-            );
-        });
+        // Set ActivationPolicy::Accessory before NSApplication::run so macOS
+        // keeps DropTerm out of the Dock and Cmd+Tab while it lives in the
+        // background. gpui-pre-macos maps WindowingRequest::Headless to
+        // Accessory without disabling GUI windows.
+        .with_windowing(gpui::WindowingRequest::Headless);
+    app.on_reopen(move |_cx| {
+        let _ = reopen_verbs.send(cli::Action::Show);
+    });
+    app.run(move |cx: &mut gpui::App| {
+        app_shell::boot(
+            cx,
+            exit_after,
+            &phase,
+            &tabs,
+            &placement,
+            verbs,
+            startup,
+            surface_mode,
+            tray_actions,
+        );
+    });
     println!("dropterm: event loop exited cleanly");
 }
 
