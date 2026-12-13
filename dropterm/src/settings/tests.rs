@@ -382,6 +382,41 @@ fn the_rail_row_buttons_take_their_disabled_state_from_the_disabled_rule() {
 }
 
 #[test]
+fn hiding_advanced_section_from_search_keeps_general_dropdown_rows() {
+    let mut hidden_rows = search_rows(&DropTermConfig::default());
+    retain_visible_search_rows(&mut hidden_rows, false);
+    for key in Section::Advanced.keys() {
+        assert!(
+            !hidden_rows.iter().any(|row| row.key == Some(*key)),
+            "{key:?} must be hidden from search when Advanced is hidden"
+        );
+    }
+    for key in Section::Dropdown.keys() {
+        assert!(
+            hidden_rows
+                .iter()
+                .any(|row| row.page == SettingsPage::Advanced && row.key == Some(*key)),
+            "{key:?} must stay searchable on General when Advanced is hidden"
+        );
+    }
+
+    let mut shown_rows = search_rows(&DropTermConfig::default());
+    retain_visible_search_rows(&mut shown_rows, true);
+    for key in Section::Advanced
+        .keys()
+        .iter()
+        .chain(Section::Dropdown.keys())
+    {
+        assert!(
+            shown_rows
+                .iter()
+                .any(|row| row.page == SettingsPage::Advanced && row.key == Some(*key)),
+            "{key:?} must be searchable on General when Advanced is shown"
+        );
+    }
+}
+
+#[test]
 fn advanced_section_is_hidden_on_windows_and_macos_only() {
     assert!(!section_pages::show_advanced_section_for_os("windows"));
     assert!(!section_pages::show_advanced_section_for_os("macos"));

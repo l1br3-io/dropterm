@@ -3,7 +3,8 @@
 //! The settings search: the searchable rows and the filter.
 
 use super::{
-    ConfigKey, DropTermConfig, SettingsPage, drawer_description, keybinds, page_section, page_title,
+    ConfigKey, DropTermConfig, SettingsPage, drawer_description, keybinds, page_sections,
+    page_title,
 };
 
 /// The Profiles row's keywords: the page matches as a whole, by these words
@@ -86,7 +87,7 @@ fn global_search_row(config: &DropTermConfig, has_in_app_hotkey: bool) -> Search
 pub fn search_rows(config: &DropTermConfig) -> Vec<SearchRow> {
     let mut rows: Vec<SearchRow> = Vec::new();
     for page in SettingsPage::ALL {
-        if let Some(section) = page_section(page) {
+        for section in page_sections(page) {
             for key in section.keys() {
                 rows.push(SearchRow::for_key(page, *key));
             }

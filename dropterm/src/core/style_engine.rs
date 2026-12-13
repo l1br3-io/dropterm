@@ -905,7 +905,6 @@ mod tests {
             "appearance",
             "window",
             "tabs",
-            "dropdown",
             "terminal",
             "general",
             "profiles",
@@ -1006,7 +1005,7 @@ mod tests {
 
     /// The styling page's element+class words: the addressable
     /// tree's names, the pin's second half.
-    const DOCUMENTED_TREE_WORDS: [&str; 33] = [
+    const DOCUMENTED_TREE_WORDS: [&str; 32] = [
         "tabstrip",
         "tab",
         "tab.active",
@@ -1020,7 +1019,6 @@ mod tests {
         "window",
         "tabs",
         "side-panel",
-        "dropdown",
         "terminal",
         "auto-complete",
         "advanced",

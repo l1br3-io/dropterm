@@ -88,8 +88,8 @@ pub enum WriteKind {
 
 /// A settings section: the grouping of the window's cards. The
 /// sections' [`keys`](Section::keys) together are the
-/// control→key map — every exposed key exactly once. The derived
-/// order is the display order.
+/// control→key map — every exposed key exactly once. Which page shows
+/// a section, and in what order, is [`page_sections`]'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
     Appearance,
@@ -216,8 +216,9 @@ pub enum ConfigKey {
     /// The summon hotkey's chord: captured in Settings -> Keybindings on
     /// macOS and Windows, live-re-registering through the shell.
     Hotkey,
-    /// Run at login: the Drop-down card's switch writes it on Windows
-    /// and macOS (mac-login); on Linux the key loads and no row shows.
+    /// Run at login: the Dropdown section switch on the General page
+    /// writes it on Windows and macOS; on Linux the key loads and no row
+    /// shows.
     StartAtLogin,
     SessionPersistenceEnabled,
     SlideAnimationEnabled,
@@ -361,11 +362,12 @@ pub enum ConfigKey {
     LeftRailWidthPx,
 }
 
-/// A settings page: one sidebar entry and the rows its content
-/// pane shows. The seven section pages each host exactly one
-/// [`Section`] ([`page_section`]); Profiles, Keybindings, Plugins, and
-/// Side panel host none (their pages are the manager, the editor, the
-/// plugin-declared rows, and the rail's switch and list).
+/// A settings page: one sidebar entry and the rows its content pane shows.
+/// The six section pages host [`Section`] cards ([`page_sections`]), with
+/// General (`Advanced`) hosting Dropdown then Advanced; Profiles,
+/// Keybindings, Plugins, and Side panel host none (their pages are the
+/// manager, the editor, the plugin-declared rows, and the rail's switch
+/// and list).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     /// How the terminal looks: the Appearance section.
@@ -374,8 +376,6 @@ pub enum SettingsPage {
     Window,
     /// The tab strip's rows: the Tabs section.
     Tabs,
-    /// The drop-down's mechanics: the Dropdown section.
-    Dropdown,
     /// The terminal engine's rows: the Terminal section.
     Terminal,
     /// The prompt-line surfaces: the `AutoComplete` section.
@@ -386,9 +386,9 @@ pub enum SettingsPage {
     /// The keybinding editor — no sections, so it never perturbs
     /// the section partition.
     Keybindings,
-    /// The General page: the General information block over the power
-    /// controls, the Advanced section. The strip names the page General;
-    /// the section keeps the Advanced heading.
+    /// The General page: the General information block over the Dropdown
+    /// section and the Advanced section. The strip names the page General;
+    /// each section keeps its own heading.
     Advanced,
     /// The plugin-declared rows — no sections, so it never perturbs
     /// the section partition; the rows come from the manifest scan,
@@ -399,24 +399,23 @@ pub enum SettingsPage {
     SidePanel,
 }
 
-/// The [`Section`] a page hosts: exactly one for the seven section
-/// pages, none for Profiles, Keybindings, Plugins, and Side panel.
-/// Every [`Section`] is exactly one page's — the exposed-key
-/// exactly-once pin is re-expressed over this partition, so
-/// regrouping can never drop or duplicate a card.
-pub const fn page_section(page: SettingsPage) -> Option<Section> {
+/// The [`Section`]s a page hosts, in display order: one for most section
+/// pages, Dropdown then Advanced for the General page (`Advanced`), and
+/// none for Profiles, Keybindings, Plugins, and Side panel. Every
+/// [`Section`] belongs to exactly one page, so regrouping can never drop
+/// or duplicate a card.
+pub const fn page_sections(page: SettingsPage) -> &'static [Section] {
     match page {
-        SettingsPage::Appearance => Some(Section::Appearance),
-        SettingsPage::Window => Some(Section::Window),
-        SettingsPage::Tabs => Some(Section::Tabs),
-        SettingsPage::Dropdown => Some(Section::Dropdown),
-        SettingsPage::Terminal => Some(Section::Terminal),
-        SettingsPage::AutoComplete => Some(Section::AutoComplete),
-        SettingsPage::Advanced => Some(Section::Advanced),
+        SettingsPage::Appearance => &[Section::Appearance],
+        SettingsPage::Window => &[Section::Window],
+        SettingsPage::Tabs => &[Section::Tabs],
+        SettingsPage::Terminal => &[Section::Terminal],
+        SettingsPage::AutoComplete => &[Section::AutoComplete],
+        SettingsPage::Advanced => &[Section::Dropdown, Section::Advanced],
         SettingsPage::Profiles
         | SettingsPage::Keybindings
         | SettingsPage::Plugins
-        | SettingsPage::SidePanel => None,
+        | SettingsPage::SidePanel => &[],
     }
 }
 
@@ -435,7 +434,6 @@ pub const NAV_GROUPS: [(&str, &[SettingsPage]); 3] = [
             SettingsPage::Window,
             SettingsPage::Tabs,
             SettingsPage::SidePanel,
-            SettingsPage::Dropdown,
             SettingsPage::Terminal,
             SettingsPage::AutoComplete,
         ],
@@ -465,12 +463,10 @@ pub const fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::Appearance => Section::Appearance.title(),
         SettingsPage::Window => Section::Window.title(),
         SettingsPage::Tabs => Section::Tabs.title(),
-        SettingsPage::Dropdown => Section::Dropdown.title(),
         SettingsPage::Terminal => Section::Terminal.title(),
         SettingsPage::AutoComplete => Section::AutoComplete.title(),
-        // The strip names this page General ; its section keeps the
-        // Advanced heading under the General block, the one section page
-        // whose title is not its section's.
+        // The strip names this page General; its Dropdown and Advanced
+        // sections keep their own headings beneath the General block.
         SettingsPage::Advanced => "General",
         SettingsPage::Profiles => "Profiles",
         SettingsPage::Keybindings => "Keybindings",
@@ -483,13 +479,12 @@ impl SettingsPage {
     /// Every page, in page order (General first — [`NAV_GROUPS`]'s
     /// lead) — the nav's rows come from this list and nothing else,
     /// and the palette's Settings rows follow it too.
-    pub const ALL: [SettingsPage; 11] = [
+    pub const ALL: [SettingsPage; 10] = [
         SettingsPage::Advanced,
         SettingsPage::Appearance,
         SettingsPage::Window,
         SettingsPage::Tabs,
         SettingsPage::SidePanel,
-        SettingsPage::Dropdown,
         SettingsPage::Terminal,
         SettingsPage::AutoComplete,
         SettingsPage::Profiles,

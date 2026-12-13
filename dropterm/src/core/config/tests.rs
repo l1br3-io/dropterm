@@ -1678,7 +1678,7 @@ fn a_file_carrying_onboarding_autocomplete_settled_true_loads_true() {
 fn start_at_login_defaults_to_false_and_a_missing_key_loads_false() {
     // The login entry ships off (windows-hotkey P58): the flag
     // starts `false`, so nothing runs at sign-in until the wizard's
-    // **Start with Windows** page or the Drop-down card's switch
+    // **Start with Windows** page or the General page's Dropdown switch
     // writes it, and a settings section from a version before the
     // key backfills `false` through the same missing-key leniency
     // the other flags pin.

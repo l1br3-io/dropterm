@@ -110,13 +110,12 @@ fn the_terminal_card_joins_the_bell_after_scrollback() {
 
 #[test]
 fn the_dropdown_card_hosts_the_dropdown_mechanics() {
-    // The Dropdown page: the drop-down's own mechanics — the
-    // focus-loss hide and the slide; macOS adds the summon hotkey's
-    // row (macos-hotkey mh-4). The drawer's click-close row retired
-    // with the drawer (settings-window SW6), and the Settings
-    // window's coexist sever with the window (settings-popup R5).
-    // The card carries the login entry's switch after the summon
-    // hotkey's row wherever the entry can exist: the Windows Run key
+    // The Dropdown section, hosted on the General page: the
+    // drop-down's own mechanics — the focus-loss hide and the slide.
+    // The drawer's click-close row retired with the drawer
+    // (settings-window SW6), and the Settings window's coexist sever
+    // with the window (settings-popup R5). The card carries the login
+    // entry's switch wherever the entry can exist: the Windows Run key
     // (windows-hotkey P58, W10) and the macOS LaunchAgents plist
     // (mac-login). The switch's label names its OS's entry.
     #[cfg(any(target_os = "macos", target_os = "windows"))]

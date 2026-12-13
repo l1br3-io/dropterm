@@ -307,9 +307,9 @@ pub struct DropTermConfig {
     /// Run at login (windows-hotkey P58, mac-login): with the switch
     /// on, the login entry runs the binary `--hidden` at sign-in, so
     /// the summon key works after a reboot. On Windows (the Run key)
-    /// and macOS (the `LaunchAgents` plist) the Drop-down card's
-    /// switch drives the entry, and on Windows the setup wizard asks
-    /// once too. On Linux the key loads, serializes, and does nothing.
+    /// and macOS (the `LaunchAgents` plist) the General page's Dropdown
+    /// section switch drives the entry, and on Windows the setup wizard
+    /// asks once too. On Linux the key loads, serializes, and does nothing.
     /// Defaults to `false`.
     pub start_at_login: bool,
     /// Save the session on change and restore it on launch.

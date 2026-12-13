@@ -6,10 +6,10 @@ use crate::core::theme_source::scheme_names;
 fn section_keys() -> Vec<ConfigKey> {
     // Across the pages, not the sections directly: the pin the
     // settings window carries is every exposed key exactly once
-    // across the eleven pages.
+    // across the ten pages.
     SettingsPage::ALL
         .iter()
-        .filter_map(|page| page_section(*page))
+        .flat_map(|page| page_sections(*page).iter().copied())
         .flat_map(|section| section.keys().iter().copied())
         .collect()
 }

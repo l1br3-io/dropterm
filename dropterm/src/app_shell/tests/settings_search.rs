@@ -95,7 +95,7 @@ fn a_toggle_in_a_filtered_row_writes(cx: &mut gpui::TestAppContext) {
     // through the single path — the filtered switch's press lands
     // in the store of the test's own.
     let (shell, mut settings, cx) =
-        search_rig(cx, dropterm::core::settings::SettingsPage::Dropdown);
+        search_rig(cx, dropterm::core::settings::SettingsPage::Advanced);
     let store = ScratchDir::new("settings-search-toggle");
     cx.update(|_, cx| {
         shell.update(cx, |shell, _| shell.settings_dir = Some(store.0.clone()));
@@ -123,6 +123,102 @@ fn a_toggle_in_a_filtered_row_writes(cx: &mut gpui::TestAppContext) {
         !written.hide_on_focus_loss,
         "the filtered toggle wrote the flip (the switch started on)"
     );
+}
+
+/// The General page hosts the Dropdown section between the General
+/// information block and the Advanced section, and the nav lists no page
+/// of its own for it.
+#[gpui::test]
+fn the_general_page_stacks_general_information_then_dropdown_then_advanced(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_shell, mut settings, _cx) =
+        search_rig(cx, dropterm::core::settings::SettingsPage::Advanced);
+    assert!(
+        settings.debug_bounds("settings-nav-dropdown").is_none(),
+        "the nav lists no Dropdown page"
+    );
+    for hook in [
+        "settings-row-hide_on_focus_loss",
+        "settings-row-slide_animation_enabled",
+    ] {
+        assert!(
+            settings.debug_bounds(hook).is_some(),
+            "{hook} renders on the General page"
+        );
+    }
+    assert_stacked_in_order(
+        &mut settings,
+        &[
+            "settings-general-version",
+            "settings-general-link",
+            "settings-section-dropdown",
+        ],
+        "the General information block stands above the Dropdown section",
+    );
+    // Advanced shows on Linux alone.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        assert!(
+            settings
+                .debug_bounds("settings-row-respect_panel")
+                .is_some(),
+            "Respect panel renders on the General page"
+        );
+        assert_stacked_in_order(
+            &mut settings,
+            &["settings-section-dropdown", "settings-section-advanced"],
+            "the Dropdown section stands above the Advanced section",
+        );
+    }
+}
+
+/// A section with no row answering the query renders no card, so the
+/// General page never shows an empty section under a search.
+#[gpui::test]
+fn under_a_query_the_general_page_renders_only_the_sections_with_a_match(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, mut settings, cx) =
+        search_rig(cx, dropterm::core::settings::SettingsPage::Advanced);
+    let search = |cx: &mut gpui::VisualTestContext, query: &str| {
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| shell.settings_search(query.to_string(), cx));
+        });
+        cx.run_until_parked();
+    };
+    search(cx, "focus loss");
+    assert!(
+        settings.debug_bounds("settings-section-dropdown").is_some(),
+        "the Dropdown section answers the query"
+    );
+    assert!(
+        settings
+            .debug_bounds("settings-row-slide_animation_enabled")
+            .is_none(),
+        "a row the query misses leaves its section"
+    );
+    assert!(
+        settings.debug_bounds("settings-section-advanced").is_none(),
+        "the Advanced section has no match and renders no card"
+    );
+    assert!(
+        settings.debug_bounds("settings-general-version").is_none(),
+        "the General information block stands down under a query"
+    );
+    // The other direction needs the Advanced section, which Linux alone shows.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        search(cx, "layer");
+        assert!(
+            settings.debug_bounds("settings-row-layer").is_some(),
+            "the Advanced section answers the query"
+        );
+        assert!(
+            settings.debug_bounds("settings-section-dropdown").is_none(),
+            "the Dropdown section has no match and renders no card"
+        );
+    }
 }
 
 #[gpui::test]

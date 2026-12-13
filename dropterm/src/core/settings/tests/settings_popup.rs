@@ -3,34 +3,30 @@ use super::*;
 
 #[test]
 fn the_pages_partition_every_section_exactly_once() {
-    // The pages are a view-only regrouping: the six section
-    // pages each host exactly one Section — Profiles and
-    // Keybindings host none — so every Section is exactly one
-    // page's and the union is Section::ALL. Pinned so regrouping
-    // can never drop or duplicate a card.
+    // The pages are a view-only regrouping: General hosts Dropdown then
+    // Advanced, the other five section pages each host one Section, and
+    // Profiles, Keybindings, Plugins, and Side panel host none, so every
+    // Section is on exactly one page and the union is Section::ALL.
     assert_eq!(
-        page_section(SettingsPage::Appearance),
-        Some(Section::Appearance)
+        page_sections(SettingsPage::Appearance),
+        &[Section::Appearance]
     );
-    assert_eq!(page_section(SettingsPage::Window), Some(Section::Window));
-    assert_eq!(page_section(SettingsPage::Tabs), Some(Section::Tabs));
+    assert_eq!(page_sections(SettingsPage::Window), &[Section::Window]);
+    assert_eq!(page_sections(SettingsPage::Tabs), &[Section::Tabs]);
+    assert_eq!(page_sections(SettingsPage::Terminal), &[Section::Terminal]);
     assert_eq!(
-        page_section(SettingsPage::Dropdown),
-        Some(Section::Dropdown)
-    );
-    assert_eq!(
-        page_section(SettingsPage::Terminal),
-        Some(Section::Terminal)
+        page_sections(SettingsPage::AutoComplete),
+        &[Section::AutoComplete]
     );
     assert_eq!(
-        page_section(SettingsPage::Advanced),
-        Some(Section::Advanced)
+        page_sections(SettingsPage::Advanced),
+        &[Section::Dropdown, Section::Advanced]
     );
-    assert_eq!(page_section(SettingsPage::Profiles), None);
-    assert_eq!(page_section(SettingsPage::Keybindings), None);
+    assert!(page_sections(SettingsPage::Profiles).is_empty());
+    assert!(page_sections(SettingsPage::Keybindings).is_empty());
     let across_pages: Vec<Section> = SettingsPage::ALL
         .iter()
-        .filter_map(|page| page_section(*page))
+        .flat_map(|page| page_sections(*page).iter().copied())
         .collect();
     assert_eq!(across_pages.len(), Section::ALL.len());
     for section in Section::ALL {
@@ -48,7 +44,7 @@ fn the_pages_partition_every_section_exactly_once() {
 #[test]
 fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
     // The sidebar's headers: the General page leads the Terminal
-    // group's seven section pages and the Side panel page (owner
+    // group's six section pages and the Side panel page (owner
     // feedback on the settings-general spec, 2026-12-06 — the
     // strip's first link is the page a new reader wants), then the
     // two manager pages under "Profiles & keys", then the
@@ -65,7 +61,6 @@ fn nav_groups_are_terminal_then_profiles_then_plugins_in_page_order() {
                     SettingsPage::Window,
                     SettingsPage::Tabs,
                     SettingsPage::SidePanel,
-                    SettingsPage::Dropdown,
                     SettingsPage::Terminal,
                     SettingsPage::AutoComplete,
                 ][..],
@@ -101,14 +96,13 @@ fn page_titles_are_the_strip_labels() {
     // card's heading is the page's label); the two manager pages
     // carry their own. The one exception is the Advanced page: the
     // strip names it General (settings-general spec) while its
-    // section keeps the Advanced heading under the General block.
-    // Hardcoded English like every label here — no fluent/i18n in
-    // this repo.
+    // sections keep the Dropdown and Advanced headings under the
+    // General block. Hardcoded English like every label here — no
+    // fluent/i18n in this repo.
     assert_eq!(page_title(SettingsPage::Appearance), "Appearance");
     assert_eq!(page_title(SettingsPage::Window), "Window");
     assert_eq!(page_title(SettingsPage::Tabs), "Tabs");
     assert_eq!(page_title(SettingsPage::SidePanel), "Side panel");
-    assert_eq!(page_title(SettingsPage::Dropdown), "Dropdown");
     assert_eq!(page_title(SettingsPage::Terminal), "Terminal");
     assert_eq!(page_title(SettingsPage::Advanced), "General");
     assert_eq!(page_title(SettingsPage::Profiles), "Profiles");
@@ -122,7 +116,7 @@ fn page_titles_are_the_strip_labels() {
 /// below) untouched.
 #[test]
 fn the_side_panel_page_hosts_no_section_and_no_section_lists_its_key() {
-    assert_eq!(page_section(SettingsPage::SidePanel), None);
+    assert!(page_sections(SettingsPage::SidePanel).is_empty());
     assert!(
         !Section::ALL
             .iter()
@@ -162,33 +156,33 @@ fn a_close_clears_the_buffer_for_a_fresh_reopen() {
 #[test]
 fn the_exactly_once_count_is_46() {
     // One planned-write variant per exposed key, each in exactly one
-    // section: forty-six rows across the eleven pages (the
+    // section: forty-six rows across the ten pages (the
     // scrollbar's row, terminal-scrollbar spec); macOS and Windows add
-    // the summon hotkey's row (macos-hotkey mh-4) and the login
-    // entry's switch (windows-hotkey P58, mac-login).
+    // the login entry's switch (windows-hotkey P58, mac-login).
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     assert_eq!(section_keys().len(), 47);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     assert_eq!(section_keys().len(), 46);
 }
 
-/// The window lists eleven pages and no Status bar page
-/// (panel-bands PB17): the old band's rows went with the bar, and the
-/// chips band answers to no key.
+/// The window lists ten pages, with no Status bar page (panel-bands
+/// PB17) and no standalone Dropdown page: the old band's rows went with
+/// the bar, the chips band answers to no key, and the Dropdown section
+/// sits on the General page.
 #[test]
-fn the_window_lists_eleven_pages_and_no_status_bar_page() {
-    assert_eq!(SettingsPage::ALL.len(), 11, "the pages, in page order");
+fn the_window_lists_ten_pages_and_no_status_bar_or_dropdown_page() {
+    assert_eq!(SettingsPage::ALL.len(), 10, "the pages, in page order");
     assert!(
         !SettingsPage::ALL
             .iter()
-            .any(|page| page_title(*page) == "Status bar"),
-        "no page is the old band's"
+            .any(|page| matches!(page_title(*page), "Status bar" | "Dropdown")),
+        "no page is Status bar or standalone Dropdown"
     );
     let nav: Vec<SettingsPage> = NAV_GROUPS
         .iter()
         .flat_map(|(_, pages)| pages.iter().copied())
         .collect();
-    assert_eq!(nav, SettingsPage::ALL, "the nav lists those eleven");
+    assert_eq!(nav, SettingsPage::ALL, "the nav lists those ten");
 }
 
 #[test]

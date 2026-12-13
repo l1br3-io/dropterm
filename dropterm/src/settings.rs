@@ -30,7 +30,7 @@ use dropterm::core::settings::{
     FONT_SIZE_MIN, H_ALIGN_OPTIONS, INPUT_MODE_OPTIONS, KEYBOARD_MODE_OPTIONS, LAYER_OPTIONS,
     NAV_GROUPS, NEW_TAB_CWD_OPTIONS, ProfileField, SearchRow, SettingsBuffer, SettingsPage,
     THEME_PREFERENCE_OPTIONS, TextField, blur_decision, command_search_rows, drawer_description,
-    dropdown_selected, page_section, page_title, profile_scheme_selected, row_matches,
+    dropdown_selected, page_sections, page_title, profile_scheme_selected, row_matches,
     search_filter, search_rows, shell_dropdown_options, shell_dropdown_selected, shell_label,
     toggle_write,
 };
@@ -102,7 +102,7 @@ const DROPDOWN_KEYS: &[ConfigKey] = &[
 ];
 
 /// The control a section-hosted key renders. Every key a `Section`
-/// lists resolves — pinned against `page_section`'s partition below.
+/// lists resolves — pinned against `page_sections`'s partition below.
 pub(crate) fn control_kind(key: ConfigKey) -> ControlKind {
     match key {
         ConfigKey::FontName => ControlKind::FontPicker,
@@ -354,7 +354,6 @@ fn page_word(page: dropterm::core::settings::SettingsPage) -> &'static str {
         SettingsPage::Appearance => "appearance",
         SettingsPage::Window => "window",
         SettingsPage::Tabs => "tabs",
-        SettingsPage::Dropdown => "dropdown",
         SettingsPage::Terminal => "terminal",
         SettingsPage::AutoComplete => "auto-complete",
         SettingsPage::Profiles => "profiles",
@@ -774,14 +773,23 @@ impl Render for SettingsWindow {
     }
 }
 
+/// The search rows without the Advanced section's when the platform
+/// hides that section, so a match never leads to a row no page draws.
+/// The rows leave by key, not by page: the General page also hosts the
+/// Dropdown section, whose rows stay searchable on every platform.
+fn retain_visible_search_rows(rows: &mut Vec<SearchRow>, show_advanced: bool) {
+    if !show_advanced {
+        let hidden = dropterm::core::settings::Section::Advanced.keys();
+        rows.retain(|row| !row.key.is_some_and(|key| hidden.contains(&key)));
+    }
+}
+
 impl SettingsWindow {
     fn build_search_rows(&self, cx: &Context<Self>) -> Vec<SearchRow> {
         let config = self.shell.read(cx).config.clone();
         let commands = self.shell.read(cx).script_commands.clone();
         let mut rows = search_rows(&config);
-        if !section_pages::show_advanced_section() {
-            rows.retain(|row| row.page != SettingsPage::Advanced);
-        }
+        retain_visible_search_rows(&mut rows, section_pages::show_advanced_section());
         rows.extend(command_search_rows(&commands));
         rows
     }

@@ -4,7 +4,7 @@
 
 use super::{
     App, Button, ConfigKey, DropTermConfig, Entity, SearchRow, SettingsPage, SettingsWindow, Shell,
-    Switch, Window, h_flex, page_section, page_word, row_matches, search_filter, settings, v_flex,
+    Switch, Window, h_flex, page_sections, page_word, row_matches, search_filter, settings, v_flex,
 };
 
 use super::controls::{row_card, small_button, standalone_button};
@@ -408,18 +408,23 @@ impl SettingsWindow {
                 content = content.child(self.side_panel_page(&config, window, cx));
             }
             _ => {
-                // The General block: the Advanced page opens on it, above
-                // the section rows; under a query the block stands down —
-                // its rows are display verbs, never a config key's answer.
+                // The General block opens on General above its sections;
+                // under a query the block stands down — its rows are
+                // display verbs, never a config key's answer.
                 if page == SettingsPage::Advanced && !searching {
                     content = content.child(self.general_card(cx));
                 }
-                if let Some(section) = page_section(page)
-                    && (section != dropterm::core::settings::Section::Advanced
-                        || show_advanced_section())
-                {
-                    content = content
-                        .child(self.section_group(section, &config, window, cx, query, rows));
+                for section in page_sections(page) {
+                    if *section == dropterm::core::settings::Section::Advanced
+                        && !show_advanced_section()
+                    {
+                        continue;
+                    }
+                    if let Some(group) =
+                        self.section_group(*section, &config, window, cx, query, rows)
+                    {
+                        content = content.child(group);
+                    }
                 }
             }
         }
@@ -585,12 +590,15 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// One section page's content: the section's title over one bordered,
+    /// One section's content: the section's title over one bordered,
     /// rounded group of its rows with hairlines between them (the Obsidian
     /// shape). The fold-away cards retired: a window has the room for every
     /// row at once. Under a query only the keys whose row answers render —
-    /// a control in a filtered row edits exactly as it does unfiltered.
-    /// Every row carries the test hook `settings-row-<key name>`.
+    /// a control in a filtered row edits exactly as it does unfiltered —
+    /// and a section with no answering row renders nothing, so a page
+    /// hosting two sections never shows an empty card. Every row carries
+    /// the test hook `settings-row-<key name>` and each section its
+    /// `settings-section-<slug>`.
     fn section_group(
         &self,
         section: dropterm::core::settings::Section,
@@ -599,7 +607,7 @@ impl SettingsWindow {
         cx: &App,
         query: &str,
         rows: &[SearchRow],
-    ) -> gpui::AnyElement {
+    ) -> Option<gpui::AnyElement> {
         let searching = !query.is_empty();
         let keys: Vec<&ConfigKey> = section
             .keys()
@@ -611,6 +619,9 @@ impl SettingsWindow {
                         .any(|row| row.key == Some(**key) && row_matches(row, query))
             })
             .collect();
+        if keys.is_empty() {
+            return None;
+        }
         let mut body = v_flex().min_w_0();
         for (index, key) in keys.iter().enumerate() {
             // The hairline between rows: every row but the last
@@ -651,25 +662,32 @@ impl SettingsWindow {
                     .child("Experimental"),
             );
         }
-        v_flex()
-            .gap_3()
-            .min_w_0()
-            .child(heading)
-            .child(
-                // The one bordered, rounded group: the grouping
-                // indicator itself, the popover surface — the
-                // scheme-derived themes set no card token, so the
-                // popover's background is the card's.
-                v_flex()
-                    .min_w_0()
-                    .border_1()
-                    .rounded_md()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().popover)
-                    .overflow_hidden()
-                    .child(body),
-            )
-            .into_any_element()
+        let section_hook = format!(
+            "settings-section-{}",
+            section.title().to_lowercase().replace(' ', "-")
+        );
+        Some(
+            v_flex()
+                .gap_3()
+                .min_w_0()
+                .debug_selector(move || section_hook.clone())
+                .child(heading)
+                .child(
+                    // The one bordered, rounded group: the grouping
+                    // indicator itself, the popover surface — the
+                    // scheme-derived themes set no card token, so the
+                    // popover's background is the card's.
+                    v_flex()
+                        .min_w_0()
+                        .border_1()
+                        .rounded_md()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .overflow_hidden()
+                        .child(body),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The Side panel page: the right rail's switch in one bordered card

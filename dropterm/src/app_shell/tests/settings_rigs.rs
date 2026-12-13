@@ -3,12 +3,11 @@ use super::*;
 /// The nav's page hooks (settings-window SW5): lowercase,
 /// hyphenated — the static forms the debug-bounds lookups take,
 /// one per page in page order.
-pub(super) const NAV_PAGE_HOOKS: [&str; 11] = [
+pub(super) const NAV_PAGE_HOOKS: [&str; 10] = [
     "settings-nav-appearance",
     "settings-nav-window",
     "settings-nav-tabs",
     "settings-nav-side-panel",
-    "settings-nav-dropdown",
     "settings-nav-terminal",
     "settings-nav-auto-complete",
     "settings-nav-general",

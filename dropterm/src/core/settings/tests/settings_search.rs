@@ -18,7 +18,11 @@ fn every_section_hosted_key_is_a_row_findable_by_label_and_key_name() {
         let page_of_key = SettingsPage::ALL
             .iter()
             .copied()
-            .find(|page| page_section(*page).is_some_and(|section| section.keys().contains(&key)))
+            .find(|page| {
+                page_sections(*page)
+                    .iter()
+                    .any(|section| section.keys().contains(&key))
+            })
             .expect("the key's host page");
         assert_eq!(row.page, page_of_key, "{key:?} sits on its host page");
         assert_eq!(row.title, key.label(), "{key:?} carries its label");
@@ -41,6 +45,22 @@ fn every_section_hosted_key_is_a_row_findable_by_label_and_key_name() {
             row_matches(row, key.key_name()),
             "{key:?} is findable by its key name {:?}",
             key.key_name()
+        );
+    }
+}
+
+#[test]
+fn dropdown_section_keys_search_under_the_general_page() {
+    let rows = search_rows(&DropTermConfig::default());
+    for key in Section::Dropdown.keys() {
+        let row = rows
+            .iter()
+            .find(|row| row.key == Some(*key))
+            .unwrap_or_else(|| panic!("{key:?} missing from search_rows"));
+        assert_eq!(
+            row.page,
+            SettingsPage::Advanced,
+            "{key:?} must search under the General page"
         );
     }
 }

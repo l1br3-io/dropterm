@@ -639,7 +639,7 @@ impl WizardView {
             .child(gpui::div().text_color(cx.theme().muted_foreground).child(
                 "With this on, DropTerm starts hidden when you sign in, so the summon \
                          key works right away after a reboot. Asked once; change your mind \
-                         later in Settings, the Drop-down card.",
+                         later in Settings, on the General page.",
             ))
             .child(
                 h_flex()
