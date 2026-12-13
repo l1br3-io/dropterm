@@ -17,6 +17,16 @@ repository = "https://github.com/l1br3-io/dropterm"
 name = "dropterm"
 path = "src/main.rs"
 
+# The engine bench suite (engine-bench): criterion over the engine seam,
+# driven by `just bench`. harness = false: the file is a criterion binary
+# (bench_main!), not a libtest harness. The bench profile inherits
+# release, so the benches' own release assert holds under plain cargo bench.
+[[bench]]
+name = "engine"
+path = "benches/engine.rs"
+harness = false
+bench = true
+
 # The package's lib half: the `core` module (the toolkit-neutral
 # engine, models, and contract — the dissolved dropterm-core) as a
 # proper library target, so its API surface stays reachable the way a
@@ -343,6 +353,12 @@ dev-identity = []
 # rename slot's paint walk reads glyphs and selection paths off the
 # rendered frame (the tab_bar tests' caret walk).
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support", "bench-support"] }
+# The bench suite's harness (engine-bench): the exact version already
+# resolved in the lock through gpui-pre's bench-support, so the lock
+# gains an edge and no package. The bench code and the bench_group!
+# expansion both reference criterion paths in this crate, so the
+# transitive ride is not enough — the direct dev-dep is.
+criterion = "0.8.2"
 # The face-integrity pin (gnome-window Task 5's hardening): the tests
 # re-hash the embedded font bytes against the recorded digests —
 # test builds only, never the shipped binary. Already vendored in the

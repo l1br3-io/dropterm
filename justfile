@@ -449,6 +449,18 @@ test *args:
         fi
     done
 
+# The engine bench suite (engine-bench): criterion over the carried
+# fork's Term — corpus parse/damage, resize, the suggest data tier. The
+# criterion report is the deliverable, so unlike the gates this recipe
+# is not routed through `quietly`. An argument filters to one bench
+# (`just bench parse_ascii`). Criterion is serial by construction, so
+# the peers' never-parallel rule holds; the corpora are deterministic,
+# so revisions compare. The build rides the same job cap as the release
+# build, and the run itself is never niced — a niced process measures
+# the scheduler, not the engine.
+bench *args:
+    cargo bench -p {{name}} --locked -j {{build-jobs}} --bench engine -- {{args}}
+
 # The GitHub CI replayed locally, check and validate jobs, in ci.yml's
 # own step order: the two validators, then fmt-check, clippy, the suite
 # (with the workflow's one-retry flake wrapper), docs-check, the

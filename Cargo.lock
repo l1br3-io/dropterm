@@ -1735,6 +1735,7 @@ dependencies = [
  "bzip2",
  "clap",
  "cosmic-text",
+ "criterion",
  "dirs 6.0.0",
  "embed-resource",
  "flate2",
