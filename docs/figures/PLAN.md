@@ -37,14 +37,15 @@ wearing the plugin's own colors.
   `⌂ ~/dropterm4`, `⎇ main`, `⧗ build 2:41`, `◷ 12:34`. No separators
   (retired), no `↑` chip unless the pane is scrolled, no activity/pasted chips
   (absent at zero/visible).
-- **Rail**: drawn only in the six rail figures (clipboard-history, tasks,
-  deploy-progress, build-log, tab-tools, color-showcase) - the app's rail is
-  gated off by default, which the captions say.
+- **Rail**: drawn only in the seven rail figures (clipboard-history, tasks,
+  deploy-progress, build-log, job-spawn, tab-tools, color-showcase) - the
+  app's rail is gated off by default, which the captions say.
 
 ## The figures — surface, accent, caption source
 
-All twenty examples plus the shipped core chips stand, one card each
-on the gallery page in the plugins.md table's order, core-chips last.
+All twenty-eight examples plus the shipped core chips and core labels
+stand, one card each on the gallery page, grouped by the surface each
+takes, core last.
 Every figure lights one surface; color-showcase lights more than one
 at once - the band, the strip, the rail and a dialog, all from one
 sheet.
@@ -71,6 +72,13 @@ sheet.
 | `accent-styles` | active tab title accent + bold; scrolled chip `↑12` bright yellow; scrolled session | accent + bright_yellow |
 | `color-showcase` | chips band gains four swatch chips and the palette name chip; classed tabs; rail **Palette** (name, four fill rows, six specimens); the palette card over the pane | the candy fills, their measured inks, and the token inks |
 | `bottom-band` | dock strip below the chips band, chip `❯ dropterm4` | accent blue |
+| `dir-history` | the return trip's `cd '/tmp'` written at the prompt as if typed | typed line, fg |
+| `project-go` | the pick dialog **Go to project**: `app` (accent focus ring), `dropterm`, `notes` | accent |
+| `command-watch` | chips band gains `▶ running` behind the clock; `sleep 30` typed at the prompt | fg |
+| `pane-note` | chips band gains `deploying` behind the clock; the README's printf typed at the prompt | fg |
+| `job-spawn` | rail output channel **job**: `job 1 started` (dim), `job 1 exited 0,` / `wrote: done` | fg rows |
+| `link-guard` | the pane's printed `dropterm://dropterm.quit` underlined; the verdict chip `quit is refused from a link` leads the band | scheme red |
+| `link-opener` | the pane's printed `http://localhost:3000` underlined, the prompt alive below; the window stays put | fg underline |
 | `core-chips` | the full chips band (all eight views, incl. `●` attention and `▦ 3 images`) + the band's right-click menu | band |
 
 Captions live in `docs/docs/plugin-gallery.md` (one per figure, true to the
@@ -104,6 +112,16 @@ sources) and each example's README embeds its figure above its walkthrough.
   draws the rail view, which is what the code produces.
 - The right rail is gated (Settings → Side Panel → Show the right side panel);
   the rail figures' captions note it.
+- The two link figures underline their printed addresses: a link hit draws
+  underlined on the grid (the draw hooks in `engine/links.rs`).
+- link-guard's verdict renders as one chip leading the band in the scheme's
+  attention red - the refused paste's own seat (`app_shell/bands.rs`, the
+  link-verdict chip) - not a line in the pane.
+- command-watch's and pane-note's chips stand behind the clock: the shell's
+  own chips (progress, refusal, verdict) lead the band, plugin chips follow
+  in registration order.
+- job-spawn's result row wraps in the rail's width; the figure lays it out
+  in two lines, the way deploy-progress's note does.
 - color-showcase draws the candy palette as its one sheet: the swatch labels
   are the manifest's hexes, the name chip spells `Candy` in the four ink
   tokens, the rail rows read `<hex> - <token>`, the six specimens are the

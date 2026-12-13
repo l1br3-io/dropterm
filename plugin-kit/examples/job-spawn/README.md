@@ -5,6 +5,11 @@ event. `job-spawn` starts `sleep 2; echo done`, answers at once, and
 about two seconds later the result lands in the plugin's own output
 channel: the exit code and what the command wrote.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the job-spawn plugin's job section in the right rail: job 1 started, then job 1 exited 0, wrote: done.">
+</picture>
+
 **What you should see:** copy the folder into your plugins dir, then
 open Settings → Side Panel → **Show the right side panel** and bind or
 palette-pick `job-spawn` (`Ctrl+Shift+P`). A **job** section appears

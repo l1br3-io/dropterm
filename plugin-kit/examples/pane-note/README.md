@@ -7,6 +7,11 @@ value clears it. It demonstrates the `user-var-changed` terminal event:
 a payload a program writes on purpose, a name and a value the plugin
 reads.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the pane-note plugin's deploying chip in the chips band, set by the printf at the prompt.">
+</picture>
+
 **What you should see:** copy the folder into your plugins dir - the
 manifest carries `on_startup`, so the listener stands from launch. Set
 the `NOTE` variable in any pane:

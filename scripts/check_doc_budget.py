@@ -46,9 +46,14 @@ JSX_TAG = re.compile(r"</?[A-Z][A-Za-z0-9.]*[^<>]*>")
 # (contributor-pages DC-2): the site's bars are not their problem.
 OFF_SITE_PAGES = frozenset({"development.md", "testing.md", "architecture.md"})
 
-# The gallery's own bar (twenty cards, one caption + one example line each;
-# the alt texts - two per card, the same words twice - are the bulk of it).
-GALLERY_BAR = 2400
+# The gallery's own bar (twenty-eight example cards plus the two shipped
+# core cards, one caption + one example line each; the alt texts - two per
+# card, the same words twice - are the bulk of it). Re-derived from the
+# original formula when the page grew from twenty cards: 2400 ÷ 20 ≈
+# 120 words a card, 28 cards + the intro and the category headings floor
+# at ~3,212 with every fact kept (owner ruling 2026-12-13, the gallery
+# categories chunk), bar 3300.
+GALLERY_BAR = 3300
 HOME_BAR = 600
 GETTING_STARTED_BAR = 600
 FEATURE_BAR = 1500

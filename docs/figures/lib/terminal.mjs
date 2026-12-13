@@ -143,11 +143,16 @@ function paneContent(pane, paneY, paneBottom) {
   const out = [rrect(0, paneY, WIN_W, paneBottom - paneY, 0, "fl-bg")];
   const n = pane.lines.length;
   const promptBase = paneBottom - 26;
+  // A link hit draws underlined on the grid (the draw hooks in
+  // engine/links.rs): a part may carry { u: true } for that line.
+  const UNDER_OF = { "c-fg": "fl-fg", "c-dim": "fl-dim", "c-acc": "fl-acc", "c-red": "fl-red" };
   pane.lines.forEach((parts, index) => {
     const y = (pane.prompt ? promptBase - 24 : paneBottom - 20) - (n - 1 - index) * 20;
     let x = 16;
-    for (const [str, cls] of parts) {
+    for (const [str, cls, o] of parts) {
       out.push(text(x, y, str, { size: 13, cls }));
+      if (o && o.u)
+        out.push(`<rect x="${x}" y="${y + 3.5}" width="${str.length * adv(13)}" height="1" class="${UNDER_OF[cls] || "fl-fg"}"/>`);
       x += str.length * adv(13);
     }
   });

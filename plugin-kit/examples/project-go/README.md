@@ -6,6 +6,11 @@ there or opens a new tab in it. It demonstrates `dropterm.tabs.list()`,
 which reads the tabs' rows from script, and `dropterm.tabs.new` with a
 directory.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the project-go plugin's Go to project pick dialog over the pane: app focused in accent, dropterm and notes below.">
+</picture>
+
 **What you should see:** the list at the top of `plugin.lua` holds
 three placeholder paths - put your own there first
 ([Customize](#customize)). Copy the folder into your plugins dir and

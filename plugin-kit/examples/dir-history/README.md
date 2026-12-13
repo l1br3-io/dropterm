@@ -4,6 +4,11 @@ A step back: the directory a tab left, one command away. Each tab
 remembers where it came from, and one command returns it there, the way
 `cd -` does.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with dir-history's return trip: cd '/tmp' typed at the prompt, back to the directory the tab left.">
+</picture>
+
 **What you should see:** copy the folder into your plugins dir - the
 manifest carries `on_startup`, so the listener stands from launch. In
 any tab, `cd` somewhere (`cd /tmp`), then run **Return this tab to the

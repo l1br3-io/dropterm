@@ -6,6 +6,11 @@ and a handler that returns `{ warn = 'text' }` refuses the link and
 puts `text` on screen. Every other link falls through to the core
 rules untouched.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with link-guard refusing a quit link: the red verdict chip quit is refused from a link leading the band over the pane's dropterm://dropterm.quit.">
+</picture>
+
 **What you should see:** copy the folder into your plugins dir - the
 manifest carries `on_startup`, so the handler stands from launch.
 Print the link in any pane and Ctrl+click it:

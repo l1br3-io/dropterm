@@ -9,6 +9,11 @@ core rules, asked last, would have opened the same browser and hidden
 the terminal once the open landed. Every other link passes through
 untouched.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with link-opener claiming a loopback link: http://localhost:3000 underlined in the pane, the window staying put while the browser opens.">
+</picture>
+
 **What you should see:** copy the folder into your plugins dir - the
 manifest carries `on_startup`, so the handler stands from launch.
 Print a loopback address in any pane and Ctrl+click it:

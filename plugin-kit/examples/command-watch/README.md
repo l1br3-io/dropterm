@@ -7,6 +7,11 @@ the start half of the command lifecycle: `command-started` and
 long build in a hidden tab is visible from the band the moment the
 drop-down opens.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figure.svg">
+  <img src="figure-light.svg" alt="The DropTerm window with the command-watch plugin's ▶ running chip in the chips band while sleep 30 runs at the prompt.">
+</picture>
+
 **What you should see:** copy the folder into your plugins dir - the
 manifest carries `on_startup`, so the listeners stand from launch.
 Start any command (`sleep 30`): the `▶ running` chip appears the
