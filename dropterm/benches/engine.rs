@@ -27,7 +27,8 @@ bench_group!(
     parse_ascii,
     parse_sgr,
     parse_cjk,
-    feed_scroll
+    feed_scroll,
+    resize_scrollback
 );
 bench_main!(engine_benches);
 
@@ -55,6 +56,11 @@ const PROSE_WORDS: [&[u8]; 8] = [
 /// The scroll corpus' budget: four feeds of the parse corpora, the
 /// damage-heavy shape where every line scrolls the grid.
 const SCROLL_BYTES: usize = 4 << 20;
+
+/// The resize bench's populate target: the fork's own scrollback default
+/// (`Config::default().scrolling_history` is 10_000), so the grid starts
+/// at its cap and a resize moves the most cells it ever will.
+const SCROLLBACK_LINES: usize = 10_000;
 
 /// The corpus generator: a fixed-seed xorshift, because a time-, env-,
 /// or filesystem-derived corpus would not survive a revision comparison.
@@ -154,6 +160,7 @@ fn corpus_scroll() -> Vec<u8> {
 
 /// The `Dimensions` stand-in: the fork's own tuple impl is
 /// `#[cfg(test)]`-gated, so benches carry the same two numbers themselves.
+#[derive(Clone, Copy)]
 struct BenchSize {
     columns: usize,
     screen_lines: usize,
@@ -200,6 +207,65 @@ fn parse_cjk(c: &mut Criterion<BenchMeasurement>) {
 
 fn feed_scroll(c: &mut Criterion<BenchMeasurement>) {
     feed_bench(c, "feed_scroll", &corpus_scroll());
+}
+
+/// The app's resize shape is `term.lock().resize(size)` with a
+/// `Dimensions` impl (`Size` in the engine, `BenchSize` here), so the
+/// bench drives the same call over a grid populated to the fork's
+/// scrollback cap. One iteration is a round trip out to the wide shape
+/// and back, so the grid starts and ends each iteration at the base
+/// shape; the elements unit counts the scrollback lines one refill
+/// moves.
+//
+// The const-block form clippy suggests would fail the debug `just
+// clippy` build; the assert targets the bench run, which builds release.
+#[expect(
+    clippy::assertions_on_constants,
+    reason = "the profile is compile-constant; the guard fails a debug bench run at runtime"
+)]
+fn resize_scrollback(c: &mut Criterion<BenchMeasurement>) {
+    assert!(
+        !cfg!(debug_assertions),
+        "benches measure the release profile - run them through just bench"
+    );
+    let corpus = corpus_scroll();
+    let mut term = bench_term();
+    let mut processor: Processor<StdSyncHandler> = Processor::new();
+    while term.total_lines() < SCROLLBACK_LINES + SCREEN_LINES {
+        processor.advance(&mut term, &corpus);
+    }
+
+    let wide = BenchSize {
+        columns: 120,
+        screen_lines: 40,
+    };
+    let narrow = BenchSize {
+        columns: COLUMNS,
+        screen_lines: SCREEN_LINES,
+    };
+
+    let mut group = c.benchmark_group("resize_scrollback");
+    group.throughput(Throughput::Elements(SCROLLBACK_LINES as u64));
+    group.bench_function("10klines", |b| {
+        b.iter(|| {
+            term.resize(wide);
+            term.resize(narrow);
+            black_box(term.grid().cursor.point);
+        });
+    });
+    // The one-column shrink: the shape the ram-leak guard pins (the
+    // immortal rebuild row), its cost distinct from a reflow.
+    group.bench_function("shrink", |b| {
+        b.iter(|| {
+            term.resize(BenchSize {
+                columns: COLUMNS - 1,
+                screen_lines: SCREEN_LINES,
+            });
+            term.resize(narrow);
+            black_box(term.grid().cursor.point);
+        });
+    });
+    group.finish();
 }
 
 /// The one loop every corpus bench runs: a fresh bare `Term` per
