@@ -245,6 +245,21 @@ pub fn effective_default<'a>(
 // per field — the one rule every appearance consumer (spawn, the live
 // config-apply pass) resolves through, so it can never fork ---
 
+/// The scheme a profile pins as its own: its `color_scheme` when it
+/// names a scheme the merged registry knows, else `None`. `None` also
+/// for no profile at all (a plain tab, a dangling id). This is the one
+/// place that decides whether a tab wears a scheme of its profile's
+/// own or follows the global pair, so the color lookup and the
+/// chrome's mode can never disagree about it.
+pub fn pinned_scheme_name<'a>(
+    profile: Option<&'a Profile>,
+    user_schemes: &[crate::core::theme_files::UserScheme],
+) -> Option<&'a str> {
+    profile
+        .and_then(|profile| profile.color_scheme.as_deref())
+        .filter(|name| crate::core::theme_source::merged_by_name(name, user_schemes).is_some())
+}
+
 /// The scheme name a tab under `profile` renders with: the profile's
 /// explicit choice in **both** system modes (a profile is a
 /// deliberate environment, not a theme follower), else the global
@@ -262,10 +277,7 @@ pub fn effective_scheme_name<'a>(
     user_schemes: &[crate::core::theme_files::UserScheme],
 ) -> &'a str {
     let global = if is_dark { global_dark } else { global_light };
-    profile
-        .and_then(|profile| profile.color_scheme.as_deref())
-        .filter(|name| crate::core::theme_source::merged_by_name(name, user_schemes).is_some())
-        .unwrap_or(global)
+    pinned_scheme_name(profile, user_schemes).unwrap_or(global)
 }
 
 /// The font size a tab under `profile` renders at: the profile's
@@ -783,6 +795,26 @@ mod tests {
             effective_scheme_name(Some(&mistyped), "Global Dark", "Global Light", false, &[]),
             "Global Light"
         );
+    }
+
+    #[test]
+    fn a_pinned_scheme_name_answers_only_a_known_pick_of_the_profile_s_own() {
+        // The one decision the color lookup and the chrome's mode
+        // share: a set, known name is the profile's own; an unset
+        // field, an unknown name, and no profile at all are not.
+        let inheritor = profile("ssh", "ssh web-prod");
+        let schemed = Profile {
+            color_scheme: Some("Dracula".to_string()),
+            ..inheritor.clone()
+        };
+        let mistyped = Profile {
+            color_scheme: Some("Dracul".to_string()),
+            ..inheritor.clone()
+        };
+        assert_eq!(pinned_scheme_name(Some(&schemed), &[]), Some("Dracula"));
+        assert_eq!(pinned_scheme_name(Some(&inheritor), &[]), None);
+        assert_eq!(pinned_scheme_name(Some(&mistyped), &[]), None);
+        assert_eq!(pinned_scheme_name(None, &[]), None);
     }
 
     #[test]
