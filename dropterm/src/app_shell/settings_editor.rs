@@ -3,7 +3,7 @@
 //! the shell's side of the settings window: open and close, search, the
 //! profiles and keybinds gestures, the writes
 
-use super::{App, Context, DismissSettings, Entity, Shell, Window};
+use super::{App, Context, DismissSettings, Duration, Entity, Instant, Shell, Window};
 
 use gpui::div;
 use gpui::prelude::*;
@@ -939,16 +939,94 @@ impl Shell {
         }
     }
 
+    /// The two slow reads the view's lists feed from, started where
+    /// the view is built and run on the background executor: the
+    /// font scan (every platform) and the WSL list (`wsl.exe`,
+    /// Windows). Neither holds the UI thread, so the open paints at
+    /// once; each lands on the shell's ledger and reaches the view
+    /// through its lists pass. A read already in flight serves this
+    /// open too, so a reopen beside a late landing starts no second
+    /// read.
+    fn arm_settings_reads(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.reads.fonts {
+            self.settings.reads.fonts = true;
+            cx.spawn(async move |this, cx| {
+                let started = Instant::now();
+                let families = cx
+                    .background_spawn(async move {
+                        dropterm::core::font_list::load_monospace_families()
+                    })
+                    .await;
+                let _ = this.update(cx, |shell, cx| {
+                    shell.land_font_families(families, started.elapsed(), cx);
+                });
+            })
+            .detach();
+        }
+        if !self.settings.reads.shells {
+            self.settings.reads.shells = true;
+            cx.spawn(async move |this, cx| {
+                let started = Instant::now();
+                cx.background_spawn(async move { dropterm::core::wsl::refresh_list() })
+                    .await;
+                let _ = this.update(cx, |shell, cx| {
+                    shell.land_shell_list(started.elapsed(), cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// The font scan's landing: the ledger takes the families, the
+    /// read's slot clears, and the next render re-seeds the pickers —
+    /// a view's if one stands, the next open's otherwise. The log
+    /// line carries the read's length, the number a slow open is
+    /// read by.
+    pub(crate) fn land_font_families(
+        &mut self,
+        families: Vec<String>,
+        took: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        println!(
+            "dropterm: settings font scan landed ({} families, {}ms) at +{}ms",
+            families.len(),
+            took.as_millis(),
+            self.boot.elapsed().as_millis()
+        );
+        self.settings.font_families = families;
+        self.settings.reads.fonts = false;
+        self.settings.lists_epoch += 1;
+        cx.notify();
+    }
+
+    /// The shell list read's landing: the list itself stays behind
+    /// `wsl::listed`, which the shell picker's seed reads, so only
+    /// the read's slot clears here.
+    pub(crate) fn land_shell_list(&mut self, took: Duration, cx: &mut Context<Self>) {
+        println!(
+            "dropterm: settings shell list read landed ({}ms) at +{}ms",
+            took.as_millis(),
+            self.boot.elapsed().as_millis()
+        );
+        self.settings.reads.shells = false;
+        self.settings.lists_epoch += 1;
+        cx.notify();
+    }
+
     /// The view is built at the shell's first render after an
     /// open: `open_settings` runs at App level with no window,
     /// and the Kit states need one. The build reads the shell, so
     /// it cannot run under the render's lease (gpui refuses a
     /// second lease of an entity): it is parked to the end of the
-    /// effect cycle, where the old window's build stood.
+    /// effect cycle, where the old window's build stood. The build
+    /// reads the ledger alone; the slow reads the lists feed from
+    /// are started beside it and run elsewhere.
     pub(super) fn ensure_settings_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.open || self.settings_view.is_some() {
             return;
         }
+        self.arm_settings_reads(cx);
         let shell = cx.entity();
         window.defer(cx, move |window, cx| {
             // A close may have landed inside the cycle.

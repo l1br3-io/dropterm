@@ -1629,6 +1629,7 @@ mod profile_plugin_scope;
 mod rail_sections;
 mod rail_settings;
 mod scratch;
+mod settings_reads;
 mod settings_rigs;
 mod settings_search;
 mod shell_rigs;

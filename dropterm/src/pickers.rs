@@ -350,6 +350,18 @@ pub(crate) struct SchemePickerHandle {
     subscription: gpui::Subscription,
 }
 
+/// The font picker's delegate: the family rows under a stored family
+/// ([`font_rows`]), each one a [`FontFamilyRow`]. The build seeds the
+/// picker from it, and so does every later scan that lands.
+pub(crate) fn font_delegate(families: &[String], stored: &str) -> FontFamilies {
+    FontFamilies(
+        font_rows(families, stored)
+            .into_iter()
+            .map(FontFamilyRow)
+            .collect(),
+    )
+}
+
 /// The font picker: the Kit select over the family rows, seeded on
 /// the stored family (the synthetic leading row covering a value the
 /// scan lacks), every confirm delivered through `on_pick`.
@@ -360,12 +372,7 @@ pub(crate) fn font_picker(
     window: &mut gpui::Window,
     cx: &mut App,
 ) -> FontPickerHandle {
-    let delegate = FontFamilies(
-        font_rows(families, stored)
-            .into_iter()
-            .map(FontFamilyRow)
-            .collect(),
-    );
+    let delegate = font_delegate(families, stored);
     let selected = IndexPath::default().row(font_selected(families, stored));
     let state = cx.new(|cx| SelectState::new(delegate, Some(selected), window, cx));
     let on_pick = Rc::clone(on_pick);

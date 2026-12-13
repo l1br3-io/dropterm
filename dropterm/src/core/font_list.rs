@@ -27,9 +27,10 @@ pub fn collect_monospace_families(faces: &[(String, bool)]) -> Vec<String> {
     families
 }
 
-/// The system's installed monospace families, scanned once at startup:
-/// fontdb walks the system font dirs (fontconfig included) and every
-/// face's `monospaced` flag feeds [`collect_monospace_families`]. An
+/// The system's installed monospace families, read once per Settings
+/// open: fontdb walks the system font dirs (fontconfig included) and
+/// every face's `monospaced` flag feeds [`collect_monospace_families`].
+/// The read runs off the UI thread, so an open never waits on it. An
 /// empty result stays empty — the picker's synthetic leading row
 /// covers it, so a barren scan still never offers an empty picker.
 pub fn load_monospace_families() -> Vec<String> {

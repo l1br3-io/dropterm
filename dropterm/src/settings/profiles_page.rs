@@ -78,6 +78,23 @@ pub(super) fn placeholder_row(key: ConfigKey) -> impl IntoElement {
     h_flex().child(key.label())
 }
 
+/// The profile form's font-family rows and the row the draft selects:
+/// the "Use the global font" row, then the ledger's families, and the
+/// draft's own family where the list holds it, the global row where
+/// it does not. The form's build seeds its dropdown from it, and so
+/// does every later scan that lands.
+pub(super) fn form_font_seed(
+    families: &[String],
+    font_name: Option<&str>,
+) -> (Vec<SharedString>, usize) {
+    let options: Vec<SharedString> = once(PROFILE_FONT_GLOBAL_ROW.to_string())
+        .chain(families.iter().cloned())
+        .map(SharedString::from)
+        .collect();
+    let selected = settings::profile_font_selected(font_name, families);
+    (options, selected)
+}
+
 /// One profile row's action cluster, right of the name: Clone, the
 /// delete pair (Arm → Confirm/Keep, the confirm in the danger
 /// style), and the reorder pair — one Vec so [`SettingsWindow::
@@ -444,10 +461,12 @@ impl SettingsWindow {
     }
 
     /// The profile form's font-family dropdown: "Use the global font"
-    /// leading, then the global page's font list (the drawer's scan,
-    /// held by the shell), opened on the draft's pick. A confirmed row
-    /// resolves against the list the options were built from (never
-    /// the popover's snapshot) and hands its row to the shell.
+    /// leading, then the last font scan that landed (held by the
+    /// shell), opened on the draft's pick. A confirmed row resolves
+    /// against the shell's ledger and hands its row to the shell: the
+    /// rows and the ledger move together (a landed scan re-seeds the
+    /// one and is the other), so a label the ledger no longer holds
+    /// writes nothing.
     pub(super) fn build_font_select(
         shell: &Entity<Shell>,
         draft: &settings::ProfileDraft,
@@ -455,15 +474,15 @@ impl SettingsWindow {
         cx: &mut App,
     ) -> (Entity<SelectState<Vec<SharedString>>>, gpui::Subscription) {
         let families = shell.read(cx).settings.font_families.clone();
-        let options: Vec<SharedString> = once(PROFILE_FONT_GLOBAL_ROW.to_string())
-            .chain(families.iter().cloned())
-            .map(SharedString::from)
-            .collect();
-        let selected = gpui_component::IndexPath::default().row(settings::profile_font_selected(
-            draft.font_name.as_deref(),
-            &families,
-        ));
-        let select = cx.new(|cx| SelectState::new(options, Some(selected), window, cx));
+        let (options, selected) = form_font_seed(&families, draft.font_name.as_deref());
+        let select = cx.new(|cx| {
+            SelectState::new(
+                options,
+                Some(gpui_component::IndexPath::default().row(selected)),
+                window,
+                cx,
+            )
+        });
         let target = shell.clone();
         let subscription = cx.subscribe(
             &select,
@@ -478,9 +497,12 @@ impl SettingsWindow {
                 let row = if label.as_ref() == PROFILE_FONT_GLOBAL_ROW {
                     Some(0)
                 } else {
-                    families
+                    target
+                        .read(cx)
+                        .settings
+                        .font_families
                         .iter()
-                        .position(|family| *family == label.as_ref())
+                        .position(|family| family == label.as_ref())
                         .map(|row| row + 1)
                 };
                 if let Some(row) = row {

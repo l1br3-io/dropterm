@@ -23,7 +23,6 @@ use std::rc::Rc;
 use dropterm::core::config::{
     DropTermConfig, MAX_HEIGHT_PERCENT, MAX_WIDTH_PERCENT, MIN_HEIGHT_PERCENT, MIN_WIDTH_PERCENT,
 };
-use dropterm::core::font_list;
 use dropterm::core::profile::Profile;
 use dropterm::core::settings::{
     self, BACKGROUND_IMAGE_MODE_OPTIONS, BlurDecision, ConfigKey, EDGE_OPTIONS, FONT_SIZE_MAX,
@@ -45,6 +44,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState, TextareaState};
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use gpui_component::spinner::Spinner;
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 
@@ -56,6 +56,9 @@ mod keybindings_page;
 mod plugins_page;
 mod profiles_page;
 mod section_pages;
+
+use controls::{reseed, shell_picker_seed};
+use profiles_page::form_font_seed;
 
 #[cfg(test)]
 use controls::toggle_state;
@@ -218,6 +221,24 @@ pub(crate) struct SummonSnapshot {
     pub(crate) marker: bool,
 }
 
+/// Which of the Settings open's two background reads are still in
+/// flight. A slot means a read is running, not that Settings is open,
+/// so a read that outlives a close lands and clears its slot, and the
+/// next open starts no second read beside it. The header carries the
+/// loading mark while either stands.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SettingsReads {
+    pub(crate) fonts: bool,
+    pub(crate) shells: bool,
+}
+
+impl SettingsReads {
+    /// Whether one of the open's reads is still in flight.
+    pub(crate) fn loading(self) -> bool {
+        self.fonts || self.shells
+    }
+}
+
 /// The drawer's shell-owned state (the libcosmic app's own shape):
 /// the open flag, the open page, the display-only drafts buffer
 /// (core's), and the guard that keeps an echo's programmatic input
@@ -246,13 +267,19 @@ pub(crate) struct SettingsState {
     pub(crate) profile_selection: Option<usize>,
     pub(crate) profile_draft: Option<dropterm::core::settings::ProfileDraft>,
     pub(crate) profile_delete_armed: Option<usize>,
-    /// The font families the drawer's last open scanned
-    /// (`font_list::load_monospace_families`). The global page's
-    /// picker and the profile form's family dropdown are both built
-    /// from it, and a form pick resolves its row against it, so a
-    /// click never reads a list the dropdown did not show. Empty
-    /// until the drawer first opens.
+    /// The font families the last scan to land listed
+    /// (`font_list::load_monospace_families`, run off the UI thread
+    /// from the view's build). The global page's picker and the
+    /// profile form's family dropdown are both seeded from it, and a
+    /// form pick resolves its row against it, so a click never reads
+    /// a list the dropdown did not show. Empty until the first scan
+    /// lands.
     pub(crate) font_families: Vec<String>,
+    /// The open's reads still in flight ([`SettingsReads`]).
+    pub(crate) reads: SettingsReads,
+    /// Bumped on every list a read lands: the view's cue to re-seed
+    /// the selects a landed list feeds, the config echo's own shape.
+    pub(crate) lists_epoch: u64,
     /// The Keybindings page's search (display-only; the page
     /// re-filters its rows), the armed capture's row id, and the
     /// standing conflict (the arming row and the holder). Owned ids:
@@ -293,6 +320,8 @@ impl Default for SettingsState {
             profile_draft: None,
             profile_delete_armed: None,
             font_families: Vec::new(),
+            reads: SettingsReads::default(),
+            lists_epoch: 0,
             keybind_search: String::new(),
             keybind_capture: None,
             keybind_conflict: None,
@@ -376,6 +405,11 @@ pub(crate) struct SettingsWindow {
     /// The epoch the Kit states were last seeded from; a change
     /// triggers the echo-refresh pass in render.
     seen_epoch: u64,
+    /// The lists epoch the selects were last seeded from, the echo
+    /// pass's shape: a change triggers the lists pass in render, and
+    /// a view built behind the epoch re-seeds once at its first
+    /// render.
+    seen_lists_epoch: u64,
     /// The Keybindings page's search box.
     keybind_search: Entity<InputState>,
     /// The sidebar's search box — the nav's header slot's input, its text
@@ -410,23 +444,19 @@ pub(crate) struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    /// The drawer's one font scan per open, handed to the shell on the
-    /// way: the profile form's family dropdown and its picks read it.
-    fn scan_font_families(shell: &Entity<Shell>, cx: &mut App) -> Vec<String> {
-        let families = font_list::load_monospace_families();
-        shell.update(cx, |shell, _| {
-            shell.settings.font_families.clone_from(&families);
-        });
-        families
-    }
-
     /// Build every Kit state against the shell's live config. The
     /// event subscriptions route to the shell's funnels (the buffer,
     /// the write path) — the drawer never applies anything itself,
     /// the echo drives every apply.
+    ///
+    /// The build reads the shell's ledger and nothing slower: the
+    /// font scan and the shell list read are started beside it, off
+    /// the UI thread, and reach the selects they feed through
+    /// [`Self::refresh_from_lists`] when they land. A picker built
+    /// before its list lands opens on the last one that did.
     pub(crate) fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let config = shell.read(cx).config.clone();
-        let families = Self::scan_font_families(&shell, cx);
+        let families = shell.read(cx).settings.font_families.clone();
         let inputs = Self::build_inputs(&shell, &config, window, cx);
         let sliders = Self::build_sliders(&shell, &config, window, cx);
         let dropdowns = Self::build_dropdowns(&shell, &config, window, cx);
@@ -517,6 +547,7 @@ impl SettingsWindow {
                 keybind_search,
                 search_input,
                 seen_epoch: 0,
+                seen_lists_epoch: 0,
                 form: (None, None),
                 default_picker,
                 plugin_text_inputs: Vec::new(),
@@ -631,9 +662,49 @@ impl SettingsWindow {
     }
 }
 
+impl SettingsWindow {
+    /// The lists pass: when a read has landed since the view last
+    /// looked (the open's font scan, the shell list), re-seed every
+    /// select a landed list feeds from the shell's ledger. A select
+    /// built while its read was in flight opened on the last list
+    /// that landed, and this is where the new rows reach it.
+    fn refresh_from_lists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let epoch = self.shell.read(cx).settings.lists_epoch;
+        if epoch == self.seen_lists_epoch {
+            return;
+        }
+        self.seen_lists_epoch = epoch;
+        let (families, stored, draft_font) = {
+            let shell = self.shell.read(cx);
+            (
+                shell.settings.font_families.clone(),
+                shell.config.font_name.clone(),
+                shell
+                    .settings
+                    .profile_draft
+                    .as_ref()
+                    .and_then(|draft| draft.font_name.clone()),
+            )
+        };
+        // The stored family is always among the picker's rows (the
+        // planner's leading row covers a family the list lacks), so
+        // the re-seed carries the selection by value.
+        self.font_picker.state.update(cx, |state, cx| {
+            state.set_items(pickers::font_delegate(&families, &stored), window, cx);
+        });
+        let (labels, row) = shell_picker_seed(&self.shell.read(cx).config);
+        reseed(&self.shell_control.picker, labels, row, window, cx);
+        if let Some(form) = &self.form.1 {
+            let (labels, row) = form_font_seed(&families, draft_font.as_deref());
+            reseed(&form.font, labels, Some(row), window, cx);
+        }
+    }
+}
+
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_from_echo(window, cx);
+        self.refresh_from_lists(window, cx);
         let shell = self.shell.clone();
         let page = self.shell.read(cx).settings.page;
         // The sidebar search: while a query stands, the searchable rows
@@ -843,6 +914,25 @@ impl SettingsWindow {
             .expect("the field's input stands")
     }
 
+    /// The font picker's state, for a test to read a landed list
+    /// reaching the picker.
+    #[cfg(test)]
+    pub(crate) fn font_picker(&self) -> &FontPickerHandle {
+        &self.font_picker
+    }
+
+    /// The profile form's family dropdown, and what it shows: `None`
+    /// while no form stands.
+    #[cfg(test)]
+    pub(crate) fn form_font_select(&self) -> Option<Entity<SelectState<Vec<SharedString>>>> {
+        self.form.1.as_ref().map(|form| form.font.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn form_font_selected(&self, cx: &App) -> Option<SharedString> {
+        self.form_font_select()?.read(cx).selected_value().cloned()
+    }
+
     /// The narrow layout keeps its dropdown true: the items follow the
     /// filter under a query, the open page is the selection, and the state
     /// is rewritten only when either moves, by what was last applied, so an
@@ -940,6 +1030,9 @@ impl SettingsWindow {
             .px_4()
             .debug_selector(|| "settings-popup-header".to_owned())
             .child(lead)
+            .when(self.shell.read(cx).settings.reads.loading(), |header| {
+                header.child(Self::loading_mark(cx))
+            })
             .child(
                 gpui::div()
                     .debug_selector(|| "settings-popup-close".to_owned())
@@ -954,6 +1047,22 @@ impl SettingsWindow {
                             }),
                     ),
             )
+    }
+
+    /// The header's loading mark while one of the open's reads is in
+    /// flight: the Kit's spinner and one word, in the header so it
+    /// shows on every page. Under reduced motion the spinner stands
+    /// still and the word still says it.
+    fn loading_mark(cx: &App) -> impl IntoElement {
+        h_flex()
+            .flex_none()
+            .gap_2()
+            .items_center()
+            .text_size(gpui::px(12.))
+            .text_color(cx.theme().muted_foreground)
+            .debug_selector(|| "settings-popup-loading".to_owned())
+            .child(Spinner::new().small())
+            .child("Loading…")
     }
     /// The nav column's slug for a page — the test hook's suffix,
     /// lowercase and hyphenated ("Side panel" reads `side-panel`).

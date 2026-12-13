@@ -189,6 +189,45 @@ pub(super) fn danger_button(
         .on_click(move |_: &gpui::ClickEvent, window, cx| on_press(window, cx))
 }
 
+/// The shell picker's rows and the row the stored shell selects: the
+/// shells the platform runs and one per listed WSL distribution
+/// ([`shell_dropdown_options`]), and the stored shell's own row,
+/// `None` for an off-list value (the free-text row stays its editor
+/// and the control never invents a selection).
+pub(super) fn shell_picker_seed(config: &DropTermConfig) -> (Vec<SharedString>, Option<usize>) {
+    let rows = shell_dropdown_options();
+    let labels: Vec<SharedString> = rows
+        .iter()
+        .map(|path| SharedString::from(shell_label(path)))
+        .collect();
+    let selected = shell_dropdown_selected(&rows, config.shell.as_deref());
+    (labels, selected)
+}
+
+/// Re-seed a closed-list select from its rows and the row its seed
+/// selects. The re-seed carries the selection by value wherever the
+/// new rows still hold it; where they show something else, the
+/// seed's own row is set, so a row that appeared with the landed
+/// list is selected. Set only on a difference, so an open popover
+/// keeps its query.
+pub(super) fn reseed(
+    state: &Entity<SelectState<Vec<SharedString>>>,
+    labels: Vec<SharedString>,
+    selected: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let selected = selected.and_then(|row| labels.get(row).cloned());
+    state.update(cx, |state, cx| {
+        state.set_items(labels, window, cx);
+        if let Some(selected) = &selected
+            && state.selected_value() != Some(selected)
+        {
+            state.set_selected_value(selected, window, cx);
+        }
+    });
+}
+
 impl SettingsWindow {
     /// The sidebar search box's input state: its changes ride the shell's
     /// display-only `settings_search` funnel — never a write. It opens on
@@ -409,7 +448,7 @@ impl SettingsWindow {
         dropdowns
     }
 
-    /// The font picker over the startup family scan.
+    /// The font picker over the last font scan that landed.
     pub(super) fn build_font_picker(
         shell: &Entity<Shell>,
         families: &[String],
@@ -446,8 +485,10 @@ impl SettingsWindow {
         pickers::scheme_picker(stored, &user_schemes, &on_pick, window, cx)
     }
 
-    /// The shell field's control: the `/etc/shells` picker beside the
-    /// custom-entry input.
+    /// The shell field's control: the shells picker beside the
+    /// custom-entry input. The WSL rows ride the last list that
+    /// landed: the read itself runs where the view is built, off the
+    /// UI thread, and reaches this picker through the lists pass.
     pub(super) fn build_shell_control(
         shell: &Entity<Shell>,
         config: &DropTermConfig,
@@ -455,17 +496,15 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> ShellControl {
-        // The list is read when shown: the window's construction is one
-        // open — off Windows the read answers at once.
-        dropterm::core::wsl::refresh_list();
-        let shell_rows = shell_dropdown_options();
-        let shell_options: Vec<SharedString> = shell_rows
-            .iter()
-            .map(|path| SharedString::from(shell_label(path)))
-            .collect();
-        let shell_selected = shell_dropdown_selected(&shell_rows, config.shell.as_deref())
-            .map(|row| gpui_component::IndexPath::default().row(row));
-        let picker = cx.new(|cx| SelectState::new(shell_options, shell_selected, window, cx));
+        let (shell_options, shell_selected) = shell_picker_seed(config);
+        let picker = cx.new(|cx| {
+            SelectState::new(
+                shell_options,
+                shell_selected.map(|row| gpui_component::IndexPath::default().row(row)),
+                window,
+                cx,
+            )
+        });
         let input = inputs
             .iter()
             .find(|(field, _)| *field == TextField::Shell)

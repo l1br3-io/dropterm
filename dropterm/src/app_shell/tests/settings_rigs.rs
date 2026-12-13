@@ -105,6 +105,22 @@ pub(super) fn settings_rig_sized(
     width: f32,
     height: f32,
 ) -> gpui::VisualTestContext {
+    let settings = open_settings_rig(shell, cx, page, width, height);
+    settings.run_until_parked();
+    settings
+}
+
+/// [`settings_rig_sized`] with nothing parked: the window stands and
+/// Settings is open on `page`, and whatever the open queued on the
+/// executors stays queued, so a test reads the state between the open
+/// and its reads landing.
+pub(super) fn open_settings_rig(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::TestAppContext,
+    page: dropterm::core::settings::SettingsPage,
+    width: f32,
+    height: f32,
+) -> gpui::VisualTestContext {
     let window = cx.update(|cx| {
         cx.open_window(
             gpui::WindowOptions {
@@ -122,7 +138,6 @@ pub(super) fn settings_rig_sized(
     });
     let mut settings = gpui::VisualTestContext::from_window(window.into(), cx);
     settings.update(|_, cx| Shell::open_settings(shell, page, cx));
-    settings.run_until_parked();
     settings
 }
 

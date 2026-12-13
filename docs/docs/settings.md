@@ -32,6 +32,7 @@ Every trigger opens Settings on the requested page (Appearance when none is name
 ## The header and the layout
 
 - Header across the top of the popup: the title "Settings" at its left, a close button at its right end; the page column and the content under it.
+- While Settings reads the lists behind two of its dropdowns - your installed fonts for the font picker, and on Windows your WSL distributions for the shell dropdown - the header shows a spinner reading **Loading…**. Settings opens and takes your input meanwhile; those dropdowns list their rows as soon as the read finishes.
 - The terminal never changes size for Settings. When the terminal is shorter than the content, the content scrolls and the header stays where it is.
 - Below 752 px of width the page column is gone. The header carries the search box and a dropdown naming the open page. The dropdown lists every page, or under a query only the pages with a match. The content pane fills the rest.
 

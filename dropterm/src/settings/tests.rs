@@ -825,3 +825,75 @@ fn summon_global_model_and_search_match_expected_states() {
         "Ctrl+Shift+F12"
     ));
 }
+
+/// A re-seeded closed-list select is true to its seed: the selection
+/// the new rows still hold is kept, at the row the new list gives it;
+/// a row that appeared with them is selected once the seed names it;
+/// a seed naming no row leaves what the select shows; and a selection
+/// the new rows dropped goes with them.
+#[gpui::test]
+fn a_reseeded_select_shows_the_row_its_seed_names(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        let state = cx.new(|cx| {
+            SelectState::new(
+                vec!["a".into(), "b".into()],
+                Some(gpui_component::IndexPath::default().row(0)),
+                window,
+                cx,
+            )
+        });
+        // Arranged: "a" is selected, at row 0 of [a, b].
+        reseed(
+            &state,
+            vec!["b".into(), "a".into(), "c".into()],
+            None,
+            window,
+            cx,
+        );
+        assert_eq!(
+            state.read(cx).selected_value(),
+            Some(&"a".into()),
+            "the selection the new rows still hold is kept"
+        );
+        assert_eq!(
+            state.read(cx).selected_index(cx).map(|index| index.row),
+            Some(1),
+            "at the row the new list gives it"
+        );
+
+        reseed(
+            &state,
+            vec!["b".into(), "a".into(), "c".into()],
+            Some(2),
+            window,
+            cx,
+        );
+        assert_eq!(
+            state.read(cx).selected_value(),
+            Some(&"c".into()),
+            "the seed's row is selected: it appeared with the new rows"
+        );
+
+        reseed(
+            &state,
+            vec!["b".into(), "a".into(), "c".into()],
+            None,
+            window,
+            cx,
+        );
+        assert_eq!(
+            state.read(cx).selected_value(),
+            Some(&"c".into()),
+            "a seed naming no row leaves what the select shows"
+        );
+
+        reseed(&state, vec!["b".into()], None, window, cx);
+        assert_eq!(
+            state.read(cx).selected_value(),
+            None,
+            "a selection the new rows dropped is dropped"
+        );
+    });
+}
