@@ -7,18 +7,14 @@ use super::{
     Window, h_flex, v_flex,
 };
 
-use super::controls::{primary_button, small_button, standalone_button};
+use super::controls::{primary_button, small_button};
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{Textarea, TextareaState};
 
-/// The Plugins page's empty-state button verb: the plugins folder in
-/// the system's file manager. The folder is made first — a missing
-/// dir is the boot posture's first-run norm, which is exactly the
-/// empty state's usual case, and every platform's opener refuses a
-/// missing path — so the press opens the folder it names. `open`
-/// picks each platform's opener (the `OpenHyperlink` precedent: one
-/// warn on refusal, nothing opened).
+/// Opens the plugins folder in the system's file manager, creating it
+/// first because a fresh install has no `plugins/` directory yet and
+/// platform openers reject a missing path.
 fn open_plugins_dir(dir: &std::path::Path) {
     if let Err(err) = std::fs::create_dir_all(dir) {
         println!(
@@ -127,38 +123,36 @@ impl SettingsWindow {
             default.as_deref(),
             &user_schemes,
         );
+        let mut page = v_flex()
+            .gap_4()
+            .min_w_0()
+            .child(self.plugins_folder_card(cx));
         if groups.is_empty() {
-            let plugins_dir = self.shell.read(cx).plugins_dir().to_path_buf();
-            return v_flex()
-                .gap_2()
+            return page
                 .child(
-                    gpui::div()
+                    v_flex()
+                        .gap_2()
                         .min_w_0()
-                        .text_size(gpui::px(13.))
-                        .text_color(cx.theme().muted_foreground)
-                        .debug_selector(|| "plugins-empty".to_string())
-                        .child(PLUGINS_EMPTY_LEAD),
-                )
-                .child(
-                    gpui::div()
-                        .min_w_0()
-                        .text_size(gpui::px(12.))
-                        .text_color(cx.theme().muted_foreground)
                         .child(
-                            "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/docs/plugins.md.",
+                            gpui::div()
+                                .min_w_0()
+                                .text_size(gpui::px(13.))
+                                .text_color(cx.theme().muted_foreground)
+                                .debug_selector(|| "plugins-empty".to_string())
+                                .child(PLUGINS_EMPTY_LEAD),
+                        )
+                        .child(
+                            gpui::div()
+                                .min_w_0()
+                                .text_size(gpui::px(12.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/docs/plugins.md.",
+                                ),
                         ),
                 )
-                .child(standalone_button(
-                    "plugins-empty-open-folder",
-                    small_button(
-                        "plugins-empty-open-folder",
-                        "Open plugins folder",
-                        move |_, _| open_plugins_dir(&plugins_dir),
-                    ),
-                ))
                 .into_any_element();
         }
-        let mut page = v_flex().gap_4().min_w_0();
         // One sentence per page, above the first offer it can stand
         // over: the trust review begins where the first command does.
         let mut trust_shown = false;
@@ -177,6 +171,68 @@ impl SettingsWindow {
             page = page.child(self.plugin_group_card(group, window, cx));
         }
         page.into_any_element()
+    }
+
+    fn plugins_folder_card(&self, cx: &App) -> gpui::AnyElement {
+        let (plugins_dir, terminal_font) = {
+            let shell = self.shell.read(cx);
+            (
+                shell.plugins_dir().to_path_buf(),
+                shell.config.font_name.clone(),
+            )
+        };
+        let home = dirs::home_dir();
+        let display_path = dropterm::core::onboarding::shorten_home(&plugins_dir, home.as_deref());
+        h_flex()
+            .min_w_0()
+            .justify_between()
+            .items_center()
+            .gap_4()
+            .px_4()
+            .py_3()
+            .border_1()
+            .rounded_md()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .debug_selector(|| "plugins-folder-card".to_string())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        gpui::div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(gpui::px(13.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().popover_foreground)
+                            .child("Plugins folder"),
+                    )
+                    .child(
+                        gpui::div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(gpui::px(12.))
+                            .text_color(cx.theme().muted_foreground)
+                            .when(!terminal_font.is_empty(), |text| {
+                                text.font_family(terminal_font)
+                            })
+                            .debug_selector(|| "plugins-folder-path".to_string())
+                            .child(display_path),
+                    ),
+            )
+            .child(
+                gpui::div()
+                    .flex_none()
+                    .debug_selector(|| "plugins-open-folder".to_string())
+                    .child(primary_button(
+                        "plugins-open-folder",
+                        "Open plugins folder",
+                        move |_, _| open_plugins_dir(&plugins_dir),
+                    )),
+            )
+            .into_any_element()
     }
 
     /// One plugin's group card: the display name over the dir id, the

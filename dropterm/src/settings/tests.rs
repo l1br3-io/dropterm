@@ -310,15 +310,12 @@ fn the_trust_sentence_and_the_empty_states_lead_are_the_chunks_copy() {
     );
 }
 
-/// The empty state's button hands the folder to the system's
-/// opener (`open::that_detached`), and the folder stands before
-/// the open: the fresh install's absent folder is the empty
-/// state's normal case, and every platform's opener refuses a
-/// missing path. A press cannot run headless (it would open a
-/// file manager), so the wiring is read from the source — the
-/// production half alone, so the pin cannot match its own text.
+/// The Open plugins folder button hands the folder to `open::that_detached`
+/// after creating it so a fresh install with no plugins directory still opens.
+/// Pressing the button cannot run headless because it spawns a file manager,
+/// so the test inspects the production half of `plugins_page.rs`.
 #[test]
-fn the_empty_state_button_makes_the_folder_before_the_system_open() {
+fn the_open_plugins_folder_button_makes_the_folder_before_the_system_open() {
     let source = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/src/settings/plugins_page.rs"

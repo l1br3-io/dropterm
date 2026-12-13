@@ -179,7 +179,7 @@ Save validates the whole draft at once and writes exactly once when every field 
 
 The page is the plugin manager. Every plugin's [manifest](plugins.md#the-manifest) speaks here without its script running: the declared [settings rows](plugins.md#settings-rows), grouped by plugin, each with the editor its type calls for. A row's edit writes the store at once and reaches the plugin on its next dispatch.
 
-With nothing declared at all - no settings rows, no offered profiles, no permissions - the page says so and carries one button, **Open plugins folder**: it creates the `plugins/` folder under [the default config directory](configuration.md#the-default-config-directory) when it does not exist yet and opens it in the system's file manager, on every platform.
+The page opens with a **Plugins folder** card showing the path under [the default config directory](configuration.md#the-default-config-directory) and an **Open plugins folder** button. The button is always shown whether or not any plugin declares settings, profiles, or permissions: it creates the `plugins/` folder when it does not exist yet and opens it in the system's file manager, on every platform. With nothing declared at all, the empty state sits directly beneath the card.
 
 - A plugin that [declares a permission](plugins.md#permissions) says so on its card: `clipboard-watch` shows **Can watch the clipboard** under the plugin's name.
 - A plugin that declares only a permission still gets a card, with no rows box.

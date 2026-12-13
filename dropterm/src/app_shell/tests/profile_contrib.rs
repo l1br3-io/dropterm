@@ -202,24 +202,61 @@ fn a_plugin_that_only_offers_renders_a_card_and_no_empty_state(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn the_empty_state_alone_carries_the_open_folder_button(cx: &mut gpui::TestAppContext) {
-    // The empty page's one action: the button that opens the
-    // plugins folder in the system's file manager. Any card makes
-    // the page not-empty, and a not-empty page carries no button.
+fn the_open_folder_button_stands_at_the_top_of_empty_and_populated_pages(
+    cx: &mut gpui::TestAppContext,
+) {
+    // Both empty and populated Plugins pages lead with the plugins folder
+    // card and its primary Open plugins folder button.
     let (_shell, mut page) = plugins_page_over(cx, vec![], vec![]);
-    page.debug_bounds("plugins-empty").expect("the empty state");
-    page.debug_bounds("plugins-empty-open-folder")
-        .expect("the open-folder button");
+    let card = page
+        .debug_bounds("plugins-folder-card")
+        .expect("the plugins folder card on the empty page");
+    page.debug_bounds("plugins-folder-path")
+        .expect("the plugins folder path on the empty page");
+    let button = page
+        .debug_bounds("plugins-open-folder")
+        .expect("the open-folder button on the empty page");
+    let empty = page.debug_bounds("plugins-empty").expect("the empty state");
+    assert!(
+        card.origin.y + card.size.height <= empty.origin.y,
+        "the plugins folder card stands above the empty state: {card:?} over {empty:?}"
+    );
+    assert!(
+        button.origin.y + button.size.height <= empty.origin.y,
+        "the open-folder button stands above the empty state: {button:?} over {empty:?}"
+    );
 
     let (_shell, mut page) = plugins_page_over(
         cx,
         scan_of_plugins("pr-folder", &[("ops", OFFER_MANIFEST)]),
         vec![],
     );
+    let card = page
+        .debug_bounds("plugins-folder-card")
+        .expect("the plugins folder card on a populated page");
+    page.debug_bounds("plugins-folder-path")
+        .expect("the plugins folder path on a populated page");
+    let button = page
+        .debug_bounds("plugins-open-folder")
+        .expect("the open-folder button on a populated page");
+    let trust = page
+        .debug_bounds("plugin-offers-trust")
+        .expect("the offer trust sentence");
+    let group = page
+        .debug_bounds("plugin-group-ops")
+        .expect("the plugin group card");
+    assert!(
+        card.origin.y + card.size.height <= trust.origin.y,
+        "the plugins folder card stands above the offers trust line: {card:?} over {trust:?}"
+    );
+    assert!(
+        button.origin.y + button.size.height <= group.origin.y,
+        "the open-folder button stands above the first plugin group: {button:?} over {group:?}"
+    );
     assert_no_hook(
         &mut page,
-        &["plugins-empty-open-folder"],
-        "a page with a card is not the empty state",
+        &["plugins-empty"],
+        "a page with a card does not show the empty state",
     );
 }
 
