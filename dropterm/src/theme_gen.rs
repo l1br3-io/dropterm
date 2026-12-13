@@ -10,152 +10,328 @@
 //! defaults — the generator invents no colors.
 
 use alacritty_terminal::term::color::Colors;
-use alacritty_terminal::vte::ansi::NamedColor;
+use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
+use gpui::Styled as _;
+use gpui_component::ActiveTheme as _;
+use gpui_component::Colorize as _;
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use serde_json::{Map, Value};
+
+const LIGHT_INK: Rgb = Rgb {
+    r: 0xF5,
+    g: 0xF5,
+    b: 0xFF,
+};
+const DARK_INK: Rgb = Rgb {
+    r: 0x1B,
+    g: 0x1B,
+    b: 0x22,
+};
+
+const SURFACE_REST_MIX: f32 = 0.12;
+const SURFACE_HOVER_MIX: f32 = 0.19;
+const SURFACE_ACTIVE_MIX: f32 = 0.26;
+const SOLID_HOVER_MIX: f32 = 0.12;
+const SOLID_ACTIVE_MIX: f32 = 0.22;
+const HIGH_LUMINANCE_THRESHOLD: f32 = 0.70;
+const LOW_LUMINANCE_THRESHOLD: f32 = 0.06;
+
+fn format_rgb(rgb: Rgb) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b)
+}
 
 /// `#RRGGBB` for a scheme slot, `None` when the scheme leaves it unset.
 fn hex_of(colors: &Colors, nc: NamedColor) -> Option<String> {
-    colors[nc].map(|rgb| format!("#{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b))
+    colors[nc].map(format_rgb)
 }
 
-/// The readable ink over a `#RRGGBB` ground: whichever of the strip
-/// pair's two constants contrasts more — the same flip
-/// `tab_bar::readable_on` makes at paint, in this file's `#RRGGBB`
-/// vocabulary. `None` when the scheme leaves the ground unset — the
-/// key stays absent and inherits the Kit's default, the rule every
-/// unsourced key follows.
-fn readable_ink(colors: &Colors, ground: NamedColor) -> Option<String> {
-    let hex = hex_of(colors, ground)?;
-    let (Ok(r), Ok(g), Ok(b)) = (
-        u8::from_str_radix(&hex[1..3], 16),
-        u8::from_str_radix(&hex[3..5], 16),
-        u8::from_str_radix(&hex[5..7], 16),
-    ) else {
-        return None;
+fn rgb_luminance(rgb: Rgb) -> f32 {
+    crate::tab_bar::relative_luminance(
+        f32::from(rgb.r) / 255.,
+        f32::from(rgb.g) / 255.,
+        f32::from(rgb.b) / 255.,
+    )
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "t is in [0.0, 1.0] and inputs are u8, so the clamped channel stays in [0, 255]"
+)]
+fn mix_rgb(base: Rgb, toward: Rgb, t: f32) -> Rgb {
+    let blend = |a: u8, b: u8| -> u8 {
+        (f32::from(a) * (1.0 - t) + f32::from(b) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
     };
-    let l = crate::tab_bar::relative_luminance(
-        f32::from(r) / 255.,
-        f32::from(g) / 255.,
-        f32::from(b) / 255.,
-    );
+    Rgb {
+        r: blend(base.r, toward.r),
+        g: blend(base.g, toward.g),
+        b: blend(base.b, toward.b),
+    }
+}
+
+fn readable_ink_rgb(ground: Rgb) -> Rgb {
+    let l = rgb_luminance(ground);
     let light_ratio = 0.975 / (l + 0.05);
     let dark_ratio = (l + 0.05) / 0.062;
-    Some(if light_ratio >= dark_ratio {
-        "#F5F5FF".to_owned()
+    if light_ratio >= dark_ratio {
+        LIGHT_INK
     } else {
-        "#1B1B22".to_owned()
-    })
+        DARK_INK
+    }
+}
+
+fn hsla_from_rgb(rgb: Rgb) -> gpui::Hsla {
+    gpui::Rgba {
+        r: f32::from(rgb.r) / 255.,
+        g: f32::from(rgb.g) / 255.,
+        b: f32::from(rgb.b) / 255.,
+        a: 1.0,
+    }
+    .into()
+}
+
+/// Picks the mixing target for solid-button hover/active steps: away from `ink`
+/// on mid-tone fills so contrast increases, and toward `ink` on near-white or
+/// near-black fills where pushing further out would produce no visible step.
+fn solid_step_direction(ground_lum: f32, ink_lum: f32) -> SolidStepTarget {
+    if ground_lum > HIGH_LUMINANCE_THRESHOLD || ground_lum < LOW_LUMINANCE_THRESHOLD {
+        SolidStepTarget::Ink
+    } else if ink_lum > ground_lum {
+        SolidStepTarget::Dark
+    } else {
+        SolidStepTarget::Light
+    }
+}
+
+enum SolidStepTarget {
+    Ink,
+    Dark,
+    Light,
+}
+
+fn solid_button_states_rgb(ground: Rgb, ink: Rgb) -> (String, String) {
+    let target = match solid_step_direction(rgb_luminance(ground), rgb_luminance(ink)) {
+        SolidStepTarget::Ink => ink,
+        SolidStepTarget::Dark => DARK_INK,
+        SolidStepTarget::Light => LIGHT_INK,
+    };
+    (
+        format_rgb(mix_rgb(ground, target, SOLID_HOVER_MIX)),
+        format_rgb(mix_rgb(ground, target, SOLID_ACTIVE_MIX)),
+    )
+}
+
+/// Computes opaque hover and active fills for a solid custom button over `ground`
+/// and `ink`, keeping contrast high on every theme.
+pub(crate) fn solid_button_states(ground: gpui::Hsla, ink: gpui::Hsla) -> (gpui::Hsla, gpui::Hsla) {
+    let g = ground.to_rgb();
+    let i = ink.to_rgb();
+    let ground_lum = crate::tab_bar::relative_luminance(g.r, g.g, g.b);
+    let ink_lum = crate::tab_bar::relative_luminance(i.r, i.g, i.b);
+    let target = match solid_step_direction(ground_lum, ink_lum) {
+        SolidStepTarget::Ink => ink,
+        SolidStepTarget::Dark => hsla_from_rgb(DARK_INK),
+        SolidStepTarget::Light => hsla_from_rgb(LIGHT_INK),
+    };
+    (
+        ground.mix_oklab(target, 1.0 - SOLID_HOVER_MIX),
+        ground.mix_oklab(target, 1.0 - SOLID_ACTIVE_MIX),
+    )
+}
+
+/// Styles `button` as a solid filled custom button.
+///
+/// `gpui-component`'s `ButtonVariant::Custom` multiplies `color` to 20% opacity at
+/// rest, which breaks contrast against an ink picked for the solid ground. Setting
+/// `.bg(ground)` overrides only the base rest fill while keeping the variant's
+/// hover and active styles intact.
+pub(crate) fn solid_custom_button(
+    button: Button,
+    ground: gpui::Hsla,
+    foreground: gpui::Hsla,
+    cx: &gpui::App,
+) -> Button {
+    let (hover, active) = solid_button_states(ground, foreground);
+    let variant = ButtonCustomVariant::new(cx)
+        .color(ground)
+        .foreground(foreground)
+        .hover(hover)
+        .active(active);
+    button.custom(variant).bg(ground)
+}
+
+/// Returns a transparent icon-button variant whose hover and active states use
+/// the theme's secondary surfaces instead of `ButtonVariant::Ghost`.
+///
+/// `gpui-component`'s built-in `Ghost` variant paints `accent.opacity(0.5)` on
+/// dark themes with `accent_foreground`, which drops dark-on-dark icon contrast
+/// below readable levels.
+pub(crate) fn ghost_button_variant(cx: &gpui::App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    ButtonCustomVariant::new(cx)
+        .foreground(theme.foreground)
+        .hover(theme.secondary_hover)
+        .active(theme.secondary_active)
+}
+
+fn set_opt(map: &mut Map<String, Value>, key: &str, value: Option<String>) {
+    if let Some(value) = value {
+        map.insert(key.into(), Value::String(value));
+    }
+}
+
+fn insert_neutral_button_tokens(
+    c: &mut Map<String, Value>,
+    bg_rgb: Option<Rgb>,
+    fg_rgb: Option<Rgb>,
+    fg: Option<&str>,
+) {
+    let rest = bg_rgb
+        .zip(fg_rgb)
+        .map(|(b, f)| format_rgb(mix_rgb(b, f, SURFACE_REST_MIX)));
+    let hover = bg_rgb
+        .zip(fg_rgb)
+        .map(|(b, f)| format_rgb(mix_rgb(b, f, SURFACE_HOVER_MIX)));
+    let active = bg_rgb
+        .zip(fg_rgb)
+        .map(|(b, f)| format_rgb(mix_rgb(b, f, SURFACE_ACTIVE_MIX)));
+    let fg_owned = fg.map(str::to_owned);
+    for (k, v) in [
+        ("list.hover.background", hover.clone()),
+        ("secondary.background", rest.clone()),
+        ("secondary.hover.background", hover.clone()),
+        ("secondary.active.background", active.clone()),
+        ("secondary.foreground", fg_owned.clone()),
+        ("button.secondary.background", rest.clone()),
+        ("button.secondary.hover.background", hover.clone()),
+        ("button.secondary.active.background", active.clone()),
+        ("button.secondary.foreground", fg_owned.clone()),
+        ("button.background", rest),
+        ("button.hover.background", hover),
+        ("button.active.background", active),
+        ("button.foreground", fg_owned),
+    ] {
+        set_opt(c, k, v);
+    }
+}
+
+fn insert_status_tokens(c: &mut Map<String, Value>, colors: &Colors, on_status: Option<&str>) {
+    // Status tokens keep their ANSI slots and scheme-background text; status
+    // buttons paint opaque fills with max-contrast ink so gpui-component does
+    // not fall back to a low-contrast translucent tint.
+    let status = [
+        ("danger", NamedColor::Red, NamedColor::BrightRed),
+        ("success", NamedColor::Green, NamedColor::BrightGreen),
+        ("warning", NamedColor::Yellow, NamedColor::BrightYellow),
+        ("info", NamedColor::Cyan, NamedColor::BrightCyan),
+    ];
+    for (base, plain, bright) in status {
+        let plain_rgb = colors[plain];
+        let plain_hex = plain_rgb.map(format_rgb);
+        set_opt(c, &format!("{base}.background"), plain_hex.clone());
+        set_opt(
+            c,
+            &format!("{base}.hover.background"),
+            hex_of(colors, bright),
+        );
+        set_opt(
+            c,
+            &format!("{base}.active.background"),
+            hex_of(colors, bright),
+        );
+        set_opt(
+            c,
+            &format!("{base}.foreground"),
+            on_status.map(str::to_owned),
+        );
+
+        if let Some(rgb) = plain_rgb {
+            let ink = readable_ink_rgb(rgb);
+            let (hover, active) = solid_button_states_rgb(rgb, ink);
+            set_opt(c, &format!("button.{base}.background"), plain_hex);
+            set_opt(c, &format!("button.{base}.hover.background"), Some(hover));
+            set_opt(c, &format!("button.{base}.active.background"), Some(active));
+            set_opt(
+                c,
+                &format!("button.{base}.foreground"),
+                Some(format_rgb(ink)),
+            );
+        }
+    }
 }
 
 /// The DropTerm scheme → gpui-component `ThemeConfig` JSON value.
 ///
-/// The mapping: terminal surfaces (`background`/`foreground`,
-/// popover, sidebar, tab bar, list) ride the scheme's own Background/
-/// Foreground; the status colors ride their ANSI slots (danger←Red,
-/// success←Green, warning←Yellow, info←Cyan, with the Bright variants
-/// as hover/active and Background as their text); primary and accent
-/// ride Blue/BrightBlue; the dim set (borders, muted, scrollbar thumb,
-/// secondary) rides BrightBlack. Absent scheme slots leave keys absent.
+/// Terminal surfaces (`background`/`foreground`, popover, sidebar, tab bar, list)
+/// ride the scheme's own Background/Foreground. Secondary and default button
+/// surfaces blend Background toward Foreground so every light and dark theme
+/// keeps a subtle, readable elevation instead of inheriting ANSI `BrightBlack`.
+/// Primary and status buttons paint opaque fills with max-contrast ink and
+/// derived hover/active steps. Absent scheme slots leave keys absent.
 pub fn kit_theme_json(colors: &Colors, name: &str, dark: bool) -> Value {
     let mut c = Map::new();
-    {
-        let bg = hex_of(colors, NamedColor::Background);
-        let fg = hex_of(colors, NamedColor::Foreground);
-        let dim = hex_of(colors, NamedColor::BrightBlack);
-        let blue = hex_of(colors, NamedColor::Blue);
-        let bright_blue = hex_of(colors, NamedColor::BrightBlue);
-        // The accent grounds' ink: picked by each ground's own
-        // luminance, not the scheme background — a background near
-        // its accent wore near-invisible Kit accent text. The two
-        // constants are the strip pair's inks (`tab_bar::readable_on`
-        // at paint); status grounds keep the background as their
-        // text, as documented. An unset ground leaves its ink key
-        // absent, like every unsourced key.
-        let primary_ink = readable_ink(colors, NamedColor::Blue);
-        let accent_ink = readable_ink(colors, NamedColor::BrightBlue);
-        let on_status = bg.clone();
+    let bg_rgb = colors[NamedColor::Background];
+    let fg_rgb = colors[NamedColor::Foreground];
+    let blue_rgb = colors[NamedColor::Blue];
+    let bright_blue_rgb = colors[NamedColor::BrightBlue];
 
-        let mut set = |map: &mut Map<String, Value>, key: &str, v: Option<String>| {
-            if let Some(v) = v {
-                map.insert(key.into(), Value::String(v));
-            }
-        };
+    let bg = bg_rgb.map(format_rgb);
+    let fg = fg_rgb.map(format_rgb);
+    let dim = hex_of(colors, NamedColor::BrightBlack);
+    let blue = blue_rgb.map(format_rgb);
+    let bright_blue = bright_blue_rgb.map(format_rgb);
 
-        // Surfaces follow the terminal's own background/foreground.
-        for (k, v) in [
-            ("background", bg.clone()),
-            ("foreground", fg.clone()),
-            ("popover.background", bg.clone()),
-            ("popover.foreground", fg.clone()),
-            ("sidebar.background", bg.clone()),
-            ("sidebar.foreground", fg.clone()),
-            ("tab_bar.background", bg.clone()),
-            ("tab.background", bg.clone()),
-            ("tab.foreground", fg.clone()),
-            ("tab.active.background", bright_blue.clone()),
-            ("tab.active.foreground", accent_ink.clone()),
-            ("list.background", bg.clone()),
-            ("list.hover.background", dim.clone()),
-        ] {
-            set(&mut c, k, v);
-        }
+    let primary_ink_rgb = blue_rgb.map(readable_ink_rgb);
+    let primary_ink = primary_ink_rgb.map(format_rgb);
+    let primary_states = blue_rgb
+        .zip(primary_ink_rgb)
+        .map(|(b, ink)| solid_button_states_rgb(b, ink));
+    let accent_ink = bright_blue_rgb.map(|rgb| format_rgb(readable_ink_rgb(rgb)));
 
-        // The dim set: borders, muted text, scrollbar, secondary chrome.
-        for (k, v) in [
-            ("muted.foreground", dim.clone()),
-            ("border", dim.clone()),
-            ("drag.border", dim.clone()),
-            ("input.border", dim.clone()),
-            ("sidebar.border", dim.clone()),
-            ("scrollbar.thumb.background", dim.clone()),
-            ("secondary.background", dim.clone()),
-            ("secondary.foreground", fg.clone()),
-            ("button.secondary.background", dim.clone()),
-            ("button.secondary.foreground", fg.clone()),
-            ("selection.background", dim.clone()),
-            ("caret", fg.clone()),
-        ] {
-            set(&mut c, k, v);
-        }
-
-        // Accents: primary rides Blue, the accent/link family BrightBlue.
-        for (k, v) in [
-            ("primary.background", blue.clone()),
-            ("primary.hover.background", bright_blue.clone()),
-            ("primary.active.background", bright_blue.clone()),
-            ("primary.foreground", primary_ink.clone()),
-            ("accent.background", bright_blue.clone()),
-            ("accent.foreground", accent_ink.clone()),
-            ("link", bright_blue.clone()),
-            ("link.hover", blue.clone()),
-            ("link.active", blue.clone()),
-        ] {
-            set(&mut c, k, v);
-        }
-
-        // Status colors: each ANSI slot with its Bright variant as
-        // hover/active and the terminal background as text.
-        let status = [
-            ("danger", NamedColor::Red, NamedColor::BrightRed),
-            ("success", NamedColor::Green, NamedColor::BrightGreen),
-            ("warning", NamedColor::Yellow, NamedColor::BrightYellow),
-            ("info", NamedColor::Cyan, NamedColor::BrightCyan),
-        ];
-        for (base, plain, bright) in status {
-            set(&mut c, &format!("{base}.background"), hex_of(colors, plain));
-            set(
-                &mut c,
-                &format!("{base}.hover.background"),
-                hex_of(colors, bright),
-            );
-            set(
-                &mut c,
-                &format!("{base}.active.background"),
-                hex_of(colors, bright),
-            );
-            set(&mut c, &format!("{base}.foreground"), on_status.clone());
-        }
+    for (k, v) in [
+        ("background", bg.clone()),
+        ("foreground", fg.clone()),
+        ("popover.background", bg.clone()),
+        ("popover.foreground", fg.clone()),
+        ("sidebar.background", bg.clone()),
+        ("sidebar.foreground", fg.clone()),
+        ("tab_bar.background", bg.clone()),
+        ("tab.background", bg.clone()),
+        ("tab.foreground", fg.clone()),
+        ("tab.active.background", bright_blue.clone()),
+        ("tab.active.foreground", accent_ink.clone()),
+        ("list.background", bg.clone()),
+        ("muted.foreground", dim.clone()),
+        ("border", dim.clone()),
+        ("drag.border", dim.clone()),
+        ("input.border", dim.clone()),
+        ("sidebar.border", dim.clone()),
+        ("scrollbar.thumb.background", dim.clone()),
+        ("selection.background", dim),
+        ("caret", fg.clone()),
+        ("primary.background", blue.clone()),
+        (
+            "primary.hover.background",
+            primary_states.as_ref().map(|(h, _)| h.clone()),
+        ),
+        (
+            "primary.active.background",
+            primary_states.as_ref().map(|(_, a)| a.clone()),
+        ),
+        ("primary.foreground", primary_ink),
+        ("accent.background", bright_blue.clone()),
+        ("accent.foreground", accent_ink),
+        ("link", bright_blue),
+        ("link.hover", blue.clone()),
+        ("link.active", blue),
+    ] {
+        set_opt(&mut c, k, v);
     }
+
+    insert_neutral_button_tokens(&mut c, bg_rgb, fg_rgb, fg.as_deref());
+    insert_status_tokens(&mut c, colors, bg.as_deref());
 
     Value::Object(Map::from_iter([
         ("name".into(), Value::String(name.into())),
@@ -317,5 +493,218 @@ mod tests {
             Some("#1A1B26"),
             "the generated background must survive the parse"
         );
+    }
+
+    fn hsla_luminance(color: gpui::Hsla) -> f32 {
+        let rgb = color.to_rgb();
+        crate::tab_bar::relative_luminance(rgb.r, rgb.g, rgb.b)
+    }
+
+    fn contrast_ratio(a: gpui::Hsla, b: gpui::Hsla) -> f32 {
+        let la = hsla_luminance(a);
+        let lb = hsla_luminance(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    fn applied_theme(name: &str) -> gpui_component::Theme {
+        let colors = dropterm::core::theme_source::by_name(name).expect("shipped scheme resolves");
+        let bg = colors[NamedColor::Background].expect("shipped scheme has background");
+        let dark = crate::tab_bar::relative_luminance(
+            f32::from(bg.r) / 255.,
+            f32::from(bg.g) / 255.,
+            f32::from(bg.b) / 255.,
+        ) < 0.5;
+        let json = kit_theme_json(&colors, name, dark);
+        let config: gpui_component::ThemeConfig =
+            serde_json::from_value(json).expect("generated theme parses");
+        let mut theme = gpui_component::Theme::default();
+        theme.apply_config(&std::rc::Rc::new(config));
+        theme
+    }
+
+    #[test]
+    fn every_shipped_scheme_gives_secondary_and_default_buttons_consistent_surfaces() {
+        for name in dropterm::core::theme_source::scheme_names() {
+            let theme = applied_theme(name);
+            let bg_lum = hsla_luminance(theme.background);
+            for (label, rest, hover, active, fg) in [
+                (
+                    "secondary",
+                    theme.button_secondary,
+                    theme.button_secondary_hover,
+                    theme.button_secondary_active,
+                    theme.button_secondary_foreground,
+                ),
+                (
+                    "default",
+                    theme.button,
+                    theme.button_hover,
+                    theme.button_active,
+                    theme.button_foreground,
+                ),
+            ] {
+                assert!(
+                    (rest.a - 1.0).abs() < 1e-4
+                        && (hover.a - 1.0).abs() < 1e-4
+                        && (active.a - 1.0).abs() < 1e-4,
+                    "{name} {label}: button surfaces must be opaque"
+                );
+                assert_ne!(rest, hover, "{name} {label}: hover must differ from rest");
+                assert_ne!(
+                    hover, active,
+                    "{name} {label}: active must differ from hover"
+                );
+                assert!(
+                    contrast_ratio(rest, theme.background) >= 1.15,
+                    "{name} {label}: rest surface must separate from background (got {:.2})",
+                    contrast_ratio(rest, theme.background)
+                );
+                let rest_lum = hsla_luminance(rest);
+                assert_eq!(
+                    rest_lum < 0.5,
+                    bg_lum < 0.5,
+                    "{name} {label}: surface must stay on the same side of dark/light as background (bg_lum={bg_lum:.2}, rest_lum={rest_lum:.2})"
+                );
+                assert!(
+                    contrast_ratio(rest, fg) >= 3.8,
+                    "{name} {label}: rest foreground contrast too low ({:.2})",
+                    contrast_ratio(rest, fg)
+                );
+                assert!(
+                    contrast_ratio(hover, fg) >= 3.4,
+                    "{name} {label}: hover foreground contrast too low ({:.2})",
+                    contrast_ratio(hover, fg)
+                );
+                assert!(
+                    contrast_ratio(active, fg) >= 3.1,
+                    "{name} {label}: active foreground contrast too low ({:.2})",
+                    contrast_ratio(active, fg)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_shipped_scheme_gives_primary_and_status_buttons_solid_readable_states() {
+        for name in dropterm::core::theme_source::scheme_names() {
+            let theme = applied_theme(name);
+            for (label, rest, hover, active, fg) in [
+                (
+                    "primary",
+                    theme.button_primary,
+                    theme.button_primary_hover,
+                    theme.button_primary_active,
+                    theme.button_primary_foreground,
+                ),
+                (
+                    "danger",
+                    theme.button_danger,
+                    theme.button_danger_hover,
+                    theme.button_danger_active,
+                    theme.button_danger_foreground,
+                ),
+                (
+                    "success",
+                    theme.button_success,
+                    theme.button_success_hover,
+                    theme.button_success_active,
+                    theme.button_success_foreground,
+                ),
+                (
+                    "warning",
+                    theme.button_warning,
+                    theme.button_warning_hover,
+                    theme.button_warning_active,
+                    theme.button_warning_foreground,
+                ),
+                (
+                    "info",
+                    theme.button_info,
+                    theme.button_info_hover,
+                    theme.button_info_active,
+                    theme.button_info_foreground,
+                ),
+            ] {
+                assert!(
+                    (rest.a - 1.0).abs() < 1e-4
+                        && (hover.a - 1.0).abs() < 1e-4
+                        && (active.a - 1.0).abs() < 1e-4,
+                    "{name} {label}: solid buttons must be opaque across rest/hover/active (alphas: {}, {}, {})",
+                    rest.a,
+                    hover.a,
+                    active.a
+                );
+                assert_ne!(rest, hover, "{name} {label}: hover must differ from rest");
+                assert_ne!(
+                    hover, active,
+                    "{name} {label}: active must differ from hover"
+                );
+                assert!(
+                    contrast_ratio(rest, fg) >= 4.0,
+                    "{name} {label}: rest contrast too low ({:.2})",
+                    contrast_ratio(rest, fg)
+                );
+                assert!(
+                    contrast_ratio(hover, fg) >= 4.5,
+                    "{name} {label}: hover contrast too low ({:.2})",
+                    contrast_ratio(hover, fg)
+                );
+                assert!(
+                    contrast_ratio(active, fg) >= 4.5,
+                    "{name} {label}: active contrast too low ({:.2})",
+                    contrast_ratio(active, fg)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn solid_button_states_stay_distinct_and_readable_on_extreme_grounds() {
+        for ground in [
+            Rgb {
+                r: 0xFF,
+                g: 0xFF,
+                b: 0xFF,
+            },
+            Rgb {
+                r: 0x00,
+                g: 0x00,
+                b: 0x00,
+            },
+            Rgb {
+                r: 0x2F,
+                g: 0x81,
+                b: 0xF7,
+            },
+            Rgb {
+                r: 0x09,
+                g: 0x69,
+                b: 0xDA,
+            },
+        ] {
+            let ground_hsla = hsla_from_rgb(ground);
+            let ink_hsla = hsla_from_rgb(readable_ink_rgb(ground));
+            let (hover, active) = solid_button_states(ground_hsla, ink_hsla);
+            assert_ne!(hover, ground_hsla, "hover must step away from {ground:?}");
+            assert_ne!(
+                active, hover,
+                "active must step away from hover on {ground:?}"
+            );
+            assert!(
+                (hover.a - 1.0).abs() < 1e-4 && (active.a - 1.0).abs() < 1e-4,
+                "hover and active must stay opaque on {ground:?}"
+            );
+            assert!(
+                contrast_ratio(hover, ink_hsla) >= 4.5,
+                "hover contrast too low on {ground:?}: {:.2}",
+                contrast_ratio(hover, ink_hsla)
+            );
+            assert!(
+                contrast_ratio(active, ink_hsla) >= 4.5,
+                "active contrast too low on {ground:?}: {:.2}",
+                contrast_ratio(active, ink_hsla)
+            );
+        }
     }
 }

@@ -24,7 +24,7 @@ use gpui::prelude::*;
 use gpui::{App, Axis, MouseDownEvent, Pixels, Point, SharedString, Window, canvas, px};
 use gpui_component::ActiveTheme as _;
 use gpui_component::Sizable as _;
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui_component::label::Label;
 use gpui_component::resizable::{HandleEdge, ResizeHandle, resize_handle};
@@ -174,12 +174,17 @@ pub(crate) fn capture(verb: &FloatVerbFn) -> gpui::AnyElement {
 /// Kit's ghost button with the "open in a new window" picture, tipped
 /// "Float this panel". Its press is the float verb for the Panel the
 /// section belongs to, which the shell names.
-pub(crate) fn pop_out_icon(view: &str, panel: &str, verb: &FloatVerbFn) -> gpui::AnyElement {
+pub(crate) fn pop_out_icon(
+    view: &str,
+    panel: &str,
+    verb: &FloatVerbFn,
+    ghost: ButtonCustomVariant,
+) -> gpui::AnyElement {
     let verb = Rc::clone(verb);
     let panel = panel.to_owned();
     let selector: SharedString = format!("panel-pop-out-{view}").into();
     Button::new(selector.clone())
-        .ghost()
+        .custom(ghost)
         .xsmall()
         .icon(IconName::ExternalLink)
         .tooltip("Float this panel")
@@ -204,7 +209,7 @@ fn header(id: &str, title: &str, verb: &FloatVerbFn, cx: &App) -> gpui::AnyEleme
     let dock_verb = Rc::clone(verb);
     let dock_id = id.to_owned();
     let dock = Button::new(dock_selector.clone())
-        .ghost()
+        .custom(crate::theme_gen::ghost_button_variant(cx))
         .xsmall()
         .icon(IconName::Close)
         .tooltip("Dock this panel")

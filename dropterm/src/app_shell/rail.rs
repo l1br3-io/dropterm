@@ -33,6 +33,7 @@ pub(super) struct SectionPaint<'a> {
     pub(super) engine: &'a dropterm::core::style_engine::StyleSet,
     pub(super) palette: crate::band::ScriptPalette,
     pub(super) theme: &'a gpui_component::Theme,
+    pub(super) ghost_button: gpui_component::button::ButtonCustomVariant,
     /// The `panel-input` node, every field's.
     pub(super) input_style: dropterm::core::style_engine::ResolvedStyle,
     /// The `output-line` node, every channel line's.
@@ -205,6 +206,7 @@ impl Shell {
             engine,
             palette: crate::band::ScriptPalette::from_scheme(&colors),
             theme: cx.theme(),
+            ghost_button: crate::theme_gen::ghost_button_variant(cx),
             // Every field is the same `panel-input` node, and
             // every channel line the same `output-line` node: each
             // resolved once for them all.
@@ -447,6 +449,7 @@ impl Shell {
         section: &PanelSectionVm,
         theme: &gpui_component::Theme,
         shell: &Entity<Shell>,
+        ghost_button: gpui_component::button::ButtonCustomVariant,
     ) -> gpui::AnyElement {
         let title = gpui::div()
             .text_size(gpui::px(11.))
@@ -465,13 +468,9 @@ impl Shell {
         gpui::div()
             .relative()
             .child(title)
-            .child(
-                gpui::div()
-                    .absolute()
-                    .right_0()
-                    .top_0()
-                    .child(crate::panel_float::pop_out_icon(&section.id, panel, &verb)),
-            )
+            .child(gpui::div().absolute().right_0().top_0().child(
+                crate::panel_float::pop_out_icon(&section.id, panel, &verb, ghost_button),
+            ))
             .into_any_element()
     }
 

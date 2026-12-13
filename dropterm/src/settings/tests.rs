@@ -596,12 +596,6 @@ fn the_editor_s_panel_section_follows_the_script_commands_under_its_guard() {
     );
 }
 
-/// The capture chip's hover and press carry a ground under its ink
-/// (the Kit's Custom variant leaves both transparent unless told, and
-/// the chip's ink is picked for contrast against the accent ground,
-/// not the row behind it, so a transparent hover hides the chip): the
-/// accent at full strength on hover, a held state in the ink's own
-/// family.
 #[test]
 fn the_capture_chip_s_hover_and_press_carry_the_accent_ground() {
     let source = include_str!("../settings/keybindings_page.rs");
@@ -613,10 +607,8 @@ fn the_capture_chip_s_hover_and_press_carry_the_accent_ground() {
         .next()
         .expect("the helper's own body");
     assert!(
-        chip.contains(".hover(cx.theme().accent)")
-            && chip.contains(".active(")
-            && chip.contains(".mix_oklab(cx.theme().accent_foreground, 0.85)"),
-        "the chip's hover and press keep the accent ground under its ink: {chip}"
+        chip.contains("crate::theme_gen::solid_custom_button("),
+        "the chip routes through solid_custom_button for opaque rest, hover, and press: {chip}"
     );
 }
 

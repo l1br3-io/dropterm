@@ -769,7 +769,7 @@ impl Render for SettingsWindow {
             .min_w_0()
             .bg(root_paint(root.background.as_ref()).unwrap_or(cx.theme().background))
             .text_color(root_paint(root.color.as_ref()).unwrap_or(cx.theme().foreground))
-            .child(self.header(self.shell.read(cx).settings.nav))
+            .child(self.header(self.shell.read(cx).settings.nav, cx))
             .child(row)
     }
 }
@@ -879,7 +879,7 @@ impl SettingsWindow {
     /// shape. Below the column's width the title gives way to the search
     /// box and the page dropdown. The button closes through the shell's one
     /// close.
-    fn header(&self, nav: dropterm::core::popup::NavMode) -> impl IntoElement {
+    fn header(&self, nav: dropterm::core::popup::NavMode, cx: &App) -> impl IntoElement {
         let target = self.shell.clone();
         let lead = match nav {
             dropterm::core::popup::NavMode::Column => gpui::div()
@@ -927,7 +927,7 @@ impl SettingsWindow {
                         Button::new("settings-popup-close-button")
                             .icon(IconName::Close)
                             .small()
-                            .ghost()
+                            .custom(crate::theme_gen::ghost_button_variant(cx))
                             .on_click(move |_, _, cx| {
                                 target.update(cx, crate::app_shell::Shell::close_settings);
                             }),

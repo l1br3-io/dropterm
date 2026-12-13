@@ -527,3 +527,137 @@ fn the_capture_gate_reads_the_file_s_current_map(cx: &mut gpui::TestAppContext) 
         "the capture stays armed, as on any conflict"
     );
 }
+
+#[gpui::test]
+fn keybindings_shortcut_chips_paint_solid_accent_at_rest_across_themes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_shell, mut settings) =
+        settings_rig(cx, dropterm::core::settings::SettingsPage::Keybindings);
+    for (name, dark) in [
+        (dropterm::core::theme_source::GITHUB_THEME_DARK, true),
+        (dropterm::core::theme_source::GITHUB_THEME_LIGHT, false),
+        ("Solarized Light", false),
+    ] {
+        let (expected_rest, expected_hover): (gpui::Background, gpui::Background) = settings
+            .update(|window, cx| {
+                let colors =
+                    dropterm::core::theme_source::by_name(name).expect("shipped scheme resolves");
+                let json = crate::theme_gen::kit_theme_json(&colors, name, dark);
+                let config: gpui_component::ThemeConfig =
+                    serde_json::from_value(json).expect("generated theme parses");
+                gpui_component::Theme::update(cx, |theme| {
+                    theme.apply_config(&std::rc::Rc::new(config));
+                });
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let (hover, _) = crate::theme_gen::solid_button_states(
+                    cx.theme().accent,
+                    cx.theme().accent_foreground,
+                );
+                (cx.theme().accent.into(), hover.into())
+            });
+        settings.simulate_mouse_move(
+            gpui::point(gpui::px(1.), gpui::px(1.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        settings.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let row_bounds = settings
+            .debug_bounds("settings-keybind-row-new_tab")
+            .expect("the New tab keybind row paints");
+        let chip_center = settings.update(|window, _| {
+            let scale = window.scale_factor();
+            let row_top = row_bounds.origin.y.scale(scale);
+            let row_bottom = (row_bounds.origin.y + row_bounds.size.height).scale(scale);
+            window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| {
+                    quad.background == expected_rest
+                        && quad.bounds.origin.y >= row_top
+                        && (quad.bounds.origin.y + quad.bounds.size.height) <= row_bottom
+                })
+                .map(|quad| {
+                    let center = quad.bounds.center();
+                    gpui::point(
+                        gpui::px(center.x.as_f32() / scale),
+                        gpui::px(center.y.as_f32() / scale),
+                    )
+                })
+        });
+        let chip_center = chip_center.unwrap_or_else(|| {
+            panic!(
+                "{name}: keybindings shortcut chip must paint its full opaque accent ground at rest"
+            )
+        });
+        settings.simulate_mouse_move(chip_center, None, gpui::Modifiers::default());
+        settings.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let chip_hovered = settings.update(|window, _| {
+            let scale = window.scale_factor();
+            let row_top = row_bounds.origin.y.scale(scale);
+            let row_bottom = (row_bounds.origin.y + row_bounds.size.height).scale(scale);
+            window.painted_quads().into_iter().any(|quad| {
+                quad.background == expected_hover
+                    && quad.bounds.origin.y >= row_top
+                    && (quad.bounds.origin.y + quad.bounds.size.height) <= row_bottom
+            })
+        });
+        assert!(
+            chip_hovered,
+            "{name}: hovering the shortcut chip must paint its opaque hover fill over the rest ground"
+        );
+    }
+}
+
+#[gpui::test]
+fn settings_close_button_hover_paints_secondary_hover_surface(cx: &mut gpui::TestAppContext) {
+    let (_shell, mut settings) =
+        settings_rig(cx, dropterm::core::settings::SettingsPage::Keybindings);
+    let expected_hover: gpui::Background = settings.update(|window, cx| {
+        let colors =
+            dropterm::core::theme_source::by_name(dropterm::core::theme_source::GITHUB_THEME_DARK)
+                .expect("GitHub Dark resolves");
+        let json = crate::theme_gen::kit_theme_json(&colors, "GitHub Dark", true);
+        let config: gpui_component::ThemeConfig =
+            serde_json::from_value(json).expect("generated theme parses");
+        gpui_component::Theme::update(cx, |theme| {
+            theme.apply_config(&std::rc::Rc::new(config));
+        });
+        window.refresh();
+        window.draw(cx).clear(cx);
+        cx.theme().secondary_hover.into()
+    });
+    let close_bounds = settings
+        .debug_bounds("settings-popup-close")
+        .expect("settings close button renders");
+    settings.simulate_mouse_move(close_bounds.center(), None, gpui::Modifiers::default());
+    settings.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    let hovered_with_surface = settings.update(|window, _| {
+        let scale = window.scale_factor();
+        let top = close_bounds.origin.y.scale(scale);
+        let bottom = (close_bounds.origin.y + close_bounds.size.height).scale(scale);
+        let left = close_bounds.origin.x.scale(scale);
+        let right = (close_bounds.origin.x + close_bounds.size.width).scale(scale);
+        window.painted_quads().into_iter().any(|quad| {
+            quad.background == expected_hover
+                && quad.bounds.origin.x >= left
+                && (quad.bounds.origin.x + quad.bounds.size.width) <= right
+                && quad.bounds.origin.y >= top
+                && (quad.bounds.origin.y + quad.bounds.size.height) <= bottom
+        })
+    });
+    assert!(
+        hovered_with_surface,
+        "hovering the settings close button must paint the theme's secondary_hover surface"
+    );
+}

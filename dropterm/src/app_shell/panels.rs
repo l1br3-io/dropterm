@@ -644,7 +644,7 @@ impl Shell {
             id: Some(&section.id),
             inline: &[],
         });
-        let title = self.panel_section_title(section, theme, shell);
+        let title = self.panel_section_title(section, theme, shell, shared.ghost_button);
         let view_id = section.id.clone();
         let paint_row = |row: &LaidRow| {
             // The row resolves its own `row` node (SE4):

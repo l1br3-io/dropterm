@@ -2,17 +2,13 @@
 
 //! The Keybindings page: rows, live sections, the capture chip, the echo refresh.
 
-use super::{
-    App, Button, ButtonVariants, Entity, Input, SettingsWindow, Shell, Sizable, h_flex, v_flex,
-};
+use super::{App, Button, Entity, Input, SettingsWindow, Shell, Sizable, h_flex, v_flex};
 
 use super::controls::small_button;
 #[cfg(target_os = "linux")]
 use super::controls::standalone_button;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
-use gpui_component::Colorize as _;
-use gpui_component::button::ButtonCustomVariant;
 
 /// The conflict line's holder label: the binding row's label, else
 /// the script command's name, else the id verbatim — the holder a
@@ -44,29 +40,19 @@ fn capture_chip(
     cx: &App,
 ) -> Button {
     let target = target.clone();
-    let variant = ButtonCustomVariant::new(cx)
-        .color(cx.theme().accent)
-        .foreground(cx.theme().accent_foreground)
-        // The Kit's Custom variant leaves hover and active transparent
-        // unless the caller sets them, and the chip's ink is picked for
-        // contrast against the accent ground, not the row behind it, so
-        // both states must carry a ground: the accent at full strength
-        // on hover, pulled toward the ink when held.
-        .hover(cx.theme().accent)
-        .active(
-            cx.theme()
-                .accent
-                .mix_oklab(cx.theme().accent_foreground, 0.85),
-        );
-    Button::new(id)
-        .label(chord)
-        .xsmall()
-        .custom(variant)
-        .on_click(move |_: &gpui::ClickEvent, window, cx| {
-            target.update(cx, |shell, cx| {
-                shell.keybind_capture_start(capture_id.clone(), window, cx);
-            });
-        })
+    crate::theme_gen::solid_custom_button(
+        Button::new(id)
+            .label(chord)
+            .xsmall()
+            .on_click(move |_: &gpui::ClickEvent, window, cx| {
+                target.update(cx, |shell, cx| {
+                    shell.keybind_capture_start(capture_id.clone(), window, cx);
+                });
+            }),
+        cx.theme().accent,
+        cx.theme().accent_foreground,
+        cx,
+    )
 }
 
 /// A live section's heading on the Keybindings page: the muted
@@ -157,24 +143,7 @@ impl SettingsWindow {
             );
         }
         if armed.is_some() {
-            let target = self.shell.clone();
-            page = page.child(
-                h_flex()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(cx.theme().secondary)
-                    .text_size(gpui::px(13.))
-                    .child("Press the chord to bind — Escape cancels")
-                    .child(small_button(
-                        "keybind-capture-cancel",
-                        "Cancel",
-                        move |window, cx| {
-                            target.update(cx, |shell, cx| shell.keybind_capture_end(window, cx));
-                        },
-                    )),
-            );
+            page = page.child(self.capture_banner(cx));
         }
         if let Some((id, holder)) = conflict {
             let holder_label = keybind_holder_label(&holder);
@@ -248,6 +217,27 @@ impl SettingsWindow {
             page = page.child(section);
         }
         page.into_any_element()
+    }
+
+    fn capture_banner(&self, cx: &App) -> gpui::Div {
+        let target = self.shell.clone();
+        h_flex()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .text_size(gpui::px(13.))
+            .child("Press the chord to bind — Escape cancels")
+            .child(small_button(
+                "keybind-capture-cancel",
+                "Cancel",
+                move |window, cx| {
+                    target.update(cx, |shell, cx| shell.keybind_capture_end(window, cx));
+                },
+            ))
     }
 
     /// The Panels' live section (panel-float decision 13): the heading

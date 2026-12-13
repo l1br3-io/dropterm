@@ -22,7 +22,6 @@ use gpui::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, div,
 };
 use gpui_component::ActiveTheme as _;
-use gpui_component::Colorize as _;
 use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -785,30 +784,19 @@ impl DialogSlot {
                     .on_click(move |_: &gpui::ClickEvent, window, cx| {
                         on_outcome(DialogOutcome::Press(id.clone()), window, cx);
                     });
-                let verb = if paint.background.is_some() || paint.color.is_some() {
-                    let mut variant = ButtonCustomVariant::new(cx);
-                    if let Some(background) = paint.background {
-                        variant = variant.color(background);
-                    }
-                    // The cascade's ink, else the one that contrasts
-                    // against the resolved ground — the accent
-                    // button's text picked by the accent's own
-                    // luminance (`readable_on`), never the strip's.
-                    let foreground = paint.color.unwrap_or_else(|| {
-                        paint.background.map_or(fg, crate::tab_bar::readable_on)
-                    });
-                    variant = variant.foreground(foreground);
-                    // The Kit's Custom variant leaves hover and active
-                    // transparent unless the caller sets them, and the
-                    // ink is picked against the painted ground, so a
-                    // painted button's states carry that ground: full
-                    // strength on hover, pulled toward the ink when held.
-                    if let Some(background) = paint.background {
-                        variant = variant
-                            .hover(background)
-                            .active(background.mix_oklab(foreground, 0.85));
-                    }
-                    verb.custom(variant)
+                let verb = if let Some(background) = paint.background {
+                    let foreground = paint
+                        .color
+                        .unwrap_or_else(|| crate::tab_bar::readable_on(background));
+                    crate::theme_gen::solid_custom_button(verb, background, foreground, cx)
+                } else if let Some(color) = paint.color {
+                    let theme = cx.theme();
+                    let variant = ButtonCustomVariant::new(cx)
+                        .color(theme.button_secondary)
+                        .foreground(color)
+                        .hover(theme.button_secondary_hover)
+                        .active(theme.button_secondary_active);
+                    verb.custom(variant).bg(theme.button_secondary)
                 } else {
                     verb.secondary()
                 };
@@ -944,25 +932,19 @@ mod tests {
         );
     }
 
-    /// A painted dialog button's hover and press carry its ground (the
-    /// Kit's Custom variant leaves both transparent unless told, and
-    /// the button's ink is picked against the painted ground, so a
-    /// transparent hover hides the button): full strength on hover, a
-    /// held state in the ink's own family.
     #[test]
     fn a_painted_dialog_button_s_hover_and_press_carry_its_ground() {
         let source = include_str!("dialog_slot.rs");
         let branch = source
-            .split("let verb = if paint.background.is_some() || paint.color.is_some() {")
+            .split("let verb = if let Some(background) = paint.background {")
             .nth(1)
             .expect("the painted-button branch stands")
-            .split("verb.custom(variant)")
+            .split("} else if let Some(color) = paint.color {")
             .next()
             .expect("the branch's own body");
         assert!(
-            branch.contains(".hover(background)")
-                && branch.contains(".active(background.mix_oklab("),
-            "a painted button's hover and press keep its ground: {branch}"
+            branch.contains("crate::theme_gen::solid_custom_button("),
+            "a painted button routes through solid_custom_button for opaque rest, hover, and press: {branch}"
         );
     }
 
@@ -1926,6 +1908,97 @@ mod tests {
         );
         cx.simulate_keystrokes("enter");
         assert_eq!(*log.borrow(), ["select staging"]);
+    }
+
+    #[gpui::test]
+    fn painted_dialog_button_paints_solid_ground_at_rest_across_themes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let mut engine = dropterm::core::style_engine::StyleSet::default();
+        engine.set_builtin(builtin_rules());
+        for (name, dark) in [
+            (dropterm::core::theme_source::GITHUB_THEME_DARK, true),
+            (dropterm::core::theme_source::GITHUB_THEME_LIGHT, false),
+        ] {
+            let colors =
+                dropterm::core::theme_source::by_name(name).expect("shipped scheme resolves");
+            let palette = crate::band::ScriptPalette::from_scheme(&colors);
+            let json = crate::theme_gen::kit_theme_json(&colors, name, dark);
+            let config: gpui_component::ThemeConfig =
+                serde_json::from_value(json).expect("generated theme parses");
+            let window = cx.update(|cx| {
+                gpui_component::Theme::update(cx, |theme| {
+                    theme.apply_config(&std::rc::Rc::new(config));
+                });
+                cx.open_window(
+                    gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+                            origin: gpui::Point::default(),
+                            size: gpui::size(px(1000.), px(800.)),
+                        })),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        cx.new(|cx| {
+                            DialogSlot::new(
+                                fixture_spec(),
+                                &palette,
+                                &engine,
+                                Rc::new(|_, _, _| {}),
+                                window,
+                                cx,
+                            )
+                        })
+                    },
+                )
+                .expect("the window opens")
+            });
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            let (expected_rest, expected_hover): (gpui::Background, gpui::Background) = visual
+                .update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                    let accent = cx.theme().accent;
+                    let ink = crate::tab_bar::readable_on(accent);
+                    let (hover, _) = crate::theme_gen::solid_button_states(accent, ink);
+                    (accent.into(), hover.into())
+                });
+            let rest_quad = visual.update(|window, _| {
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| quad.background == expected_rest)
+                    .map(|quad| {
+                        let scale = window.scale_factor();
+                        let center = quad.bounds.center();
+                        gpui::point(
+                            gpui::px(center.x.as_f32() / scale),
+                            gpui::px(center.y.as_f32() / scale),
+                        )
+                    })
+            });
+            let center = rest_quad.unwrap_or_else(|| {
+                panic!(
+                    "{name}: accent dialog button must paint its full opaque accent background at rest"
+                )
+            });
+            visual.simulate_mouse_move(center, None, gpui::Modifiers::default());
+            visual.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let painted_hover = visual.update(|window, _| {
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .any(|quad| quad.background == expected_hover)
+            });
+            assert!(
+                painted_hover,
+                "{name}: hovering the accent dialog button must paint its opaque hover fill"
+            );
+        }
     }
 }
 
