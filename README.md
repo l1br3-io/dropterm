@@ -22,13 +22,13 @@ A global key summons the terminal from the top (or bottom) edge and hides it aga
 
 ## Installing
 
-One command installs the latest release on Linux and Apple-Silicon Macs into `~/.local`, no sudo:
+One command installs the latest release on Linux and Apple-Silicon Macs, no sudo:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
 ```
 
-On macOS the release carries `dropterm-<version>-aarch64-macos.tar.gz` (Apple Silicon only). The installer verifies the release's signed checksums and installs any missing distro packages; on a manual install, the two X11 libraries the binary loads on every desktop, Wayland included (`libxcb.so.1`, `libxkbcommon-x11.so.0`), are yours to check. The tarballs, the checksums, and the inspect-before-running variant are on the [download page](https://l1br3-io.github.io/dropterm/download/); the [Getting started](docs/docs/getting-started.md) walkthrough ends with your key bound. To uninstall, see the [FAQ](docs/docs/faq.md).
+On Linux this installs into `~/.local`. On Apple-Silicon Macs (`dropterm-<version>-aarch64-macos.tar.gz`), it installs `DropTerm.app` into `~/Applications/` (open from Spotlight or Finder with no Terminal window; unsigned, so allow it once in Privacy & Security) and symlinks `~/.local/bin/dropterm` for CLI verbs. The installer verifies signed checksums and installs missing Linux distro packages; on a manual Linux install, check `libxcb.so.1` and `libxkbcommon-x11.so.0`. Tarballs, checksums, and the inspect-first command are on the [download page](https://l1br3-io.github.io/dropterm/download/); [Getting started](docs/docs/getting-started.md) walks through first launch and shortcuts. To uninstall, see the [FAQ](docs/docs/faq.md).
 
 ### On Windows
 

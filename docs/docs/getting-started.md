@@ -13,37 +13,36 @@ rises.
 
 ## Install
 
-Prebuilt packages and the checksums to verify them are on the
-[download page](https://l1br3-io.github.io/dropterm/download/). On Linux and an
-Apple-Silicon Mac, one command installs the latest release into `~/.local` -
-no sudo:
+Prebuilt packages and checksums are on the
+[download page](https://l1br3-io.github.io/dropterm/download/). On Linux and
+Apple-Silicon Macs, one command installs the latest release without sudo:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/l1br3-io/dropterm/main/scripts/install.sh | sh
 ```
 
-The command resolves the latest release, verifies it against its signed
-checksums, and lays down the `usr/` tree. You can inspect the install script
-before running it, or download a tarball and verify it by hand from the download
-page.
+It verifies the signed checksums, then installs `usr/` into `~/.local` on Linux
+or `DropTerm.app` into `~/Applications/` with a `~/.local/bin/dropterm` CLI
+symlink on macOS. You can inspect the script first or verify a tarball by hand
+from the download page.
 
-On Windows, take the installer or the zip from the
+On Windows, take the installer or zip from the
 [releases page](https://github.com/l1br3-io/dropterm/releases) - a per-user
-install with a Start-menu entry and no password. The files are unsigned, so the
-first run meets Windows' "Windows protected your PC" warning - **More info**,
-then **Run anyway**.
+install with a Start-menu entry and no password. Both the Windows and macOS
+builds are unsigned: Windows asks for **More info**, then **Run anyway**; on
+macOS, right-click `DropTerm.app` and choose **Open** once (or allow it in
+Privacy & Security).
 
-If your desktop is GNOME, log out and back in once after installing - GNOME's
-Shell reads its extension directory once per session, and the first DropTerm
-start after that login offers to turn the extension on.
+On GNOME, log out and back in once after installing so GNOME Shell scans its
+extension directory; the first start after that login offers to turn it on.
 
 ## First launch
 
-Open DropTerm from your app library (the Start menu on Windows) - a click with
-nothing running starts the app and drops the terminal down - or run `dropterm`
-from any terminal. One instance runs: every further launch shows or hides the
-overlay and then exits. No key configured yet? A local run still opens and
-dismisses the overlay - [Common tasks](howto.md) has the recipe.
+Open DropTerm from your app library, Start menu, or Spotlight/Finder on macOS
+(launching `DropTerm.app` needs no Terminal window), or run `dropterm` from any
+terminal. One instance runs: reopening `DropTerm.app` or running another
+command shows or hides the overlay. No key configured yet? [Common tasks](howto.md)
+has the local recipe.
 
 ## The summon key
 

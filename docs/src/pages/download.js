@@ -261,20 +261,27 @@ export default function Download() {
                   {", "}
                   <code>DROPTERM_PREFIX</code>
                   {", "}
+                  <code>DROPTERM_APP_DIR</code>
+                  {", "}
                   <code>DROPTERM_NO_MODIFY_PATH</code>
                   {") and the exact file list are in the script header."}
                 </p>
                 {macos && (
                   <p>
-                    {"On a Mac the same command installs the macOS build — "}
-                    {"Apple silicon only, no "}
-                    <code>.app</code>
-                    {" bundle — and seats the optional completions file "}
+                    {"On Apple-silicon Macs the same command installs "}
+                    <code>DropTerm.app</code>
+                    {" into "}
+                    <code>~/Applications/</code>
+                    {" (no sudo, no Terminal window on launch), symlinks "}
+                    <code>~/.local/bin/dropterm</code>
+                    {" for CLI verbs, and seats the optional completions file "}
                     {"under "}
                     <code>
                       ~/Library/Application Support/io.github.l1br3_io.dropterm/
                     </code>
-                    {"."}
+                    {". The bundle is unsigned: on first launch, right-click "}
+                    <code>DropTerm.app</code>
+                    {" and choose Open (or allow it in Privacy & Security)."}
                   </p>
                 )}
               </div>
