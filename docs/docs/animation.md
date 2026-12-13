@@ -8,7 +8,7 @@ description: "The 150 ms slide and its reversal rules, on layer-shell desktops, 
 
 When the slide is on, showing and hiding the terminal slides the whole drawer in from, and back out toward, the screen edge it is anchored to, over about 150 milliseconds. It is pure movement - no fade - and the drawer never changes size mid-slide.
 
-You toggle it with `slide_animation_enabled` (default `false`; the switch is on the Dropdown page of the [Settings](settings.md)): `true` opts into the slide, and `false` keeps show and hide instant.
+You toggle it with `slide_animation_enabled` (default `false`; the switch is in the Dropdown section on the General page of [Settings](settings.md)): `true` opts into the slide, and `false` keeps show and hide instant.
 
 The rules the slide follows everywhere:
 
@@ -33,4 +33,4 @@ The [D-Bus contract](dbus.md)'s `SlideAnimationEnabled` keeps its shape: it says
 
 The slide runs inside the window exactly as on layer-shell desktops: the drop-down is a transparent canvas the size of the resting drawer, and the content's painted offset carries the travel while the window never moves. `slide_animation_enabled` (default `false`) opts in, and a toggle arriving mid-slide reverses it, the same rules as everywhere else.
 
-Where to read more: the toggle's row in [configuration](configuration.md#behavior-toggles), the switch on the Dropdown page of [Settings](settings.md), the GNOME limitations in [known issues](known-issues.md), and the D-Bus member `SlideAnimationEnabled` in [the contract](dbus.md).
+Where to read more: the toggle's row in [configuration](configuration.md#behavior-toggles), the switch on the General page of [Settings](settings.md), the GNOME limitations in [known issues](known-issues.md), and the D-Bus member `SlideAnimationEnabled` in [the contract](dbus.md).

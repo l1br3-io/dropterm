@@ -2,7 +2,7 @@
 title: Settings
 sidebar_label: Settings window
 hide_title: true
-description: "The eleven pages, the setup wizard, and how the popup behaves."
+description: "The ten pages, the setup wizard, and how the popup behaves."
 redirect_from:
   - /settings/
 ---
@@ -24,7 +24,7 @@ Five ways in:
 - press `Ctrl+Shift+I` while the terminal has keyboard focus,
 - pick "Settings…" in the terminal's context menu,
 - click the gear button at the right end of the tab strip (it lays whenever the strip stands),
-- pick a `Settings: …` row in the command palette (eleven, one per page, [command palette](command-palette.md)),
+- pick a `Settings: …` row in the command palette (ten, one per page, [command palette](command-palette.md)),
 - pick "Settings…" in a band's right-click menu.
 
 Every trigger opens Settings on the requested page (Appearance when none is named). A trigger while it is open switches the page. The terminal stays where it is - nothing is hidden for Settings, nothing is brought back when it closes.
@@ -37,16 +37,15 @@ Every trigger opens Settings on the requested page (Appearance when none is name
 
 ## The sidebar
 
-The page column on the left lists eleven pages under three headers, the open page marked:
+The page column on the left lists ten pages under three headers, the open page marked:
 
 **Terminal**
 
-- **General** (the General information block - the version line, the **Open config file** button, the **Run setup again** button, the **About** button, and the project link - over the Advanced section's `respect_panel`, `layer`, `keyboard_mode` rows)
+- **General** (the General information block - the version line, the **Open config file** button, the **Run setup again** button, the **About** button, and the project link - over the Dropdown section's hide on focus loss, slide animation, and start-at-login switch, and the Advanced section's `respect_panel`, `layer`, `keyboard_mode` rows)
 - **Appearance** (the font picker, size, opacity, the dark and light color scheme pickers - [theming](theming.md#color-schemes) - and the Application theme dropdown)
 - **Window** (height, width, alignment, edge)
 - **Tabs** (the hide button, new-tab placement and directory, close confirmation, session persistence)
 - **Side panel** (each side panel's switch and its section list - its own section below)
-- **Dropdown** (hide on focus loss, slide animation)
 - **Terminal** (shell, arguments, default directory, scrollback, the scrollbar, bell notifications, inline images, shell integration)
 - **Auto complete** (input mode, the ghost, the suggestion menu - [configuration](configuration.md#auto-complete))
 
@@ -59,7 +58,7 @@ The page column on the left lists eleven pages under three headers, the open pag
 
 - **Plugins** (the plugin manager - its own section below)
 
-Every exposed control appears exactly once across the eleven pages. A section page renders its title over one bordered group of its rows. Nothing folds away.
+Every exposed control appears exactly once across the ten pages. A section page renders each section's title over one bordered group of its rows. Nothing folds away.
 
 Clicking a page swaps the content pane and writes nothing. An in-flight draft elsewhere survives the turn. The one exception is leaving Profiles, which clears its draft and any armed delete.
 
@@ -89,7 +88,7 @@ At the top, above the in-app groups, the **Global** group holds the summon key's
 - a "Set up the summon key…" button that opens the setup wizard on its summon page, over Settings (below);
 - while DropTerm set a key itself, the row also carries **Remove the key DropTerm set**: it deletes exactly the entry DropTerm wrote and touches nothing you bound by hand.
 
-The global key differs from every row below it: on Linux it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more, and never captures. On macOS and Windows the summon is DropTerm's own global key: the **Global** group's "Toggle the overlay" row carries a click-to-capture chip, a **Revert** button whenever the chord differs from the platform default, and the live registration status directly beneath (`registered: ...` or `not registered (...): ...`). The start-at-login switch (**Start at login** on macOS, **Start with Windows** on Windows) stays in the Drop-down card - see [keybindings](keybindings.md#the-summon-key).
+The global key differs from every row below it: on Linux it must fire while the terminal is hidden, so it lives in the desktop's own shortcut config rather than in `custom_key_binds` - this row shows what is bound there and how to bind more, and never captures. On macOS and Windows the summon is DropTerm's own global key: the **Global** group's "Toggle the overlay" row carries a click-to-capture chip, a **Revert** button whenever the chord differs from the platform default, and the live registration status directly beneath (`registered: ...` or `not registered (...): ...`). The start-at-login switch (**Start at login** on macOS, **Start with Windows** on Windows) lives in the General page's Dropdown section - see [keybindings](keybindings.md#the-summon-key).
 
 On first run, with a setup question still owed, the **setup wizard** opens over the terminal on Linux, macOS, and Windows: a popup that covers it whole, with its own header (the title "Set up" and a close button). It asks each question once, a page at a time, with a step indicator above and Back and a forward button below.
 
@@ -120,7 +119,7 @@ The footer follows the origin:
 - Both Settings openers show the wizard over Settings; leaving it there, by **Close** or the header's close button, leaves the page unanswered and returns you to Settings as you left it.
 - A warm launch (a D-Bus forward, a toggle summon) never opens the wizard.
 
-The General page opens on the **General information** block, above the Advanced section's rows. The block's rows, top to bottom:
+The General page opens on the **General information** block, above the Dropdown and Advanced sections. The block's rows, top to bottom:
 
 - the version line,
 - **Open config file** - opens `config.ron`, this build's own store ([configuration](configuration.md)), in the system's default viewer,
@@ -128,7 +127,7 @@ The General page opens on the **General information** block, above the Advanced 
 - **About DropTerm**, whose **Open** button brings up the About card - the version, the description, the support link, the config path, and the license - over Settings,
 - **Project**, a link to the repository at `github.com/l1br3-io/dropterm`.
 
-The Advanced section keeps its heading and its rows beneath the block.
+The Dropdown section sits beneath the block, followed by the Advanced section (Linux only).
 
 The editor is a search box on top, then every bindable action grouped (Clipboard, Tabs, Zoom, Other). Each row shows its effective binding: the custom chord if one is set, otherwise every default chord joined (`Ctrl + + / Ctrl + = / Ctrl + Shift + + / Ctrl + Shift + =` for zoom-in), or `None` for actions that ship unbound or are cleared. The full default table lives in [keybindings](keybindings.md).
 
@@ -272,7 +271,7 @@ Each control carries a short description of what it does; when its edit takes ef
 | `autosuggestions_completions_extended` | live - the table reloads on the echo: off answers the embedded floor alone (the installed file's commands stop completing), on adds the tier beside it again (a re-toggle reuses the already-parsed file; a system data file does not change under a running app) |
 | `images_enabled` | live - off makes the next OSC 1337 sequence inert (nothing decodes or places, no error; already-placed images keep rendering), on renders from the next sequence ([images](images.md)) |
 
-These toggles (the Tabs and Dropdown pages) default to `true` - with one exception, the slide animation, which ships off:
+These toggles (the Tabs page and the General page's Dropdown section) default to `true` - with one exception, the slide animation, which ships off:
 
 - `session_persistence_enabled` is symmetric: `false` stops session saves *and* skips launch restore. The existing saved session is never deleted or rewritten by disabling.
 - `slide_animation_enabled` ships `false`: show/hide is instant unless you opt into the 150 ms slide with `true`.

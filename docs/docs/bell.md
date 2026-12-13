@@ -18,7 +18,7 @@ Notification portal, so no portal is involved. Rules:
 |---|---|
 | Only while hidden | when the overlay is visible, the tab-bar 🔔 marker alone carries the signal. |
 | One notification per tab per hide period | a bell storm (`while true; printf '\a'; done`) yields a single notification - the per-tab latch clears the next time the terminal is shown. |
-| Toggle with `bell_notification_enabled` (default `true`, the Dropdown page of the [Settings](settings.md)) | it applies at the next bell - the tab-bar markers are unaffected either way. |
+| Toggle with `bell_notification_enabled` (default `true`, the Terminal page of [Settings](settings.md)) | it applies at the next bell - the tab-bar markers are unaffected either way. |
 | No notification daemon | the post fails with a `warn` log. Nothing surfaces and the terminal is unaffected. |
 
 ## Finished-command notifications
@@ -34,6 +34,6 @@ run falls back to "Command finished in 2:41". Rules:
 | Only while hidden | a visible terminal already carries the signal - the command chip's frozen pair on the active tab, the activity marker on the rest. |
 | Only past the threshold | a hidden `ls` that finishes never pings. `command_finish_notification_after_secs` (default `5` seconds) sets the minimum duration. A finish exactly at the threshold counts. |
 | One notification per tab per hide period | the per-tab latch - the bell's exact shape - clears the next time the terminal is shown, so the next hidden long command notifies again. |
-| Toggle with `command_finish_notification_enabled` (default `true`, the Dropdown page of the [Settings](settings.md)) | both keys apply at the next finish. |
+| Toggle with `command_finish_notification_enabled` (default `true`, the Terminal page of [Settings](settings.md)) | both keys apply at the next finish. |
 
-Where to read more: the keys' rows in [configuration](configuration.md#behavior-toggles), the switches on the Dropdown page of [Settings](settings.md), the command chip's frozen pair on [bands](bands.md), and the tray's About card in [the FAQ](faq.md).
+Where to read more: the keys' rows in [configuration](configuration.md#behavior-toggles), the switches on the Terminal page of [Settings](settings.md), the command chip's frozen pair on [bands](bands.md), and the tray's About card in [the FAQ](faq.md).
