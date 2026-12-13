@@ -671,7 +671,6 @@ pub fn drawer_description(key: ConfigKey) -> String {
         }
         ConfigKey::HideOnFocusLoss => "Hide the terminal when another window takes focus".into(),
         ConfigKey::SlideAnimationEnabled => "Animate show and hide with a 150 ms slide".into(),
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
         ConfigKey::Hotkey => "The global key that shows and hides the terminal".into(),
         // The variant loads on every OS; only macOS and Windows host
         // the row, so Linux never renders this line.

@@ -189,13 +189,10 @@ fn every_caption_rendered_key_s_description_is_the_spec_s_table() {
     for (key, expected) in table {
         assert_eq!(drawer_description(key), expected, "{key:?}");
     }
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    {
-        assert_eq!(
-            drawer_description(ConfigKey::Hotkey),
-            "The global key that shows and hides the terminal"
-        );
-    }
+    assert_eq!(
+        drawer_description(ConfigKey::Hotkey),
+        "The global key that shows and hides the terminal"
+    );
     // The StartAtLogin variant loads on every OS, only macOS and
     // Windows host its row; the line is asserted on all targets.
     assert_eq!(
