@@ -331,6 +331,88 @@ pub fn registration_state(spec: &str, outcome: &Result<(), String>) -> Registrat
     }
 }
 
+/// Result of pressing a key while the Global summon-hotkey chip is
+/// armed in Settings -> Keybindings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaptureVerdict {
+    /// Valid `Modifier+...+Key` chord, canonicalized for persistence.
+    Commit(String),
+    /// Matches the already-stored chord (canonically); disarm quietly.
+    Own,
+    /// Modifier key pressed alone; remain armed.
+    BareModifier,
+    /// Non-modifier key pressed with no modifier; refuse and remain armed.
+    NoModifier,
+    /// Key not representable in the global hotkey grammar; refuse and remain armed.
+    Unsupported(String),
+}
+
+fn is_bare_modifier_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "" | "shift"
+            | "control"
+            | "ctrl"
+            | "alt"
+            | "option"
+            | "super"
+            | "meta"
+            | "logo"
+            | "platform"
+            | "command"
+            | "cmd"
+    )
+}
+
+/// Maps a GPUI keystroke's modifier flags and key name onto a
+/// [`CaptureVerdict`] against the currently stored `current` chord.
+pub fn capture_hotkey(modifiers: Modifiers, key: &str, current: &str) -> CaptureVerdict {
+    // Reject empty or bare modifier keys first so holding Alt/Ctrl/Cmd
+    // never flashes an error while the user composes a chord.
+    if is_bare_modifier_key(key) {
+        return CaptureVerdict::BareModifier;
+    }
+    if !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.logo) {
+        return CaptureVerdict::NoModifier;
+    }
+    let parsed_key = if key == " " {
+        Some(Key::Space)
+    } else {
+        parse_key(key)
+    };
+    let Some(parsed_key) = parsed_key else {
+        return CaptureVerdict::Unsupported(key.to_string());
+    };
+    let captured = Hotkey {
+        modifiers,
+        key: parsed_key,
+    };
+    if parse_hotkey(current).ok() == Some(captured) {
+        return CaptureVerdict::Own;
+    }
+    CaptureVerdict::Commit(captured.to_string())
+}
+
+/// Whether `current` differs from `default` in canonical parsed form.
+/// Unparseable stored strings count as customized so Revert can recover them.
+pub fn is_customized(current: &str, default: &str) -> bool {
+    match (parse_hotkey(current), parse_hotkey(default)) {
+        (Ok(cur), Ok(def)) => cur != def,
+        _ => true,
+    }
+}
+
+/// Human-readable registration status line for the Keybindings Global row.
+pub fn registration_status_line(state: &RegistrationState) -> Option<String> {
+    match state {
+        RegistrationState::Inert => None,
+        RegistrationState::Registered(spec) => Some(format!("registered: {spec}")),
+        RegistrationState::Refused(spec, reason) => {
+            Some(format!("not registered ({spec}): {reason}"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,6 +605,161 @@ mod tests {
         assert_eq!(
             registration_state("Ctrl+Q", &Ok(())),
             RegistrationState::Registered("Ctrl+Q".to_string())
+        );
+    }
+
+    #[test]
+    fn capture_hotkey_accepts_valid_gpui_chords() {
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            capture_hotkey(alt, " ", "Ctrl+`"),
+            CaptureVerdict::Commit("Alt+Space".to_string())
+        );
+        assert_eq!(
+            capture_hotkey(alt, "space", "Ctrl+`"),
+            CaptureVerdict::Commit("Alt+Space".to_string())
+        );
+
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            capture_hotkey(ctrl, "`", "Alt+Space"),
+            CaptureVerdict::Commit("Ctrl+`".to_string())
+        );
+        assert_eq!(
+            capture_hotkey(ctrl, "backquote", "Alt+Space"),
+            CaptureVerdict::Commit("Ctrl+`".to_string())
+        );
+        assert_eq!(
+            capture_hotkey(ctrl, "grave", "Alt+Space"),
+            CaptureVerdict::Commit("Ctrl+`".to_string())
+        );
+
+        let ctrl_shift = Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            capture_hotkey(ctrl_shift, "f12", "Alt+Space"),
+            CaptureVerdict::Commit("Ctrl+Shift+F12".to_string())
+        );
+
+        let logo = Modifiers {
+            logo: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            capture_hotkey(logo, "k", "Alt+Space"),
+            CaptureVerdict::Commit("Super+K".to_string())
+        );
+        assert_eq!(
+            capture_hotkey(alt, "enter", "Ctrl+`"),
+            CaptureVerdict::Commit("Alt+Return".to_string())
+        );
+    }
+
+    #[test]
+    fn capture_hotkey_returns_own_on_canonical_match() {
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            capture_hotkey(alt, "space", "alt+space"),
+            CaptureVerdict::Own
+        );
+        assert_eq!(
+            capture_hotkey(alt, " ", "Option+Space"),
+            CaptureVerdict::Own
+        );
+    }
+
+    #[test]
+    fn capture_hotkey_stays_armed_on_empty_or_bare_modifier() {
+        let none = Modifiers::default();
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        for key in [
+            "", "shift", "control", "ctrl", "alt", "option", "super", "meta", "logo", "platform",
+            "command", "cmd",
+        ] {
+            assert_eq!(
+                capture_hotkey(none, key, "Alt+Space"),
+                CaptureVerdict::BareModifier,
+                "bare modifier '{key}' with no flags"
+            );
+            assert_eq!(
+                capture_hotkey(alt, key, "Alt+Space"),
+                CaptureVerdict::BareModifier,
+                "bare modifier '{key}' with alt held"
+            );
+        }
+    }
+
+    #[test]
+    fn capture_hotkey_refuses_bare_non_modifier_keys() {
+        let none = Modifiers::default();
+        assert_eq!(
+            capture_hotkey(none, "a", "Alt+Space"),
+            CaptureVerdict::NoModifier
+        );
+        assert_eq!(
+            capture_hotkey(none, "f12", "Alt+Space"),
+            CaptureVerdict::NoModifier
+        );
+        assert_eq!(
+            capture_hotkey(none, "space", "Alt+Space"),
+            CaptureVerdict::NoModifier
+        );
+    }
+
+    #[test]
+    fn capture_hotkey_refuses_unsupported_keys() {
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            capture_hotkey(ctrl, "semicolon", "Alt+Space"),
+            CaptureVerdict::Unsupported("semicolon".to_string())
+        );
+        assert_eq!(
+            capture_hotkey(ctrl, "comma", "Alt+Space"),
+            CaptureVerdict::Unsupported("comma".to_string())
+        );
+    }
+
+    #[test]
+    fn is_customized_compares_canonical_forms_and_flags_unparseable() {
+        assert!(!is_customized("Alt+Space", "Alt+Space"));
+        assert!(!is_customized("option+space", "Alt+Space"));
+        assert!(!is_customized("control+backquote", "Ctrl+`"));
+        assert!(is_customized("Ctrl+Shift+F12", "Alt+Space"));
+        assert!(is_customized("not-a-hotkey", "Alt+Space"));
+        assert!(is_customized("", "Alt+Space"));
+    }
+
+    #[test]
+    fn registration_status_line_formats_each_state() {
+        assert_eq!(registration_status_line(&RegistrationState::Inert), None);
+        assert_eq!(
+            registration_status_line(&RegistrationState::Registered("Alt+Space".to_string())),
+            Some("registered: Alt+Space".to_string())
+        );
+        assert_eq!(
+            registration_status_line(&RegistrationState::Refused(
+                "Alt+Space".to_string(),
+                "already taken".to_string()
+            )),
+            Some("not registered (Alt+Space): already taken".to_string())
         );
     }
 }
