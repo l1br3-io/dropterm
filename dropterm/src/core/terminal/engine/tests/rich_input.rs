@@ -307,3 +307,89 @@ fn a_foreground_child_stands_the_overlays_aside() {
         "the foreground child to take the screen",
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn a_direct_shell_profile_spawn_is_live_in_rich_mode_and_tracks_cwd_changes() {
+    use crate::core::config::DropTermConfig;
+    use crate::core::spawn::{SpawnCommand, spawn_parts};
+    use alacritty_terminal::tty::Shell as PtyShell;
+
+    let config = DropTermConfig {
+        shell: Some("/bin/bash".to_owned()),
+        ..DropTermConfig::default()
+    };
+    let parts = spawn_parts(
+        &SpawnCommand::Profile {
+            name: "Sandbox".to_owned(),
+            command: "/bin/bash --norc --noprofile".to_owned(),
+            cwd: None,
+            env: None,
+        },
+        &config,
+    );
+
+    let start_dir = std::env::temp_dir().join(format!(
+        "dropterm-rich-profile-start-{}",
+        std::process::id()
+    ));
+    let next_dir =
+        std::env::temp_dir().join(format!("dropterm-rich-profile-next-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&start_dir);
+    let _ = std::fs::remove_dir_all(&next_dir);
+    std::fs::create_dir_all(&start_dir).expect("start dir");
+    std::fs::create_dir_all(&next_dir).expect("next dir");
+
+    let mut env = parts.env;
+    env.insert("PS1".to_owned(), "$ ".to_owned());
+    let pty_options = Options {
+        shell: Some(PtyShell::new(parts.program, parts.trailing)),
+        working_directory: Some(start_dir.clone()),
+        drain_on_exit: true,
+        env,
+    };
+    let options = TerminalOptions {
+        input_mode: InputMode::Rich,
+        autosuggestions_enabled: true,
+        autosuggestions_menu_enabled: true,
+        spawned_program: "/bin/bash".to_owned(),
+        ..isolated_options()
+    };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut terminal = Terminal::with_path_stat(
+        Box::new(PlainHost::default()),
+        TabId(0),
+        tx,
+        Config::default(),
+        &pty_options,
+        &options,
+        &Colors::default(),
+        None,
+    )
+    .expect("spawn profile bash terminal");
+
+    drive_to_a_bottom_prompt(&mut terminal);
+    poll_update_until(
+        &mut terminal,
+        |t| !t.foreground_child_running() && t.overlays_live(),
+        "a direct shell profile to be idle and live in rich mode",
+    );
+
+    let cd_command = format!("cd '{}'\r", next_dir.display());
+    terminal.input_no_scroll(cd_command.into_bytes());
+    let expected = std::fs::canonicalize(&next_dir).expect("canonical next dir");
+    poll_update_until(
+        &mut terminal,
+        |t| {
+            t.working_directory()
+                .and_then(|dir| std::fs::canonicalize(dir).ok())
+                .as_deref()
+                == Some(expected.as_path())
+        },
+        "the profile shell's working directory to follow cd",
+    );
+
+    drop(terminal);
+    let _ = std::fs::remove_dir_all(&start_dir);
+    let _ = std::fs::remove_dir_all(&next_dir);
+}

@@ -68,3 +68,45 @@ fn for_command_under_an_unintegrated_profile_builds_no_emitter_argv() {
     assert!(request.env.is_empty());
     assert_eq!(request.profile_id.as_deref(), Some("ssh"));
 }
+
+#[test]
+fn for_command_integrates_a_direct_shell_profile_without_wrapping() {
+    let mut config = request_config();
+    config.shell = Some("/bin/bash".to_string());
+    config.shell_integration = true;
+    config.profiles = vec![dropterm::core::profile::Profile {
+        name: "Sandbox".to_string(),
+        command: "/bin/bash".to_string(),
+        cwd: None,
+        color_scheme: None,
+        env: None,
+        font_size: None,
+        scrollback_lines: None,
+        input_mode: Some(dropterm::core::config::InputMode::Rich),
+        plugins: None,
+        font_name: None,
+        opacity: None,
+        input_ghost: None,
+        input_menu: None,
+        input_auto_popup: None,
+        input_descriptions: None,
+        input_badges: None,
+        input_icons: None,
+        input_argument_hint: None,
+        input_compact_rows: None,
+        autosuggestions_paths_enabled: None,
+        autosuggestions_commands_enabled: None,
+        autosuggestions_history_context: None,
+        autosuggestions_delay_ms: None,
+        images_enabled: None,
+        shell_integration: None,
+        bell_notification_enabled: None,
+        close_confirmation_enabled: None,
+    }];
+    let request =
+        PaneRequest::for_command(&profile_command("Sandbox", "/bin/bash"), None, &config, &[]);
+    assert_eq!(request.program, "/bin/bash");
+    assert_eq!(request.args.first().map(String::as_str), Some("--rcfile"));
+    assert_eq!(request.profile_id.as_deref(), Some("Sandbox"));
+    assert_eq!(request.spawned_as, "/bin/bash");
+}

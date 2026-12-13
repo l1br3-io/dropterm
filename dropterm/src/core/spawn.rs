@@ -147,15 +147,143 @@ fn preset_env(map: Option<&BTreeMap<String, String>>) -> HashMap<String, String>
 }
 
 /// What a spawn actually runs once its command resolves: the program
-/// the pty execs, the trailing arguments handed to it, and the
-/// profile identity the spawn carries — id and env only ever
-/// together, and only when the preset's command line actually runs.
+/// the pty execs, the trailing arguments handed to it, the profile
+/// identity the spawn carries — id and env only ever together, and
+/// only when the preset's command line actually runs — and whether
+/// the command is wrapped in `DropTerm`'s command-then-shell preamble.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SpawnParts {
     pub program: String,
     pub trailing: Vec<String>,
     pub profile_id: Option<String>,
     pub env: HashMap<String, String>,
+    /// True when the spawn wraps a profile's command line inside
+    /// `DropTerm`'s command-then-shell preamble (`<shell> -c "<cmd>; exec <shell>"`,
+    /// PowerShell `-NoExit -Command <cmd>`, or `cmd /K <cmd>`), so shell
+    /// integration rewrites the tail rather than the direct shell invocation.
+    pub wrapped: bool,
+}
+
+/// Whether `program`'s basename names a known interactive shell.
+pub fn is_known_shell(program: &str) -> bool {
+    let Some(name) = Path::new(program).file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "bash"
+            | "zsh"
+            | "fish"
+            | "sh"
+            | "dash"
+            | "ksh"
+            | "csh"
+            | "tcsh"
+            | "mksh"
+            | "ash"
+            | "rbash"
+            | "nu"
+            | "elvish"
+            | "ion"
+            | "xonsh"
+            | "bash.exe"
+            | "pwsh"
+            | "pwsh.exe"
+            | "powershell"
+            | "powershell.exe"
+            | "cmd"
+            | "cmd.exe"
+    )
+}
+
+/// Shell syntax or quotes that require a shell `-c` parser rather than
+/// direct whitespace-split exec.
+fn has_shell_syntax(line: &str) -> bool {
+    line.chars().any(|c| {
+        matches!(
+            c,
+            ';' | '|' | '&' | '<' | '>' | '`' | '$' | '(' | ')' | '\'' | '"' | '\n' | '\r'
+        )
+    })
+}
+
+/// Whether `(program, trailing)` launches an interactive shell directly
+/// rather than executing a command/script and exiting.
+fn is_interactive_shell_invocation(program: &str, trailing: &[String]) -> bool {
+    let Some(name) = Path::new(program).file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe" => trailing.iter().all(|arg| {
+            if !arg.starts_with('-') {
+                return false;
+            }
+            let flag = arg.to_ascii_lowercase();
+            let head = flag.split_once(':').map_or(flag.as_str(), |(name, _)| name);
+            !matches!(
+                head,
+                "-c" | "-command"
+                    | "-f"
+                    | "-file"
+                    | "-e"
+                    | "-ec"
+                    | "-encodedcommand"
+                    | "-noninteractive"
+                    | "-noni"
+            )
+        }),
+        "cmd" | "cmd.exe" => trailing.is_empty(),
+        "bash" | "zsh" | "fish" | "sh" | "dash" | "ksh" | "csh" | "tcsh" | "mksh" | "ash"
+        | "rbash" | "nu" | "elvish" | "ion" | "xonsh" | "bash.exe" => {
+            let mut expect_value = false;
+            for arg in trailing {
+                if expect_value {
+                    expect_value = false;
+                    continue;
+                }
+                if arg == "--" || arg == "-" || !arg.starts_with('-') {
+                    return false;
+                }
+                if arg == "-c" || arg == "--command" || arg == "-s" || arg.starts_with("--command=")
+                {
+                    return false;
+                }
+                if arg == "--rcfile" || arg == "--init-file" || arg == "--init-command" {
+                    expect_value = true;
+                } else if !arg.starts_with("--") {
+                    if lower == "fish" && arg == "-C" {
+                        expect_value = true;
+                    } else if arg[1..].chars().any(|c| matches!(c, 'c' | 's')) {
+                        return false;
+                    }
+                }
+            }
+            !expect_value
+        }
+        _ => false,
+    }
+}
+
+/// If `command` is a runnable direct interactive shell invocation (including
+/// a kept WSL value), return its direct `(program, trailing)` so a profile
+/// runs the shell directly as the PTY child instead of nesting it under
+/// `<shell> -c "<command>; exec <shell>"`.
+fn direct_shell_parts(command: &str) -> Option<(String, Vec<String>)> {
+    if has_shell_syntax(command) {
+        return None;
+    }
+    if let Some((program, distro)) = wsl::split(command) {
+        return program_is_runnable(&program).then(|| {
+            let trailing = distro
+                .map(|name| vec!["-d".to_owned(), name])
+                .unwrap_or_default();
+            (program, trailing)
+        });
+    }
+    let (program, trailing) = profile::command_line_parts(command)?;
+    (is_interactive_shell_invocation(&program, &trailing) && program_is_runnable(&program))
+        .then_some((program, trailing))
 }
 
 /// Resolves a [`SpawnCommand`] against the config's shell settings —
@@ -163,9 +291,12 @@ pub struct SpawnParts {
 /// every rule is testable headless. A shell path pairs with the
 /// config's shell arguments; an explicit `--cmd` line carries its own
 /// trailing arguments and never inherits them: `--cmd htop` must not
-/// run `htop --login`. A profile spawn runs its command as a preamble
-/// of the resolved shell with a guaranteed interactive tail (the
-/// command-then-shell ruling, 2026-10-12): `sh -c "<line>; exec sh"`,
+/// run `htop --login`. A profile whose command is itself a runnable
+/// interactive shell runs directly under the profile's identity so the
+/// shell owns the PTY (status chips, cwd tracking, shell integration,
+/// and rich input stay live); any other profile command runs as a
+/// preamble of the resolved shell with a guaranteed interactive tail
+/// (the command-then-shell ruling, 2026-10-12): `sh -c "<line>; exec sh"`,
 /// so a command that finishes — `ls`, an unrunnable `a` — leaves the
 /// tab alive with its output above the prompt and the profile's whole
 /// identity intact (id, env, appearance); an unrunnable program is
@@ -196,6 +327,7 @@ pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnPart
                     trailing,
                     profile_id: None,
                     env: HashMap::new(),
+                    wrapped: false,
                 }
             }
             None => SpawnParts {
@@ -203,6 +335,7 @@ pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnPart
                 trailing: config.args.clone(),
                 profile_id: None,
                 env: HashMap::new(),
+                wrapped: false,
             },
         }
     };
@@ -221,6 +354,7 @@ pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnPart
                     trailing,
                     profile_id: None,
                     env: HashMap::new(),
+                    wrapped: false,
                 }
             }
             _ if program_is_runnable(shell) => SpawnParts {
@@ -266,6 +400,20 @@ pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnPart
                 );
                 return plain();
             }
+            // A profile running an interactive shell directly must own the
+            // PTY rather than nesting under `<shell> -c "<cmd>; exec <shell>"`:
+            // nesting leaves the outer wrapper holding `shell_pid`, which
+            // freezes `/proc/<pid>/cwd`, holds `foreground_child_running` true
+            // forever, and skips shell integration on the real shell.
+            if let Some((program, trailing)) = direct_shell_parts(command) {
+                return SpawnParts {
+                    program,
+                    trailing,
+                    profile_id: Some(name.clone()),
+                    env: preset_env(env.as_ref()),
+                    wrapped: false,
+                };
+            }
             // The command-then-shell ruling: the stored line becomes a
             // preamble of the resolved shell, closed by `exec` of the
             // same shell — the terminal the command leaves behind is an
@@ -298,6 +446,7 @@ pub fn spawn_parts(command: &SpawnCommand, config: &DropTermConfig) -> SpawnPart
                 program: shell,
                 profile_id: Some(name.clone()),
                 env: preset_env(env.as_ref()),
+                wrapped: true,
             }
         }
     }
@@ -619,6 +768,7 @@ mod tests {
             trailing: Vec::new(),
             profile_id: None,
             env: HashMap::new(),
+            wrapped: false,
         }
     }
 
@@ -648,8 +798,170 @@ mod tests {
                     ("DROPTERM_PROFILE".to_string(), "ssh-prod".to_string()),
                     ("TERM_PROGRAM".to_string(), "dropterm-ssh".to_string()),
                 ]),
+                wrapped: true,
             }
         );
+    }
+
+    #[test]
+    fn spawn_parts_runs_an_interactive_shell_profile_directly_with_identity_intact() {
+        // A profile whose command is a runnable interactive shell runs
+        // directly (no outer `<shell> -c "<cmd>; exec <shell>"` wrapper),
+        // keeping its profile id and env intact even when the shell path
+        // differs from the global resolved shell.
+        let config = test_config(&[], None);
+        let bash = runnable_shell_fixture("bash");
+        let bash_path = bash.to_string_lossy().into_owned();
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "Sandbox".to_string(),
+                    command: bash_path.clone(),
+                    cwd: None,
+                    env: Some(env_map()),
+                },
+                &config,
+            ),
+            SpawnParts {
+                program: bash_path.clone(),
+                trailing: Vec::new(),
+                profile_id: Some("Sandbox".to_string()),
+                env: HashMap::from([
+                    ("DROPTERM_PROFILE".to_string(), "ssh-prod".to_string()),
+                    ("TERM_PROGRAM".to_string(), "dropterm-ssh".to_string()),
+                ]),
+                wrapped: false,
+            }
+        );
+        assert_eq!(
+            spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "Login".to_string(),
+                    command: format!("{bash_path} --login --norc"),
+                    cwd: None,
+                    env: None,
+                },
+                &config,
+            ),
+            SpawnParts {
+                program: bash_path,
+                trailing: vec!["--login".to_string(), "--norc".to_string()],
+                profile_id: Some("Login".to_string()),
+                env: HashMap::new(),
+                wrapped: false,
+            }
+        );
+        let _ = std::fs::remove_dir_all(bash.parent().expect("fixture dir"));
+    }
+
+    #[test]
+    fn spawn_parts_still_wraps_non_interactive_compound_or_missing_shell_profiles() {
+        let config = test_config(&[], None);
+        let bash = runnable_shell_fixture("bash");
+        let bash_path = bash.to_string_lossy().into_owned();
+        for command in [
+            format!("{bash_path} /tmp/script.sh"),
+            format!("{bash_path} -lc echo"),
+            format!("{bash_path}; echo done"),
+            format!("{bash_path} && true"),
+            format!("{bash_path} --rcfile '/tmp/my rc'"),
+            "/dropterm-not-a-real-dir/bash".to_string(),
+        ] {
+            let result = spawn_parts(
+                &SpawnCommand::Profile {
+                    name: "wrapped".to_string(),
+                    command: command.clone(),
+                    cwd: None,
+                    env: None,
+                },
+                &config,
+            );
+            assert!(
+                result.wrapped,
+                "{command} must keep the command-then-shell wrap"
+            );
+            assert_eq!(result.program, "/bin/sh", "{command}");
+            assert_eq!(
+                result.trailing,
+                vec!["-c".to_string(), format!("{command}; exec /bin/sh")],
+                "{command}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(bash.parent().expect("fixture dir"));
+    }
+
+    #[test]
+    fn spawn_parts_runs_direct_powershell_cmd_and_wsl_profiles_without_wrapping() {
+        let config = test_config(&[], None);
+        let pwsh = runnable_shell_fixture("pwsh.exe");
+        let pwsh_path = pwsh.to_string_lossy().into_owned();
+        let direct_pwsh = spawn_parts(
+            &SpawnCommand::Profile {
+                name: "ps".to_string(),
+                command: format!("{pwsh_path} -NoLogo"),
+                cwd: None,
+                env: None,
+            },
+            &config,
+        );
+        assert_eq!(
+            direct_pwsh,
+            SpawnParts {
+                program: pwsh_path.clone(),
+                trailing: vec!["-NoLogo".to_string()],
+                profile_id: Some("ps".to_string()),
+                env: HashMap::new(),
+                wrapped: false,
+            }
+        );
+        let wrapped_pwsh = spawn_parts(
+            &SpawnCommand::Profile {
+                name: "ps-cmd".to_string(),
+                command: format!("{pwsh_path} -Command Get-Date"),
+                cwd: None,
+                env: None,
+            },
+            &config,
+        );
+        assert!(wrapped_pwsh.wrapped, "pwsh -Command must keep the wrap");
+
+        let cmd = runnable_shell_fixture("cmd.exe");
+        let cmd_path = cmd.to_string_lossy().into_owned();
+        let direct_cmd = spawn_parts(
+            &SpawnCommand::Profile {
+                name: "cmd".to_string(),
+                command: cmd_path.clone(),
+                cwd: None,
+                env: None,
+            },
+            &config,
+        );
+        assert!(!direct_cmd.wrapped);
+        assert_eq!(direct_cmd.program, cmd_path);
+
+        let (loader, wsl_cmd) = wsl_value("-d Ubuntu");
+        let direct_wsl = spawn_parts(
+            &SpawnCommand::Profile {
+                name: "ubuntu".to_string(),
+                command: wsl_cmd,
+                cwd: None,
+                env: None,
+            },
+            &config,
+        );
+        assert_eq!(
+            direct_wsl,
+            SpawnParts {
+                program: loader.display().to_string(),
+                trailing: vec!["-d".to_string(), "Ubuntu".to_string()],
+                profile_id: Some("ubuntu".to_string()),
+                env: HashMap::new(),
+                wrapped: false,
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(pwsh.parent().expect("fixture dir"));
+        let _ = std::fs::remove_dir_all(cmd.parent().expect("fixture dir"));
     }
 
     #[test]
@@ -721,7 +1033,13 @@ mod tests {
     /// shell reaches `spawn_parts` on every system — runnability is
     /// the path's own on unix and the `.exe` extension's on Windows.
     fn runnable_shell_fixture(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dropterm-spawn-wrap-{name}"));
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "dropterm-spawn-wrap-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("fixture dir");
         let path = dir.join(name);
@@ -763,6 +1081,7 @@ mod tests {
                     ("DROPTERM_PROFILE".to_string(), "ssh-prod".to_string()),
                     ("TERM_PROGRAM".to_string(), "dropterm-ssh".to_string()),
                 ]),
+                wrapped: true,
             }
         );
     }
@@ -802,6 +1121,7 @@ mod tests {
                 trailing: vec!["-c".to_string(), "htop".to_string()],
                 profile_id: None,
                 env: HashMap::new(),
+                wrapped: false,
             }
         );
     }
@@ -896,6 +1216,7 @@ mod tests {
                 ],
                 profile_id: None,
                 env: HashMap::new(),
+                wrapped: false,
             }
         );
     }
@@ -915,6 +1236,7 @@ mod tests {
                 trailing: vec!["--login".to_string()],
                 profile_id: None,
                 env: HashMap::new(),
+                wrapped: false,
             }
         );
     }
@@ -951,6 +1273,7 @@ mod tests {
                 trailing: vec!["-d".to_string(), "Ubuntu".to_string()],
                 profile_id: None,
                 env: HashMap::new(),
+                wrapped: false,
             }
         );
     }

@@ -57,6 +57,48 @@ pub(super) fn px_height(height: f32) -> u32 {
     px
 }
 
+/// The directory `git_branch` walks for the active tab: a standing local
+/// OSC 7 report outranks the `/proc` cwd on Unix (matching the directory
+/// chip), a remote report walks nothing on the local filesystem, and no
+/// report falls back to `cwd`.
+pub(super) fn branch_dir<'a>(
+    cwd: Option<&'a std::path::Path>,
+    reported: Option<&'a dropterm::core::terminal::ReportedCwd>,
+    hostname: Option<&str>,
+) -> Option<&'a std::path::Path> {
+    let Some(report) = reported else {
+        return cwd;
+    };
+    if report.names_remote_host(hostname) {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // On Windows `Terminal::working_directory()` already derives the
+        // Windows-form path from `reported_cwd`.
+        cwd
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Some(std::path::Path::new(&report.path))
+    }
+}
+
+/// The shell name the status mirror carries for the active tab: the pane's
+/// own spawned shell when it was spawned as a known shell (so a `zsh` or
+/// `fish` profile shows its own shell when idle), else the config's
+/// resolved shell (the interactive tail of a wrapped profile).
+pub(super) fn active_shell_name(
+    spawned: &str,
+    config: &dropterm::core::config::DropTermConfig,
+) -> String {
+    if dropterm::core::spawn::is_known_shell(spawned) {
+        spawned.to_owned()
+    } else {
+        config.resolved_shell()
+    }
+}
+
 /// The paste-refusal verdict's window — readable,
 /// unlike the copy flash: a verdict the user must read to learn
 /// their paste failed.
@@ -904,9 +946,13 @@ impl Shell {
             .and_then(|id| self.tabs.running_comm(id));
         // Always gathered, the `.git` walk included: the mirror
         // carries the branch.
-        let branch = status::git_branch(cwd.as_deref());
+        let branch = status::git_branch(branch_dir(
+            cwd.as_deref(),
+            reported_cwd.as_ref(),
+            self.hostname.as_deref(),
+        ));
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let shell = self.config.resolved_shell();
+        let shell = active_shell_name(pane.read(cx).spawn_program(), &self.config);
         let frozen =
             frozen_duration.map(|duration| (frozen_name.clone().unwrap_or_default(), duration));
         // The inputs, built once a tick and ungated:

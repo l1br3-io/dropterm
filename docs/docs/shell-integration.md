@@ -41,7 +41,7 @@ The integration's rules carry over: the kill switch skips the add-on (the folder
 
 A distribution whose name carries spaces lists no row: the configured value spells the distribution in words (`wsl.exe -d <name>`), and a spaced name cannot be told apart from extra words. If you name distributions without spaces, they list ([known issues](known-issues.md)).
 
-A profile tab (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its **interactive tail only**: the wrap's `exec <shell>` line becomes the integrated spawn, so the preamble command runs bare - no marks, no timing, no verdicts.
+A profile tab whose command is a direct interactive shell (for example `/bin/bash`, `/usr/bin/zsh`, or `fish`) spawns that shell directly and integrates it the same way as a plain tab. A profile tab whose command runs a program or one-shot preamble (a `ssh web` preset, a `htop` one-shot-then-shell) integrates its **interactive tail only**: the wrap's `exec <shell>` line becomes the integrated spawn, so the preamble command runs bare - no marks, no timing, no verdicts.
 
 ## What stays untouched
 

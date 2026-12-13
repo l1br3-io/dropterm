@@ -174,3 +174,51 @@ pub(super) fn standing_bands(
         .map(|(band, edge)| (band.id.clone(), edge, band.height_px))
         .collect()
 }
+
+#[test]
+fn branch_dir_prefers_local_reported_cwd_and_skips_remote() {
+    use dropterm::core::terminal::ReportedCwd;
+    use std::path::Path;
+
+    let fallback = Path::new("/fallback");
+    assert_eq!(
+        crate::app_shell::bands::branch_dir(Some(fallback), None, Some("box")),
+        Some(fallback)
+    );
+    let local = ReportedCwd {
+        host: Some("box".to_owned()),
+        path: "/reported".to_owned(),
+    };
+    assert_eq!(
+        crate::app_shell::bands::branch_dir(Some(fallback), Some(&local), Some("box")),
+        Some(Path::new("/reported"))
+    );
+    let remote = ReportedCwd {
+        host: Some("web-prod".to_owned()),
+        path: "/srv/app".to_owned(),
+    };
+    assert_eq!(
+        crate::app_shell::bands::branch_dir(Some(fallback), Some(&remote), Some("box")),
+        None
+    );
+}
+
+#[test]
+fn active_shell_name_uses_the_pane_s_shell_for_shell_profiles_and_falls_back_otherwise() {
+    let config = DropTermConfig {
+        shell: Some("/bin/sh".to_owned()),
+        ..DropTermConfig::default()
+    };
+    assert_eq!(
+        crate::app_shell::bands::active_shell_name("/usr/bin/zsh", &config),
+        "/usr/bin/zsh"
+    );
+    assert_eq!(
+        crate::app_shell::bands::active_shell_name("htop", &config),
+        "/bin/sh"
+    );
+    assert_eq!(
+        crate::app_shell::bands::active_shell_name("", &config),
+        "/bin/sh"
+    );
+}

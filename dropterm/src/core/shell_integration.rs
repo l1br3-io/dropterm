@@ -203,6 +203,7 @@ fn integrate_plain(shell: Shell, parts: &SpawnParts, seat: &Path) -> SpawnParts 
         trailing: parts.trailing.clone(),
         profile_id: parts.profile_id.clone(),
         env: parts.env.clone(),
+        wrapped: parts.wrapped,
     };
     match shell {
         Shell::Bash => {
@@ -247,6 +248,7 @@ fn integrate_tail(shell: Shell, parts: &SpawnParts, seat: &Path) -> Option<Spawn
         trailing: parts.trailing.clone(),
         profile_id: parts.profile_id.clone(),
         env: parts.env.clone(),
+        wrapped: parts.wrapped,
     };
     // The PowerShell tail rides its wrap's own `-Command` word: the
     // dot-source lands in front of the command, pre-quoted with its
@@ -312,11 +314,12 @@ pub(crate) fn decide_against_seat(
     let Some(shell) = Shell::of(&parts.program) else {
         return Injection::Skipped(SkipReason::UnsupportedShell);
     };
-    // A profile spawn's wrap words are DropTerm's own: for PowerShell
-    // the scan reads a plain spawn's arguments only (windows-powershell,
-    // P43) — the `-Command` riding the wrap is never the user's
-    // choice. The other shells' profiles scan their trailing as today.
-    let scanned: &[String] = if shell == Shell::PowerShell && parts.profile_id.is_some() {
+    // A wrapped profile spawn's wrap words are DropTerm's own: for
+    // PowerShell the scan reads direct spawns' arguments only
+    // (windows-powershell, P43) — the `-Command` riding the wrap is
+    // never the user's choice. Direct shell profiles scan their own
+    // arguments like plain spawns so `-NoProfile` is respected.
+    let scanned: &[String] = if shell == Shell::PowerShell && parts.wrapped {
         &[]
     } else {
         &parts.trailing
@@ -328,11 +331,10 @@ pub(crate) fn decide_against_seat(
         );
         return Injection::Skipped(SkipReason::UserFlagConflict);
     }
-    // A profile spawn whose wrap stands (the id records it)
-    // integrates the interactive tail only; every degraded arm —
-    // the blank line, the unrunnable shell — lands on the plain
-    // shape and integrates as one.
-    let integrated = if parts.profile_id.is_some() {
+    // A wrapped profile spawn integrates the interactive tail only;
+    // direct interactive shell profiles and plain/degraded spawns
+    // integrate directly.
+    let integrated = if parts.wrapped {
         integrate_tail(shell, parts, seat)
     } else {
         Some(integrate_plain(shell, parts, seat))
@@ -395,6 +397,7 @@ fn clone_parts(parts: &SpawnParts) -> SpawnParts {
         trailing: parts.trailing.clone(),
         profile_id: parts.profile_id.clone(),
         env: parts.env.clone(),
+        wrapped: parts.wrapped,
     }
 }
 
@@ -521,6 +524,7 @@ fn wsl_line_parts(mut line: Vec<String>, original: &SpawnParts) -> SpawnParts {
         trailing: line,
         profile_id: original.profile_id.clone(),
         env: original.env.clone(),
+        wrapped: original.wrapped,
     }
 }
 
@@ -788,6 +792,7 @@ mod tests {
             trailing: trailing.iter().map(|s| (*s).to_owned()).collect(),
             profile_id: None,
             env: HashMap::new(),
+            wrapped: false,
         }
     }
 
@@ -795,6 +800,7 @@ mod tests {
         SpawnParts {
             trailing: vec!["-c".to_owned(), format!("{command}; exec {program}")],
             profile_id: Some("named".to_owned()),
+            wrapped: true,
             ..parts(program, &[])
         }
     }
@@ -1108,6 +1114,7 @@ mod tests {
                 "htop".to_owned(),
             ],
             profile_id: Some("named".to_owned()),
+            wrapped: true,
             ..parts("pwsh.exe", &[])
         };
         match decide_against_seat(&profile, &wrapped, &seat) {
@@ -1143,12 +1150,74 @@ mod tests {
         let wrapped = SpawnParts {
             trailing: vec!["/K".to_owned(), "dir".to_owned()],
             profile_id: Some("named".to_owned()),
+            wrapped: true,
             ..parts("cmd.exe", &[])
         };
         match decide_against_seat(&profile, &wrapped, &seat) {
             Injection::Skipped(reason) => assert_eq!(reason, SkipReason::UnsupportedShell),
             Injection::Injected(_) => panic!("cmd never integrates"),
         }
+        let _ = std::fs::remove_dir_all(&seat);
+    }
+
+    #[test]
+    fn a_direct_shell_profile_integrates_directly_and_keeps_its_identity() {
+        let seat = seat_dir("decide-direct-profile");
+        let bash_cmd = SpawnCommand::Profile {
+            name: "Sandbox".to_owned(),
+            command: "/usr/bin/bash".to_owned(),
+            cwd: None,
+            env: None,
+        };
+        let direct_bash = SpawnParts {
+            profile_id: Some("Sandbox".to_owned()),
+            ..parts("/usr/bin/bash", &["--login"])
+        };
+        match decide_against_seat(&bash_cmd, &direct_bash, &seat) {
+            Injection::Injected(parts) => {
+                assert_eq!(parts.program, "/usr/bin/bash");
+                assert_eq!(parts.profile_id.as_deref(), Some("Sandbox"));
+                assert!(!parts.wrapped);
+                assert_eq!(
+                    parts.trailing,
+                    vec![
+                        "--rcfile".to_owned(),
+                        seat.join("dropterm.bash").display().to_string(),
+                        "--login".to_owned(),
+                    ]
+                );
+            }
+            Injection::Skipped(reason) => panic!("direct bash profile integrates, got {reason:?}"),
+        }
+
+        let direct_pwsh = SpawnParts {
+            profile_id: Some("PS".to_owned()),
+            ..parts("pwsh.exe", &[])
+        };
+        match decide_against_seat(&bash_cmd, &direct_pwsh, &seat) {
+            Injection::Injected(parts) => {
+                assert_eq!(parts.profile_id.as_deref(), Some("PS"));
+                assert_eq!(
+                    parts.trailing,
+                    vec![
+                        "-NoLogo".to_owned(),
+                        "-NoExit".to_owned(),
+                        "-Command".to_owned(),
+                        format!(". '{}'", seat.join("dropterm.ps1").display()),
+                    ]
+                );
+            }
+            Injection::Skipped(reason) => panic!("direct pwsh profile integrates, got {reason:?}"),
+        }
+
+        let direct_pwsh_conflict = SpawnParts {
+            profile_id: Some("PS".to_owned()),
+            ..parts("pwsh.exe", &["-NoProfile"])
+        };
+        assert_eq!(
+            decide_against_seat(&bash_cmd, &direct_pwsh_conflict, &seat),
+            Injection::Skipped(SkipReason::UserFlagConflict)
+        );
         let _ = std::fs::remove_dir_all(&seat);
     }
 

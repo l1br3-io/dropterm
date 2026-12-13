@@ -133,6 +133,19 @@ impl TerminalPane {
     /// Behavior toggle or a delay edit applies at the next update with no
     /// respawn, the libcosmic config echo's own shape.
     pub(crate) fn apply_options(&mut self, options: TerminalOptions, cx: &mut Context<Self>) {
+        // Spawn truth is fixed at pane construction (`Terminal::set_config`
+        // ignores these fields); keep it on the pane's stored copy too so
+        // `spawn_program()` stays accurate after a live config or
+        // completions pass.
+        let options = TerminalOptions {
+            spawned_program: self.options.spawned_program.clone(),
+            spawn_wsl: self.options.spawn_wsl.clone(),
+            spawn_home: self.options.spawn_home.clone(),
+            spawn_path: self.options.spawn_path.clone(),
+            hostname: self.options.hostname.clone(),
+            spawn_env_names: self.options.spawn_env_names.clone(),
+            ..options
+        };
         let colors = self.skin.colors;
         {
             let mut engine = self.terminal.lock().expect("engine lock");

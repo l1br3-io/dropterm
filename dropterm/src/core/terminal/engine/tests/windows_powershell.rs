@@ -114,6 +114,7 @@ fn powershell_reports_its_marks_under_the_windows_pty() {
         trailing: Vec::new(),
         profile_id: None,
         env: HashMap::new(),
+        wrapped: false,
     };
     let Injection::Injected(integrated) = decide_against_seat(&command, &parts, &seat) else {
         panic!("a plain PowerShell spawn integrates");

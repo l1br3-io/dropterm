@@ -72,3 +72,34 @@ fn a_pane_boots_in_the_configured_family_and_a_live_edit_lands(cx: &mut gpui::Te
     let edited = cx.update(|cx| pane.read(cx).skin.font.family.to_string());
     assert_eq!(edited, fallback, "the live edit lands the resolved family");
 }
+
+#[gpui::test]
+fn apply_options_preserves_the_pane_s_spawn_truth(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let config = request_config();
+    let _handoff = PanePumpHandoff::arm();
+    let (_terminal, pane) = cx
+        .update(|cx| {
+            let request = PaneRequest::for_command(
+                &dropterm::core::spawn::SpawnCommand::Shell("/bin/sh".to_string()),
+                None,
+                &config,
+                &[],
+            );
+            boot_pane(cx, &config, request, None, TabId(0), None)
+        })
+        .expect("boot the pane");
+    let _events = take_boot_events();
+    assert_eq!(
+        cx.update(|cx| pane.read(cx).spawn_program().to_owned()),
+        "/bin/sh"
+    );
+
+    let fresh = crate::terminal::suggest::pane_options(&config, None, None);
+    cx.update(|cx| pane.update(cx, |pane, cx| pane.apply_options(fresh, cx)));
+    assert_eq!(
+        cx.update(|cx| pane.read(cx).spawn_program().to_owned()),
+        "/bin/sh",
+        "apply_options must keep spawn truth instead of overwriting it with empty defaults"
+    );
+}
