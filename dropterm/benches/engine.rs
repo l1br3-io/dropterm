@@ -22,7 +22,13 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 
-bench_group!(engine_benches, parse_ascii);
+bench_group!(
+    engine_benches,
+    parse_ascii,
+    parse_sgr,
+    parse_cjk,
+    feed_scroll
+);
 bench_main!(engine_benches);
 
 /// The grid the benches build: a real pane shape whose setup cost stays
@@ -33,6 +39,22 @@ const SCREEN_LINES: usize = 24;
 /// Per-iteration corpus size (the spec's ruled ~1 MiB sample), so the
 /// whole suite measures in seconds.
 const CORPUS_BYTES: usize = 1 << 20;
+
+/// The prose vocabulary the ASCII and SGR corpora share.
+const PROSE_WORDS: [&[u8]; 8] = [
+    b"the",
+    b"engine",
+    b"parses",
+    b"escape",
+    b"sequences",
+    b"into",
+    b"grid",
+    b"cells",
+];
+
+/// The scroll corpus' budget: four feeds of the parse corpora, the
+/// damage-heavy shape where every line scrolls the grid.
+const SCROLL_BYTES: usize = 4 << 20;
 
 /// The corpus generator: a fixed-seed xorshift, because a time-, env-,
 /// or filesystem-derived corpus would not survive a revision comparison.
@@ -55,17 +77,33 @@ impl Xorshift {
 
 /// The ASCII corpus: prose-shaped lines with no escapes, the `cat` shape.
 fn corpus_ascii() -> Vec<u8> {
-    const WORDS: [&[u8]; 8] = [
-        b"the",
-        b"engine",
-        b"parses",
-        b"escape",
-        b"sequences",
-        b"into",
-        b"grid",
-        b"cells",
-    ];
-    let mut rng = Xorshift(0x1D87_2B79);
+    prose_lines(CORPUS_BYTES, 0x1D87_2B79)
+}
+
+/// Prose-shaped lines from a fixed-seed xorshift. The one generator three
+/// corpora share: pure functions of the budget and the seed, so revisions
+/// bench byte-identical inputs.
+fn prose_lines(bytes: usize, seed: u32) -> Vec<u8> {
+    let mut rng = Xorshift(seed);
+    let mut corpus = Vec::with_capacity(bytes);
+    while corpus.len() < bytes {
+        let words = 3 + rng.below(9);
+        for word in 0..words {
+            if word > 0 {
+                corpus.push(b' ');
+            }
+            corpus.extend_from_slice(PROSE_WORDS[rng.below(8) as usize]);
+        }
+        corpus.push(b'\n');
+    }
+    corpus
+}
+
+/// The SGR corpus: the prose lines with attribute runs interleaved, the
+/// parse-heavy shape where every run restarts the cell styling.
+fn corpus_sgr() -> Vec<u8> {
+    const RUNS: [&[u8]; 6] = [b"1", b"3", b"4", b"31", b"32", b"0"];
+    let mut rng = Xorshift(0x2F6E_2B17);
     let mut corpus = Vec::with_capacity(CORPUS_BYTES);
     while corpus.len() < CORPUS_BYTES {
         let words = 3 + rng.below(9);
@@ -73,11 +111,45 @@ fn corpus_ascii() -> Vec<u8> {
             if word > 0 {
                 corpus.push(b' ');
             }
-            corpus.extend_from_slice(WORDS[rng.below(8) as usize]);
+            corpus.extend_from_slice(b"\x1b[");
+            corpus.extend_from_slice(RUNS[rng.below(6) as usize]);
+            corpus.extend_from_slice(b"m");
+            corpus.extend_from_slice(PROSE_WORDS[rng.below(8) as usize]);
+        }
+        corpus.extend_from_slice(b"\x1b[0m\n");
+    }
+    corpus
+}
+
+/// The CJK corpus: wide-glyph content, the double-width cell path.
+fn corpus_cjk() -> Vec<u8> {
+    const PHRASES: [&str; 6] = [
+        "設定ファイル",
+        "を読み込みます",
+        "端末エミュレータ",
+        "描画の性能",
+        "測定します",
+        "グリッド",
+    ];
+    let mut rng = Xorshift(0x51ED_2701);
+    let mut corpus = Vec::with_capacity(CORPUS_BYTES);
+    while corpus.len() < CORPUS_BYTES {
+        let phrases = 3 + rng.below(9);
+        for phrase in 0..phrases {
+            if phrase > 0 {
+                corpus.push(b' ');
+            }
+            corpus.extend_from_slice(PHRASES[rng.below(6) as usize].as_bytes());
         }
         corpus.push(b'\n');
     }
     corpus
+}
+
+/// The scroll corpus: a four-feed budget of the prose shape, where every
+/// line scrolls the grid and scars the scrollback.
+fn corpus_scroll() -> Vec<u8> {
+    prose_lines(SCROLL_BYTES, 0x6A09_E667)
 }
 
 /// The `Dimensions` stand-in: the fork's own tuple impl is
@@ -114,25 +186,48 @@ fn bench_term() -> Term<VoidListener> {
 /// One criterion group per bench, named after its target fn, so a
 /// `just bench parse_ascii` filter matches the report section directly.
 /// The group carries the throughput; the case carries the iter loop.
+fn parse_ascii(c: &mut Criterion<BenchMeasurement>) {
+    feed_bench(c, "parse_ascii", &corpus_ascii());
+}
+
+fn parse_sgr(c: &mut Criterion<BenchMeasurement>) {
+    feed_bench(c, "parse_sgr", &corpus_sgr());
+}
+
+fn parse_cjk(c: &mut Criterion<BenchMeasurement>) {
+    feed_bench(c, "parse_cjk", &corpus_cjk());
+}
+
+fn feed_scroll(c: &mut Criterion<BenchMeasurement>) {
+    feed_bench(c, "feed_scroll", &corpus_scroll());
+}
+
+/// The one loop every corpus bench runs: a fresh bare `Term` per
+/// iteration, the whole corpus through the fork's parser, then the
+/// damage taken and reset the way the app's frame takes it. One criterion
+/// group per corpus, named after its target fn, so a `just bench
+/// parse_ascii` filter matches the report section directly.
+//
 // The const-block form clippy suggests would fail the debug `just
 // clippy` build; the assert targets the bench run, which builds release.
 #[expect(
     clippy::assertions_on_constants,
     reason = "the profile is compile-constant; the guard fails a debug bench run at runtime"
 )]
-fn parse_ascii(c: &mut Criterion<BenchMeasurement>) {
+fn feed_bench(c: &mut Criterion<BenchMeasurement>, group_name: &str, corpus: &[u8]) {
     assert!(
         !cfg!(debug_assertions),
         "benches measure the release profile - run them through just bench"
     );
-    let corpus = corpus_ascii();
-    let mut group = c.benchmark_group("parse_ascii");
+    let mut group = c.benchmark_group(group_name.to_string());
     group.throughput(Throughput::Bytes(corpus.len() as u64));
-    group.bench_function("1mib", |b| {
+    group.bench_function(format!("{}mib", corpus.len() >> 20), |b| {
         b.iter(|| {
             let mut term = bench_term();
             let mut processor: Processor<StdSyncHandler> = Processor::new();
-            processor.advance(&mut term, &corpus);
+            processor.advance(&mut term, corpus);
+            black_box(term.damage());
+            term.reset_damage();
             black_box(term.grid().cursor.point);
         });
     });
