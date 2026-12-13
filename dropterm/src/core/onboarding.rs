@@ -703,7 +703,7 @@ pub fn shorten_home(path: &Path, home: Option<&Path>) -> String {
 }
 
 /// The login page's label for the platform it renders on: macOS
-/// seats a LaunchAgent and reads "Start at login"; Windows seats the
+/// seats a `LaunchAgent` and reads "Start at login"; Windows seats the
 /// Run key and keeps the page's own name. The page's enum variant
 /// keeps its Windows name; only what the person reads follows the
 /// platform. The platform arrives as an argument, so both labels

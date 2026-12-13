@@ -1754,7 +1754,7 @@ fn confirm_with_the_login_switch_off_writes_the_entry_off(cx: &mut gpui::TestApp
         assert!(
             view.read(cx).start_at_login_on(),
             "the switch ships on at first run"
-        )
+        );
     });
     click(&mut wizard, "onboarding-start-at-login-switch");
     cx.run_until_parked();
@@ -1762,7 +1762,7 @@ fn confirm_with_the_login_switch_off_writes_the_entry_off(cx: &mut gpui::TestApp
         assert!(
             !view.read(cx).start_at_login_on(),
             "the switch's press turns it off"
-        )
+        );
     });
     assert!(
         requests(&log).is_empty(),
@@ -1826,7 +1826,7 @@ fn replay_opens_the_login_switch_at_the_entrys_current_state(cx: &mut gpui::Test
                 view.read(cx).start_at_login_on(),
                 on,
                 "replay reads the entry's state at open"
-            )
+            );
         });
     }
     let (view, _log, _wizard) =
@@ -1835,7 +1835,7 @@ fn replay_opens_the_login_switch_at_the_entrys_current_state(cx: &mut gpui::Test
         assert!(
             view.read(cx).start_at_login_on(),
             "a first run ships the switch on"
-        )
+        );
     });
 }
 
