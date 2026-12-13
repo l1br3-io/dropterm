@@ -640,234 +640,241 @@ impl Shell {
 
     /// The tick's drain: every event off the Lua host lands here, one
     /// arm per event.
+    pub(super) fn drain_lua_host(&mut self, cx: &mut Context<Self>) {
+        while self.drain_one_lua_host_event(cx) {}
+    }
+
+    /// Apply the next queued Lua host event, returning `false` when the
+    /// channel is empty. Stepping one event at a time lets tests observe
+    /// intermediate states before later events in the same channel undo
+    /// them.
     #[expect(
         clippy::too_many_lines,
         reason = "the host's whole out-arm in one walk: every event's own arm, the pump's shape"
     )]
-    pub(super) fn drain_lua_host(&mut self, cx: &mut Context<Self>) {
-        while let Some(event) = self.lua_host.try_event() {
-            match event {
-                dropterm::core::lua_host::HostEvent::Log(line) => println!("{line}"),
-                dropterm::core::lua_host::HostEvent::SegmentsDirty => {
-                    // A script pulled its own refresh through the
-                    // reserved emit: the pull is the one cadence's
-                    // second trigger, and the rail
-                    // re-asks with it.
-                    self.panel_rail.note_dirty();
+    pub(super) fn drain_one_lua_host_event(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(event) = self.lua_host.try_event() else {
+            return false;
+        };
+        match event {
+            dropterm::core::lua_host::HostEvent::Log(line) => println!("{line}"),
+            dropterm::core::lua_host::HostEvent::SegmentsDirty => {
+                // A script pulled its own refresh through the
+                // reserved emit: the pull is the one cadence's
+                // second trigger, and the rail
+                // re-asks with it.
+                self.panel_rail.note_dirty();
+            }
+            dropterm::core::lua_host::HostEvent::OpenDialog { spec } => {
+                self.pending_dialog = Some(spec);
+                cx.notify();
+            }
+            dropterm::core::lua_host::HostEvent::OutputOpen {
+                plugin,
+                name,
+                panel,
+            } => {
+                let lines = self.open_output_channel(&plugin, &name, panel);
+                for line in &lines {
+                    println!("{line}");
                 }
-                dropterm::core::lua_host::HostEvent::OpenDialog { spec } => {
-                    self.pending_dialog = Some(spec);
+                if !lines.is_empty() {
                     cx.notify();
-                }
-                dropterm::core::lua_host::HostEvent::OutputOpen {
-                    plugin,
-                    name,
-                    panel,
-                } => {
-                    let lines = self.open_output_channel(&plugin, &name, panel);
-                    for line in &lines {
-                        println!("{line}");
-                    }
-                    if !lines.is_empty() {
-                        cx.notify();
-                    }
-                }
-                dropterm::core::lua_host::HostEvent::OutputLine { plugin, name, text } => {
-                    self.output_channels.line(&plugin, &name, text);
-                    cx.notify();
-                }
-                dropterm::core::lua_host::HostEvent::OutputClear { plugin, name } => {
-                    self.output_channels.clear(&plugin, &name);
-                    cx.notify();
-                }
-                // The progress seat's whole report (progress-slot
-                // spec): stored as it came, an empty one included, and
-                // the band's next refresh lays it.
-                dropterm::core::lua_host::HostEvent::Progress { item } => {
-                    self.script_progress = item;
-                    cx.notify();
-                }
-                dropterm::core::lua_host::HostEvent::PanelViewsSync { views } => {
-                    self.note_panel_views(views, cx);
-                }
-                dropterm::core::lua_host::HostEvent::PanelAnswer {
-                    token,
-                    stale,
-                    values,
-                } => {
-                    self.panel_rail.apply_reply(token, stale, values);
-                    cx.notify();
-                }
-                dropterm::core::lua_host::HostEvent::TabVerb(verb) => {
-                    self.apply_plugin_tab_verb(verb, cx);
-                }
-                dropterm::core::lua_host::HostEvent::PanelVerb {
-                    call,
-                    panel,
-                    bounds,
-                } => self.apply_panel_verb(call, &panel, bounds, cx),
-                dropterm::core::lua_host::HostEvent::TabChipsProvider { sources } => {
-                    // The report's list against the last one
-                    //. An empty list closes the
-                    // gate and clears nothing, one source leaving's
-                    // rule; the same non-empty list again is no
-                    // arrival, so a reload that registers the same
-                    // sources asks nobody; and a different non-empty
-                    // list arms one whole-list re-ask, so a source
-                    // that joined is asked at once and one that left
-                    // withdraws its keys, the round's reply replacing
-                    // every tab's decoration.
-                    let changed = sources != self.tab_chips_sources;
-                    self.tab_chips.note_provider(!sources.is_empty());
-                    if changed && !sources.is_empty() {
-                        self.tab_chips.invalidate();
-                    }
-                    self.tab_chips_sources = sources;
-                }
-                dropterm::core::lua_host::HostEvent::TabRowsProvider { present } => {
-                    self.tab_rows.note_provider(present);
-                    // A load that ends with no source returns every
-                    // tab to the app's own (tab-rows spec, R11). The
-                    // badge seat above keeps its decorations painted
-                    // when its source leaves; this seat clears.
-                    if !present && self.tabs.clear_content() {
-                        cx.notify();
-                    }
-                }
-                dropterm::core::lua_host::HostEvent::TabChips {
-                    token,
-                    stale,
-                    values,
-                } => self.land_tab_chips(token, stale, values, cx),
-                dropterm::core::lua_host::HostEvent::TabRows {
-                    token,
-                    stale,
-                    values,
-                } => self.land_tab_rows(token, stale, values, cx),
-                dropterm::core::lua_host::HostEvent::TabTitleProvider { present } => {
-                    self.tab_titles.note_provider(present);
-                    self.close_dialog(cx);
-                }
-                dropterm::core::lua_host::HostEvent::CommandsSync { commands } => {
-                    self.note_script_commands(commands, cx);
-                }
-                dropterm::core::lua_host::HostEvent::StylesSync { plugin, rules } => {
-                    // The caller's whole sheet, replacing: the
-                    // plugin's old rules leave, the new rules join at
-                    // the arrival end, and the surfaces repaint by
-                    // the standing notify.
-                    self.style_engine
-                        .borrow_mut()
-                        .replace_runtime_sheet(&plugin, rules);
-                    cx.notify();
-                }
-                dropterm::core::lua_host::HostEvent::StylesReset => {
-                    // A fresh interpreter: every runtime sheet died
-                    // with the old one — the shell drops all
-                    // runtime sheets, manifest sheets standing.
-                    let dropped = self.style_engine.borrow_mut().clear_runtime_sheets();
-                    if dropped > 0 {
-                        println!(
-                            "dropterm: plugins: {dropped} runtime style rules dropped at reload"
-                        );
-                        cx.notify();
-                    }
-                }
-                dropterm::core::lua_host::HostEvent::SendText { tab, text } => {
-                    // Fire-and-forget the other way (script-commands
-                    // spec): the tick writes the bytes to the named
-                    // pane's PTY as raw input — the typed-input path,
-                    // no bracketed paste — and a dead tab drops with
-                    // one line, nothing written.
-                    let id = TabId(tab);
-                    match self.panes.get(&id) {
-                        Some(pane) => {
-                            let engine = pane.read(cx).terminal.clone();
-                            let mut engine = engine.lock().expect("engine lock");
-                            engine.input_scroll(text.into_bytes());
-                            engine.needs_update = true;
-                        }
-                        None => {
-                            println!("dropterm: plugins: send_text dropped: tab {tab} is gone");
-                        }
-                    }
-                }
-                dropterm::core::lua_host::HostEvent::TabTitles {
-                    token,
-                    stale,
-                    values,
-                } => {
-                    // The stale ladder's landing step: a matched reply
-                    // writes each tab's script answer (None = the
-                    // default-title fallback) and re-resolves under
-                    // the live mode — the rename above it untouched;
-                    // a stale or superseded reply dropped whole
-                    // upstream keeps every prior.
-                    if let Some(values) = self.tab_titles.apply_reply(token, stale, values) {
-                        for value in values {
-                            let id = dropterm::core::tabs::TabId(value.tab);
-                            if self.tabs.note_script_title(id, value.title)
-                                && let Some(tab) =
-                                    self.tabs.records().iter().find(|tab| tab.id == id)
-                            {
-                                println!("dropterm: tab {id:?} script title -> {}", tab.title);
-                            }
-                        }
-                        cx.notify();
-                    }
-                }
-                dropterm::core::lua_host::HostEvent::LinkAnswer {
-                    token,
-                    answer,
-                    stale,
-                } => {
-                    // The link-open ask's reply (link-open Task 4). A
-                    // stale answer drops whole at the drain, like every
-                    // ask's: the open's own timer is what settles it,
-                    // with the floor. A live one settles the open
-                    // under its token; an answer late for an open that
-                    // already settled, or a second one, changes
-                    // nothing.
-                    if !stale {
-                        self.settle_link(token, Some(answer), cx);
-                    }
-                }
-                // The open_url request's landing (clickable-text
-                // spec, link-hooks task 7): the opener seam runs, and
-                // a landed open with hide set rides the images
-                // panel's own funnel — the same
-                // `system_open_landed` the panel's Open verb lands
-                // through. A refusal is one line, the address and
-                // the error named, nothing else moves.
-                dropterm::core::lua_host::HostEvent::OpenUrl { url, hide } => {
-                    match (self.open_url_opener)(&url) {
-                        Ok(()) => {
-                            if hide {
-                                self.system_open_landed(cx);
-                            }
-                        }
-                        Err(err) => {
-                            // The opener's text can carry the address back.
-                            let (url, err) = (
-                                dropterm::core::links::printable(&url),
-                                dropterm::core::links::printable(&err),
-                            );
-                            println!("dropterm: plugins: open_url refused '{url}': {err}");
-                        }
-                    }
-                }
-                // The hide request rides the funnel the user's own
-                // hide takes: one signal on the wire, decided at the
-                // tick's window point.
-                dropterm::core::lua_host::HostEvent::Hide => self.request_hide(),
-                // The run request: the palette row by id, on the
-                // dispatch's own ctx tab, through `run_palette_row`'s
-                // one road.
-                dropterm::core::lua_host::HostEvent::RunRow { tab, name, args } => {
-                    self.run_palette_row(TabId(tab), &name, &args, cx);
                 }
             }
+            dropterm::core::lua_host::HostEvent::OutputLine { plugin, name, text } => {
+                self.output_channels.line(&plugin, &name, text);
+                cx.notify();
+            }
+            dropterm::core::lua_host::HostEvent::OutputClear { plugin, name } => {
+                self.output_channels.clear(&plugin, &name);
+                cx.notify();
+            }
+            // The progress seat's whole report (progress-slot
+            // spec): stored as it came, an empty one included, and
+            // the band's next refresh lays it.
+            dropterm::core::lua_host::HostEvent::Progress { item } => {
+                self.script_progress = item;
+                cx.notify();
+            }
+            dropterm::core::lua_host::HostEvent::PanelViewsSync { views } => {
+                self.note_panel_views(views, cx);
+            }
+            dropterm::core::lua_host::HostEvent::PanelAnswer {
+                token,
+                stale,
+                values,
+            } => {
+                self.panel_rail.apply_reply(token, stale, values);
+                cx.notify();
+            }
+            dropterm::core::lua_host::HostEvent::TabVerb(verb) => {
+                self.apply_plugin_tab_verb(verb, cx);
+            }
+            dropterm::core::lua_host::HostEvent::PanelVerb {
+                call,
+                panel,
+                bounds,
+            } => self.apply_panel_verb(call, &panel, bounds, cx),
+            dropterm::core::lua_host::HostEvent::TabChipsProvider { sources } => {
+                // The report's list against the last one
+                //. An empty list closes the
+                // gate and clears nothing, one source leaving's
+                // rule; the same non-empty list again is no
+                // arrival, so a reload that registers the same
+                // sources asks nobody; and a different non-empty
+                // list arms one whole-list re-ask, so a source
+                // that joined is asked at once and one that left
+                // withdraws its keys, the round's reply replacing
+                // every tab's decoration.
+                let changed = sources != self.tab_chips_sources;
+                self.tab_chips.note_provider(!sources.is_empty());
+                if changed && !sources.is_empty() {
+                    self.tab_chips.invalidate();
+                }
+                self.tab_chips_sources = sources;
+            }
+            dropterm::core::lua_host::HostEvent::TabRowsProvider { present } => {
+                self.tab_rows.note_provider(present);
+                // A load that ends with no source returns every
+                // tab to the app's own (tab-rows spec, R11). The
+                // badge seat above keeps its decorations painted
+                // when its source leaves; this seat clears.
+                if !present && self.tabs.clear_content() {
+                    cx.notify();
+                }
+            }
+            dropterm::core::lua_host::HostEvent::TabChips {
+                token,
+                stale,
+                values,
+            } => self.land_tab_chips(token, stale, values, cx),
+            dropterm::core::lua_host::HostEvent::TabRows {
+                token,
+                stale,
+                values,
+            } => self.land_tab_rows(token, stale, values, cx),
+            dropterm::core::lua_host::HostEvent::TabTitleProvider { present } => {
+                self.tab_titles.note_provider(present);
+                self.close_dialog(cx);
+            }
+            dropterm::core::lua_host::HostEvent::CommandsSync { commands } => {
+                self.note_script_commands(commands, cx);
+            }
+            dropterm::core::lua_host::HostEvent::StylesSync { plugin, rules } => {
+                // The caller's whole sheet, replacing: the
+                // plugin's old rules leave, the new rules join at
+                // the arrival end, and the surfaces repaint by
+                // the standing notify.
+                self.style_engine
+                    .borrow_mut()
+                    .replace_runtime_sheet(&plugin, rules);
+                cx.notify();
+            }
+            dropterm::core::lua_host::HostEvent::StylesReset => {
+                // A fresh interpreter: every runtime sheet died
+                // with the old one — the shell drops all
+                // runtime sheets, manifest sheets standing.
+                let dropped = self.style_engine.borrow_mut().clear_runtime_sheets();
+                if dropped > 0 {
+                    println!("dropterm: plugins: {dropped} runtime style rules dropped at reload");
+                    cx.notify();
+                }
+            }
+            dropterm::core::lua_host::HostEvent::SendText { tab, text } => {
+                // Fire-and-forget the other way (script-commands
+                // spec): the tick writes the bytes to the named
+                // pane's PTY as raw input — the typed-input path,
+                // no bracketed paste — and a dead tab drops with
+                // one line, nothing written.
+                let id = TabId(tab);
+                match self.panes.get(&id) {
+                    Some(pane) => {
+                        let engine = pane.read(cx).terminal.clone();
+                        let mut engine = engine.lock().expect("engine lock");
+                        engine.input_scroll(text.into_bytes());
+                        engine.needs_update = true;
+                    }
+                    None => {
+                        println!("dropterm: plugins: send_text dropped: tab {tab} is gone");
+                    }
+                }
+            }
+            dropterm::core::lua_host::HostEvent::TabTitles {
+                token,
+                stale,
+                values,
+            } => {
+                // The stale ladder's landing step: a matched reply
+                // writes each tab's script answer (None = the
+                // default-title fallback) and re-resolves under
+                // the live mode — the rename above it untouched;
+                // a stale or superseded reply dropped whole
+                // upstream keeps every prior.
+                if let Some(values) = self.tab_titles.apply_reply(token, stale, values) {
+                    for value in values {
+                        let id = dropterm::core::tabs::TabId(value.tab);
+                        if self.tabs.note_script_title(id, value.title)
+                            && let Some(tab) = self.tabs.records().iter().find(|tab| tab.id == id)
+                        {
+                            println!("dropterm: tab {id:?} script title -> {}", tab.title);
+                        }
+                    }
+                    cx.notify();
+                }
+            }
+            dropterm::core::lua_host::HostEvent::LinkAnswer {
+                token,
+                answer,
+                stale,
+            } => {
+                // The link-open ask's reply (link-open Task 4). A
+                // stale answer drops whole at the drain, like every
+                // ask's: the open's own timer is what settles it,
+                // with the floor. A live one settles the open
+                // under its token; an answer late for an open that
+                // already settled, or a second one, changes
+                // nothing.
+                if !stale {
+                    self.settle_link(token, Some(answer), cx);
+                }
+            }
+            // The open_url request's landing (clickable-text
+            // spec, link-hooks task 7): the opener seam runs, and
+            // a landed open with hide set rides the images
+            // panel's own funnel — the same
+            // `system_open_landed` the panel's Open verb lands
+            // through. A refusal is one line, the address and
+            // the error named, nothing else moves.
+            dropterm::core::lua_host::HostEvent::OpenUrl { url, hide } => {
+                match (self.open_url_opener)(&url) {
+                    Ok(()) => {
+                        if hide {
+                            self.system_open_landed(cx);
+                        }
+                    }
+                    Err(err) => {
+                        // The opener's text can carry the address back.
+                        let (url, err) = (
+                            dropterm::core::links::printable(&url),
+                            dropterm::core::links::printable(&err),
+                        );
+                        println!("dropterm: plugins: open_url refused '{url}': {err}");
+                    }
+                }
+            }
+            // The hide request rides the funnel the user's own
+            // hide takes: one signal on the wire, decided at the
+            // tick's window point.
+            dropterm::core::lua_host::HostEvent::Hide => self.request_hide(),
+            // The run request: the palette row by id, on the
+            // dispatch's own ctx tab, through `run_palette_row`'s
+            // one road.
+            dropterm::core::lua_host::HostEvent::RunRow { tab, name, args } => {
+                self.run_palette_row(TabId(tab), &name, &args, cx);
+            }
         }
+        true
     }
 
     /// The slide offset's window-space sign — the draw site's half of

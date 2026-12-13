@@ -946,3 +946,38 @@ fn a_panel_call_parked_float_carries_its_suggestion(cx: &mut gpui::TestAppContex
         "and the entry is due to write"
     );
 }
+
+/// `drain_until` stops at the first host event that satisfies its
+/// predicate, even when a later event that reverses the state is
+/// already queued behind it in the host channel.
+#[gpui::test]
+fn drain_until_stops_before_a_queued_reversing_event(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let marker_dir = ScratchDir::new("drain-until-stop");
+    let marker = marker_dir.0.join("queued");
+    let shell = shell_with_a_panel_caller(
+        "drain-until-stop",
+        "d.panels.float('review')\n\
+         d.panels.dock('review')\n\
+         local f = assert(io.open(p.path, 'w'))\n\
+         f:close()",
+        cx,
+    );
+    go_with(&shell, cx, serde_json::json!({ "path": marker }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !marker.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        marker.exists(),
+        "both panel verbs are queued in the channel"
+    );
+    assert!(
+        drain_until(cx, &shell, |shell| shell.floating.floats("review")),
+        "stops on the float before consuming the queued dock"
+    );
+    assert!(
+        drain_until(cx, &shell, |shell| !shell.floating.floats("review")),
+        "the queued dock still lands on the next drain"
+    );
+}

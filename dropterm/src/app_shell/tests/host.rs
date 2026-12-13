@@ -82,12 +82,14 @@ pub(super) fn wake_the_host(shell: &Entity<Shell>, cx: &mut gpui::TestAppContext
 /// The sentinel every channel fixture opens last.
 pub(super) const OUTPUT_SENTINEL: &str = "zz-sentinel";
 
-/// Drain the shell's host the way the pump does until `settled`
-/// holds, or the deadline passes (returns whether it held). A
-/// channel event has no reply to wait for, so each fixture ends
-/// by opening a sentinel channel: the host is serial and the drain
-/// reads in arrival order, so once the sentinel stands every
-/// earlier event has landed.
+/// Drain the shell's host one event at a time until `settled` holds, or
+/// the deadline passes (returns whether it held). Checking `settled`
+/// after each event prevents a later queued event from undoing a
+/// transient state (such as a parked wake before its reload report)
+/// within the same drain call. A channel event has no reply to wait
+/// for, so each fixture ends by opening a sentinel channel: the host
+/// is serial and the drain reads in arrival order, so once the
+/// sentinel stands every earlier event has landed.
 pub(super) fn drain_until(
     cx: &mut gpui::TestAppContext,
     shell: &Entity<Shell>,
@@ -97,8 +99,14 @@ pub(super) fn drain_until(
     loop {
         let held = cx.update(|cx| {
             shell.update(cx, |shell, cx| {
-                shell.drain_lua_host(cx);
-                settled(shell)
+                loop {
+                    if settled(shell) {
+                        return true;
+                    }
+                    if !shell.drain_one_lua_host_event(cx) {
+                        return false;
+                    }
+                }
             })
         });
         if held || Instant::now() >= deadline {

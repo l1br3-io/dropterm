@@ -108,9 +108,9 @@ fn open_a_link(
     cx.update(|cx| shell.update(cx, |shell, cx| shell.open_link(via, a_link(url), cx)));
 }
 
-/// Drain the host until `done` holds, the lua-host tests' wait rule:
-/// no silence heuristic, the deadline bounds the loop. Whether it ever
-/// held is the caller's first assert.
+/// Drain the host one event at a time until `done` holds, the lua-host
+/// tests' wait rule: no silence heuristic, the deadline bounds the
+/// loop. Whether it ever held is the caller's first assert.
 pub(super) fn drain_until(
     shell: &Entity<Shell>,
     cx: &mut gpui::TestAppContext,
@@ -120,8 +120,14 @@ pub(super) fn drain_until(
     loop {
         let held = cx.update(|cx| {
             shell.update(cx, |shell, cx| {
-                shell.drain_lua_host(cx);
-                done(shell)
+                loop {
+                    if done(shell) {
+                        return true;
+                    }
+                    if !shell.drain_one_lua_host_event(cx) {
+                        return false;
+                    }
+                }
             })
         });
         if held || Instant::now() >= deadline {
