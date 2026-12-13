@@ -26,9 +26,9 @@ export default function Landing() {
   return (
     <div className="landing">
       <Head>
-        <title>DropTerm — the drop-down terminal for Linux and macOS</title>
-        <meta name="description" content="A native, Yakuake/Guake-style drop-down terminal built for COSMIC, GNOME, X11, macOS, and Windows. Written in Rust on GPUI." />
-        <meta property="og:title" content="DropTerm — the drop-down terminal for Linux and macOS" />
+        <title>DropTerm — a powerful, native, cross-platform Yakuake/Guake-style drop-down terminal written in Rust on GPUI</title>
+        <meta name="description" content="A powerful, native, cross-platform Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows, written in Rust on GPUI." />
+        <meta property="og:title" content="DropTerm — a powerful, native, cross-platform Yakuake/Guake-style drop-down terminal written in Rust on GPUI" />
         <meta property="og:description" content="Summon a full terminal at a keypress: tabs, profiles, rich input, and a Lua plugin system over a Rust/GPUI core." />
         <meta property="og:type" content="website" />
       </Head>

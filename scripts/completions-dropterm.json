@@ -1,6 +1,6 @@
 {
   "name": "dropterm",
-  "description": "A native, Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows",
+  "description": "A powerful, native, cross-platform Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows, written in Rust on GPUI.",
   "options": [
     {
       "name": "--is-visible",

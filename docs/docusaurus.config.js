@@ -149,7 +149,7 @@ function droptermPortingRecord(context) {
 
 const config = {
   title: "DropTerm",  tagline:
-    "A native, Yakuake/Guake-style drop-down terminal for COSMIC, GNOME, X11, and macOS, written in Rust on GPUI.",
+    "A powerful, native, cross-platform Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows, written in Rust on GPUI.",
   // DD-1: GitHub Pages under a subpath. The separator keeps the
   // <title> shape Jekyll emitted ("Configuration · DropTerm").
   url: "https://l1br3-io.github.io",

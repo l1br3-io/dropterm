@@ -1045,10 +1045,10 @@ def check_code_contrast(site: Site):
 # The home page (SS6): its served shape and its words are pinned from
 # here on — the marketing layout serves it, the title and description
 # equal today's strings, and the sections keep today's order.
-HOME_TITLE = "DropTerm — the drop-down terminal for Linux and macOS"
+HOME_TITLE = "DropTerm — a powerful, native, cross-platform Yakuake/Guake-style drop-down terminal written in Rust on GPUI"
 HOME_DESCRIPTION = (
-    "A native, Yakuake/Guake-style drop-down terminal built for COSMIC, "
-    "GNOME, X11, macOS, and Windows. Written in Rust on GPUI."
+    "A powerful, native, cross-platform Yakuake/Guake-style drop-down "
+    "terminal for Linux, macOS, and Windows, written in Rust on GPUI."
 )
 # The landing copy (LD2): the spec's block table, which the page
 # renders and the check holds it to, byte for byte. The icon is the
