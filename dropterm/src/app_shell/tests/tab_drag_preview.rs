@@ -529,7 +529,7 @@ fn the_tab_bar_s_chord_hides_and_shows_the_strip_band_through_the_state_file(
     assert_eq!(
         laid_band(&shell, cx, SHELL_BAND_ID),
         Some((
-            crate::panels::BandEdge::Bottom,
+            crate::panels::BandEdge::Top,
             crate::panels::STRIP_BAND_HEIGHT
         )),
         "shown again by the same chord, where it was left"
@@ -562,8 +562,41 @@ fn chips_and_tab_rows_lay_clear_of_the_handle_s_lane_on_both_band_edges(
             shell.tabs.spawn(false);
         });
     });
-    // Both bands free, a top-anchored drawer: below the pane, the
-    // lane at the top of each.
+    // A top-anchored drawer: the strip at its own top edge, above
+    // the pane with the lane at the bottom of it; the chips band
+    // free, below the pane with the lane at the top of it.
+    let mut visual = draw_band_probe(&shell, None, cx);
+    let (chips, chip) = (
+        bounds_of(&mut visual, "band-chips"),
+        bounds_of(&mut visual, "band-chip-chips-cwd"),
+    );
+    let (strip, row) = (
+        bounds_of(&mut visual, "band-tab-strip"),
+        bounds_of(&mut visual, "tab-row-0"),
+    );
+    assert!(
+        clear_of_the_lane(chips, chip, crate::panels::BandEdge::Bottom),
+        "a chip clear of the lane under it: {chip:?} in {chips:?}"
+    );
+    assert!(
+        clear_of_the_lane(strip, row, crate::panels::BandEdge::Top),
+        "a tab row clear of the lane over it: {row:?} in {strip:?}"
+    );
+    close_probe(visual);
+
+    // Both moved to the bottom edge, the band menu's door: below
+    // the pane, the lane at the top of each.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            for id in [CHIPS_BAND_ID, SHELL_BAND_ID] {
+                shell
+                    .bands
+                    .get_mut(id)
+                    .expect("the band")
+                    .move_to(crate::panels::BandEdge::Bottom);
+            }
+        });
+    });
     let mut visual = draw_band_probe(&shell, None, cx);
     let (chips, chip) = (
         bounds_of(&mut visual, "band-chips"),
@@ -580,38 +613,6 @@ fn chips_and_tab_rows_lay_clear_of_the_handle_s_lane_on_both_band_edges(
     assert!(
         clear_of_the_lane(strip, row, crate::panels::BandEdge::Bottom),
         "a tab row clear of the lane under it: {row:?} in {strip:?}"
-    );
-    close_probe(visual);
-
-    // Both moved to the top edge, the band menu's door: above the
-    // pane, the lane at the bottom of each.
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            for id in [CHIPS_BAND_ID, SHELL_BAND_ID] {
-                shell
-                    .bands
-                    .get_mut(id)
-                    .expect("the band")
-                    .move_to(crate::panels::BandEdge::Top);
-            }
-        });
-    });
-    let mut visual = draw_band_probe(&shell, None, cx);
-    let (chips, chip) = (
-        bounds_of(&mut visual, "band-chips"),
-        bounds_of(&mut visual, "band-chip-chips-cwd"),
-    );
-    let (strip, row) = (
-        bounds_of(&mut visual, "band-tab-strip"),
-        bounds_of(&mut visual, "tab-row-0"),
-    );
-    assert!(
-        clear_of_the_lane(chips, chip, crate::panels::BandEdge::Top),
-        "a chip clear of the lane over it: {chip:?} in {chips:?}"
-    );
-    assert!(
-        clear_of_the_lane(strip, row, crate::panels::BandEdge::Top),
-        "a tab row clear of the lane over it: {row:?} in {strip:?}"
     );
 }
 
@@ -852,8 +853,8 @@ fn hairline_widths(
 
 /// The strip band's hairline stands on the edge facing the pane on
 /// both band edges (panel-bands open question 7): on the band's
-/// top when it sits below the pane, on its bottom when moved
-/// above it.
+/// bottom at its own top edge above the pane, on its top when moved
+/// below it.
 #[gpui::test]
 fn the_strip_band_s_hairline_stands_on_the_edge_facing_the_pane_on_both_band_edges(
     cx: &mut gpui::TestAppContext,
@@ -864,31 +865,31 @@ fn the_strip_band_s_hairline_stands_on_the_edge_facing_the_pane_on_both_band_edg
         a: tab_bar::BORDER_ALPHA,
         ..fg
     };
-    // The free edge of a top-anchored drawer: below the pane.
+    // The strip's own edge: above the pane.
     let shell = shell_with_tabs(cx, "strip-hairline", 2);
     let mut visual = draw_band_probe(&shell, None, cx);
     let (widths, painted) = hairline_widths(&mut visual, hairline);
     assert!(
-        widths.len() == 1 && widths[0].0 > 0. && widths[0].1 == 0.,
-        "below the pane the hairline is the band's top edge, and the only one in its color: {widths:?} of {painted} quads"
+        widths.len() == 1 && widths[0].0 == 0. && widths[0].1 > 0.,
+        "above the pane the hairline is the band's bottom edge, and the only one in its color: {widths:?} of {painted} quads"
     );
     close_probe(visual);
 
-    // Moved to the top edge, the band menu's door: above the pane.
+    // Moved to the bottom edge, the band menu's door: below the pane.
     cx.update(|cx| {
         shell.update(cx, |shell, _| {
             shell
                 .bands
                 .get_mut(SHELL_BAND_ID)
                 .expect("the strip band")
-                .move_to(crate::panels::BandEdge::Top);
+                .move_to(crate::panels::BandEdge::Bottom);
         });
     });
     let mut visual = draw_band_probe(&shell, None, cx);
     let (widths, painted) = hairline_widths(&mut visual, hairline);
     assert!(
-        widths.len() == 1 && widths[0].0 == 0. && widths[0].1 > 0.,
-        "above the pane the hairline is the band's bottom edge, and the only one in its color: {widths:?} of {painted} quads"
+        widths.len() == 1 && widths[0].0 > 0. && widths[0].1 == 0.,
+        "below the pane the hairline is the band's top edge, and the only one in its color: {widths:?} of {painted} quads"
     );
 }
 

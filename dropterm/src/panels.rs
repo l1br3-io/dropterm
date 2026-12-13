@@ -426,6 +426,11 @@ pub struct BandContainer {
 }
 
 impl BandContainer {
+    /// The edge the strip band holds until a hand moves it: the
+    /// column's top, whatever the screen anchor. A pinned edge, not
+    /// `free`: the tab bar does not follow the anchor.
+    const STRIP_EDGE: DeclaredEdge = DeclaredEdge::Top;
+
     /// A declared band as it starts: at its declared edge, shown, at
     /// the default height.
     fn of(declared: &DeclaredBand) -> Self {
@@ -439,11 +444,11 @@ impl BandContainer {
     }
 
     /// The shell's own band, the strip (panel-bands decision 2): the
-    /// reserved id, the free edge, and its own default height.
+    /// reserved id, [`Self::STRIP_EDGE`], and its own default height.
     pub(crate) fn strip() -> Self {
         Self {
             id: SHELL_BAND_ID.to_owned(),
-            edge: DeclaredEdge::Free,
+            edge: Self::STRIP_EDGE,
             height_px: STRIP_BAND_HEIGHT,
             hidden: false,
             edge_moved: false,
@@ -671,8 +676,10 @@ impl BandSet {
             };
             let mut band = live_band.clone();
             if !band.edge_moved {
+                // No manifest declares the strip, so its own edge
+                // stands for the declaration.
                 band.edge = remembered.map_or_else(
-                    || declared(id).map_or(DeclaredEdge::Free, |band| band.edge),
+                    || declared(id).map_or(BandContainer::STRIP_EDGE, |band| band.edge),
                     |state| state.edge,
                 );
             }
@@ -693,7 +700,17 @@ impl BandSet {
 
     /// Merge the remembered state: a declared band with an entry
     /// takes it; an entry nothing declares is kept and lays nothing.
-    pub fn remember(&mut self, file: PanelsFile) {
+    /// A strip entry on the free edge is no choice of edge, so the
+    /// strip's own edge stands over it.
+    pub fn remember(&mut self, mut file: PanelsFile) {
+        // No move writes `free`, so a strip entry carrying it is
+        // nobody's pick: its hide and height are the user's, its edge
+        // is not.
+        if let Some(strip) = file.bands.get_mut(SHELL_BAND_ID)
+            && strip.edge == DeclaredEdge::Free
+        {
+            strip.edge = BandContainer::STRIP_EDGE;
+        }
         self.remembered = file.bands;
         for band in &mut self.bands {
             if let Some(state) = self.remembered.get(&band.id).copied() {

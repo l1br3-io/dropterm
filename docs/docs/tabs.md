@@ -6,7 +6,7 @@ description: "The drop-down's tab bar: open, switch, rename, pin, reorder, and c
 ---
 # The tab strip
 
-The tab strip is the drop-down's tab bar. With the drop-down hanging from the top of your screen (the default), the strip stands at its bottom edge, away from the screen's edge: one row per open terminal, a `+` for new tabs, the hide button - the arrow that puts the terminal away (`Ctrl+Shift+Q`) - and the Settings gear. Hide the whole strip with `Ctrl+Shift+J`, and bring it back the same way.
+The tab strip is the drop-down's tab bar. It stands at the top edge of the drop-down, whether the drop-down hangs from the top of your screen (the default) or rises from the bottom: one row per open terminal, a `+` for new tabs, the hide button - the arrow that puts the terminal away (`Ctrl+Shift+Q`) - and the Settings gear. Hide the whole strip with `Ctrl+Shift+J`, and bring it back the same way.
 
 ## Read a tab
 

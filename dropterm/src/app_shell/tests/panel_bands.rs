@@ -465,8 +465,8 @@ fn every_session_stands_the_bus_sends_the_startup_mark_and_asks_once_while_hidde
 /// A first launch, headless (panel-bands, the spec's success
 /// criterion 2): over the boot host the chips band stands at the
 /// free edge with the core chips under their own selectors in the
-/// script's order, the strip band stands beside it at one tab
-/// with its row and corner, the activity chip is absent without a
+/// script's order, the strip band stands at its own top edge at one
+/// tab with its row and corner, the activity chip is absent without a
 /// mark, and a fresh tab reads `Terminal 1`.
 #[gpui::test]
 fn the_chips_band_stands_at_the_free_edge_with_the_core_chips(cx: &mut gpui::TestAppContext) {
@@ -485,10 +485,10 @@ fn the_chips_band_stands_at_the_free_edge_with_the_core_chips(cx: &mut gpui::Tes
     assert_eq!(
         standing,
         [
-            ("tab-strip".to_owned(), crate::panels::BandEdge::Bottom),
+            ("tab-strip".to_owned(), crate::panels::BandEdge::Top),
             ("chips".to_owned(), crate::panels::BandEdge::Bottom)
         ],
-        "the free edge of a top-anchored drawer, the strip beside the chips at one tab"
+        "the chips at the free edge of a top-anchored drawer, the strip above the pane at one tab"
     );
     assert_eq!(
         cx.update(|cx| { shell.read(cx).tabs.records()[0].title.clone() }),
@@ -1037,10 +1037,10 @@ fn one_tab_stands_the_strip_band_and_the_second_tab_adds_its_row(cx: &mut gpui::
         cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
         [(
             "tab-strip".to_owned(),
-            crate::panels::BandEdge::Bottom,
+            crate::panels::BandEdge::Top,
             crate::panels::STRIP_BAND_HEIGHT
         )],
-        "one tab stands the strip band at the free edge, at its default height"
+        "one tab stands the strip band at its own top edge, at its default height"
     );
     let mut visual = draw_band_probe(&shell, None, cx);
     for selector in [
@@ -1063,10 +1063,10 @@ fn one_tab_stands_the_strip_band_and_the_second_tab_adds_its_row(cx: &mut gpui::
         cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
         [(
             "tab-strip".to_owned(),
-            crate::panels::BandEdge::Bottom,
+            crate::panels::BandEdge::Top,
             crate::panels::STRIP_BAND_HEIGHT
         )],
-        "the second tab adds only a row: the band keeps its height"
+        "the second tab adds only a row: the band keeps its height and its edge"
     );
     let mut visual = draw_band_probe(&shell, None, cx);
     for selector in [
@@ -1122,7 +1122,7 @@ fn one_tab_and_a_docked_view_stand_the_strip_band_together(cx: &mut gpui::TestAp
         cx.update(|cx| standing_bands(shell.read(cx), Edge::Top)),
         [(
             "tab-strip".to_owned(),
-            crate::panels::BandEdge::Bottom,
+            crate::panels::BandEdge::Top,
             crate::panels::STRIP_BAND_HEIGHT
         )],
         "a docked view stands the band at one tab"
@@ -1328,13 +1328,13 @@ fn the_shell_passes_the_corner_its_tips(cx: &mut gpui::TestAppContext) {
     close_probe(visual);
 }
 
-/// The shell's column keeps today's order on both anchors and
+/// The shell's column lays its rows in order on both anchors and
 /// both band edges (panel-bands decision 4), read through the
-/// shell's own stand rule: from one tab the strip lays its row;
-/// all free is `(Top, Auto)`, the pane then the strip then the
-/// bands, and its mirror on a bottom anchor; a band the user
-/// moved takes its edge over the anchor's, and a hidden strip
-/// lays no row.
+/// shell's own stand rule: from one tab the strip lays its row at
+/// its own top edge, above the pane; a free band takes the edge
+/// opposite the anchor, below the pane on a top anchor and above
+/// the strip on a bottom one; a band the user moved keeps its edge
+/// over the anchor's; and a hidden strip lays no row.
 #[gpui::test]
 fn the_shell_s_column_keeps_today_s_order_on_both_anchors_and_band_edges(
     cx: &mut gpui::TestAppContext,
@@ -1367,50 +1367,50 @@ fn the_shell_s_column_keeps_today_s_order_on_both_anchors_and_band_edges(
     // superseded 2026-12-02 at the owner's call).
     assert_eq!(
         column_of(&free, cx, Edge::Top),
-        ["pane", "strip", "chips"],
-        "one tab: the pane, the strip beside it, the bands beyond"
+        ["strip", "pane", "chips"],
+        "one tab: the strip above the pane at its own edge, the free band below"
     );
     assert_eq!(
         column_of(&pinned, cx, Edge::Top),
-        ["chips", "pane", "strip"],
-        "one tab: a moved band keeps its edge, the strip the free one"
+        ["chips", "strip", "pane"],
+        "one tab: a moved band keeps its edge, above the strip at its own"
     );
     for shell in [&free, &pinned] {
         cx.update(|cx| shell.update(cx, |shell, _| shell.tabs.spawn(false)));
     }
-    // Today's default, the pinned case: all bands free.
     assert_eq!(
         column_of(&free, cx, Edge::Top),
-        ["pane", "strip", "chips"],
-        "(Top, Auto): the pane, the strip beside it, the bands beyond"
+        ["strip", "pane", "chips"],
+        "(Top, Auto): two tabs lay the same rows, the strip above the pane"
     );
     set_anchor(&free, Edge::Bottom, cx);
     assert_eq!(
         column_of(&free, cx, Edge::Bottom),
         ["chips", "strip", "pane"],
-        "(Bottom, Auto): the bands, the strip, the pane"
+        "(Bottom, Auto): the free band follows the anchor, the strip keeps its edge"
     );
-    // The chips band moved to the top edge: the anchor's flip
-    // moves the free strip alone.
-    set_anchor(&pinned, Edge::Top, cx);
+    // The chips band moved to the top edge: it keeps it on a bottom
+    // anchor too, above the strip.
+    set_anchor(&pinned, Edge::Bottom, cx);
     assert_eq!(
-        column_of(&pinned, cx, Edge::Top),
-        ["chips", "pane", "strip"],
-        "a moved band keeps its edge over the free one"
+        column_of(&pinned, cx, Edge::Bottom),
+        ["chips", "strip", "pane"],
+        "a moved band keeps its edge on a bottom anchor"
     );
+    set_anchor(&pinned, Edge::Top, cx);
     cx.update(|cx| {
         pinned.update(cx, |shell, _| {
             shell
                 .bands
                 .get_mut(SHELL_BAND_ID)
                 .expect("the strip band")
-                .move_to(crate::panels::BandEdge::Top);
+                .move_to(crate::panels::BandEdge::Bottom);
         });
     });
     assert_eq!(
         column_of(&pinned, cx, Edge::Top),
-        ["chips", "strip", "pane"],
-        "the strip moved to the top edge lays nearest the pane, the first declared above it"
+        ["chips", "pane", "strip"],
+        "the strip moved to the bottom edge lays below the pane, nearest it"
     );
     // The strip hidden: no row, and the other band keeps its slot.
     cx.update(|cx| {

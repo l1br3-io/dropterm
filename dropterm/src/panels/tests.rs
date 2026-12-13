@@ -791,7 +791,7 @@ fn the_file_the_set_writes_carries_every_band_and_the_orphans() {
                 ("gone".to_owned(), state(DeclaredEdge::Bottom, true, 99)),
                 (
                     "tab-strip".to_owned(),
-                    state(DeclaredEdge::Free, false, STRIP_BAND_HEIGHT)
+                    state(DeclaredEdge::Top, false, STRIP_BAND_HEIGHT)
                 ),
             ]),
         },
@@ -809,26 +809,34 @@ fn column_rows_orders_the_edges_with_the_first_declared_nearest_the_strip() {
             ("logs", DeclaredEdge::Free),
         ],
     )]);
-    // A top-anchored drawer: the free edge is the bottom, where
-    // the strip stands.
+    // A top-anchored drawer: the strip at its own top edge, the
+    // free edge the bottom, where the free bands stand.
     let rows = column_rows(&set.standing(Edge::Top, |_| true));
     assert_eq!(
         named(&rows.bottom),
-        [("strip", ""), ("band", "chips"), ("band", "logs")],
-        "the strip leads its edge, then the bands in declaration order"
+        [("band", "chips"), ("band", "logs")],
+        "the free bands in declaration order"
     );
     assert_eq!(
         named(&rows.top),
-        [("band", "build")],
-        "no strip at the top edge: the band keeps its order"
+        [("band", "build"), ("strip", "")],
+        "the strip closes the top edge, the band above it"
     );
     // Two bands at the top edge: the order reverses, so the first
-    // declared stays nearest the strip below.
+    // declared lays farthest from the strip.
     set.get_mut("logs")
         .expect("the band")
         .move_to(BandEdge::Top);
     let rows = column_rows(&set.standing(Edge::Top, |_| true));
-    assert_eq!(named(&rows.top), [("band", "logs"), ("band", "build")]);
+    assert_eq!(
+        named(&rows.top),
+        [("band", "logs"), ("band", "build"), ("strip", "")]
+    );
+    assert_eq!(
+        named(&rows.bottom),
+        [("band", "chips")],
+        "the free band keeps the free edge"
+    );
     // A bottom-anchored drawer: the free edge is the top, so the
     // free bands follow the anchor there, and the strip closes the
     // group.
@@ -873,7 +881,7 @@ fn state_of(set: &BandSet, id: &str) -> (DeclaredEdge, bool, u32) {
 
 /// The strip band is the set's own instance (panel-bands decision
 /// 2): first in declaration order, whatever the scan declares,
-/// at the free edge and the strip's own height, and shaped by the
+/// at the top edge and the strip's own height, and shaped by the
 /// file's entry like any band.
 #[test]
 fn the_strip_band_is_the_sets_own_instance_first_in_order() {
@@ -882,10 +890,20 @@ fn the_strip_band_is_the_sets_own_instance_first_in_order() {
         strip_of(&empty),
         (
             "tab-strip".to_owned(),
-            DeclaredEdge::Free,
+            DeclaredEdge::Top,
             false,
             STRIP_BAND_HEIGHT
         )
+    );
+    // Its own edge is a pinned one: the top on a bottom anchor too,
+    // where a free band follows the anchor.
+    assert_eq!(
+        empty
+            .standing(Edge::Bottom, |_| true)
+            .into_iter()
+            .map(|(band, edge)| (band.id.as_str(), edge))
+            .collect::<Vec<_>>(),
+        [("tab-strip", BandEdge::Top)]
     );
     let set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
     let ids: Vec<String> = set.ids().map(str::to_owned).collect();
@@ -914,6 +932,76 @@ fn the_strip_band_is_the_sets_own_instance_first_in_order() {
         state_of(&set, SHELL_BAND_ID),
         (DeclaredEdge::Top, false, STRIP_BAND_HEIGHT),
         "a strip memory under the floor takes the floor"
+    );
+}
+
+/// The strip's own edge stands wherever nobody chose one: a rescan
+/// of an unmoved strip is nobody's move, so the strip keeps its
+/// default edge instead of falling back to the free one.
+#[test]
+fn a_rescan_leaves_an_unmoved_strip_at_its_own_edge() {
+    let mut set = BandSet::declared(&[banded("p", &[("chips", DeclaredEdge::Free)])]);
+    set.redeclare(&[]);
+    assert_eq!(
+        strip_of(&set),
+        (
+            "tab-strip".to_owned(),
+            DeclaredEdge::Top,
+            false,
+            STRIP_BAND_HEIGHT
+        ),
+        "no entry, no move: the strip keeps its own edge"
+    );
+    // A session's move stands over it, as for any band.
+    set.get_mut(SHELL_BAND_ID)
+        .expect("the strip band")
+        .move_to(BandEdge::Bottom);
+    set.redeclare(&[banded("q", &[("build", DeclaredEdge::Free)])]);
+    assert_eq!(
+        state_of(&set, SHELL_BAND_ID),
+        (DeclaredEdge::Bottom, false, STRIP_BAND_HEIGHT),
+        "a moved strip keeps the move through a rescan"
+    );
+}
+
+/// A strip entry still on the free edge is nobody's move: no move
+/// writes `free`, so the entry was written before the strip had an
+/// edge of its own. It reads as no choice - the strip lays at its
+/// own edge - while the entry's hide and height stay the user's.
+#[test]
+fn a_strip_entry_on_the_free_edge_is_no_move_and_takes_the_strip_s_own_edge() {
+    let mut set = BandSet::declared(&[]);
+    set.remember(PanelsFile {
+        version: PANELS_VERSION,
+        bands: BTreeMap::from([("tab-strip".to_owned(), state(DeclaredEdge::Free, true, 60))]),
+        panels: BTreeMap::new(),
+    });
+    assert_eq!(
+        state_of(&set, SHELL_BAND_ID),
+        (DeclaredEdge::Top, true, 60),
+        "the stale edge reads as the strip's own; the hide and the height stand"
+    );
+    // A rescan reads the same entry the same way, and the next write
+    // carries the edge the strip lays at.
+    set.redeclare(&[]);
+    assert_eq!(state_of(&set, SHELL_BAND_ID), (DeclaredEdge::Top, true, 60));
+    assert_eq!(
+        set.to_file().bands.remove(SHELL_BAND_ID),
+        Some(state(DeclaredEdge::Top, true, 60))
+    );
+    // A hand move is a choice: a pinned entry stands as written.
+    set.remember(PanelsFile {
+        version: PANELS_VERSION,
+        bands: BTreeMap::from([(
+            "tab-strip".to_owned(),
+            state(DeclaredEdge::Bottom, false, 48),
+        )]),
+        panels: BTreeMap::new(),
+    });
+    assert_eq!(
+        state_of(&set, SHELL_BAND_ID),
+        (DeclaredEdge::Bottom, false, 48),
+        "a strip moved by hand keeps its edge"
     );
 }
 
@@ -1057,22 +1145,23 @@ fn the_strips_own_chrome_renders_from_one_tab() {
 #[test]
 fn column_rows_takes_the_strip_band_for_the_strip_row_at_its_edge() {
     let mut set = BandSet::declared(&[banded("p", &[("build", DeclaredEdge::Free)])]);
-    // Both free, a top-anchored drawer: both resolve to the bottom
-    // edge, the strip nearest the pane.
+    // A top-anchored drawer: the strip at its own top edge, the
+    // free band at the free one below the pane.
     let rows = column_rows(&set.standing(Edge::Top, |_| true));
-    assert_eq!(named(&rows.bottom), [("strip", ""), ("band", "build")]);
-    assert!(rows.top.is_empty());
+    assert_eq!(named(&rows.top), [("strip", "")]);
+    assert_eq!(named(&rows.bottom), [("band", "build")]);
     // The strip does not stand: the band keeps its slot and no
     // strip row lays.
     let rows = column_rows(&set.standing(Edge::Top, |id| id != SHELL_BAND_ID));
     assert_eq!(named(&rows.bottom), [("band", "build")], "no strip row");
     assert_eq!(named(&rows.top), []);
     // The strip moved to the other edge (the band menu's door):
-    // it takes its own edge, and the band keeps the free one.
+    // it takes its own edge, nearest the pane, and the band keeps
+    // the free one.
     set.get_mut(SHELL_BAND_ID)
         .expect("the strip band")
-        .move_to(BandEdge::Top);
+        .move_to(BandEdge::Bottom);
     let rows = column_rows(&set.standing(Edge::Top, |_| true));
-    assert_eq!(named(&rows.top), [("strip", "")]);
-    assert_eq!(named(&rows.bottom), [("band", "build")]);
+    assert_eq!(named(&rows.top), []);
+    assert_eq!(named(&rows.bottom), [("strip", ""), ("band", "build")]);
 }

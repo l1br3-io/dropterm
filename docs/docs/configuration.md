@@ -181,9 +181,9 @@ An entry has three fields: `edge` (`top`, `bottom`, or `free`), `hidden`, and `h
 
 | `panels.ron` entry | |
 |---|---|
-| with no entry | a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, 28 px tall (one chip row); the tab strip's band starts at 32 px |
+| with no entry | a band starts as its declaration gives it: at its declared edge (`free` unless the manifest says otherwise, which lays at the edge opposite the screen anchor), shown, 28 px tall (one chip row); the tab strip's band starts at the top edge, 48 px tall |
 | drag floors and ceilings | a drag never takes a band under 20 px or over half the column; a remembered height under the floor reads the floor. Height is a minimum: a band grows past it, up to half the column, while its chips need more rows. |
-| a hand-moved edge | stands over the declaration |
+| a hand-moved edge | stands over the declaration. A tab strip entry on `free` is nobody's move (no menu writes it), so the strip lays at its top edge as if it had no entry |
 | a missing file | the default state, with no log line |
 | a file that does not parse, or carries another version | logs one line and takes the defaults - nothing is quarantined, unlike `session.ron` |
 | an entry for a band no manifest declares any more | kept: the band comes back as you left it |
