@@ -2681,7 +2681,9 @@ def check_download_unsigned_state(site: Site):
     if "Download for macOS" in html:
         problems.append("/download/: a release without a macOS build is offered one")
     if release["windows_installer"] is not None:
-        problems.append("/download/: the unsigned-state fixture carries a Windows build")
+        problems.append(
+            "/download/: the unsigned-state fixture carries a Windows build"
+        )
     if "Download for Windows" in html:
         problems.append("/download/: a release without a Windows build is offered one")
     for arch, entry in release["tarballs"].items():
@@ -2776,7 +2778,10 @@ def windows_problems(release: dict, html: str) -> list[str]:
         for name, needle in (
             ("the Windows button", label),
             ("the installer's table row", "Download for Windows (64-bit installer)"),
-            ("the installer's way to install", "a per-user install with a Start-menu entry"),
+            (
+                "the installer's way to install",
+                "a per-user install with a Start-menu entry",
+            ),
         ):
             if needle not in html:
                 problems.append(f"/download/: {name} {needle!r} is missing")
@@ -2922,9 +2927,13 @@ def check_download_no_macos_state(site: Site):
         ("the macOS install note", "~/Library/Application Support/"),
     ):
         if needle in html:
-            problems.append(f"/download/: a release without a macOS build carries {name}")
+            problems.append(
+                f"/download/: a release without a macOS build carries {name}"
+            )
     if release["windows_installer"] is None:
-        problems.append("/download/: the no-macos-state fixture carries no Windows build")
+        problems.append(
+            "/download/: the no-macos-state fixture carries no Windows build"
+        )
     else:
         problems += windows_problems(release, html)
     problems += platform_sentence_problems(release, html)
@@ -3404,7 +3413,7 @@ def fixture_download_page(state="unsigned"):
         windows_note = (
             lead
             + ("Both are unsigned: " if both else "It is unsigned: ")
-            + "the first run meets Windows' \"Windows protected your PC\" warning, "
+            + 'the first run meets Windows\' "Windows protected your PC" warning, '
             "which wants <strong>More info</strong>, then <strong>Run anyway</strong>."
             " Runs on Windows 10 from version 1809 and on Windows 11, 64-bit.</p>"
         )
