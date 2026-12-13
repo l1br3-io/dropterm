@@ -26,13 +26,6 @@
     <mediatype>x-scheme-handler/dropterm</mediatype>
   </provides>
   <releases>
-    <release version="0.8.0" date="2026-12-13">
-      <description>
-        <p>The macOS app and every-desktop release. DropTerm installs as a real app bundle on macOS: install.sh lands DropTerm.app in ~/Applications with a ~/.local/bin/dropterm CLI beside it, launch works from Spotlight or Finder with no Terminal window, reopening the app while hidden shows the terminal, and the bundle carries the window-hiding in (no Dock icon, no Alt-Tab entry) and its completions table as a fallback - unsigned, so approve it once via right-click → Open. The setup wizard opens on macOS and Windows: its login page (Start at login on macOS, Start with Windows on Windows) ships its switch on at a first run, Confirm writes the login entry, Skip leaves the setting, and an entry already on satisfies the page; Run setup again replays every page on every desktop.</p>
-        <p>Settings: on macOS and Windows the Keybindings page's Global group leads the page with a click-to-capture chip for the summon hotkey, a Revert button, and live registration status beneath. The Dropdown page folds into General, the Advanced section hides on Windows and macOS (badged Experimental everywhere but COSMIC), every row's caption becomes a short what-it-does line, and the Plugins page leads with a card naming the plugins folder. The tab bar defaults to the top edge on either anchor; Move to bottom still moves it under the pane.</p>
-        <p>Also fixed: Settings opens at once - the installed-font scan and the Windows WSL list ran on the UI thread and held the view for up to seconds (a Loading… spinner stands in while the background reads land); and buttons paint solid, opaque grounds with readable ink across every shipped theme, where secondary buttons sat on translucent tints that dark-on-dark chips vanished into.</p>
-      </description>
-    </release>
     <release version="0.7.0" date="2026-12-13">
       <description>
         <p>The start-at-login and link-opener release. start_at_login now seats its macOS entry: a LaunchAgent plist that launchd fires at the next sign-in (Login Items shows it), running the binary --hidden so the summon key works after a reboot and the terminal stays hidden until it summons. A second --hidden launch beside a running instance exits 0 without showing anything, and the flag refuses pairing with a verb, --is-visible, or a bare word. The Drop-down card's Start at login switch live-edits the entry; Windows keeps its Run-key entry, which had been dead - its stored argv carried a flag the parser refused.</p>
