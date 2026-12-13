@@ -33,6 +33,8 @@ Twelve built-in schemes ship with DropTerm, all community standards that render 
 - Your pick persists by scheme name. A stored name that matches nothing - a scheme removed or renamed, a name hand-typed - falls back quietly to the GitHub scheme for that mode. No error, and the stored name isn't rewritten: the picker marks no row until you pick again, and the closed control keeps showing the stored name.
 - Dim variants are derived, not shipped: each normal color's channels scale by 0.66 - Alacritty's dim rule, uniform across schemes. Bright variants come from the palettes.
 
+A [profile](configuration.md#profiles) can set its own `color_scheme` for the tabs it opens. That scheme covers the whole window while one of those tabs is the one you're looking at: the cells, the tab bar, the side panels, and Settings all take it, and switching to a tab on another scheme switches the window with it. A profile's scheme is one name for both theme modes, so a profile on a dark scheme stays dark while the app follows a light system, and the window is dark with it.
+
 ## User-defined scheme files
 
 Your own schemes live in the `themes/` folder inside DropTerm's config directory (`~/.config/io.github.l1br3_io.dropterm/themes/` on an installed build): one RON file per scheme, the file name is the scheme name - `Evening.ron` is the scheme "Evening". A development checkout reads its own config directory. Your schemes appear in both scheme pickers and each profile's scheme list, after the twelve built-ins, with the same color previews; a pick persists and applies exactly like a built-in's, profiles included.

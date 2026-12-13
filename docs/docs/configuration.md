@@ -444,7 +444,7 @@ Every unset field inherits the global value of the same name: fields resolve per
 | `name` | required | The profile's id - matched exactly, case-sensitively. | - |
 | `command` | required | The run line, split on whitespace like `args`. A profile whose `command` is blank (a hand-edited file) degrades to a plain shell and carries none of the profile's identity. | next spawn |
 | `cwd` | unset | Working directory; existence-checked at the spawn, never rewritten. | next spawn |
-| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. | on the config echo |
+| `color_scheme` | unset | A built-in scheme name for this profile's tabs - one name, independent of light/dark mode. While one of its tabs is active, the tab bar and panels wear it too. | on the config echo |
 | `font_size` | unset | Font size in points for this profile's tabs. | on the config echo |
 | `font_name` | unset | Font family for this profile's tabs. | on the config echo |
 | `opacity` | unset | Background opacity for this profile's tabs. | on the config echo |

@@ -170,7 +170,7 @@ The form is the one buffered island in Settings: nothing writes until Save - the
 
 Save validates the whole draft at once and writes exactly once when every field passes: the command must parse to a program, the scheme (if set) must be a built-in, the font size must sit in the 6-32 band, the scrollback must be a number (clamping like the global input), and every env key must be non-empty and free of `=`. A failed Save writes nothing and shows every offending field's inline error at once. Typing in a field clears only its error. An unchanged Edit draft's Save closes the form without writing. A valid Save closes on the row it wrote.
 
-- The scheme recolors the profile's running tabs live; command, cwd, font size, scrollback, and env apply to the profile's next spawn - a running tab is never re-launched.
+- The scheme recolors the profile's running tabs live, and the tab bar and panels with them while one of those tabs is active; command, cwd, font size, scrollback, and env apply to the profile's next spawn - a running tab is never re-launched.
 - Add and Clone open the same form; Clone seeds a copy under a unique `name (copy)` name.
 - A draft is page-local: leaving the page - or closing Settings - clears it and any armed delete, so a reopened Profiles page starts from the config.
 - Cancel and Escape both drop the draft with no write; Settings stays open beneath Escape.
@@ -258,7 +258,7 @@ Each control carries a short description of what it does; when its edit takes ef
 | `start_at_login` | live - the login entry follows at once: on writes it, off removes it, and removing an absent entry succeeds (Windows's Run key, macOS's LaunchAgents plist); on Linux the key loads and does nothing |
 | `shell`, `args`, `scrollback_lines`, `new_tab_cwd`, `default_cwd` | new tabs only |
 | `shell_integration` | next spawn - the key reads once per spawn, a flip governing the shells spawned after it (a running shell keeps the integration it was spawned with) |
-| `profiles` (color_scheme, font_size) | live - an edit recolors or re-sizes the profile's running tabs without a respawn |
+| `profiles` (color_scheme, font_size) | live - an edit recolors or re-sizes the profile's running tabs without a respawn, and the tab bar and panels recolor with the scheme of an active profile tab |
 | `profiles` (command, cwd, env, scrollback_lines), `default_profile` | next spawn - a running tab is never re-launched |
 | `hide_on_focus_loss` | live - a shown drop-down's keyboard hold re-resolves in place (the stay-open flip downgrades an exclusive grab to shared before the next focus loss); a hidden one resolves at its next show. The hide gate itself reads the flip at the next focus loss |
 | `session_persistence_enabled`, `slide_animation_enabled`, `bell_notification_enabled`, `new_tab_after_current` | next trigger - the session toggle at the next save/restore, the slide toggle at the next transition, the bell toggle at the next bell, placement at the next new tab |
