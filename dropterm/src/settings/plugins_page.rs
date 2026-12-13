@@ -7,7 +7,7 @@ use super::{
     Window, h_flex, v_flex,
 };
 
-use super::controls::{primary_button, small_button};
+use super::controls::{primary_button, small_button, standalone_button};
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{Textarea, TextareaState};
@@ -148,14 +148,14 @@ impl SettingsWindow {
                             "A plugin's plugin.json settings rows, offered profiles, and permissions land here — see docs/docs/plugins.md.",
                         ),
                 )
-                .child(
+                .child(standalone_button(
+                    "plugins-empty-open-folder",
                     small_button(
                         "plugins-empty-open-folder",
                         "Open plugins folder",
                         move |_, _| open_plugins_dir(&plugins_dir),
-                    )
-                    .debug_selector(|| "plugins-empty-open-folder".to_string()),
-                )
+                    ),
+                ))
                 .into_any_element();
         }
         let mut page = v_flex().gap_4().min_w_0();
