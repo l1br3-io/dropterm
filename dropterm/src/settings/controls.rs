@@ -498,10 +498,6 @@ impl SettingsWindow {
 
     /// One row of a section card: the key's label, its description,
     /// and its control.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one row builder across the three control kinds plus the macOS hotkey status block, whose source lines count on every target"
-    )]
     pub(super) fn control_row(
         &self,
         key: ConfigKey,
