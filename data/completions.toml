@@ -35307,7 +35307,7 @@ name = "command"
 optional = true
 [[commands]]
 name = "dropterm"
-description = "A powerful, native, cross-platform Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows, written in Rust on GPUI."
+description = "A powerful, native, cross-platform Yakuake/Guake-style Drop-down terminal, written in Rust on GPUI — autocomplete, Plugins, and more."
 
 [[commands.subcommands]]
 name = "toggle"

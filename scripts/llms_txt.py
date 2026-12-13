@@ -62,8 +62,8 @@ ANCHOR_ENTRIES = [
 # The title and tagline mirror docusaurus.config.js (see docstring).
 HEADER = """# DropTerm
 
-> A powerful, native, cross-platform Yakuake/Guake-style drop-down
-> terminal for Linux, macOS, and Windows, written in Rust on GPUI.
+> A powerful, native, cross-platform Yakuake/Guake-style Drop-down
+> terminal, written in Rust on GPUI — autocomplete, Plugins, and more.
 
 This file indexes DropTerm's documentation for agents and crawlers.
 The site is the `docs/` directory built by Docusaurus under

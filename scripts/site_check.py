@@ -1047,8 +1047,8 @@ def check_code_contrast(site: Site):
 # equal today's strings, and the sections keep today's order.
 HOME_TITLE = "DropTerm — a powerful, native, cross-platform Yakuake/Guake-style drop-down terminal written in Rust on GPUI"
 HOME_DESCRIPTION = (
-    "A powerful, native, cross-platform Yakuake/Guake-style drop-down "
-    "terminal for Linux, macOS, and Windows, written in Rust on GPUI."
+    "A powerful, native, cross-platform Yakuake/Guake-style Drop-down "
+    "terminal, written in Rust on GPUI — autocomplete, Plugins, and more."
 )
 # The landing copy (LD2): the spec's block table, which the page
 # renders and the check holds it to, byte for byte. The icon is the

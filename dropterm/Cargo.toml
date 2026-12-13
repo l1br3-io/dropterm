@@ -10,7 +10,7 @@ authors = ["l1br3-io"]
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.93"
-description = "A powerful, native, cross-platform Yakuake/Guake-style drop-down terminal for Linux, macOS, and Windows, written in Rust on GPUI."
+description = "A powerful, native, cross-platform Yakuake/Guake-style Drop-down terminal, written in Rust on GPUI — autocomplete, Plugins, and more."
 repository = "https://github.com/l1br3-io/dropterm"
 
 [[bin]]
