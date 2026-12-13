@@ -238,7 +238,7 @@ Below the right's, the page carries the left side panel's own pair, the same two
 
 ## When each edit takes effect
 
-Each control states next to it when its edit applies. With Settings covering the terminal, "live" means it applies to the running tabs at once - the effect is seen when Settings closes:
+Each control carries a short description of what it does; when its edit takes effect is what this table records. With Settings covering the terminal, "live" means it applies to the running tabs at once - the effect is seen when Settings closes:
 
 | Field | Applies |
 |---|---|
