@@ -72,6 +72,34 @@ pub(super) fn seed_window_mode_output(
     Ok(())
 }
 
+/// Reacts to a Linux display change (`cx.observe_displays`): layer-shell
+/// invalidates its cached output so the next show re-measures at the new
+/// scale or monitor, while window mode refreshes from display metadata
+/// without ever clearing to `None` (window mode has no measuring pass).
+#[cfg(target_os = "linux")]
+pub(super) fn handle_display_change(cx: &mut App, shell: &Entity<Shell>) {
+    let mode = shell.read(cx).mode;
+    if mode.is_window_mode() {
+        if let Some(output) = primary_output(cx) {
+            shell.update(cx, |shell, _| {
+                if shell.machine.output_size != Some(output) {
+                    println!("dropterm: plain-window mode: display changed -> output {output:?}");
+                    shell.machine.output_size = Some(output);
+                }
+            });
+        }
+    } else {
+        shell.update(cx, |shell, _| {
+            if shell.machine.invalidate_output() {
+                println!(
+                    "dropterm: display changed -> retained output invalidated \
+                     (next show will re-measure)"
+                );
+            }
+        });
+    }
+}
+
 /// The drop-down boot's retained output:
 /// the first display's usable size, from the same read that seeded
 /// the executor's display list — the measure-free show, the mac

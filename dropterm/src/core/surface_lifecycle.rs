@@ -128,6 +128,10 @@ pub struct SurfaceMachine {
     /// The output size measured by the last measuring pass, kept so
     /// every later reshape recomputes pixels without a new pass.
     pub output_size: Option<(u32, u32)>,
+    /// Set when a display or scale change arrives while a surface is
+    /// alive, so the cached `output_size` is cleared once the surface
+    /// hides without breaking in-flight drags or live reshapes.
+    output_stale: bool,
     /// The last accepted toggle, for the debounce.
     last_toggle: Option<Instant>,
     /// An in-progress grab-bar height drag, if any: the absolute
@@ -181,6 +185,25 @@ impl SurfaceMachine {
         self.slide_epoch
     }
 
+    /// Invalidates the cached output measurement after a display or scale
+    /// change so the next show re-measures. When a surface is currently
+    /// alive (`Shown`, `Hiding`, or `Measuring`), invalidation is deferred
+    /// until the surface hides so in-flight drags, live reshapes, and
+    /// mid-slide reversals keep a valid output size.
+    ///
+    /// Returns `true` when there was a fresh cached output or in-flight
+    /// surface to mark stale.
+    pub fn invalidate_output(&mut self) -> bool {
+        if matches!(self.state, SurfaceState::Hidden) {
+            self.output_stale = false;
+            self.output_size.take().is_some()
+        } else {
+            let was_fresh = !self.output_stale;
+            self.output_stale = true;
+            was_fresh
+        }
+    }
+
     /// The show decision: only a hidden surface opens — a measuring
     /// or shown one is already on its way and leaves with nothing.
     /// The first-ever show (no output measured yet) starts the
@@ -206,6 +229,9 @@ impl SurfaceMachine {
         }
         let handle = SurfaceHandle::next();
         self.focused = false;
+        if std::mem::take(&mut self.output_stale) {
+            self.output_size = None;
+        }
         // The steady-state show: the retained measurement opens the
         // shaped surface directly — the exact show column the
         // measured path reaches at its first configure.
@@ -238,6 +264,9 @@ impl SurfaceMachine {
             ToggleStep::DestroyNow(handle) => {
                 self.slide = None;
                 self.state = SurfaceState::Hidden;
+                if std::mem::take(&mut self.output_stale) {
+                    self.output_size = None;
+                }
                 vec![SurfaceIntent::Destroy { handle }]
             }
             ToggleStep::SlideOut(handle) => {
@@ -701,6 +730,9 @@ impl SurfaceMachine {
             self.slide = None;
             if let SurfaceState::Hiding(handle) = self.state {
                 self.state = SurfaceState::Hidden;
+                if std::mem::take(&mut self.output_stale) {
+                    self.output_size = None;
+                }
                 return vec![SurfaceIntent::Destroy { handle }];
             }
         }

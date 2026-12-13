@@ -1194,6 +1194,51 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_carried_linux_backend_fixes_zero_size_layer_shells() {
+        // Drift-gates carried/gpui-pre-linux (zed-industries/zed#61368):
+        // compositor-assigned 0-size layer surfaces must keep a positive
+        // internal drawable floor so early wp_fractional_scale_v1 events
+        // at non-1.0 scales do not send wp_viewport.set_destination(0, 0).
+        let toml = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../carried/gpui-pre-linux/Cargo.toml"
+        ))
+        .expect("the carried gpui-pre-linux manifest");
+        assert!(
+            toml.contains("name = \"gpui-pre-linux\""),
+            "the copy keeps the patch's identity"
+        );
+        assert!(
+            toml.contains("version = \"0.3.12\""),
+            "the copy matches the pinned gpui-pre 0.3.12 version"
+        );
+        let window = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../carried/gpui-pre-linux/src/linux/wayland/window.rs"
+        ))
+        .expect("the carried Wayland window module");
+        assert!(
+            window.contains("fn layer_shell_protocol_size"),
+            "zero-size protocol helper from zed#61368 stands"
+        );
+        assert!(
+            window.contains(".max(1.0)"),
+            "layer-shell drawable floor from zed#61368 stands"
+        );
+        assert!(
+            window.contains("WaylandSurfaceState::LayerShell(_) => {}"),
+            "set_geometry leaves layer-shell requested size intact"
+        );
+        let root = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"))
+            .expect("the workspace manifest");
+        assert!(
+            root.contains("gpui-pre-linux = { path = \"carried/gpui-pre-linux\" }"),
+            "the [patch.crates-io] entry points at the carried copy"
+        );
+    }
+
     #[test]
     fn the_shipped_desktop_entry_lists_the_icon_and_pins_identity() {
         // The icon-activation contract (Task I1): the shipped entry is

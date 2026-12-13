@@ -12,7 +12,7 @@
 # table is never read by the root build).
 [workspace]
 members = ["dropterm"]
-exclude = ["carried/alacritty-terminal", "carried/accesskit-macos"]
+exclude = ["carried/alacritty-terminal", "carried/accesskit-macos", "carried/gpui-pre-linux"]
 resolver = "3"
 
 # status-exit (OQ-1, decided 2026-11-03): the shell's own "command
@@ -83,3 +83,12 @@ gpui-component = { path = "carried/gpui-component" }
 # carried/accesskit-macos/UPSTREAM.md. Retirement: gpui-pre's mac
 # backend on accesskit_macos >= 0.27.2 (or off SubclassingAdapter).
 accesskit_macos = { path = "carried/accesskit-macos" }
+# The Wayland zero-size layer-shell carry (Zed PR #61368, merged
+# 2026-12-07 as commit 20c5486): gpui-pre-linux 0.3.12 initialized
+# compositor-assigned 0-size layer surfaces with 0x0 internal bounds
+# and scale 1.0, so an early wp_fractional_scale_v1.preferred_scale at
+# any non-1.0 scale (such as 125%) sent wp_viewport.set_destination(0, 0),
+# raising a fatal BadValue protocol error and killing the Wayland
+# connection. Inert off Linux. See carried/gpui-pre-linux/UPSTREAM.md.
+# Retirement: gpui-pre carrying Zed commit 20c5486.
+gpui-pre-linux = { path = "carried/gpui-pre-linux" }

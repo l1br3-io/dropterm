@@ -3,8 +3,8 @@ use crate::panels::OverlayPanel;
 
 use crate::app_shell::pump::activation_loss_queues;
 use crate::app_shell::surface::{
-    NoDisplay, apply_action, open_shaped_window, primary_output, reset_show_watch,
-    seed_window_mode_output, tray_toggle_swallowed, tray_verb,
+    NoDisplay, apply_action, handle_display_change, open_shaped_window, primary_output,
+    reset_show_watch, seed_window_mode_output, tray_toggle_swallowed, tray_verb,
 };
 use dropterm::core::config::Edge;
 use gpui::Focusable as _;

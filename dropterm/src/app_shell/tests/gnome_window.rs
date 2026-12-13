@@ -233,3 +233,46 @@ fn the_plain_inputs_patch_kills_the_slide_and_keeps_the_focus_loss_setting() {
         }
     }
 }
+
+#[gpui::test]
+fn linux_display_change_invalidates_layer_shell_output(cx: &mut gpui::TestAppContext) {
+    let ((shell, _verbs, _tray, _phase), cx) =
+        shell_with_verb_wire_in_mode(cx, window_test_config(), Verdict::LayerShell);
+    cx.update(|_window, cx| {
+        shell.update(cx, |shell, _| {
+            shell.pending_startup = None;
+            shell.machine.output_size = Some((1920, 1080));
+        });
+        handle_display_change(cx, &shell);
+    });
+    assert_eq!(
+        cx.update(|_window, cx| shell.read(cx).machine.output_size),
+        None,
+        "layer-shell clears its cached output on display change so the next show re-measures"
+    );
+}
+
+#[gpui::test]
+fn linux_display_change_refreshes_plain_window_output(cx: &mut gpui::TestAppContext) {
+    for mode in WINDOW_MODES {
+        let ((shell, _verbs, _tray, _phase), cx) =
+            shell_with_verb_wire_in_mode(cx, window_test_config(), mode);
+        let expected = cx.update(|_window, cx| primary_output(cx));
+        assert!(
+            expected.is_some(),
+            "the test host advertises a display to refresh from"
+        );
+        cx.update(|_window, cx| {
+            shell.update(cx, |shell, _| {
+                shell.pending_startup = None;
+                shell.machine.output_size = Some((640, 480));
+            });
+            handle_display_change(cx, &shell);
+        });
+        assert_eq!(
+            cx.update(|_window, cx| shell.read(cx).machine.output_size),
+            expected,
+            "{mode:?}: display change refreshes output metadata instead of clearing to None"
+        );
+    }
+}

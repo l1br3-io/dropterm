@@ -1426,3 +1426,137 @@ fn the_full_lifecycle_runs_headless_through_the_intent_layer() {
         ]
     );
 }
+
+#[test]
+fn display_change_while_hidden_clears_output_for_remeasure() {
+    let mut machine = hidden_machine(Some((1920, 1080)));
+    let inputs = plain_inputs(false);
+
+    assert!(machine.invalidate_output());
+    assert_eq!(machine.output_size, None);
+    assert!(
+        !machine.invalidate_output(),
+        "a second invalidation with nothing cached reports no change"
+    );
+
+    let intents = machine.decide_show(inputs);
+    assert!(matches!(
+        intents.as_slice(),
+        [SurfaceIntent::Measure { .. }]
+    ));
+    assert!(matches!(machine.state, SurfaceState::Measuring(_)));
+}
+
+#[test]
+fn display_change_while_shown_keeps_live_output_and_clears_on_hide() {
+    let handle = SurfaceHandle::next();
+    let mut machine = hidden_machine(Some((1920, 1080)));
+    machine.state = SurfaceState::Shown(handle);
+    let inputs = plain_inputs(false);
+
+    assert!(machine.invalidate_output());
+    assert_eq!(
+        machine.output_size,
+        Some((1920, 1080)),
+        "live output stays available for drags and config reshapes until hide"
+    );
+
+    let mut edited = inputs.geometry;
+    edited.height_percent = 65;
+    assert_eq!(
+        machine.decide_reshape(inputs.geometry, edited, false).len(),
+        1,
+        "live reshape still works before the stale surface hides"
+    );
+
+    assert_eq!(
+        machine.decide_hide(inputs),
+        vec![SurfaceIntent::Destroy { handle }]
+    );
+    assert_eq!(machine.state, SurfaceState::Hidden);
+    assert_eq!(machine.output_size, None);
+
+    assert!(matches!(
+        machine.decide_show(inputs).as_slice(),
+        [SurfaceIntent::Measure { .. }]
+    ));
+}
+
+#[test]
+fn display_change_while_shown_clears_output_when_animated_hide_completes() {
+    let handle = SurfaceHandle::next();
+    let mut machine = hidden_machine(Some((1920, 1080)));
+    machine.state = SurfaceState::Shown(handle);
+    let inputs = plain_inputs(true);
+
+    assert!(machine.invalidate_output());
+    assert!(machine.decide_hide(inputs).is_empty());
+    assert_eq!(machine.state, SurfaceState::Hiding(handle));
+    assert_eq!(
+        machine.output_size,
+        Some((1920, 1080)),
+        "output stays available while the out-slide runs"
+    );
+
+    machine.slide = Some(slide::Playing {
+        started: std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(200))
+            .expect("now is past the slide duration"),
+        active: slide::Active {
+            direction: slide::Direction::Out,
+            from_offset_px: 0.0,
+            distance_px: 540.0,
+        },
+        epoch: 0,
+    });
+    assert_eq!(
+        machine.decide_slide_tick(),
+        vec![SurfaceIntent::Destroy { handle }]
+    );
+    assert_eq!(machine.state, SurfaceState::Hidden);
+    assert_eq!(machine.output_size, None);
+}
+
+#[test]
+fn display_change_while_hiding_survives_reversal_and_clears_on_hide() {
+    let handle = SurfaceHandle::next();
+    let mut machine = hidden_machine(Some((1920, 1080)));
+    let inputs = plain_inputs(true);
+    machine.state = SurfaceState::Shown(handle);
+    assert!(machine.decide_hide(inputs).is_empty());
+    assert_eq!(machine.state, SurfaceState::Hiding(handle));
+
+    assert!(machine.invalidate_output());
+    assert_eq!(machine.output_size, Some((1920, 1080)));
+
+    let reversed = machine.decide_reverse_show(handle, inputs);
+    assert_eq!(reversed.len(), 2);
+    assert_eq!(machine.state, SurfaceState::Shown(handle));
+    assert_eq!(machine.output_size, Some((1920, 1080)));
+
+    // Immediate hide (slide off) clears the deferred invalidation.
+    assert_eq!(
+        machine.decide_hide(plain_inputs(false)),
+        vec![SurfaceIntent::Destroy { handle }]
+    );
+    assert_eq!(machine.output_size, None);
+}
+
+#[test]
+fn display_change_while_measuring_re_invalidates_after_hide() {
+    let mut machine = SurfaceMachine::default();
+    let inputs = plain_inputs(false);
+    let _ = machine.decide_show(inputs);
+    assert!(matches!(machine.state, SurfaceState::Measuring(_)));
+
+    assert!(machine.invalidate_output());
+    let _ = machine.decide_configure((1920, 1080), inputs);
+    assert_eq!(machine.output_size, Some((1920, 1080)));
+
+    let _ = machine.decide_hide(inputs);
+    assert_eq!(machine.state, SurfaceState::Hidden);
+    assert_eq!(
+        machine.output_size, None,
+        "a measurement taken while a display change was in flight re-measures on next show"
+    );
+}

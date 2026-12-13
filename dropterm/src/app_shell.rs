@@ -72,7 +72,7 @@ use surface::apply_action;
 #[cfg(target_os = "windows")]
 use surface::seed_popup_output;
 #[cfg(target_os = "linux")]
-use surface::seed_window_mode_output;
+use surface::{handle_display_change, seed_window_mode_output};
 use tabs::{RenameEdit, boot_tab_fleet};
 
 use appearance::{ThemeColors, apply_resolved_theme, theme_identity};
@@ -399,11 +399,12 @@ pub(crate) struct Shell {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey_events: Option<std::sync::mpsc::Receiver<()>>,
     /// The display list's live re-read: the subscription
-    /// `observe_displays` returns, held so it stays armed, because its
-    /// callback re-seeds the executor's list. Boot arms it; the test
-    /// scaffolds run without one, and Linux and mac compile none of
-    /// it.
-    #[cfg(target_os = "windows")]
+    /// `observe_displays` returns, held so it stays armed. On Windows it
+    /// re-seeds the popup executor's display list; on Linux it invalidates
+    /// layer-shell's cached output (or refreshes window mode's metadata) so
+    /// display and scale switches re-measure on the next show. Boot arms
+    /// it; the test scaffolds run without one, and mac compiles none of it.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     _display_events: Option<gpui::Subscription>,
     /// The registration verdict the drawer's field reads; pub(crate)
     /// for the settings window's row.
@@ -902,7 +903,7 @@ impl Shell {
             hotkey_registrar: None,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_events: None,
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             _display_events: None,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             hotkey_state: dropterm::core::hotkey::RegistrationState::Inert,
@@ -1806,6 +1807,22 @@ pub(crate) fn boot(
         eprintln!("dropterm: no display available to size the plain window under; exiting");
         cx.quit();
         return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let shell_weak = shell.downgrade();
+        #[expect(
+            clippy::used_underscore_binding,
+            reason = "the underscore is the keep-alive convention: the subscription is held so it stays armed, never read"
+        )]
+        shell.update(cx, |shell, cx| {
+            shell._display_events = Some(cx.observe_displays(move |_event, cx| {
+                let Some(shell) = shell_weak.upgrade() else {
+                    return;
+                };
+                handle_display_change(cx, &shell);
+            }));
+        });
     }
     // The keyboard's shell verbs ride the weak handle: the boot-time
     // fleet (the first tab and every restored pane) predates the
