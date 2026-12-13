@@ -64,6 +64,7 @@ the brief that teaches the surface.
 | `state` that survives restarts | [pomodoro](pomodoro/README.md) | [state](../../docs/docs/plugins.md#state) |
 | offered shell profiles | [ssh-profiles](ssh-profiles/README.md) | [profiles](../../docs/docs/plugins.md#profiles) |
 | to refuse one action from a link | [link-guard](link-guard/README.md) | [link events](../../docs/docs/plugin-runtime.md#link-events) |
+| to open a link yourself, the terminal staying put | [link-opener](link-opener/README.md) | [link events](../../docs/docs/plugin-runtime.md#link-events) |
 | a command that runs off the plugin thread, its result back as an event | [job-spawn](job-spawn/README.md) | [background jobs](../../docs/docs/plugin-runtime.md#background-jobs) |
 
 ## Every example
@@ -95,6 +96,7 @@ the brief that teaches the surface.
 | [toggle-greet](toggle-greet/README.md) | a toggle, a choice strip, a list and a JSON object that steer a command | the `boolean`, `enum`, `array` and `object` setting kinds, the `enum` row key |
 | [deploy-where](deploy-where/README.md) | a pick-one dialog | the `pick` dialog kind, its select and dismiss |
 | [link-guard](link-guard/README.md) | one action refused from a link | the `link-open` event, a `warn` answer, `activation` |
+| [link-opener](link-opener/README.md) | a dev-server link opened with the terminal staying put | the `link-open` event, a `handled` answer, `open_url`, `activation` |
 | [job-spawn](job-spawn/README.md) | a two-second job whose result lands in the plugin's log | `spawn`, the `output` module, `dropterm.command`, `activation` |
 
 Start with paste-uptime - it is the whole loop (declare, register,
@@ -2548,6 +2550,124 @@ local d = require('dropterm')
 d.on('link-open', function(link)
   if link.url == 'dropterm://dropterm.quit' then
     return { warn = 'quit is refused from a link' }
+  end
+end)
+```
+
+
+## link-opener
+
+### README.md
+
+````markdown
+# Link opener
+
+One plugin, one habit: a dev server's link opens without the terminal
+stepping aside. The `link-open` hook asks the plugins before anything
+opens; this handler claims the loopback addresses - `localhost` and
+`127.0.0.1`, any port - and hands them to the system's app itself with
+`dropterm.open_url`, no options, so the terminal stays in view. The
+core rules, asked last, would have opened the same browser and hidden
+the terminal once the open landed. Every other link passes through
+untouched.
+
+**What you should see:** copy the folder into your plugins dir - the
+manifest carries `on_startup`, so the handler stands from launch.
+Print a loopback address in any pane and Ctrl+click it:
+
+```sh
+printf 'http://localhost:3000\n'
+```
+
+The address opens in the system's browser and **the DropTerm window
+stays put**. Print any other address - `https://example.com` - and
+Ctrl+click: the browser opens and the terminal tucks away, the core
+rules answering as always; summon it back with your chord. Remove the
+plugin and the loopback click hides the terminal like every other.
+
+## The files, one by one
+
+**`plugin.json`** - the manifest. No commands and no views - one event
+listener only. `activation: ["on_startup"]` is what makes it work: an
+event never activates a lazy plugin, so a plugin that only hears events
+must load at host start. Strip the key and the script sleeps and hears
+nothing.
+
+**`plugin.lua`** - the script. `d.on('link-open', …)` receives the link
+- `{ tab, url, text, kind, via }` - and claims one family of addresses:
+
+```lua
+if local_url(link.url) then
+  d.open_url(link.url)
+  return { handled = true }
+end
+```
+
+`open_url` is the same door the core rules use: the address goes to
+whatever the system opens it with. Its options table takes one key,
+`hide`; an absent table hides nothing, and that absence is the whole
+point here. The `{ handled = true }` answer is what makes the open the
+plugin's: the walk stops, the core rules are never asked. Any other
+address gets no answer, which passes the link on to the next handler
+and then the core rules - the three answers are `handled`, `warn`, and
+passing.
+
+## Surfaces this demonstrates
+
+- the `link-open` link event and its `{ tab, url, text, kind, via }` payload
+- a handler's answer - `{ handled = true }` claims the link, no return passes it on
+- `dropterm.open_url` - opening an address the way the core rules do, its one-key options table
+- `dropterm.on` - registering the handler
+- the manifest's `name` key; `activation: ["on_startup"]`, loading at host start
+
+## Customize
+
+- Claim one port only: `url:match('^http://localhost:3000/')` - the
+  rest of the loopback goes through the core rules as before.
+- The other lever: `d.open_url(link.url, { hide = true })` claims the
+  open and still tucks the terminal away, or a different address
+  entirely can stand in the one that was clicked.
+- The payload's `via` tells you where the open came from - `click`,
+  `menu`, `picker` or `outside` - so the behavior can differ per door.
+
+## Reading further
+
+- [Link events](../../docs/docs/plugin-runtime.md#link-events) - both events,
+  their payloads, the three answers
+- [Opening a link](../../docs/docs/links.md#opening-a-link) - the chord, the
+  core rules, the verdicts
+- [Activation](../../docs/docs/plugins.md#activation) - lazy, `on_startup`,
+  `on_startup_finished`
+````
+
+### plugin.json
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/l1br3-io/dropterm/main/plugin-kit/plugin.schema.json",
+  "name": "Link opener",
+  "activation": ["on_startup"]
+}
+```
+
+### plugin.lua
+
+```lua
+local d = require('dropterm')
+
+-- A loopback address, any port: the shape a dev server prints.
+local function local_url(url)
+  return url:match('^https?://localhost[:/]') or url:match('^https?://127%.0%.0%.1[:/]')
+end
+
+-- Claim the loopback links: the browser opens and the terminal stays
+-- put, since you always come straight back to it. Every other link
+-- passes to the core rules, which tuck the terminal away once the
+-- open lands.
+d.on('link-open', function(link)
+  if local_url(link.url) then
+    d.open_url(link.url)
+    return { handled = true }
   end
 end)
 ```
