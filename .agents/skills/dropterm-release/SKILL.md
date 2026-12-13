@@ -97,7 +97,7 @@ every completed gate:
 
     DropTerm vX.Y.Z — release flight
     [ ] 1. Flight plan agreed — version, walk status, dry-run choice
-    [ ] 2. Curation approved — releases.md, both metainfo, README,
+    [ ] 2. Curation approved — releases.md, the metainfo, README,
            testing.md
     [ ] 3. Cut — just release X.Y.Z green, tagged at <short-HEAD>
     [ ] 4. Rehearsal (if chosen) — dry-run green on origin/main
@@ -152,8 +152,8 @@ commits, the flight checklist, and the opening structured question —
   docs pages, and the previous release's sections; the prose is
   compression, not authorship. Never invent content beyond them.
 - Show every piece **in full, before any file is written**: the
-  `docs/docs/releases.md` `## vX.Y.Z (date)` section, both metainfo
-  `<release>` descriptions, the README status/URL re-point, the
+  `docs/docs/releases.md` `## vX.Y.Z (date)` section, the metainfo's
+  `<release>` description, the README status/URL re-point, the
   testing.md re-versioning.
 - One structured question: approve all / edit (name the piece). On
   approve, write the files and report them — they may sit

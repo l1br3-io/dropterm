@@ -21,8 +21,8 @@ structured question (version, hardware-walk status, dry-run choice).
 Gate discipline (the skill owns the detail):
 
 1. **Version** — confirm or override the flight plan before any work.
-2. **Notes** — the drafted releases.md section and both metainfo
-   descriptions are shown in full for approval *before any file is
+2. **Notes** — the drafted releases.md section and the metainfo
+   description are shown in full for approval *before any file is
    written*.
 3. **The outward acts are yours, every time**: the two pushes —
    `git push origin main` and the tag push, where the tag push *is*
