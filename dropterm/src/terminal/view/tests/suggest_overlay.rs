@@ -384,7 +384,7 @@ fn assert_panel_placement(cx: &mut gpui::TestAppContext, compact: bool, cursor_d
     } else {
         (&["/bin/sleep", "60"], 0)
     };
-    let (terminal, _pane, _events, mut visual) =
+    let (terminal, pane, _events, mut visual) =
         pane_over(cx, argv, &rich_at_density(compact), 600.);
     let cx = &mut visual;
     paint_until(
@@ -394,6 +394,12 @@ fn assert_panel_placement(cx: &mut gpui::TestAppContext, compact: bool, cursor_d
         "the cursor never reached its row",
     );
     let cell = cell_of(&terminal);
+    // The grid starts under the pane's top padding, so the prompt row
+    // sits that far below the pane's top edge.
+    let (left, top) = cx.update(|_, cx| {
+        let origin = *pane.read(cx).viewport_origin.lock().expect("pane origin");
+        (origin.x.as_f32(), origin.y.as_f32())
+    });
     let size = staged_panel_size(cell, 2, compact);
     stage_a_showing_menu(&terminal, 2);
     paint_frame(cx);
@@ -402,15 +408,15 @@ fn assert_panel_placement(cx: &mut gpui::TestAppContext, compact: bool, cursor_d
         clippy::cast_precision_loss,
         reason = "a cursor row is far below f32's mantissa: exact"
     )]
-    let prompt_row_top = row as f32 * cell.1;
+    let prompt_row_top = top + row as f32 * cell.1;
     let wanted = if cursor_down {
         prompt_row_top - size.height.as_f32()
     } else {
-        cell.1
+        top + cell.1
     };
     assert_box_near(
         got,
-        cell.0,
+        left + cell.0,
         wanted,
         size.width.as_f32(),
         size.height.as_f32(),
@@ -451,15 +457,16 @@ fn the_menu_panel_paints_below_a_top_prompt_row_at_the_compact_density(
 
 #[gpui::test]
 fn the_menu_panel_never_passes_half_the_pane(cx: &mut gpui::TestAppContext) {
-    // The budget is the pane's (SO-10): a twelve-row menu shows one
-    // comfortable row (three compact) on a 160 px window, six (eight,
-    // the ceiling) on 600, and eight on 1200 — never the twelve
-    // carried, never past half the pane, never outside it.
-    let cases: [(f32, usize, usize); 3] = [(160., 1, 3), (600., 6, 8), (1200., 8, 8)];
+    // The budget is the pane's (SO-10), counted over the grid's whole
+    // rows - the pane less its top padding: a twelve-row menu shows
+    // one comfortable row (two compact) on a 160 px window, six
+    // (eight, the ceiling) on 600, and eight on 1200 — never the
+    // twelve carried, never past half the pane, never outside it.
+    let cases: [(f32, usize, usize); 3] = [(160., 1, 2), (600., 6, 8), (1200., 8, 8)];
     for (height, comfortable, compact) in cases {
         for (density, rows) in [(false, comfortable), (true, compact)] {
             cx.update(|cx| cx.background_executor().allow_parking());
-            let (terminal, _pane, _events, mut visual) =
+            let (terminal, pane, _events, mut visual) =
                 pane_over(cx, &["/bin/sleep", "60"], &rich_at_density(density), height);
             let cx = &mut visual;
             paint_frame(cx);
@@ -472,10 +479,14 @@ fn the_menu_panel_never_passes_half_the_pane(cx: &mut gpui::TestAppContext) {
                     "the panel's quad is in the scene: a {height} px window shows {rows} rows (compact = {density})"
                 )
             });
+            // The grid starts under the pane's top padding: the panel
+            // under the top prompt row starts a row below that.
+            let viewport =
+                cx.update(|_, cx| *pane.read(cx).viewport_origin.lock().expect("pane origin"));
             assert_box_near(
                 (origin, painted),
-                cell.0,
-                cell.1,
+                (viewport.x + px(cell.0)).as_f32(),
+                (viewport.y + px(cell.1)).as_f32(),
                 size.width.as_f32(),
                 size.height.as_f32(),
                 "under the top prompt row: the afforded rows tall",

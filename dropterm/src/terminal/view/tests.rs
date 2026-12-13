@@ -483,6 +483,7 @@ fn take_boot_events() -> mpsc::UnboundedReceiver<(TabId, TermEvent)> {
 mod context_menu_rows;
 mod covering_report;
 mod event_hooks;
+mod grid_padding;
 mod key_delivery;
 mod keybind_clear;
 mod link_hover;

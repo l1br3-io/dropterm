@@ -58,7 +58,9 @@ mod paint;
 use paint::{KeptRows, paint_pane};
 
 #[cfg(test)]
-use paint::{RowKey, resize_px, shape_overlay_line, shape_overlay_line_fitting, shape_run};
+use paint::{
+    RowKey, resize_px, shape_overlay_line, shape_overlay_line_fitting, shape_run, viewport_bounds,
+};
 mod pointer;
 
 gpui::actions!(dropterm_gpui, [TerminalTab, TerminalBackTab]);
@@ -252,11 +254,12 @@ pub(crate) struct TerminalPane {
     /// The inline-image pixels-to-handles cache: one `RenderImage` per
     /// engine image id, shared into the paint closure like the walk log.
     image_cache: Arc<Mutex<super::images::ImageCache>>,
-    /// The pane's window-space origin the last frame painted — the
-    /// pointer handlers' window→pane conversion input. GPUI's mouse
-    /// events carry window coordinates (the status band's own
-    /// conversion is the precedent), and the pane sits below the
-    /// bands; zero until the first frame paints.
+    /// The viewport's window-space origin the last frame painted, the
+    /// grid's top-left under the pane's top padding — the pointer
+    /// handlers' window→pane conversion input. GPUI's mouse events
+    /// carry window coordinates (the status band's own conversion is
+    /// the precedent), and the pane sits below the bands; zero until
+    /// the first frame paints.
     viewport_origin: Arc<Mutex<gpui::Point<Pixels>>>,
     /// The pane's visible rows as their last shaping left them, kept
     /// across frames so a standing row is never shaped again (the
@@ -1304,7 +1307,7 @@ pub(crate) const SCROLLBAR_WIDTH: f32 = 8.0;
 /// retired widget carried its painted rect in a `Cell`; the shared
 /// derivation makes the cell unnecessary. The two sides agree to a
 /// resize's rounding hair at worst (the paint derives the strip from
-/// the granted bounds, the handlers from the engine's requested
+/// the viewport's bounds, the handlers from the engine's requested
 /// width), well inside the 8 px strip either way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ScrollbarGeometry {

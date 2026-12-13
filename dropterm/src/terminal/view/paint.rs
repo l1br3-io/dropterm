@@ -40,14 +40,18 @@ pub(super) fn paint_pane(
     window: &mut gpui::Window,
     cx: &mut App,
 ) {
-    // The pane's window-space origin, this frame's truth: the pointer
-    // handlers convert window coordinates through it (GPUI's mouse
-    // events carry window coordinates; the painted bounds are the
-    // slide-aware layout, the slide's `top` included).
-    *viewport_origin.lock().expect("pane origin") = bounds.origin;
+    // The viewport's room inside the pane: the pane less its top
+    // padding. Its origin is this frame's truth for the pointer
+    // handlers, which convert window coordinates through it (GPUI's
+    // mouse events carry window coordinates; the painted bounds are
+    // the slide-aware layout, the slide's `top` included). A point
+    // over the padding reads as a negative y, which the cell
+    // arithmetic clamps to the first row.
+    let viewport = viewport_bounds(bounds);
+    *viewport_origin.lock().expect("pane origin") = viewport.origin;
     let mut terminal = terminal.lock().expect("engine lock");
     let reserved = if skin.scrollbar { SCROLLBAR_WIDTH } else { 0. };
-    let granted = resize_to_bounds(&mut terminal, bounds, reserved);
+    let granted = resize_to_bounds(&mut terminal, viewport, reserved);
     // The pin funnel's settle close (the fresh-start trace's shape):
     // this frame is where a laid-out surface's granted size lands —
     // the draw resized before any granted-size echo could arrive, and
@@ -166,7 +170,8 @@ pub(super) fn paint_pane(
         |run| shape_run(run, &skin.font, &geometry, window.text_system()),
     );
 
-    // The window background under every row.
+    // The window background under every row, the padding above the
+    // first included.
     pane_background(skin, bounds, window);
 
     // Inline images, seat collection (gpui-parity Task 2; the
@@ -208,8 +213,8 @@ pub(super) fn paint_pane(
                     reason = "cell indices < 2^24, exact in f32"
                 )]
                 let (x, y) = (
-                    bounds.origin.x + geometry.cell_width * col as f32,
-                    bounds.origin.y + geometry.cell_height * row as f32,
+                    viewport.origin.x + geometry.cell_width * col as f32,
+                    viewport.origin.y + geometry.cell_height * row as f32,
                 );
                 let cell_bounds = gpui::Bounds {
                     origin: point(x, y),
@@ -258,7 +263,7 @@ pub(super) fn paint_pane(
             clippy::cast_precision_loss,
             reason = "a viewport row index: far below 2^24, exact in f32"
         )]
-        let row_origin_y = bounds.origin.y + geometry.cell_height * row as f32;
+        let row_origin_y = viewport.origin.y + geometry.cell_height * row as f32;
         let caret_col = (caret_row == Some(row)).then_some(cursor.column.0);
         // The caret's own quad: the block is the cell's rect in the
         // cell's resolved foreground, painted under the glyphs. The
@@ -279,7 +284,7 @@ pub(super) fn paint_pane(
                 reason = "a grid column is far below 2^24: exact in f32"
             )]
             let origin = point(
-                bounds.origin.x + geometry.cell_width * col as f32,
+                viewport.origin.x + geometry.cell_width * col as f32,
                 row_origin_y,
             );
             window.paint_quad(fill(
@@ -307,7 +312,7 @@ pub(super) fn paint_pane(
         paint_row(
             kept_row,
             &geometry,
-            point(bounds.origin.x, row_origin_y),
+            point(viewport.origin.x, row_origin_y),
             window,
             cx,
         );
@@ -331,18 +336,21 @@ pub(super) fn paint_pane(
     // The scrollbar thumb: the viewport's place in the scrollback, painted
     // in the strip the resize reserved, over the grid and under the
     // overlays that follow. Expanded while hovered or dragged, the pill at
-    // rest; nothing while there is no scrollback to place.
+    // rest; nothing while there is no scrollback to place. The strip is
+    // the grid's height, from its origin: the pointer handlers resolve
+    // the same geometry against the engine's requested size, so the
+    // painted thumb is the band a press hits.
     if let Some(geometry) = ScrollbarGeometry::resolve(
-        bounds.size.width.as_f32() - SCROLLBAR_WIDTH,
-        bounds.size.height.as_f32(),
+        viewport.size.width.as_f32() - SCROLLBAR_WIDTH,
+        viewport.size.height.as_f32(),
         scrollbar_ratios,
     ) {
         let thumb = geometry.thumb_rect(scrollbar_expanded);
         let radius = px(thumb.size.width.as_f32() / 2.);
         let rect = gpui::Bounds {
             origin: point(
-                bounds.origin.x + thumb.origin.x,
-                bounds.origin.y + thumb.origin.y,
+                viewport.origin.x + thumb.origin.x,
+                viewport.origin.y + thumb.origin.y,
             ),
             size: thumb.size,
         };
@@ -366,7 +374,7 @@ pub(super) fn paint_pane(
         clippy::cast_precision_loss,
         reason = "cell indices < 2^24, exact in f32"
     )]
-    let cursor_row_top = bounds.origin.y + geometry.cell_height * cursor_row as f32;
+    let cursor_row_top = viewport.origin.y + geometry.cell_height * cursor_row as f32;
     if overlays_live
         && let Some(visible) = terminal.suggestion().map(str::to_string)
         && !visible.is_empty()
@@ -378,7 +386,7 @@ pub(super) fn paint_pane(
             reason = "a grid column is far below 2^24: exact in f32"
         )]
         let origin = point(
-            bounds.origin.x + geometry.cell_width * (cursor.column.0 + 1) as f32,
+            viewport.origin.x + geometry.cell_width * (cursor.column.0 + 1) as f32,
             cursor_row_top,
         );
         let _ = shaped.paint(
@@ -434,7 +442,7 @@ pub(super) fn paint_pane(
                 geometry.cell_height * row as f32,
                 geometry.cell_width * (span.end - span.start) as f32,
             );
-            let origin = point(bounds.origin.x + x, bounds.origin.y + y);
+            let origin = point(viewport.origin.x + x, viewport.origin.y + y);
             let size = gpui::Size::new(w, geometry.cell_height);
             window.paint_quad(fill(gpui::Bounds { origin, size }, overlay));
         }
@@ -455,9 +463,10 @@ pub(super) fn paint_pane(
 
     // The completion menu over the prompt row (suggest-overlay
     // spec): the panel and its rows are issued after the grid, so
-    // they float above it with no layering ceremony.
+    // they float above it with no layering ceremony. Its room is the
+    // grid's: the padding stays bare.
     if let Some(menu) = menu.as_ref() {
-        paint_menu(menu, skin, bounds, &geometry, cursor_row_top, window, cx);
+        paint_menu(menu, skin, viewport, &geometry, cursor_row_top, window, cx);
     }
 }
 
@@ -885,6 +894,25 @@ fn resize_to_bounds(
         println!("dropterm: pane resize {px_size:?} -> grid {grid:?} (Term::resize + SIGWINCH)");
     }
     true
+}
+
+/// The room the pane keeps above its first row, in px. The rows
+/// start this far under the pane's top edge; the pane's background
+/// covers it.
+const GRID_PAD_TOP: f32 = 4.0;
+
+/// The viewport's bounds inside the pane's granted bounds: the pane
+/// less [`GRID_PAD_TOP`] at its top. The frame's resize request and
+/// every grid-space paint (rows, caret, images, overlays, the
+/// scrollbar) read these bounds, and so does the origin the pointer
+/// handlers convert through; the background alone keeps the pane's
+/// own. A pane shorter than the padding reads as an empty viewport.
+pub(super) fn viewport_bounds(pane: gpui::Bounds<Pixels>) -> gpui::Bounds<Pixels> {
+    let pad = px(GRID_PAD_TOP);
+    gpui::Bounds {
+        origin: point(pane.origin.x, pane.origin.y + pad),
+        size: gpui::size(pane.size.width, (pane.size.height - pad).max(px(0.))),
+    }
 }
 
 /// The frame's px request: `None` when the frame must not touch the

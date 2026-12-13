@@ -9,11 +9,11 @@ use super::{
 };
 
 impl TerminalPane {
-    /// A pointer event's window-space position onto the pane's own
-    /// coordinates (the conversion the cell arithmetic must run on):
-    /// GPUI's mouse events carry window coordinates, and the pane
-    /// sits below the bands: the painted origin is the frame's truth,
-    /// captured fresh every frame by the paint.
+    /// A pointer event's window-space position onto the viewport's
+    /// own coordinates (the conversion the cell arithmetic must run
+    /// on): GPUI's mouse events carry window coordinates, and the
+    /// pane sits below the bands; the painted origin is the frame's
+    /// truth, captured fresh every frame by the paint.
     pub(super) fn pane_local(&self, position: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
         let origin = *self.viewport_origin.lock().expect("pane origin");
         let (x, y) = selection::pane_local(
