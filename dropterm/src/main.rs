@@ -1247,6 +1247,98 @@ mod tests {
         );
     }
 
+    /// The families of the carried cosmic-text's Unix `common_fallback()`
+    /// list, in list order: the string literals between that function's
+    /// `&[` and its closing `]`.
+    #[cfg(target_os = "linux")]
+    fn unix_common_fallback_families(source: &str) -> Vec<&str> {
+        let list = source
+            .split("const fn common_fallback()")
+            .nth(1)
+            .expect("common_fallback in the carried unix.rs")
+            .split("&[")
+            .nth(1)
+            .expect("the list literal");
+        let list = list.split(']').next().expect("the list's end");
+        list.lines()
+            .filter_map(|line| line.trim().strip_prefix('"'))
+            .map(|literal| literal.trim_end_matches([',', '"']))
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_carried_text_shaper_tries_the_color_emoji_font_before_the_monochrome_families() {
+        // Drift-gates carried/cosmic-text (l1br3-io/dropterm#7,
+        // pop-os/cosmic-text#327): the Unix common fallback list must
+        // offer "Noto Color Emoji" before every family that ships
+        // monochrome glyphs for emoji codepoints. Listed last, as
+        // published, a terminal font without emoji (the bundled Noto
+        // Sans Mono) renders most emoji in black and white: shape_run
+        // hands each missing cluster to the first covering family in
+        // list order. And the emoji font must stay behind "Noto Sans":
+        // listed first, it becomes the base font wherever the primary is
+        // unheld and takes the digits and the space
+        // (pop-os/cosmic-text#68). The invariant is pinned, not the
+        // literal list, so a bumped copy may add families.
+        let toml = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../carried/cosmic-text/Cargo.toml"
+        ))
+        .expect("the carried cosmic-text manifest");
+        assert!(
+            toml.contains("name = \"cosmic-text\""),
+            "the copy keeps the patch's identity"
+        );
+        assert!(
+            toml.contains("version = \"0.19.0\""),
+            "the copy is the ruled 0.19.0 source"
+        );
+        let unix = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../carried/cosmic-text/src/font/fallback/unix.rs"
+        ))
+        .expect("the carried Unix fallback list");
+        let families = unix_common_fallback_families(&unix);
+        let position = |family: &str| {
+            families
+                .iter()
+                .position(|listed| *listed == family)
+                .unwrap_or_else(|| panic!("{family:?} left the common fallback list: {families:?}"))
+        };
+        assert_eq!(
+            families
+                .iter()
+                .filter(|listed| **listed == "Noto Color Emoji")
+                .count(),
+            1,
+            "the emoji font is listed exactly once: {families:?}"
+        );
+        let emoji = position("Noto Color Emoji");
+        assert!(
+            position("Noto Sans") < emoji,
+            "the emoji font stays behind Noto Sans (pop-os/cosmic-text#68): {families:?}"
+        );
+        for monochrome in [
+            "DejaVu Sans",
+            "FreeSans",
+            "FreeMono",
+            "Noto Sans Symbols",
+            "Noto Sans Symbols2",
+        ] {
+            assert!(
+                emoji < position(monochrome),
+                "the emoji font must be tried before {monochrome:?}, which ships monochrome emoji: {families:?}"
+            );
+        }
+        let root = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"))
+            .expect("the workspace manifest");
+        assert!(
+            root.contains("cosmic-text = { path = \"carried/cosmic-text\" }"),
+            "the [patch.crates-io] entry points at the carried copy"
+        );
+    }
+
     #[test]
     fn the_shipped_desktop_entry_lists_the_icon_and_pins_identity() {
         // The icon-activation contract (Task I1): the shipped entry is

@@ -9,10 +9,11 @@
 # which upstream code does not meet; exclusion instead lets the
 # carry run its own tests standalone (its manifest carries a
 # standalone-only vte patch — inert here, a dependency's patch
-# table is never read by the root build).
+# table is never read by the root build). The other path carries
+# are excluded for the same first reason.
 [workspace]
 members = ["dropterm"]
-exclude = ["carried/alacritty-terminal", "carried/accesskit-macos", "carried/gpui-pre-linux"]
+exclude = ["carried/alacritty-terminal", "carried/accesskit-macos", "carried/gpui-pre-linux", "carried/cosmic-text"]
 resolver = "3"
 
 # status-exit (OQ-1, decided 2026-11-03): the shell's own "command
@@ -92,3 +93,27 @@ accesskit_macos = { path = "carried/accesskit-macos" }
 # connection. Inert off Linux. See carried/gpui-pre-linux/UPSTREAM.md.
 # Retirement: gpui-pre carrying Zed commit 20c5486.
 gpui-pre-linux = { path = "carried/gpui-pre-linux" }
+# The emoji color carry (l1br3-io/dropterm#7): cosmic-text 0.19.0's Unix
+# common fallback list (src/font/fallback/unix.rs) names "Noto Color
+# Emoji" last, and the families ahead of it ship monochrome glyphs for
+# emoji codepoints - DejaVu Sans (the grinning face), FreeSans (the
+# white heavy check mark), FreeMono (the fire), Noto Sans Symbols2
+# (the thumbs-up). The bundled Noto Sans Mono carries no emoji, so every
+# emoji takes the fallback path, and shape_run hands each missing
+# cluster to the first covering family in list order: only the emoji no
+# earlier family covers (the rocket) reach the color font. This entry
+# REPLACES the registry source with the exact published 0.19.0 sources
+# (archive digest be17b688..., the lockfile's pin at the carry) plus
+# one two-line move in that file: "Noto Color Emoji" up to second place,
+# right after "Noto Sans" - the order before pop-os/cosmic-text 66288ab
+# (2022) and the exact diff of that repo's open PR #328, so a release
+# carrying it retires this carry without drift. Second, never first:
+# above "Noto Sans" the emoji font becomes the base font wherever the
+# primary is unheld and takes the digits and the space
+# (pop-os/cosmic-text#68). The measured cost (text-default symbols the
+# bundled font lacks - the heavy check mark, the warning sign - turn
+# color too) and the headless probe it was measured with are in
+# carried/cosmic-text/UPSTREAM.md. Inert on macOS and
+# Windows: the file compiles only for Unix other than macOS.
+# Retirement: a cosmic-text release whose unix.rs carries PR #328.
+cosmic-text = { path = "carried/cosmic-text" }
