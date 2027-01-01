@@ -139,7 +139,7 @@ The remaining keys default to unset or empty:
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `font_name` | font family name | `Noto Sans Mono` (Linux) / `Menlo` (macOS) / `Consolas` (Windows) | The terminal's typeface. The default family ships inside the app, so it renders on every platform, fontless systems included. Settings' picker lists the installed monospace families; an unresolvable name falls back through the platform natives to the bundled default, your value kept in the file. |
+| `font_name` | font family name | `Noto Sans Mono` (Linux) / `Menlo` (macOS) / `Consolas` (Windows) | The terminal's typeface. The default family ships inside the app, so it renders on every platform, fontless systems included. Settings' picker lists the installed monospace families that have a glyph for every letter and digit, so no emoji or symbol font is offered. A name that is not installed, or whose font has no letters, falls back through the platform natives to the bundled default, your value kept in the file (on Windows a letterless name is kept). |
 | `font_size` | points | `14` | The terminal's font size. |
 | `opacity` | 0-100 | `100` | Background opacity. Below `100` it needs a running compositor: on an X11 session with the compositor off, nothing sits behind the window to show through (experimental [window mode](known-issues.md)). |
 | `color_scheme_dark` | scheme name | `GitHub Dark` | Scheme used while the system is in dark mode. |

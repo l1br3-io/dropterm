@@ -84,13 +84,16 @@ pub(crate) fn resolve_monospace_family(text_system: &gpui::TextSystem) -> String
 }
 
 /// The configured `font_name` resolved against GPUI's held fonts: a
-/// non-empty name the font system actually holds wins (the picker's
-/// rows are fontdb families, the same names GPUI resolves through);
-/// anything else — empty, unheld — falls back to the candidate walk
-/// above, because an unheld family silently fails to rasterize (the
-/// resolution rule `resolve_monospace_family`'s doc pins). The one
-/// resolution both a pane boot and a live font edit run, so every
-/// render surface lands on the same family.
+/// non-empty name the font system holds wins when it can serve as the
+/// pane's font ([`family_draws_text`], the picker's rule; the picker's
+/// rows are fontdb families, the same names GPUI resolves through).
+/// Anything else — empty, unheld, held but without letters — falls back
+/// to the candidate walk above: an unheld family silently fails to
+/// rasterize (the resolution rule `resolve_monospace_family`'s doc
+/// pins), and a letterless one squeezes the grid, arriving through a
+/// fallback font at another advance. The one resolution both a pane
+/// boot and a live font edit run, so every render surface lands on the
+/// same family.
 pub(crate) fn resolve_family(text_system: &gpui::TextSystem, configured: Option<&str>) -> String {
     if let Some(wanted) = configured {
         if text_system
@@ -98,11 +101,40 @@ pub(crate) fn resolve_family(text_system: &gpui::TextSystem, configured: Option<
             .iter()
             .any(|name| name == wanted)
         {
-            return wanted.to_string();
+            if family_draws_text(text_system, wanted) {
+                return wanted.to_string();
+            }
+            println!("dropterm: configured font {wanted:?} draws no text — falling back");
+        } else {
+            println!("dropterm: configured font {wanted:?} not held — falling back");
         }
-        println!("dropterm: configured font {wanted:?} not held — falling back");
     }
     resolve_monospace_family(text_system)
+}
+
+/// Whether a held `family` can serve as the pane's font, asked of the
+/// text system that will paint. It has to resolve to a font of its own:
+/// a letterless family is not loaded as the primary font (Linux and
+/// macOS refuse a face without the glyph for `m`), so the text system
+/// resolves it to the first of its own fallbacks, and that font would
+/// answer in its place. The font resolved then has to carry a glyph for
+/// every ASCII letter and digit ([`draws_text`], the picker's rule); the
+/// advance of a character it lacks is an error. The font size only
+/// scales the answer, so any will do. The Windows text system answers a
+/// missing character with the notdef glyph instead, so there a family
+/// that resolves to its own always passes.
+fn family_draws_text(text_system: &gpui::TextSystem, family: &str) -> bool {
+    let font_id = text_system.resolve_font(&gpui::Font {
+        family: family.to_string().into(),
+        ..gpui::Font::default()
+    });
+    let resolves_to_its_own = text_system
+        .get_font_for_id(font_id)
+        .is_some_and(|font| font.family.as_ref() == family);
+    resolves_to_its_own
+        && dropterm::core::font_list::draws_text(|ch| {
+            text_system.advance(font_id, px(1.), ch).is_ok()
+        })
 }
 
 /// The GPUI-side host: a real cosmic-text buffer for the engine's
@@ -321,5 +353,130 @@ mod tests {
         // The terminal fallback and the configured default are the
         // bundled family — the registration's guarantee is the walk's.
         assert_eq!(BUNDLED_FAMILY, "Noto Sans Mono");
+    }
+
+    // --- the configured family, on the real Linux text system ---
+
+    /// A big-endian `u16` at `at`, as an index.
+    #[cfg(target_os = "linux")]
+    fn be16(data: &[u8], at: usize) -> usize {
+        usize::from(u16::from_be_bytes([data[at], data[at + 1]]))
+    }
+
+    /// The byte range of the table tagged `tag` in an sfnt face: the
+    /// directory's records follow the 12-byte header, 16 bytes each.
+    #[cfg(target_os = "linux")]
+    fn table_range(data: &[u8], tag: [u8; 4]) -> std::ops::Range<usize> {
+        let be32 = |at: usize| {
+            usize::try_from(u32::from_be_bytes(data[at..at + 4].try_into().unwrap())).unwrap()
+        };
+        (0..be16(data, 4))
+            .find_map(|n| {
+                let record = 12 + 16 * n;
+                (data[record..record + 4] == tag)
+                    .then(|| be32(record + 8)..be32(record + 8) + be32(record + 12))
+            })
+            .expect("the face carries the table")
+    }
+
+    /// The bundled regular face carrying `family` as its family name,
+    /// written into the Windows name records, the ones fontdb reads. The
+    /// name has to fit the bundled one's place.
+    #[cfg(target_os = "linux")]
+    fn face_as(family: &str) -> Vec<u8> {
+        let mut data = include_bytes!("../../../res/fonts/NotoSansMono-Regular.ttf").to_vec();
+        let name = table_range(&data, *b"name");
+        let strings = name.start + be16(&data, name.start + 4);
+        let written: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for n in 0..be16(&data, name.start + 2) {
+            let record = name.start + 6 + 12 * n;
+            let is_windows_family =
+                data[record..record + 2] == [0, 3] && data[record + 6..record + 8] == [0, 1];
+            if !is_windows_family {
+                continue;
+            }
+            let (length, offset) = (be16(&data, record + 8), be16(&data, record + 10));
+            assert!(written.len() <= length, "{family:?} does not fit in place");
+            let at = strings + offset;
+            data[at..at + written.len()].copy_from_slice(&written);
+            data[record + 8..record + 10]
+                .copy_from_slice(&u16::try_from(written.len()).unwrap().to_be_bytes());
+        }
+        data
+    }
+
+    /// The family the letterless face is held under: neither a walk
+    /// candidate nor the bundled name, so a refusal and an acceptance of
+    /// the configured name read differently.
+    #[cfg(target_os = "linux")]
+    const LETTERLESS: &str = "Letterless";
+
+    /// The bundled regular face under the `LETTERLESS` family with its
+    /// cmap zeroed, so every character maps to notdef: an emoji font's
+    /// face with even the digits gone. Rebuilt from the bundled bytes at
+    /// test time, so no letterless font ships as a fixture.
+    #[cfg(target_os = "linux")]
+    fn letterless_face() -> Vec<u8> {
+        let mut data = face_as(LETTERLESS);
+        let cmap = table_range(&data, *b"cmap");
+        data[cmap].fill(0);
+        data
+    }
+
+    /// A text system holding no system font, only three faces: the
+    /// letterless one, the bundled face again under a family on GPUI's
+    /// own fallback list, and the bundled face under its own name. The
+    /// Linux implementation the pane measures and paints through, built
+    /// without a display.
+    #[cfg(target_os = "linux")]
+    fn three_face_text_system() -> gpui::TextSystem {
+        use std::borrow::Cow;
+        use std::sync::Arc;
+
+        let text_system = gpui::TextSystem::new(Arc::new(
+            gpui_wgpu::CosmicTextSystem::new_without_system_fonts(BUNDLED_FAMILY),
+        ));
+        let faces = [
+            letterless_face(),
+            face_as("Noto Sans"),
+            include_bytes!("../../../res/fonts/NotoSansMono-Regular.ttf").to_vec(),
+        ];
+        text_system
+            .add_fonts(faces.map(Cow::Owned).to_vec())
+            .expect("the faces load");
+        text_system
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_configured_family_without_letters_falls_back() {
+        // Noto Color Emoji's case on the real shaper. The text system
+        // holds the configured family, so holding was all it took to win.
+        // A letterless face it will not load as the primary font: it
+        // resolves the family to the first of its own fallbacks instead,
+        // and that font's space advance then sets the cell. Refused, the
+        // candidate walk answers.
+        let text_system = three_face_text_system();
+        let held = text_system.all_font_names();
+        assert!(
+            held.iter().any(|name| name == LETTERLESS),
+            "the letterless family must be held: {held:?}"
+        );
+        assert_eq!(
+            super::resolve_family(&text_system, Some(LETTERLESS)),
+            BUNDLED_FAMILY
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_configured_family_that_draws_text_is_kept() {
+        // The rule refuses only a font with no letters: a held family
+        // that draws text lands verbatim.
+        let text_system = three_face_text_system();
+        assert_eq!(
+            super::resolve_family(&text_system, Some(BUNDLED_FAMILY)),
+            BUNDLED_FAMILY
+        );
     }
 }
